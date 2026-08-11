@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: var(--header-height);
+}
+
+:root {
+  --background: #fbf6f0;
+  --foreground: #2b2118;
+  --card: #ffffff;
+  --accent: #c1622d;
+  --accent-soft: #f3e3d3;
+  /* Тёплый кофейный тон для тёмных панелей (сейчас — блок "Рядом с отелем"),
+     светлее --foreground, чтобы не уходить в чёрный. */
+  --surface-warm: #4a3627;
+  /* Тёмно-коричневая база футера — визуальное завершение страницы.
+     Заметно темнее --surface-warm, чтобы футер не сливался с блоком
+     "Городские места рядом", который идёт выше. */
+  --surface-dark: #2f2218;
+  --header-height: 80px;
+  /* Единая максимальная ширина контентного контейнера сайта (= Tailwind max-w-7xl). */
+  --container-width: 80rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-surface-warm: var(--surface-warm);
+  --color-surface-dark: var(--surface-dark);
+  --color-accent-deep: var(--accent-deep);
+  --color-accent-deep-end: var(--accent-deep-end);
+  --font-sans: var(--font-body);
+  --font-heading: var(--font-heading);
+}
+
+body {
+  font-family: var(--font-body), system-ui, sans-serif;
+
+  /* Глубокие тёплые оттенки акцента — фон секции прямого бронирования
+     (верх → низ мягкого градиента). Объявлены на body, а не на :root,
+     потому что layout.tsx кладёт --accent из site.config.ts инлайном
+     именно на body: так производные цвета сами следуют за акцентом
+     при реskin под другой отель. */
+  --accent-deep: color-mix(in oklab, var(--accent) 84%, #2a1a10);
+  --accent-deep-end: color-mix(in oklab, var(--accent) 66%, #2a1a10);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-heading), serif;
+}
+
+/* Hero: 100svh учитывает адресную строку мобильных браузеров и не дёргается
+   при скролле, в отличие от 100vh. Пишем оба свойства — 100vh как фолбэк
+   для браузеров без поддержки svh, 100svh переопределяет его там, где есть. */
+/* Hero занимает весь экран и "подныривает" под sticky-шапку на величину её
+   высоты — иначе sticky резервирует своё место в потоке и шапка оказывается
+   НАД hero, а не поверх фото (прозрачный фон в этом случае показывает цвет
+   страницы, а не фото). Суммарная высота Header+Hero в потоке не меняется. */
+.hero-viewport {
+  height: 100vh;
+  height: 100svh;
+  margin-top: calc(-1 * var(--header-height));
+}
+
+@keyframes hero-ken-burns {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
+  }
+}
+
+.hero-kenburns {
+  animation: hero-ken-burns 18s linear infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-kenburns {
+    animation: none;
+  }
+}
+
+/* react-day-picker: держим тёплую акцентную палитру вместо дефолтной синей.
+   !important нужен, т.к. библиотека импортирует свой style.css с теми же
+   переменными на .rdp-root и порядок бандлинга не гарантирует, что этот
+   блок окажется позже в каскаде. */
+.rdp-root {
+  --rdp-accent-color: var(--accent) !important;
+  --rdp-accent-background-color: var(--accent-soft) !important;
+  --rdp-day-height: 2.5rem !important;
+  --rdp-day-width: 2.5rem !important;
+}

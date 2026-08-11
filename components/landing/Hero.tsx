@@ -1,0 +1,92 @@
+"use client";
+
+import Image from "next/image";
+import { useRef } from "react";
+import { motion, useReducedMotion, useScroll, useTransform } from "motion/react";
+import { siteConfig } from "@/config/site.config";
+import { useBooking } from "@/components/booking/BookingProvider";
+import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
+
+export function Hero() {
+  const heroRef = useRef<HTMLElement>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const { checkIn, checkOut, adults, children, setStep, goToBooking } = useBooking();
+
+  /* Даты остаются в адресе, чтобы ссылкой на подобранные даты можно было
+     поделиться. replaceState вместо router — состояние уже в провайдере,
+     перерисовывать страницу ради адресной строки незачем. */
+  function shareDatesInUrl() {
+    const params = new URLSearchParams(window.location.search);
+    if (checkIn) params.set("checkIn", checkIn);
+    if (checkOut) params.set("checkOut", checkOut);
+    params.set("adults", String(adults));
+    params.set("children", String(children));
+    window.history.replaceState(null, "", `${window.location.pathname}?${params}#booking`);
+  }
+  const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
+  const imageY = useTransform(scrollYProgress, [0, 1], [0, prefersReducedMotion ? 0 : 40]);
+  const recedeOpacity = useTransform(scrollYProgress, [0, 1], [0, prefersReducedMotion ? 0 : 0.16]);
+
+  const trustNodes = siteConfig.hero.trustItems.flatMap((item, index) => {
+    const nodes = [];
+    if (index > 0) {
+      nodes.push(<span key={`sep-${index}`} aria-hidden className="h-3.5 w-px bg-white/30" />);
+    }
+    nodes.push(
+      <span key={item} className="inline-flex items-center gap-1.5">
+        {index === 0 && <span aria-hidden>★</span>}
+        {item}
+      </span>
+    );
+    return nodes;
+  });
+
+  return (
+    <section ref={heroRef} className="relative hero-viewport overflow-hidden flex flex-col">
+      <motion.div className="absolute inset-0" style={{ y: imageY }}>
+        <Image
+          src={siteConfig.hero.image}
+          alt={siteConfig.business.name}
+          fill
+          priority
+          unoptimized
+          className="object-cover hero-kenburns"
+        />
+      </motion.div>
+      <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(10,8,6,0.82)_0%,rgba(10,8,6,0.55)_38%,rgba(10,8,6,0.18)_68%,rgba(10,8,6,0)_100%)]" />
+      <motion.div className="absolute inset-0 bg-black pointer-events-none" style={{ opacity: recedeOpacity }} />
+
+      <div className="relative flex-1 flex items-center pt-[var(--header-height)] text-white px-6 md:px-12">
+        <div className="max-w-[var(--container-width)] mx-auto w-full">
+          <div className="max-w-xl">
+            <p className="uppercase tracking-wide text-sm md:text-base opacity-90 mb-2 md:mb-3">
+              {siteConfig.hero.locationBadge}
+            </p>
+            <h1 className="text-3xl md:text-5xl font-semibold leading-tight mb-3 md:mb-4 whitespace-pre-line">
+              {siteConfig.hero.headline}
+            </h1>
+            <p className="text-base md:text-xl opacity-90">{siteConfig.hero.subheadline}</p>
+            <div className="mt-4 md:mt-6 flex flex-wrap items-center gap-3 text-sm md:text-base opacity-90">
+              {trustNodes}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="booking-panel" className="relative pb-8 md:pb-20 px-6 md:px-12">
+        <div className="max-w-[var(--container-width)] mx-auto">
+          <DateCheckPanel
+            variant="card"
+            target="hero"
+            submitLabel="Найти номер"
+            onSubmitSuccess={() => {
+              setStep("rooms");
+              shareDatesInUrl();
+              goToBooking();
+            }}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}

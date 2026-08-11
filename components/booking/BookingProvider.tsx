@@ -1,0 +1,280 @@
+"use client";
+
+import {
+  Suspense,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useSearchParams } from "next/navigation";
+import { siteConfig } from "@/config/site.config";
+import { useRoomAvailability, type AvailabilityState } from "@/components/booking/useRoomAvailability";
+import { nightsBetween } from "@/lib/pricing";
+import type { ContactType } from "@/types";
+
+export type BookingStep = "search" | "rooms" | "contacts" | "success";
+
+/** Какая из полос дат должна получить фокус: их на главной две — в hero и в секции. */
+export type DateFocusTarget = "hero" | "section";
+
+export interface BookingResult {
+  id: number;
+  message: string;
+  total: number;
+}
+
+interface BookingContextValue {
+  checkIn: string | null;
+  checkOut: string | null;
+  setDates: (checkIn: string | null, checkOut: string | null) => void;
+  nights: number;
+
+  adults: number;
+  children: number;
+  setAdults: (value: number) => void;
+  setChildren: (value: number) => void;
+  guests: number;
+
+  selectedRoomId: string | null;
+  setSelectedRoomId: (roomId: string) => void;
+  /** Страница номера: номер зафиксирован, список вариантов не показываем */
+  lockRoom: boolean;
+
+  upsellIds: string[];
+  toggleUpsell: (serviceId: string) => void;
+
+  guestName: string;
+  setGuestName: (value: string) => void;
+  contactType: ContactType;
+  setContactType: (value: ContactType) => void;
+  contact: string;
+  setContact: (value: string) => void;
+  consent: boolean;
+  setConsent: (value: boolean) => void;
+
+  step: BookingStep;
+  setStep: (step: BookingStep) => void;
+  result: BookingResult | null;
+  setResult: (result: BookingResult | null) => void;
+  resetBooking: () => void;
+
+  availability: AvailabilityState;
+  retryAvailability: () => void;
+
+  /** Счётчик запросов фокуса; полоса дат реагирует на его изменение */
+  dateFocus: { target: DateFocusTarget; nonce: number } | null;
+  requestDateFocus: (target: DateFocusTarget) => void;
+  goToBooking: () => void;
+}
+
+const BookingContext = createContext<BookingContextValue | null>(null);
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseCount(value: string | null, fallback: number, min: number): number {
+  if (value === null) return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < min) return fallback;
+  return parsed;
+}
+
+/**
+ * Подстановка данных из ссылки вида
+ * /?checkIn=2026-08-08&checkOut=2026-08-27&adults=3&children=0&room=suite#booking
+ *
+ * Живёт в отдельном компоненте под своим Suspense: useSearchParams переводит
+ * поддерево в клиентский рендер, и если повесить его на весь провайдер, статикой
+ * перестанет рендериться вся главная страница.
+ */
+function BookingUrlSync() {
+  const searchParams = useSearchParams();
+  const { setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom } = useBooking();
+  const applied = useRef(false);
+
+  useEffect(() => {
+    if (applied.current) return;
+    applied.current = true;
+
+    const checkIn = searchParams.get("checkIn");
+    const checkOut = searchParams.get("checkOut");
+    const room = searchParams.get("room");
+
+    // На странице номера номер зафиксирован путём (roomId), а не query — ?room= в URL
+    // не должен тихо переопределять lockRoom.
+    if (!lockRoom && room && siteConfig.rooms.some((r) => r.id === room)) {
+      setSelectedRoomId(room);
+    }
+
+    // guests — формат прежних ссылок из hero-панели, до разделения на взрослых и детей
+    const legacyGuests = searchParams.get("guests");
+    const adults = parseCount(searchParams.get("adults"), parseCount(legacyGuests, 1, 1), 1);
+    const children = parseCount(searchParams.get("children"), 0, 0);
+    setAdults(adults);
+    setChildren(children);
+
+    const datesValid =
+      checkIn !== null &&
+      checkOut !== null &&
+      ISO_DATE.test(checkIn) &&
+      ISO_DATE.test(checkOut) &&
+      checkIn < checkOut;
+
+    if (datesValid) {
+      setDates(checkIn, checkOut);
+      setStep("rooms");
+    }
+  }, [searchParams, setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom]);
+
+  return null;
+}
+
+export function BookingProvider({
+  children,
+  initialRoomId = null,
+  initialStep = "search",
+  lockRoom = false,
+}: {
+  children: ReactNode;
+  initialRoomId?: string | null;
+  initialStep?: BookingStep;
+  lockRoom?: boolean;
+}) {
+  const [checkIn, setCheckIn] = useState<string | null>(null);
+  const [checkOut, setCheckOut] = useState<string | null>(null);
+  const [adults, setAdults] = useState(1);
+  const [childrenCount, setChildrenCount] = useState(0);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(initialRoomId);
+  const [upsellIds, setUpsellIds] = useState<string[]>([]);
+  const [guestName, setGuestName] = useState("");
+  const [contactType, setContactType] = useState<ContactType>("phone");
+  const [contact, setContact] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [step, setStep] = useState<BookingStep>(initialStep);
+  const [result, setResult] = useState<BookingResult | null>(null);
+  const [dateFocus, setDateFocus] = useState<{ target: DateFocusTarget; nonce: number } | null>(null);
+
+  const { availability, retryAvailability } = useRoomAvailability(checkIn, checkOut);
+
+  const setDates = useCallback((nextCheckIn: string | null, nextCheckOut: string | null) => {
+    setCheckIn(nextCheckIn);
+    setCheckOut(nextCheckOut);
+  }, []);
+
+  const toggleUpsell = useCallback((serviceId: string) => {
+    setUpsellIds((current) =>
+      current.includes(serviceId)
+        ? current.filter((id) => id !== serviceId)
+        : [...current, serviceId]
+    );
+  }, []);
+
+  const requestDateFocus = useCallback((target: DateFocusTarget) => {
+    setDateFocus((current) => ({ target, nonce: (current?.nonce ?? 0) + 1 }));
+  }, []);
+
+  const goToBooking = useCallback(() => {
+    // Целимся в саму форму, а не в начало секции: гость с уже выбранными датами
+    // иначе попадает на заголовок блока, а не на то, ради чего пришёл.
+    const target = document.getElementById("booking-form") ?? document.getElementById("booking");
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const resetBooking = useCallback(() => {
+    setResult(null);
+    setDates(null, null);
+    setAdults(1);
+    setChildrenCount(0);
+    setUpsellIds([]);
+    setGuestName("");
+    setContact("");
+    setConsent(false);
+    setStep(initialStep);
+  }, [initialStep, setDates]);
+
+  const guests = adults + childrenCount;
+  const nights = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : 0;
+
+  const value = useMemo<BookingContextValue>(
+    () => ({
+      checkIn,
+      checkOut,
+      setDates,
+      nights,
+      adults,
+      children: childrenCount,
+      setAdults,
+      setChildren: setChildrenCount,
+      guests,
+      selectedRoomId,
+      setSelectedRoomId,
+      lockRoom,
+      upsellIds,
+      toggleUpsell,
+      guestName,
+      setGuestName,
+      contactType,
+      setContactType,
+      contact,
+      setContact,
+      consent,
+      setConsent,
+      step,
+      setStep,
+      result,
+      setResult,
+      resetBooking,
+      availability,
+      retryAvailability,
+      dateFocus,
+      requestDateFocus,
+      goToBooking,
+    }),
+    [
+      checkIn,
+      checkOut,
+      setDates,
+      nights,
+      adults,
+      childrenCount,
+      guests,
+      selectedRoomId,
+      lockRoom,
+      upsellIds,
+      toggleUpsell,
+      guestName,
+      contactType,
+      contact,
+      consent,
+      step,
+      result,
+      resetBooking,
+      availability,
+      retryAvailability,
+      dateFocus,
+      requestDateFocus,
+      goToBooking,
+    ]
+  );
+
+  return (
+    <BookingContext.Provider value={value}>
+      <Suspense fallback={null}>
+        <BookingUrlSync />
+      </Suspense>
+      {children}
+    </BookingContext.Provider>
+  );
+}
+
+export function useBooking() {
+  const ctx = useContext(BookingContext);
+  if (!ctx) {
+    throw new Error("useBooking должен использоваться внутри BookingProvider");
+  }
+  return ctx;
+}

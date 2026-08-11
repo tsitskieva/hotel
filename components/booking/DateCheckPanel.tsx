@@ -1,0 +1,312 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
+import { guestsLabelFull, todayISO } from "@/components/booking/formatting";
+import {
+  firstInvalidField,
+  validateSearch,
+  type SearchErrors,
+  type SearchField,
+} from "@/components/booking/searchValidation";
+
+function ChevronDownIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
+function Stepper({
+  label,
+  value,
+  min,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <span className="text-sm font-medium">{label}</span>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onChange(Math.max(min, value - 1))}
+          className="w-8 h-8 rounded-full bg-accent-soft text-accent font-semibold hover:brightness-95"
+          aria-label={`Уменьшить количество: ${label}`}
+        >
+          −
+        </button>
+        <span className="w-4 text-center">{value}</span>
+        <button
+          type="button"
+          onClick={() => onChange(value + 1)}
+          className="w-8 h-8 rounded-full bg-accent-soft text-accent font-semibold hover:brightness-95"
+          aria-label={`Увеличить количество: ${label}`}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={id} className="mt-1.5 text-sm text-red-600">
+      {message}
+    </p>
+  );
+}
+
+interface Props {
+  /** card — самостоятельная светлая полоса (hero и свёрнутое состояние секции);
+   *  bar — та же полоса как верхняя строка раскрытого контейнера. */
+  variant: "card" | "bar";
+  /** Адресат запросов фокуса: полос на главной две. */
+  target: DateFocusTarget;
+  submitLabel?: string;
+  /** Что делает кнопка после успешной проверки. Без неё полоса только редактирует даты. */
+  onSubmitSuccess?: () => void;
+  /** «Изменить даты ⌃» в варианте bar. Без него кнопка не рисуется (страница номера). */
+  onCollapse?: () => void;
+}
+
+export function DateCheckPanel({ variant, target, submitLabel, onSubmitSuccess, onCollapse }: Props) {
+  const {
+    checkIn,
+    checkOut,
+    setDates,
+    adults,
+    children,
+    setAdults,
+    setChildren,
+    availability,
+    dateFocus,
+  } = useBooking();
+
+  const [errors, setErrors] = useState<SearchErrors>({});
+  const [guestsOpen, setGuestsOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+
+  const guestsRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const fieldRefs = useRef<Record<SearchField, HTMLElement | null>>({
+    checkIn: null,
+    checkOut: null,
+    guests: null,
+  });
+
+  const errorIdPrefix = useId();
+  const isBar = variant === "bar";
+
+  useEffect(() => {
+    if (!guestsOpen) return;
+    function onClickOutside(e: MouseEvent) {
+      if (guestsRef.current && !guestsRef.current.contains(e.target as Node)) {
+        setGuestsOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, [guestsOpen]);
+
+  /* Кнопка держит состояние загрузки ровно столько, сколько реально идёт проверка
+     занятости: искусственной задержки нет, и как только проверка завершилась,
+     подпись возвращается сама — сбрасывать флаг отдельно не нужно. */
+  const checking = pending && availability.status === "loading";
+
+  // Запрос фокуса извне: переход по «Проверить даты» в шапке или из карточки номера.
+  useEffect(() => {
+    if (!dateFocus || dateFocus.target !== target) return;
+    rootRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    fieldRefs.current.checkIn?.focus({ preventScroll: true });
+  }, [dateFocus, target]);
+
+  function focusField(field: SearchField) {
+    if (field === "guests") setGuestsOpen(true);
+    fieldRefs.current[field]?.focus();
+  }
+
+  function handleSubmit() {
+    const nextErrors = validateSearch({ checkIn, checkOut, adults, children });
+    setErrors(nextErrors);
+
+    const invalid = firstInvalidField(nextErrors);
+    if (invalid) {
+      focusField(invalid);
+      return;
+    }
+
+    setPending(true);
+    onSubmitSuccess?.();
+  }
+
+  function clearError(field: SearchField) {
+    setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+  }
+
+  const fieldClassName = (field: SearchField) =>
+    `w-full bg-transparent border-0 border-b rounded-none px-0 pb-2 font-medium
+     focus:outline-none focus:border-accent transition-colors
+     [&::-webkit-calendar-picker-indicator]:opacity-50
+     ${isBar ? "text-base" : "text-base md:text-lg"}
+     ${errors[field] ? "border-red-500" : "border-black/15"}`;
+
+  const labelClassName = `block mb-1 ${isBar ? "text-xs" : "text-xs md:text-sm"} text-foreground/65`;
+
+  const errorId = (field: SearchField) => `${errorIdPrefix}-${field}`;
+
+  return (
+    <div
+      ref={rootRef}
+      aria-live="polite"
+      className={
+        isBar
+          ? "flex flex-col gap-4 lg:flex-row lg:items-end lg:gap-8 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6"
+          : "rounded-xl bg-card shadow-lg p-5 md:p-8 lg:px-12 lg:py-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:gap-10"
+      }
+    >
+      {/* Горизонтальная раскладка включается с lg, а не с md: на планшете
+          (768–1023) три поля + кнопка в строку не помещаются. */}
+      <div className="grid grid-cols-2 gap-4 lg:contents">
+        <label className="lg:flex-1">
+          <span className={labelClassName}>Заезд</span>
+          <input
+            ref={(node) => {
+              fieldRefs.current.checkIn = node;
+            }}
+            type="date"
+            value={checkIn ?? ""}
+            min={todayISO()}
+            onChange={(e) => {
+              setDates(e.target.value || null, checkOut);
+              clearError("checkIn");
+            }}
+            aria-invalid={Boolean(errors.checkIn)}
+            aria-describedby={errors.checkIn ? errorId("checkIn") : undefined}
+            className={fieldClassName("checkIn")}
+          />
+          <FieldError id={errorId("checkIn")} message={errors.checkIn} />
+        </label>
+
+        <label className="lg:flex-1">
+          <span className={labelClassName}>Выезд</span>
+          <input
+            ref={(node) => {
+              fieldRefs.current.checkOut = node;
+            }}
+            type="date"
+            value={checkOut ?? ""}
+            min={checkIn ?? todayISO()}
+            onChange={(e) => {
+              setDates(checkIn, e.target.value || null);
+              clearError("checkOut");
+            }}
+            aria-invalid={Boolean(errors.checkOut)}
+            aria-describedby={errors.checkOut ? errorId("checkOut") : undefined}
+            className={fieldClassName("checkOut")}
+          />
+          <FieldError id={errorId("checkOut")} message={errors.checkOut} />
+        </label>
+      </div>
+
+      <div ref={guestsRef} className="relative lg:flex-1 lg:min-w-[210px]">
+        <button
+          ref={(node) => {
+            fieldRefs.current.guests = node;
+          }}
+          type="button"
+          onClick={() => setGuestsOpen((v) => !v)}
+          aria-expanded={guestsOpen}
+          /* aria-invalid роль button не поддерживает — об ошибке сообщает
+             aria-live на контейнере полосы плюс связанное описание. */
+          aria-describedby={errors.guests ? errorId("guests") : undefined}
+          className={`w-full text-left border-b pb-2 flex items-end justify-between gap-2
+            focus:outline-none focus:border-accent transition-colors
+            ${errors.guests ? "border-red-500" : "border-black/15"}`}
+        >
+          <span className="block">
+            <span className={labelClassName}>Гости</span>
+            <span
+              className={`block font-medium md:whitespace-nowrap ${isBar ? "text-base" : "text-base md:text-lg"}`}
+            >
+              {guestsLabelFull(adults, children)}
+            </span>
+          </span>
+          <ChevronDownIcon
+            className={`w-4 h-4 shrink-0 mb-1.5 text-foreground/40 transition-transform ${
+              guestsOpen ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+        <FieldError id={errorId("guests")} message={errors.guests} />
+
+        {guestsOpen && (
+          <div
+            className={`absolute z-30 left-0 w-64 rounded-2xl bg-card shadow-xl border border-black/5 p-4 space-y-4
+              ${isBar ? "top-full mt-2" : "bottom-full mb-2"}`}
+          >
+            <Stepper
+              label="Взрослые"
+              value={adults}
+              min={1}
+              onChange={(value) => {
+                setAdults(value);
+                clearError("guests");
+              }}
+            />
+            <Stepper
+              label="Дети"
+              value={children}
+              min={0}
+              onChange={(value) => {
+                setChildren(value);
+                clearError("guests");
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {onSubmitSuccess && !isBar && (
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={checking}
+          className="w-full lg:w-auto shrink-0 rounded-xl bg-accent text-white px-7 lg:px-11 py-2.5 lg:py-3
+            text-sm md:text-base font-semibold tracking-wide hover:brightness-110 transition
+            disabled:opacity-70 disabled:cursor-wait"
+        >
+          {checking ? "Проверяем…" : submitLabel}
+        </button>
+      )}
+
+      {isBar && onCollapse && (
+        <button
+          type="button"
+          onClick={onCollapse}
+          className="shrink-0 self-start lg:self-end inline-flex items-center gap-1.5 pb-2 text-sm
+            text-accent font-medium hover:brightness-110 transition"
+        >
+          Изменить даты
+          <ChevronDownIcon className="w-4 h-4 rotate-180" />
+        </button>
+      )}
+    </div>
+  );
+}

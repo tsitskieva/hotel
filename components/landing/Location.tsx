@@ -1,0 +1,156 @@
+"use client";
+
+import Image from "next/image";
+import { motion, useReducedMotion } from "motion/react";
+import { siteConfig } from "@/config/site.config";
+import { NearbyPlaceCard } from "@/components/landing/NearbyPlaceCard";
+import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
+import { fadeUpVariants, fadeInRowVariants, mapRevealVariants } from "@/components/landing/motionVariants";
+
+export function Location() {
+  const { location } = siteConfig;
+  const prefersReducedMotion = useReducedMotion();
+
+  return (
+    <section id="location">
+      <div className="px-6 md:px-12 pt-20 pb-10 md:pb-12">
+        <div className="max-w-[var(--container-width)] mx-auto grid grid-cols-1 lg:grid-cols-3 gap-x-12 gap-y-10 lg:items-stretch">
+          <motion.div
+            className="lg:col-span-1 lg:self-center"
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.3 }}
+          >
+            <motion.div variants={fadeUpVariants} custom={0}>
+              <p className="uppercase tracking-wide text-sm text-accent mb-2">{location.eyebrow}</p>
+              <h2 className="text-3xl md:text-4xl font-semibold whitespace-pre-line mb-4">
+                {location.heading}
+              </h2>
+            </motion.div>
+
+            <motion.p className="opacity-70 max-w-sm mb-6" variants={fadeUpVariants} custom={0.08}>
+              {location.body}
+            </motion.p>
+
+            <motion.div className="flex items-start gap-2.5 mb-6" variants={fadeUpVariants} custom={0.16}>
+              <PinIcon className="w-[18px] h-[18px] mt-1 shrink-0 text-accent" aria-hidden />
+              <div>
+                <p className="font-medium">{location.address.street}</p>
+                <p className="opacity-70 text-sm">{location.address.district}</p>
+              </div>
+            </motion.div>
+
+            <ul className="divide-y divide-foreground/10 mb-8">
+              {location.distances.map((distance, index) => {
+                const DistanceIcon = distanceIcons[distance.icon];
+                return (
+                  <motion.li
+                    key={distance.label}
+                    className="flex items-center justify-between gap-4 py-2.5"
+                    initial="hidden"
+                    whileInView="show"
+                    viewport={{ once: true, amount: 0.3 }}
+                    variants={fadeInRowVariants}
+                    custom={0.24 + index * 0.05}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <DistanceIcon className="w-[18px] h-[18px] shrink-0 opacity-70" aria-hidden />
+                      {distance.label}
+                    </span>
+                    <span className="shrink-0 text-sm">
+                      <span className="text-accent font-medium">{distance.time}</span>{" "}
+                      <span className="opacity-60">{distance.mode}</span>
+                    </span>
+                  </motion.li>
+                );
+              })}
+            </ul>
+
+            <a
+              href={location.mapUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${location.routeButtonLabel} до отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
+              className="group inline-flex items-center gap-3 rounded-xl bg-accent text-white px-8 py-3.5 font-medium hover:brightness-110 transition"
+            >
+              {location.routeButtonLabel}
+              <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
+                →
+              </span>
+            </a>
+          </motion.div>
+
+          <motion.div
+            className="lg:col-span-2 relative rounded-[28px] overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full min-h-[320px] lg:min-h-[420px]"
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={mapRevealVariants}
+            custom={prefersReducedMotion}
+          >
+            <Image
+              src={location.mapImage}
+              alt={location.mapAlt}
+              fill
+              unoptimized
+              className="object-cover"
+            />
+          </motion.div>
+        </div>
+      </div>
+
+      <div className="bg-surface-warm text-background px-6 md:px-12 pt-14 pb-16 md:pb-20">
+        <div className="max-w-[var(--container-width)] mx-auto">
+          <motion.div
+            className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-10"
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.3 }}
+          >
+            <motion.div variants={fadeUpVariants} custom={0}>
+              <p className="uppercase tracking-wide text-sm text-accent mb-2">{location.nearbyEyebrow}</p>
+              <h2 className="text-3xl md:text-4xl font-semibold whitespace-pre-line">
+                {location.nearbyHeading}
+              </h2>
+            </motion.div>
+
+            <a
+              href={location.mapUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${location.nearbyLinkLabel} рядом с отелем «${siteConfig.business.name}» (откроется в новой вкладке)`}
+              className="group shrink-0 inline-flex items-center gap-2 text-base font-medium hover:text-accent transition sm:mt-7"
+            >
+              {location.nearbyLinkLabel}
+              <span
+                aria-hidden
+                className="text-accent text-lg leading-none transition-transform duration-300 group-hover:translate-x-1"
+              >
+                →
+              </span>
+            </a>
+          </motion.div>
+
+          <div
+            className="flex gap-4 overflow-x-auto snap-x snap-mandatory -mx-6 px-6 md:-mx-12 md:px-12
+              lg:mx-0 lg:px-0 lg:grid lg:grid-cols-3 lg:gap-8 lg:overflow-visible"
+          >
+            {location.nearbyPlaces.map((place, index) => (
+              <motion.div
+                key={place.title}
+                className="shrink-0 w-[85vw] sm:w-[60vw] lg:w-auto lg:shrink snap-start"
+                initial="hidden"
+                whileInView="show"
+                viewport={{ once: true, amount: 0.2 }}
+                variants={fadeUpVariants}
+                custom={index * 0.09}
+              >
+                <NearbyPlaceCard place={place} />
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

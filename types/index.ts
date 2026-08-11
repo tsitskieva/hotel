@@ -1,0 +1,322 @@
+export type RoomAmenityIcon = "comfort" | "bathroom" | "tech" | "service";
+
+export interface RoomAmenityCategory {
+  icon: RoomAmenityIcon;
+  title: string;
+  items: string[];
+}
+
+export interface RoomFeature {
+  eyebrow: string;
+  heading: string;
+  text: string;
+  /** Переиспользует одно из фото room.gallery — отдельных ассетов под фичу не заводим */
+  image: string;
+}
+
+export interface Room {
+  /** Стабильный slug, используется как bookings.room_id — не менять после запуска на реальном сайте */
+  id: string;
+  name: string;
+  /** Короткое описание для карточки на главной */
+  description: string;
+  /** Полное описание для страницы номера — основной абзац блока "истории" номера */
+  longDescription: string;
+  /** Короткий второй абзац после longDescription на странице номера */
+  additionalNote: string;
+  /** Короткий подзаголовок intro-блока страницы номера — не то же самое, что description */
+  tagline: string;
+  /** H2 блока "истории" номера на странице номера, напр. "Просыпаться вместе с городом" */
+  storyHeading: string;
+  capacity: number;
+  /** Площадь, м² */
+  area: number;
+  /** Тип кровати или количество комнат — вторая строка мета-информации в карточке */
+  layoutDetail: string;
+  /** Подпись к layoutDetail в строке характеристик страницы номера: "Кровать" | "Планировка" */
+  layoutLabel: string;
+  /** Одно главное преимущество для карточки на главной */
+  highlight: string;
+  /** 4-я характеристика в intro-строке страницы номера — отдельная от layoutDetail фича */
+  signature: { value: string; label: string };
+  /** Удобства по категориям для страницы номера */
+  amenityCategories: RoomAmenityCategory[];
+  /** Эмоциональный feature-блок страницы номера */
+  feature: RoomFeature;
+  /** Цена за ночь, целые рубли */
+  pricePerNight: number;
+  /** Фото для карточки на главной */
+  photo: string;
+  /** Доп. фото для галереи на странице номера */
+  gallery: string[];
+}
+
+export type ServiceUnit = "once" | "per_night" | "per_person" | "per_person_per_night";
+
+export interface Service {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  unit: ServiceUnit;
+  photo: string;
+}
+
+export interface CareItem {
+  title: string;
+  description: string;
+}
+
+export interface CareSection {
+  eyebrow: string;
+  heading: string;
+  intro: string;
+  image: string;
+  items: CareItem[];
+  linkLabel: string;
+  linkHref: string;
+}
+
+export interface ReviewNote {
+  text: string;
+  name: string;
+  city: string;
+  rating: number;
+}
+
+export interface ReviewsShowcase {
+  eyebrow: string;
+  /** Крупная фраза в тёмной переходной зоне перед секцией */
+  transitionHeading: string;
+  /** H2 секции отзывов */
+  heading: string;
+  intro: string;
+  quote: {
+    text: string;
+    author: string;
+    context: string;
+  };
+  ratingValue: string;
+  ratingSource: string;
+  ratingCount: string;
+  highlightsLabel: string;
+  highlights: string[];
+  notes: ReviewNote[];
+  transitionCaption: string;
+  allReviewsLabel: string;
+}
+
+export interface GalleryItem {
+  id: string;
+  image: string;
+  caption: string;
+}
+
+export interface DirectBookingHighlight {
+  /** Порядковый номер строкой ("01"), рисуется крупным serif */
+  number: string;
+  title: string;
+  description: string;
+}
+
+export interface BookingConsent {
+  /** Текст рядом с чекбоксом. Подстрока {link} заменяется ссылкой на документ. */
+  text: string;
+  linkLabel: string;
+  /** Пустая строка — документа ещё нет, {link} рендерится обычным текстом без ссылки */
+  linkHref: string;
+}
+
+export interface DirectBookingSection {
+  eyebrow: string;
+  /** Перенос на две строки делает вёрстка (text-balance), а не \n в данных */
+  heading: string;
+  subheading: string;
+  /** Подпись кнопки в полосе проверки дат */
+  submitLabel: string;
+  /**
+   * Строка под кнопкой бронирования. Обещание «без скрытых комиссий» верно только
+   * пока отель не берёт сборов сверх тарифа — поэтому текст в конфиге, а не в коде:
+   * при реskin под клиента с сервисным сбором его меняют, а не удаляют из вёрстки.
+   */
+  assuranceNote: string;
+  /** Согласие на обработку персональных данных на шаге контактов */
+  consent: BookingConsent;
+  /** Подписи свёрнутого блока доп. услуг в правой колонке виджета */
+  servicesAccordion: {
+    /** Заголовок, пока ничего не выбрано */
+    closedLabel: string;
+    /** Пояснение под заголовком — называет типичные услуги этого отеля */
+    hint: string;
+    /** Заголовок, когда услуги выбраны; к нему добавляется « · N выбрано» */
+    selectedLabel: string;
+  };
+  highlights: DirectBookingHighlight[];
+}
+
+export interface FaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface FaqSection {
+  eyebrow: string;
+  /** Перенос на две строки делает вёрстка, а не \n в данных */
+  heading: string;
+  description: string;
+  /** Подпись ссылки на связь с отелем; сам канал берётся из contact.phone */
+  contactLabel: string;
+  items: FaqItem[];
+}
+
+export interface FooterLink {
+  label: string;
+  href: string;
+}
+
+export interface FooterSocialLink {
+  /** Совпадает с ключом в socialIcons; неизвестная сеть отрисуется текстом */
+  label: string;
+  href: string;
+}
+
+export interface FooterSection {
+  /** Короткое описание под логотипом — одна строка, не абзац */
+  description: string;
+  navHeading: string;
+  navLinks: FooterLink[];
+  contactsHeading: string;
+  socialsHeading: string;
+  socials: FooterSocialLink[];
+  /** Выключатель опциональной колонки подписки — сетка перестраивается сама */
+  newsletterEnabled: boolean;
+  newsletter: {
+    heading: string;
+    description: string;
+    placeholder: string;
+    successMessage: string;
+  };
+  legalLinks: FooterLink[];
+}
+
+export type LocationDistanceIcon = "walk" | "briefcase" | "train" | "plane";
+
+export interface LocationDistance {
+  label: string;
+  time: string;
+  mode: string;
+  icon: LocationDistanceIcon;
+}
+
+export interface NearbyPlace {
+  title: string;
+  category: string;
+  travelTime: string;
+  description: string;
+  image: string;
+  alt: string;
+  href: string;
+}
+
+export interface SiteConfig {
+  business: {
+    name: string;
+    shortName: string;
+    type: string;
+    tagline: string;
+    location: string;
+  };
+  theme: {
+    accentColor: string;
+    accentColorSoft: string;
+    logo?: string;
+  };
+  hero: {
+    image: string;
+    locationBadge: string;
+    headline: string;
+    subheadline: string;
+    trustItems: string[];
+  };
+  about: {
+    heading: string;
+    body: string;
+  };
+  rooms: Room[];
+  services: Service[];
+  /** Общая для всех номеров политика заезда/выезда — раздел "Условия проживания" на странице номера */
+  stayPolicy: {
+    checkIn: string;
+    checkOut: string;
+    extraBed: string;
+  };
+  care: CareSection;
+  reviewsShowcase: ReviewsShowcase;
+  gallery: GalleryItem[];
+  location: {
+    eyebrow: string;
+    heading: string;
+    body: string;
+    address: { street: string; district: string };
+    distances: LocationDistance[];
+    routeButtonLabel: string;
+    mapUrl: string;
+    mapImage: string;
+    mapAlt: string;
+    nearbyEyebrow: string;
+    nearbyHeading: string;
+    nearbyLinkLabel: string;
+    nearbyPlaces: NearbyPlace[];
+  };
+  contact: {
+    phone: string;
+    telegram: string;
+    email: string;
+  };
+  directBooking: DirectBookingSection;
+  faq: FaqSection;
+  footer: FooterSection;
+  booking: {
+    pendingHours: number;
+    messages: {
+      instant: (datesLabel: string) => string;
+      pending: (hours: number) => string;
+    };
+  };
+}
+
+export type BookingStatus = "confirmed" | "pending" | "cancelled";
+export type ContactType = "phone" | "telegram";
+
+export interface BookingRecord {
+  id: number;
+  roomId: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  upsellIds: string[];
+  guestName: string;
+  contactType: ContactType;
+  contact: string;
+  totalPrice: number;
+  status: BookingStatus;
+  notifiedTelegram: boolean;
+  notifiedEmail: boolean;
+  createdAt: string;
+}
+
+export interface BookingInput {
+  roomId: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  upsellIds: string[];
+  guestName: string;
+  contactType: ContactType;
+  contact: string;
+}
+
+export interface DateRange {
+  checkIn: string;
+  checkOut: string;
+}
