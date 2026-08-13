@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { formatDateRange, formatPrice, guestsLabel } from "@/components/booking/formatting";
+import { withStay } from "@/components/booking/stayParams";
 
 function ChevronRightIcon() {
   return (
@@ -150,7 +151,7 @@ export function RoomOptionList() {
                 </label>
 
                 <Link
-                  href={`/rooms/${room.id}`}
+                  href={withStay(`/rooms/${room.id}`, { checkIn, checkOut, adults, children })}
                   aria-label={`Подробнее о номере «${room.name}»`}
                   className="shrink-0 p-1.5 rounded-lg opacity-40 hover:opacity-100 hover:text-accent transition"
                 >
@@ -172,9 +173,9 @@ export function RoomOptionList() {
         </button>
       )}
 
-      {/* Отдельной страницы /rooms в проекте нет — ведём в секцию «Номера» на главной. */}
+      {/* Каталог сравнивает категории построчно — даты и гостей несём с собой в query. */}
       <Link
-        href="/#rooms"
+        href={withStay("/rooms", { checkIn, checkOut, adults, children })}
         className="hidden lg:inline-flex items-center gap-2 mt-4 text-sm text-accent font-medium hover:brightness-110 transition"
       >
         Сравнить номера

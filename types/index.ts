@@ -39,6 +39,24 @@ export interface Room {
   highlight: string;
   /** 4-я характеристика в intro-строке страницы номера — отдельная от layoutDetail фича */
   signature: { value: string; label: string };
+  /**
+   * Смысловой ярлык над названием в каталоге /rooms: «Для короткой поездки», а не «PREMIUM».
+   * Называет сценарий поездки, под который подходит номер.
+   */
+  contextLabel: string;
+  /**
+   * 3–4 отличительные особенности чипами в карточке каталога — НЕ полный список удобств
+   * (он живёт в amenityCategories). Здесь только то, чем номер отличается от соседних.
+   */
+  keyFeatures: string[];
+  /**
+   * Крупный тип размещения для вкладок каталога («Номера» / «Люксы» / «Апартаменты»).
+   * Вкладки появляются сами, когда различных типов ≥ 2 и номеров достаточно много —
+   * при нынешних трёх категориях не рисуются (см. catalogFilters.ts).
+   */
+  group?: string;
+  /** Порядок в сортировке «Рекомендуемые». Без него — порядок номеров в конфиге */
+  sortPriority?: number;
   /** Удобства по категориям для страницы номера */
   amenityCategories: RoomAmenityCategory[];
   /** Эмоциональный feature-блок страницы номера */
@@ -152,6 +170,33 @@ export interface DirectBookingSection {
     selectedLabel: string;
   };
   highlights: DirectBookingHighlight[];
+}
+
+export interface RoomsPageTrustItem {
+  /** Совпадает с ключом в roomsPageTrustIcons; неизвестный ключ отрисуется без иконки */
+  icon: "direct" | "availability" | "price";
+  title: string;
+  description: string;
+}
+
+export interface RoomsPageSection {
+  eyebrow: string;
+  heading: string;
+  intro: string;
+  /**
+   * Короткие обещания справа от заголовка. Каждый пункт должен быть верен технически:
+   * «номер будет ждать вас» неверно при BOOKING_MODE=pending, где бронь ждёт подтверждения
+   * администратора, поэтому таких формулировок здесь нет.
+   */
+  trustItems: RoomsPageTrustItem[];
+  /** Строка под поисковой панелью — короткое подтверждение того, как работает поиск */
+  searchNote: string;
+  /** Сервисный блок перед футером — для нестандартных запросов (группы, семьи, несколько номеров) */
+  help: {
+    heading: string;
+    description: string;
+    buttonLabel: string;
+  };
 }
 
 export interface FaqItem {
@@ -274,10 +319,19 @@ export interface SiteConfig {
     email: string;
   };
   directBooking: DirectBookingSection;
+  /** Тексты страницы каталога /rooms */
+  roomsPage: RoomsPageSection;
   faq: FaqSection;
   footer: FooterSection;
   booking: {
     pendingHours: number;
+    /**
+     * Подпись рядом с ценой в каталоге про обязательные сборы («включая налоги»,
+     * «городской сбор при заселении»). У отеля без сборов сверх тарифа поля нет —
+     * тогда подпись не рендерится. Расчёт в lib/pricing.ts налогов не знает,
+     * поэтому появление этого текста означает договорённость с конкретным отелем.
+     */
+    priceNote?: string;
     messages: {
       instant: (datesLabel: string) => string;
       pending: (hours: number) => string;

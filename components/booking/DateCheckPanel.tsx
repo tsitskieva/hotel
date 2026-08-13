@@ -84,9 +84,22 @@ interface Props {
   onSubmitSuccess?: () => void;
   /** «Изменить даты ⌃» в варианте bar. Без него кнопка не рисуется (страница номера). */
   onCollapse?: () => void;
+  /**
+   * Полоса стоит в узком контейнере (выезжающая панель бронирования — 420px), где
+   * брейкпоинты по ширине окна врут: экран широкий, а места нет. Держим поля в столбик
+   * независимо от размера окна.
+   */
+  dense?: boolean;
 }
 
-export function DateCheckPanel({ variant, target, submitLabel, onSubmitSuccess, onCollapse }: Props) {
+export function DateCheckPanel({
+  variant,
+  target,
+  submitLabel,
+  onSubmitSuccess,
+  onCollapse,
+  dense = false,
+}: Props) {
   const {
     checkIn,
     checkOut,
@@ -177,13 +190,15 @@ export function DateCheckPanel({ variant, target, submitLabel, onSubmitSuccess, 
       aria-live="polite"
       className={
         isBar
-          ? "flex flex-col gap-4 lg:flex-row lg:items-end lg:gap-8 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6"
+          ? `flex flex-col gap-4 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6 ${
+              dense ? "md:px-5 md:pt-5" : "lg:flex-row lg:items-end lg:gap-8"
+            }`
           : "rounded-xl bg-card shadow-lg p-5 md:p-8 lg:px-12 lg:py-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:gap-10"
       }
     >
       {/* Горизонтальная раскладка включается с lg, а не с md: на планшете
           (768–1023) три поля + кнопка в строку не помещаются. */}
-      <div className="grid grid-cols-2 gap-4 lg:contents">
+      <div className={`grid grid-cols-2 gap-4 ${dense ? "" : "lg:contents"}`}>
         <label className="lg:flex-1">
           <span className={labelClassName}>Заезд</span>
           <input
@@ -225,7 +240,7 @@ export function DateCheckPanel({ variant, target, submitLabel, onSubmitSuccess, 
         </label>
       </div>
 
-      <div ref={guestsRef} className="relative lg:flex-1 lg:min-w-[210px]">
+      <div ref={guestsRef} className={`relative ${dense ? "" : "lg:flex-1 lg:min-w-[210px]"}`}>
         <button
           ref={(node) => {
             fieldRefs.current.guests = node;

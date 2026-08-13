@@ -36,9 +36,20 @@ function LockIcon() {
 interface Props {
   /** narrow — колонка на странице номера: без списка вариантов и без второй колонки */
   variant?: "full" | "narrow";
+  /** Подпись кнопки перехода к контактам. В панели каталога — «Продолжить бронирование» */
+  proceedLabel?: string;
+  /**
+   * panel — виджет лежит в выезжающей панели бронирования: своя карточка ему не нужна,
+   * а ширины контейнера (420px) не хватает на раскладку полосы дат по брейкпоинтам окна.
+   */
+  surface?: "card" | "panel";
 }
 
-export function BookingWidget({ variant = "full" }: Props) {
+export function BookingWidget({
+  variant = "full",
+  proceedLabel = "Забронировать",
+  surface = "card",
+}: Props) {
   const {
     step,
     setStep,
@@ -157,7 +168,7 @@ export function BookingWidget({ variant = "full" }: Props) {
   const stepTransition = prefersReducedMotion ? { duration: 0 } : { duration: 0.2 };
 
   return (
-    <div className={expanded ? "rounded-2xl bg-card shadow-lg" : ""}>
+    <div className={expanded && surface === "card" ? "rounded-2xl bg-card shadow-lg" : ""}>
       {step !== "success" && (
         <DateCheckPanel
           variant={expanded ? "bar" : "card"}
@@ -165,6 +176,7 @@ export function BookingWidget({ variant = "full" }: Props) {
           submitLabel={siteConfig.directBooking.submitLabel}
           onSubmitSuccess={() => setStep("rooms")}
           onCollapse={variant === "full" ? () => setStep("search") : undefined}
+          dense={surface === "panel"}
         />
       )}
 
@@ -179,9 +191,9 @@ export function BookingWidget({ variant = "full" }: Props) {
             className="overflow-hidden"
           >
             <div
-              className={`px-5 pb-5 pt-5 md:px-8 md:pb-8 md:pt-6 ${
-                step === "success" ? "" : "border-t border-black/8"
-              }`}
+              className={`px-5 pb-5 pt-5 ${
+                surface === "panel" ? "" : "md:px-8 md:pb-8 md:pt-6"
+              } ${step === "success" ? "" : "border-t border-black/8"}`}
             >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
@@ -234,7 +246,7 @@ export function BookingWidget({ variant = "full" }: Props) {
                               hover:brightness-110 transition disabled:opacity-50"
                             disabled={!canProceed}
                           >
-                            Забронировать
+                            {proceedLabel}
                           </button>
 
                           <div aria-live="polite">

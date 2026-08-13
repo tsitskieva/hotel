@@ -21,7 +21,7 @@ export function OtherRooms({ rooms }: { rooms: Room[] }) {
           <h2 className="text-2xl md:text-3xl font-semibold">Возможно, вам подойдёт</h2>
         </div>
         <Link
-          href="/#rooms"
+          href="/rooms"
           className="inline-flex items-center gap-2 text-base font-medium hover:text-accent transition shrink-0"
         >
           Смотреть все номера

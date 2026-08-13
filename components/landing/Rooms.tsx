@@ -49,7 +49,7 @@ export function Rooms() {
         <div className="flex items-center gap-6 mt-3">
           <span className="h-px flex-1 bg-foreground/15" aria-hidden />
           <Link
-            href="/#rooms"
+            href="/rooms"
             className="shrink-0 inline-flex items-center gap-2 text-base font-medium text-foreground hover:text-accent transition"
           >
             Смотреть все номера

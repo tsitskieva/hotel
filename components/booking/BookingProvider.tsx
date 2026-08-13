@@ -19,8 +19,12 @@ import type { ContactType } from "@/types";
 
 export type BookingStep = "search" | "rooms" | "contacts" | "success";
 
-/** Какая из полос дат должна получить фокус: их на главной две — в hero и в секции. */
-export type DateFocusTarget = "hero" | "section";
+/**
+ * Какая из полос дат должна получить фокус. На главной их две — в hero и в секции;
+ * "rooms" — поисковая панель каталога, отдельная от полосы внутри BookingWidget,
+ * который на той же странице живёт в выезжающей панели бронирования.
+ */
+export type DateFocusTarget = "hero" | "section" | "rooms";
 
 export interface BookingResult {
   id: number;
