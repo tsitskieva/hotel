@@ -165,6 +165,22 @@ export function findBookings(
   return { bookings: rows.map(rowToRecord), total };
 }
 
+/** Брони с этими статусами, пересекающие период [from, to) — для шахматки */
+export function findBookingsInPeriod(
+  from: string,
+  to: string,
+  statuses: readonly BookingStatus[]
+): BookingRecord[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM bookings
+       WHERE status IN (${placeholders(statuses)}) AND check_in < ? AND check_out > ?
+       ORDER BY check_in, id`
+    )
+    .all(...statuses, to, from) as BookingRow[];
+  return rows.map(rowToRecord);
+}
+
 /**
  * Периоды, в которые бронь занимает номер этого типа (статусы из BLOCKING_STATUSES).
  * excludeId — при редактировании бронь не должна конкурировать сама с собой.

@@ -33,7 +33,12 @@ export default async function AdminDashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Заезды сегодня" value={counts.arrivals} />
         <StatCard label="Выезды сегодня" value={counts.departures} />
-        <StatCard label="Свободно номеров" value={freeUnits} hint={`из ${totalUnits}`} />
+        <StatCard
+          label="Свободно номеров"
+          value={freeUnits}
+          hint={`из ${totalUnits} · Шахматка →`}
+          href="/admin/chessboard"
+        />
         <StatCard
           label="Новых заявок"
           value={counts.newRequests}

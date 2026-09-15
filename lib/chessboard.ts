@@ -1,0 +1,93 @@
+import { addDay } from "@/lib/availability";
+import { BLOCKING_STATUSES } from "@/lib/bookingLifecycle";
+import { toISODate } from "@/lib/dates";
+import type { BookingRecord, BookingStatus, Room } from "@/types";
+
+/**
+ * Шахматка: раскладка броней по «дорожкам» — местам внутри типа номера.
+ *
+ * Брони не привязаны к конкретному номеру, поэтому дорожки вычисляются при каждом рендере
+ * жадной упаковкой: брони по дате заезда, каждая — в первую дорожку, где предыдущая бронь уже
+ * выехала. Для интервалов это оптимально: дорожек нужно ровно столько, сколько броней
+ * пересекаются в самую загруженную ночь, — то же правило, по которому принимаются брони
+ * (lib/availability.ts). Бронь, для которой дорожки не нашлось, — реальное перебронирование
+ * (например, в старых данных); она попадает в отдельную строку, а не пропадает молча.
+ *
+ * Дорожка — не физический номер: при появлении новой брони гость может «переехать» в соседнюю
+ * строку. Номер 1 в шахматке — это «одно из мест этого типа», а не комната 101.
+ */
+
+/** Какие брони видны в шахматке: занимающие номер и уже выехавшие (контекст прошлых дней) */
+export const CHESSBOARD_STATUSES: readonly BookingStatus[] = [...BLOCKING_STATUSES, "checked_out"];
+
+export interface ChessboardBar {
+  booking: BookingRecord;
+  /** Фактический период на шахматке [start, end): у раннего выезда end — дата выезда */
+  start: string;
+  end: string;
+}
+
+export interface ChessboardRoomType {
+  room: Room;
+  /** unitsCount дорожек; пустая дорожка — свободное место на весь период */
+  lanes: ChessboardBar[][];
+  /** Брони сверх вместимости типа — тоже по дорожкам, чтобы пересекающиеся не накладывались */
+  overflow: ChessboardBar[][];
+  /** Сколько мест занято в каждый день из `days` (включая переполнение) */
+  occupied: number[];
+}
+
+/**
+ * Период брони на шахматке. Выехавший раньше срока гость занимает номер только до дня
+ * фактического выезда — дальше номер свободен (так же считает проверка свободных мест).
+ */
+export function effectiveRange(booking: BookingRecord): { start: string; end: string } {
+  if (booking.status !== "checked_out" || !booking.checkedOutAt) {
+    return { start: booking.checkIn, end: booking.checkOut };
+  }
+  const departed = toISODate(new Date(`${booking.checkedOutAt.replace(" ", "T")}Z`));
+  // Хотя бы одна ночь: заехал и выехал в один день — всё равно был в номере
+  const end = departed < booking.checkOut ? departed : booking.checkOut;
+  return { start: booking.checkIn, end: end > booking.checkIn ? end : addDay(booking.checkIn) };
+}
+
+/**
+ * @param bookings брони, пересекающие период `days` (любые статусы — лишние отфильтруются)
+ * @param days     дни шахматки подряд, ГГГГ-ММ-ДД
+ */
+export function buildChessboard(rooms: Room[], bookings: BookingRecord[], days: string[]): ChessboardRoomType[] {
+  const first = days[0];
+  const afterLast = days.length > 0 ? addDay(days[days.length - 1]) : first;
+
+  const bars: ChessboardBar[] = bookings
+    .filter((b) => CHESSBOARD_STATUSES.includes(b.status))
+    .map((booking) => ({ booking, ...effectiveRange(booking) }))
+    .filter((bar) => bar.start < afterLast && bar.end > first)
+    .sort((a, b) => (a.start === b.start ? a.booking.id - b.booking.id : a.start < b.start ? -1 : 1));
+
+  return rooms.map((room) => {
+    const lanes: ChessboardBar[][] = Array.from({ length: room.unitsCount }, () => []);
+    const overflow: ChessboardBar[][] = [];
+    const fits = (lane: ChessboardBar[], bar: ChessboardBar) =>
+      lane.length === 0 || lane[lane.length - 1].end <= bar.start;
+
+    for (const bar of bars) {
+      if (bar.booking.roomId !== room.id) continue;
+      const lane = lanes.find((l) => fits(l, bar)) ?? overflow.find((l) => fits(l, bar));
+      if (lane) lane.push(bar);
+      else overflow.push([bar]);
+    }
+
+    const placed = [...lanes, ...overflow].flat();
+    const occupied = days.map((day) => placed.filter((bar) => bar.start <= day && day < bar.end).length);
+
+    return { room, lanes, overflow, occupied };
+  });
+}
+
+/** Дни шахматки: `count` дней подряд начиная с `from` */
+export function chessboardDays(from: string, count: number): string[] {
+  const days = [from];
+  while (days.length < count) days.push(addDay(days[days.length - 1]));
+  return days;
+}

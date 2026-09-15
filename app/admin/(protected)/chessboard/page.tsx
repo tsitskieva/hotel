@@ -1,0 +1,109 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { siteConfig } from "@/config/site.config";
+import { ChessboardGrid } from "@/components/admin/chessboard/ChessboardGrid";
+import {
+  CHESSBOARD_PERIODS,
+  ChessboardToolbar,
+  type ChessboardPeriod,
+  type ChessboardQuery,
+} from "@/components/admin/chessboard/ChessboardToolbar";
+import { STATUS_STYLES } from "@/components/admin/StatusBadge";
+import { requireSession } from "@/lib/auth/requireSession";
+import { addDay } from "@/lib/availability";
+import { STATUS_LABELS } from "@/lib/bookingLifecycle";
+import { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } from "@/lib/chessboard";
+import { toISODate } from "@/lib/dates";
+import { findBookingsInPeriod } from "@/lib/db/bookings";
+
+export const dynamic = "force-dynamic";
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function shiftDays(isoDate: string, delta: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + delta, 12)).toISOString().slice(0, 10);
+}
+
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function ChessboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
+  const session = await requireSession();
+  if (!session) {
+    redirect("/admin/login");
+  }
+
+  const today = toISODate(new Date());
+  // Вчерашний день слева — видно, кто выехал сегодня утром
+  const defaults: ChessboardQuery = { from: shiftDays(today, -1), days: 14, room: "" };
+
+  const params = await searchParams;
+  const rawFrom = first(params.from) ?? "";
+  const rawDays = Number(first(params.days));
+  const rawRoom = first(params.room) ?? "";
+  const query: ChessboardQuery = {
+    from: ISO_DATE.test(rawFrom) && shiftDays(rawFrom, 0) === rawFrom ? rawFrom : defaults.from,
+    days: (CHESSBOARD_PERIODS as readonly number[]).includes(rawDays) ? (rawDays as ChessboardPeriod) : defaults.days,
+    room: siteConfig.rooms.some((r) => r.id === rawRoom) ? rawRoom : "",
+  };
+
+  const days = chessboardDays(query.from, query.days);
+  const lastDay = days[days.length - 1];
+  const rooms = query.room ? siteConfig.rooms.filter((r) => r.id === query.room) : siteConfig.rooms;
+  const bookings = findBookingsInPeriod(query.from, addDay(lastDay), CHESSBOARD_STATUSES);
+  const types = buildChessboard(rooms, bookings, days);
+  const step = query.days === 30 ? 14 : 7;
+  const hasOverflow = types.some((t) => t.overflow.length > 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-semibold">Шахматка</h1>
+        <Link
+          href="/admin/bookings/new"
+          className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
+        >
+          Новая бронь
+        </Link>
+      </div>
+
+      <ChessboardToolbar
+        query={query}
+        defaults={defaults}
+        shiftedBack={shiftDays(query.from, -step)}
+        shiftedForward={shiftDays(query.from, step)}
+        lastDay={lastDay}
+      />
+
+      {hasOverflow && (
+        <p role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+          Есть брони сверх количества номеров — они в красных строках «Сверх мест». Перенесите их на другой
+          тип номера или другие даты.
+        </p>
+      )}
+
+      <ChessboardGrid types={types} days={days} today={today} />
+
+      <div className="flex flex-col gap-2 text-xs">
+        <ul className="flex flex-wrap gap-2" aria-label="Цвета статусов">
+          {CHESSBOARD_STATUSES.map((status) => (
+            <li key={status} className={`rounded-full px-3 py-1 font-medium ${STATUS_STYLES[status]}`}>
+              {STATUS_LABELS[status]}
+            </li>
+          ))}
+        </ul>
+        <p className="opacity-60 max-w-3xl">
+          Строки — места внутри типа номера, а не конкретные комнаты: брони не закреплены за номером, поэтому
+          раскладка пересчитывается и гость может оказаться в соседней строке. Число под названием типа — сколько
+          мест свободно в этот день.
+        </p>
+      </div>
+    </div>
+  );
+}

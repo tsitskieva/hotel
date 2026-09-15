@@ -12,7 +12,8 @@ import type { DateRange } from "@/types";
  * подряд пересекается с пятью, хотя в любую ночь занят один номер.
  */
 
-function addDay(isoDate: string): string {
+/** Следующий календарный день для даты ГГГГ-ММ-ДД */
+export function addDay(isoDate: string): string {
   const [y, m, d] = isoDate.split("-").map(Number);
   // Полдень UTC: переход на летнее время не сдвигает календарную дату
   const next = new Date(Date.UTC(y, m - 1, d + 1, 12));
