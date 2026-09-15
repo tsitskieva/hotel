@@ -3,10 +3,11 @@
 import { motion } from "motion/react";
 import { BookingWidget } from "@/components/booking/BookingWidget";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { useBookingAnchor } from "@/components/booking/bookingAnchor";
 import type { Room } from "@/types";
 
 /* Правая колонка держит id="booking" — цель кнопки "Проверить даты" в шапке и якорей на других
-   страницах (см. Header.tsx, футер, RoomOptionList.tsx). Sticky ограничен этой grid-строкой:
+   страницах (см. Header.tsx, bookingAnchor.ts, футер, RoomOptionList.tsx). Sticky ограничен этой grid-строкой:
    родитель выше правой колонки задаёт высоту, sticky "отпускает" на её нижней границе.
 
    lg:min-h на левой колонке — без него высота строки грида равна высоте самого виджета (текст
@@ -14,6 +15,8 @@ import type { Room } from "@/types";
    скролл вместо того, чтобы задержаться. Запас даёт видимый эффект, не растягивая секцию
    на всю страницу. */
 export function RoomStory({ room }: { room: Room }) {
+  useBookingAnchor();
+
   return (
     <section className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-10 lg:gap-14 items-start mb-16 md:mb-24">
       <motion.div

@@ -4,16 +4,7 @@ import { useId, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { formatPrice } from "@/components/booking/formatting";
-import type { ServiceUnit } from "@/types";
-
-/** Разовая услуга подписи не требует — цена без пояснения и так читается как разовая. */
-const unitLabel: Record<ServiceUnit, string> = {
-  once: "",
-  per_night: "за ночь",
-  per_person: "с человека",
-  per_person_per_night: "с человека за ночь",
-};
+import { formatServicePrice } from "@/components/booking/formatting";
 
 function PlusIcon({ open }: { open: boolean }) {
   return (
@@ -112,7 +103,7 @@ export function UpsellList() {
                     {service.name}
                   </span>
                   <span className="shrink-0 text-xs opacity-60 whitespace-nowrap">
-                    {formatPrice(service.price)} {unitLabel[service.unit]}
+                    {formatServicePrice(service)}
                   </span>
                 </label>
               ))}

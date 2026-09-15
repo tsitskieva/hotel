@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Manrope, Playfair_Display } from "next/font/google";
 import { MotionConfig } from "motion/react";
 import { siteConfig } from "@/config/site.config";
-import { Header } from "@/components/layout/Header";
 import "./globals.css";
 
 const playfairDisplay = Playfair_Display({
@@ -40,10 +39,7 @@ export default function RootLayout({
           } as React.CSSProperties
         }
       >
-        <MotionConfig reducedMotion="user">
-          <Header />
-          {children}
-        </MotionConfig>
+        <MotionConfig reducedMotion="user">{children}</MotionConfig>
       </body>
     </html>
   );

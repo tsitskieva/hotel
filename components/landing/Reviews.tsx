@@ -33,24 +33,36 @@ export function Reviews() {
               <p className="text-2xl md:text-[26px] leading-[1.5] text-foreground">{reviewsShowcase.quote.text}</p>
               <footer className="mt-5 md:mt-6">
                 <cite className="not-italic font-semibold text-base block">{reviewsShowcase.quote.author}</cite>
-                <p className="text-sm opacity-70 mt-1">{reviewsShowcase.quote.context}</p>
+                <p className="text-sm opacity-70 mt-1">
+                  {reviewsShowcase.quote.context}
+                  {(reviewsShowcase.quote.source || reviewsShowcase.quote.date) && (
+                    <>
+                      {" · "}
+                      {[reviewsShowcase.quote.source, reviewsShowcase.quote.date].filter(Boolean).join(" · ")}
+                    </>
+                  )}
+                </p>
               </footer>
             </motion.blockquote>
           </motion.div>
 
           <motion.div initial="hidden" whileInView="show" viewport={{ once: true, amount: 0.2 }}>
-            <motion.div variants={fadeUpVariants} custom={0}>
-              <p className="font-heading text-accent text-7xl md:text-8xl leading-none">
-                {reviewsShowcase.ratingValue}
-              </p>
-              <p className="text-sm opacity-70 mt-4 leading-relaxed">
-                {reviewsShowcase.ratingSource}
-                <br />
-                {reviewsShowcase.ratingCount}
-              </p>
-            </motion.div>
+            {reviewsShowcase.ratingValue && (
+              <>
+                <motion.div variants={fadeUpVariants} custom={0}>
+                  <p className="font-heading text-accent text-7xl md:text-8xl leading-none">
+                    {reviewsShowcase.ratingValue}
+                  </p>
+                  <p className="text-sm opacity-70 mt-4 leading-relaxed">
+                    {reviewsShowcase.ratingSource}
+                    <br />
+                    {reviewsShowcase.ratingCount}
+                  </p>
+                </motion.div>
 
-            <div className="h-px bg-foreground/10 my-8" aria-hidden />
+                <div className="h-px bg-foreground/10 my-8" aria-hidden />
+              </>
+            )}
 
             <motion.p className="text-base md:text-lg font-medium mb-5" variants={fadeUpVariants} custom={0.08}>
               {reviewsShowcase.highlightsLabel}
@@ -79,13 +91,19 @@ export function Reviews() {
         <div className="h-px bg-foreground/10 mt-8 md:mt-12" aria-hidden />
 
         <motion.div
-          className="relative grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10 md:gap-14 mt-8 md:mt-12"
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10 md:gap-14 mt-8 md:mt-12
+            lg:divide-x lg:divide-foreground/10"
           initial="hidden"
           whileInView="show"
           viewport={{ once: true, amount: 0.15 }}
         >
           {reviewsShowcase.notes.map((note, index) => (
-            <motion.div key={note.name} variants={fadeUpVariants} custom={index * 0.09}>
+            <motion.div
+              key={note.name}
+              className={index > 0 ? "lg:pl-7" : ""}
+              variants={fadeUpVariants}
+              custom={index * 0.09}
+            >
               <span className="text-accent/60 font-heading text-2xl md:text-[28px] leading-none" aria-hidden>
                 «
               </span>
@@ -100,16 +118,12 @@ export function Reviews() {
                   {note.name}, {note.city}
                 </span>
               </div>
+              {/* Источник и давность — чтобы отзыв читался как настоящий, а не написанный отелем. */}
+              <p className="text-xs opacity-55 mt-1.5">
+                {note.source} · {note.date}
+              </p>
             </motion.div>
           ))}
-          <span
-            className="hidden lg:block absolute inset-y-3 w-px bg-foreground/10 left-[calc((100%-112px)/3+28px)]"
-            aria-hidden
-          />
-          <span
-            className="hidden lg:block absolute inset-y-3 w-px bg-foreground/10 left-[calc(2*(100%-112px)/3+84px)]"
-            aria-hidden
-          />
         </motion.div>
 
         <div className="h-px bg-foreground/10 mt-12 md:mt-16" aria-hidden />

@@ -100,6 +100,10 @@ export interface ReviewNote {
   name: string;
   city: string;
   rating: number;
+  /** Площадка, откуда отзыв — «Яндекс Карты», Google, Booking.com */
+  source: string;
+  /** Человекочитаемая давность/дата: «март 2026» — не точная дата бронирования */
+  date: string;
 }
 
 export interface ReviewsShowcase {
@@ -113,10 +117,15 @@ export interface ReviewsShowcase {
     text: string;
     author: string;
     context: string;
+    /** Как у ReviewNote — не обязательны, если для этой цитаты источник/давность неизвестны */
+    source?: string;
+    date?: string;
   };
-  ratingValue: string;
-  ratingSource: string;
-  ratingCount: string;
+  /** Без rating-агрегатора у отеля (или мало отзывов) — все три поля опускаются,
+   *  и блок агрегированного рейтинга в Reviews.tsx скрывается целиком. */
+  ratingValue?: string;
+  ratingSource?: string;
+  ratingCount?: string;
   highlightsLabel: string;
   highlights: string[];
   notes: ReviewNote[];
@@ -192,10 +201,116 @@ export interface RoomsPageSection {
   /** Строка под поисковой панелью — короткое подтверждение того, как работает поиск */
   searchNote: string;
   /** Сервисный блок перед футером — для нестандартных запросов (группы, семьи, несколько номеров) */
-  help: {
+  help: HelpBlock;
+}
+
+/**
+ * Канал связи в панели контактов. Набор и порядок задаёт отель; сами значения (номер, ник)
+ * берутся из siteConfig.contact, чтобы телефон не дублировался по конфигу. Канал, для которого
+ * в contact нет значения, не показывается. "link" — любой другой канал клиента (MAX, VK, форма).
+ */
+export type ContactChannel =
+  | { type: "phone" }
+  | { type: "telegram" }
+  | { type: "email" }
+  | { type: "whatsapp" }
+  | { type: "link"; label: string; href: string };
+
+/** Что делает кнопка блока помощи: сразу звонит или раскрывает список каналов связи. */
+export type HelpAction = { type: "call" } | { type: "contacts"; channels: ContactChannel[] };
+
+/** Горизонтальный блок «не нашли нужное — свяжитесь с нами» (ContactCta) */
+export interface HelpBlock {
+  heading: string;
+  description?: string;
+  buttonLabel: string;
+  action: HelpAction;
+}
+
+/** Фото шаблонной страницы: alt живёт рядом с путём, focal — точка кадрирования для object-cover */
+export interface ImageAsset {
+  src: string;
+  alt: string;
+  /** CSS object-position, напр. "50% 35%". По умолчанию — центр */
+  focal?: string;
+}
+
+export type ServiceStatus = "included" | "paid" | "on_request";
+
+export interface FeaturedService {
+  id: string;
+  /** Нет — бейдж не рисуется */
+  status?: ServiceStatus;
+  title: string;
+  description: string;
+  /** Нет — карточка без фото, текст на всю ширину */
+  image?: ImageAsset;
+  /** Время работы: «Ежедневно 7:30–11:00» */
+  schedule?: string;
+  /**
+   * id из siteConfig.services — единственный способ показать цену. Своего поля цены у карточки
+   * нет намеренно: цена берётся из той же записи, по которой считает форма бронирования и сервер,
+   * поэтому разойтись они не могут. Несуществующий id валит сборку.
+   */
+  serviceId?: string;
+  /** Короткие факты строкой через «·»: «Количество мест ограничено», «Бесплатно для гостей» */
+  details?: string[];
+  /** Мелкая дополнительная строка под деталями */
+  note?: string;
+}
+
+/** Ключ иконки категории; неизвестный или отсутствующий — категория без иконки */
+export type ServiceCategoryIcon = "hotel" | "trip" | "work" | "request" | "wellness" | "family";
+
+export interface ServiceCategory {
+  id: string;
+  title: string;
+  icon?: ServiceCategoryIcon;
+  items: string[];
+}
+
+/**
+ * Страница /services. Каждая секция необязательна: нет ключа или пустой список — секции нет,
+ * соседние смыкаются. Вёрстка под нового клиента не трогается, меняются только эти данные.
+ */
+export interface ServicesPageSection {
+  meta: { title: string; description: string };
+  /** Подписи бейджей статуса услуги */
+  statusLabels: Record<ServiceStatus, string>;
+  hero?: {
+    eyebrow?: string;
     heading: string;
-    description: string;
-    buttonLabel: string;
+    text?: string;
+    image?: ImageAsset;
+  };
+  featured?: {
+    heading: string;
+    /** Мелкая подпись справа от заголовка */
+    caption?: string;
+    items: FeaturedService[];
+  };
+  catalog?: {
+    eyebrow?: string;
+    heading: string;
+    subheading?: string;
+    categories: ServiceCategory[];
+  };
+  /** Тизер SPA / ресторана / фитнеса */
+  teaser?: {
+    eyebrow?: string;
+    heading: string;
+    text?: string;
+    /** Без href ссылка рендерится неактивным текстом — пока нет страницы, куда вести */
+    link?: { label: string; href?: string };
+    image?: ImageAsset;
+  };
+  help?: HelpBlock;
+  bookingCta?: {
+    eyebrow?: string;
+    heading: string;
+    text?: string;
+    button: { label: string; href: string };
+    image?: ImageAsset;
   };
 }
 
@@ -317,10 +432,14 @@ export interface SiteConfig {
     phone: string;
     telegram: string;
     email: string;
+    /** Номер WhatsApp в любом формате; нет — канал "whatsapp" в панели контактов не показывается */
+    whatsapp?: string;
   };
   directBooking: DirectBookingSection;
   /** Тексты страницы каталога /rooms */
   roomsPage: RoomsPageSection;
+  /** Страница услуг /services; нет ключа — страница показывает только крошки и футер */
+  servicesPage?: ServicesPageSection;
   faq: FaqSection;
   footer: FooterSection;
   booking: {

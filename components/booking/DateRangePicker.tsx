@@ -18,7 +18,9 @@ function toISODate(date: Date): string {
 }
 
 interface Props {
-  roomId: string | null;
+  /** Известен — календарь заодно блокирует занятые даты этого номера. Не известен (ещё
+   *  не выбран или поиск идёт по всему отелю) — блокируются только прошедшие даты. */
+  roomId?: string | null;
   checkIn: string | null;
   checkOut: string | null;
   onChange: (checkIn: string | null, checkOut: string | null) => void;
@@ -35,12 +37,16 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
       .catch(() => setBookedRanges([]));
   }, [roomId]);
 
+  // roomId может стать null уже после того, как ranges для прежнего номера подгрузились —
+  // здесь, а не в эффекте, отсекаем их, чтобы не блокировать чужие занятые даты.
   const disabledMatchers: Matcher[] = [
     { before: new Date(new Date().toDateString()) },
-    ...bookedRanges.map((range) => ({
-      from: toDate(range.checkIn),
-      to: toDate(range.checkOut),
-    })),
+    ...(roomId
+      ? bookedRanges.map((range) => ({
+          from: toDate(range.checkIn),
+          to: toDate(range.checkOut),
+        }))
+      : []),
   ];
 
   const selected: PickerRange | undefined =
@@ -51,21 +57,18 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
         }
       : undefined;
 
-  if (!roomId) {
-    return (
-      <p className="text-sm opacity-60 rounded-2xl border border-dashed border-accent/30 p-6 text-center w-full lg:w-72">
-        Сначала выберите номер
-      </p>
-    );
-  }
-
   return (
     <DayPicker
       mode="range"
       locale={ru}
       selected={selected}
       onSelect={(range) => {
-        onChange(range?.from ? toISODate(range.from) : null, range?.to ? toISODate(range.to) : null);
+        // На первый клик DayPicker в режиме range уже отдаёт {from, to} с одной и той же
+        // датой (диапазон в один день) — не подставляем её в «выезд», иначе поле заполняется
+        // тем, что гость ещё не выбирал. «Выезд» появляется только вторым, более поздним кликом.
+        const from = range?.from ?? null;
+        const to = range?.to && range.to.getTime() !== range.from?.getTime() ? range.to : null;
+        onChange(from ? toISODate(from) : null, to ? toISODate(to) : null);
       }}
       disabled={disabledMatchers}
       excludeDisabled

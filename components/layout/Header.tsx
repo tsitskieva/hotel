@@ -4,12 +4,14 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { HeaderLogoLink } from "@/components/layout/HeaderLogoLink";
+import { useHasBookingAnchor } from "@/components/booking/bookingAnchor";
 
-/* "Номера" — отдельная страница каталога, остальные пункты остаются якорями главной.
-   path вместо id означает: это адрес, а не секция, и у него бывает активное состояние. */
+/* "Номера" и "Услуги" — отдельные страницы, остальные пункты остаются якорями главной.
+   path вместо id означает: это адрес, а не секция, и у него бывает активное состояние —
+   на самой странице и на вложенных (/rooms/suite — часть раздела "Номера"). */
 const NAV_ITEMS: { label: string; id?: string; path?: string }[] = [
   { label: "Номера", path: "/rooms" },
-  { label: "Услуги", id: "services" },
+  { label: "Услуги", path: "/services" },
   { label: "Расположение", id: "location" },
   { label: "Контакты", id: "contacts" },
 ];
@@ -17,8 +19,8 @@ const NAV_ITEMS: { label: string; id?: string; path?: string }[] = [
 export function Header() {
   const pathname = usePathname();
   const isHome = pathname === "/";
-  // Страница номера — часть того же раздела, поэтому пункт остаётся подсвеченным и там.
-  const isRoomsSection = pathname === "/rooms" || pathname.startsWith("/rooms/");
+  const isInSection = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
+  const hasBookingAnchor = useHasBookingAnchor();
   const [scrolled, setScrolled] = useState(false);
   const isTransparent = isHome && !scrolled;
 
@@ -43,7 +45,7 @@ export function Header() {
 
           <nav className="hidden xl:flex items-center gap-8 text-base absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
             {NAV_ITEMS.map((item) => {
-              const active = Boolean(item.path) && isRoomsSection;
+              const active = item.path ? isInSection(item.path) : false;
               return (
                 <a
                   key={item.label}
@@ -70,9 +72,10 @@ export function Header() {
             </a>
 
             <a
-              /* Якорь относительный: id="booking" есть и на главной, и на странице
-                 номера — так кнопка не уводит гостя со страницы номера. */
-              href="#booking"
+              /* Общее правило шаблона (см. bookingAnchor.ts): на странице с реальным виджетом
+                 бронирования — относительный якорь к полосе дат, гостя никуда не уводим;
+                 на странице без виджета — каталог /rooms, где даты действительно выбираются. */
+              href={hasBookingAnchor ? "#booking" : "/rooms"}
               className="shrink-0 rounded-xl bg-accent text-white px-5 py-2.5 font-medium hover:brightness-110 transition"
             >
               Проверить даты

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
@@ -59,8 +59,6 @@ export function BookingWidget({
     adults,
     children,
     guests,
-    selectedRoomId,
-    setSelectedRoomId,
     lockRoom,
     upsellIds,
     guestName,
@@ -80,22 +78,8 @@ export function BookingWidget({
   const showRoomList = variant === "full" && !lockRoom;
   const unavailableIds = availability.unavailableRoomIds;
 
-  /* Номер по умолчанию: тот, с карточки которого пришёл гость, иначе первый
-     свободный. Если выбранный номер оказался занят на эти даты — переводим
-     выбор на ближайший свободный, а не оставляем заведомо невозможную бронь. */
-  useEffect(() => {
-    if (lockRoom) return;
-
-    if (availability.status !== "ready") {
-      if (!selectedRoomId) setSelectedRoomId(siteConfig.rooms[0].id);
-      return;
-    }
-
-    if (selectedRoomId && !unavailableIds.includes(selectedRoomId)) return;
-
-    const firstFree = siteConfig.rooms.find((r) => !unavailableIds.includes(r.id));
-    if (firstFree) setSelectedRoomId(firstFree.id);
-  }, [availability.status, unavailableIds, selectedRoomId, setSelectedRoomId, lockRoom]);
+  // Номер не выбирается автоматически — ни по умолчанию, ни при смене доступности:
+  // гость выбирает его сам в списке (или уже пришёл с карточки конкретного номера).
 
   const searchErrors = validateSearch({ checkIn, checkOut, adults, children });
   const datesValid = Object.keys(searchErrors).length === 0 && nights > 0;

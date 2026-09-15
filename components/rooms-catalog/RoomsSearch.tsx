@@ -2,6 +2,7 @@
 
 import { siteConfig } from "@/config/site.config";
 import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
+import { useBookingAnchor } from "@/components/booking/bookingAnchor";
 
 function ShieldIcon() {
   return (
@@ -28,9 +29,11 @@ function ShieldIcon() {
  * в выезжающей панели, и запрос фокуса должен приходить именно сюда.
  *
  * id="booking" — цель кнопки «Проверить даты» в шапке: якорь у неё относительный, поэтому
- * со страницы каталога он никуда не уводит (см. Header.tsx, HeaderCtaFocusBridge.tsx).
+ * со страницы каталога он никуда не уводит (см. Header.tsx, HeaderCtaFocusBridge.tsx, bookingAnchor.ts).
  */
 export function RoomsSearch({ onSubmitSuccess }: { onSubmitSuccess: () => void }) {
+  useBookingAnchor();
+
   return (
     <div id="booking" className="scroll-mt-[calc(var(--header-height)+16px)]">
       <DateCheckPanel

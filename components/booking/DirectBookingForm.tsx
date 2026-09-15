@@ -29,5 +29,5 @@ export function DirectBookingForm() {
     return () => window.removeEventListener("hashchange", focusIfEmpty);
   }, [requestDateFocus]);
 
-  return <BookingWidget />;
+  return <BookingWidget proceedLabel="Продолжить" />;
 }

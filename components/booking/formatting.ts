@@ -1,3 +1,5 @@
+import type { Service, ServiceUnit } from "@/types";
+
 /** Русские склонения и форматы дат, общие для полосы дат, списка номеров и итога. */
 
 function plural(n: number, one: string, few: string, many: string): string {
@@ -35,6 +37,24 @@ export function formatPrice(value: number): string {
   return `${value.toLocaleString("ru-RU")} ₽`;
 }
 
+/** Разовая услуга подписи не требует — цена без пояснения и так читается как разовая. */
+const serviceUnitLabel: Record<ServiceUnit, string> = {
+  once: "",
+  per_night: "за ночь",
+  per_person: "с человека",
+  per_person_per_night: "с человека за ночь",
+};
+
+/**
+ * Цена доп. услуги ровно в том виде, в каком её видит гость в форме бронирования.
+ * Единственная точка форматирования: форма и страница /services берут строку отсюда,
+ * поэтому показать гостю две разные цены одной услуги нельзя.
+ */
+export function formatServicePrice(service: Pick<Service, "price" | "unit">): string {
+  const unit = serviceUnitLabel[service.unit];
+  return unit ? `${formatPrice(service.price)} ${unit}` : formatPrice(service.price);
+}
+
 function toDate(value: string): Date {
   return new Date(`${value}T00:00:00`);
 }
@@ -55,6 +75,17 @@ export function formatDateRange(checkIn: string, checkOut: string): string {
 /** Дата в том же виде, в каком её показывает поле ввода: 12.06.2026 */
 export function formatDate(value: string): string {
   return toDate(value).toLocaleDateString("ru-RU");
+}
+
+const SHORT_MONTHS = [
+  "янв", "фев", "мар", "апр", "май", "июн",
+  "июл", "авг", "сен", "окт", "ноя", "дек",
+];
+
+/** Короткий читаемый формат для полей выбора дат: «25 сен 2026». */
+export function formatDateShort(value: string): string {
+  const date = toDate(value);
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 }
 
 export function todayISO(): string {

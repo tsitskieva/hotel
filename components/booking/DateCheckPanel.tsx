@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
-import { guestsLabelFull, todayISO } from "@/components/booking/formatting";
+import { DateRangePicker } from "@/components/booking/DateRangePicker";
+import { formatDateShort, guestsLabelFull } from "@/components/booking/formatting";
 import {
   firstInvalidField,
   validateSearch,
@@ -108,15 +109,21 @@ export function DateCheckPanel({
     children,
     setAdults,
     setChildren,
+    selectedRoomId,
     availability,
     dateFocus,
   } = useBooking();
 
   const [errors, setErrors] = useState<SearchErrors>({});
   const [guestsOpen, setGuestsOpen] = useState(false);
+  const [datesOpen, setDatesOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  // Какой nonce запроса фокуса уже обработан — без него открытие календаря на внешний
+  // dateFocus повторялось бы на каждом ре-рендере, а не один раз на сам запрос.
+  const [handledFocusNonce, setHandledFocusNonce] = useState<number | null>(null);
 
   const guestsRef = useRef<HTMLDivElement>(null);
+  const datesRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRefs = useRef<Record<SearchField, HTMLElement | null>>({
     checkIn: null,
@@ -138,6 +145,17 @@ export function DateCheckPanel({
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, [guestsOpen]);
 
+  useEffect(() => {
+    if (!datesOpen) return;
+    function onClickOutside(e: MouseEvent) {
+      if (datesRef.current && !datesRef.current.contains(e.target as Node)) {
+        setDatesOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, [datesOpen]);
+
   /* Кнопка держит состояние загрузки ровно столько, сколько реально идёт проверка
      занятости: искусственной задержки нет, и как только проверка завершилась,
      подпись возвращается сама — сбрасывать флаг отдельно не нужно. */
@@ -149,6 +167,14 @@ export function DateCheckPanel({
     rootRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     fieldRefs.current.checkIn?.focus({ preventScroll: true });
   }, [dateFocus, target]);
+
+  // Открытие календаря на тот же запрос — состояние, подстроенное под изменение пропа,
+  // а не побочный эффект: без этого паттерна setState в эффекте выше открывал бы календарь
+  // заново на каждый ре-рендер, а не один раз на конкретный запрос фокуса.
+  if (dateFocus && dateFocus.target === target && dateFocus.nonce !== handledFocusNonce) {
+    setHandledFocusNonce(dateFocus.nonce);
+    setDatesOpen(true);
+  }
 
   function focusField(field: SearchField) {
     if (field === "guests") setGuestsOpen(true);
@@ -173,14 +199,8 @@ export function DateCheckPanel({
     setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
   }
 
-  const fieldClassName = (field: SearchField) =>
-    `w-full bg-transparent border-0 border-b rounded-none px-0 pb-2 font-medium
-     focus:outline-none focus:border-accent transition-colors
-     [&::-webkit-calendar-picker-indicator]:opacity-50
-     ${isBar ? "text-base" : "text-base md:text-lg"}
-     ${errors[field] ? "border-red-500" : "border-black/15"}`;
-
   const labelClassName = `block mb-1 ${isBar ? "text-xs" : "text-xs md:text-sm"} text-foreground/65`;
+  const dateValueClassName = `block font-medium ${isBar ? "text-base" : "text-base md:text-lg"}`;
 
   const errorId = (field: SearchField) => `${errorIdPrefix}-${field}`;
 
@@ -197,47 +217,74 @@ export function DateCheckPanel({
       }
     >
       {/* Горизонтальная раскладка включается с lg, а не с md: на планшете
-          (768–1023) три поля + кнопка в строку не помещаются. */}
-      <div className={`grid grid-cols-2 gap-4 ${dense ? "" : "lg:contents"}`}>
-        <label className="lg:flex-1">
-          <span className={labelClassName}>Заезд</span>
-          <input
+          (768–1023) три поля + кнопка в строку не помещаются.
+          Заезд/Выезд визуально — два поля, технически — один диапазонный выбор:
+          клик по любому открывает один и тот же календарь (см. datesOpen ниже). */}
+      <div
+        ref={datesRef}
+        className={`relative grid grid-cols-2 gap-4 ${
+          dense ? "" : "lg:flex lg:gap-6 lg:flex-[2] lg:min-w-0"
+        }`}
+      >
+        <div className="min-w-0 lg:flex-1">
+          <button
             ref={(node) => {
               fieldRefs.current.checkIn = node;
             }}
-            type="date"
-            value={checkIn ?? ""}
-            min={todayISO()}
-            onChange={(e) => {
-              setDates(e.target.value || null, checkOut);
-              clearError("checkIn");
-            }}
-            aria-invalid={Boolean(errors.checkIn)}
+            type="button"
+            onClick={() => setDatesOpen((v) => !v)}
+            aria-expanded={datesOpen}
             aria-describedby={errors.checkIn ? errorId("checkIn") : undefined}
-            className={fieldClassName("checkIn")}
-          />
+            className={`w-full text-left border-b pb-2 focus:outline-none focus:border-accent transition-colors
+              ${errors.checkIn ? "border-red-500" : "border-black/15"}`}
+          >
+            <span className={labelClassName}>Заезд</span>
+            <span className={dateValueClassName}>
+              {checkIn ? formatDateShort(checkIn) : "Выберите дату"}
+            </span>
+          </button>
           <FieldError id={errorId("checkIn")} message={errors.checkIn} />
-        </label>
+        </div>
 
-        <label className="lg:flex-1">
-          <span className={labelClassName}>Выезд</span>
-          <input
+        <div className="min-w-0 lg:flex-1">
+          <button
             ref={(node) => {
               fieldRefs.current.checkOut = node;
             }}
-            type="date"
-            value={checkOut ?? ""}
-            min={checkIn ?? todayISO()}
-            onChange={(e) => {
-              setDates(checkIn, e.target.value || null);
-              clearError("checkOut");
-            }}
-            aria-invalid={Boolean(errors.checkOut)}
+            type="button"
+            onClick={() => setDatesOpen((v) => !v)}
+            aria-expanded={datesOpen}
             aria-describedby={errors.checkOut ? errorId("checkOut") : undefined}
-            className={fieldClassName("checkOut")}
-          />
+            className={`w-full text-left border-b pb-2 focus:outline-none focus:border-accent transition-colors
+              ${errors.checkOut ? "border-red-500" : "border-black/15"}`}
+          >
+            <span className={labelClassName}>Выезд</span>
+            <span className={dateValueClassName}>
+              {checkOut ? formatDateShort(checkOut) : "Выберите дату"}
+            </span>
+          </button>
           <FieldError id={errorId("checkOut")} message={errors.checkOut} />
-        </label>
+        </div>
+
+        {datesOpen && (
+          <div
+            className={`absolute z-30 left-0 rounded-2xl bg-card shadow-xl border border-black/5 p-2
+              ${isBar ? "top-full mt-2" : "bottom-full mb-2"}`}
+          >
+            <DateRangePicker
+              roomId={selectedRoomId}
+              checkIn={checkIn}
+              checkOut={checkOut}
+              onChange={(nextCheckIn, nextCheckOut) => {
+                setDates(nextCheckIn, nextCheckOut);
+                clearError("checkIn");
+                clearError("checkOut");
+                // Календарь не закрывается сам после выбора диапазона — гость закрывает его
+                // кликом снаружи (см. click-outside эффект выше для datesRef).
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <div ref={guestsRef} className={`relative ${dense ? "" : "lg:flex-1 lg:min-w-[210px]"}`}>

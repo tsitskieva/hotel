@@ -10,7 +10,7 @@ import { RoomsSearch } from "@/components/rooms-catalog/RoomsSearch";
 import { RoomsStickyBar } from "@/components/rooms-catalog/RoomsStickyBar";
 import { RoomsToolbar } from "@/components/rooms-catalog/RoomsToolbar";
 import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
-import { RoomsHelpBlock } from "@/components/rooms-catalog/RoomsHelpBlock";
+import { ContactCta } from "@/components/layout/ContactCta";
 import { AllBusyNotice, AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
 import {
   EMPTY_FILTERS,
@@ -206,7 +206,7 @@ export function RoomsCatalog() {
           </div>
 
           <div className="mt-12 md:mt-16">
-            <RoomsHelpBlock />
+            <ContactCta block={siteConfig.roomsPage.help} />
           </div>
         </div>
       </div>

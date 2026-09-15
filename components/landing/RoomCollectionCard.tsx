@@ -14,23 +14,15 @@ export function RoomCollectionCard({
   room: Room;
   variant: "featured" | "compact";
 }) {
-  const { setSelectedRoomId, checkIn, checkOut, setStep, requestDateFocus, goToBooking } =
-    useBooking();
+  const { setSelectedRoomId, setStep, goToBooking } = useBooking();
   const prefersReducedMotion = useReducedMotion();
 
-  /* Номер запоминаем всегда. Если даты уже выбраны — раскрываем виджет с этим
-     номером; если нет — оставляем свёрнутым и ставим курсор в «Заезд»
-     (запрос фокуса сам прокручивает полосу к гостю). */
+  /* Номер сразу считается выбранным и виден в развёрнутом списке — независимо от того,
+     заполнены ли уже даты. Проверка дат/доступности остаётся на кнопке «Продолжить». */
   function handleCheckDates() {
     setSelectedRoomId(room.id);
-
-    if (checkIn && checkOut && checkIn < checkOut) {
-      setStep("rooms");
-      goToBooking();
-      return;
-    }
-
-    requestDateFocus("section");
+    setStep("rooms");
+    goToBooking();
   }
 
   const isFeatured = variant === "featured";

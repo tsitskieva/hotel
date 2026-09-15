@@ -8,6 +8,8 @@ import { fadeUpVariants, imageMaskVariants } from "@/components/landing/motionVa
 
 export function Care() {
   const { care } = siteConfig;
+  // На главной — не более 4 пунктов; остальные уходят по ссылке "Все услуги отеля".
+  const items = care.items.slice(0, 4);
 
   return (
     <section id="services" className="px-6 md:px-12 py-20">
@@ -42,7 +44,7 @@ export function Care() {
 
         <div className="order-4 lg:order-none lg:col-start-4 lg:col-span-2 lg:row-start-2 flex flex-col">
           <div className="lg:flex-1 flex flex-col justify-between gap-y-5">
-            {care.items.flatMap((item, index) => [
+            {items.flatMap((item, index) => [
               <motion.div
                 key={`item-${item.title}`}
                 className="flex items-center gap-4"

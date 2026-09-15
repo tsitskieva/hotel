@@ -182,10 +182,18 @@ export function BookingProvider({
   }, []);
 
   const goToBooking = useCallback(() => {
-    // Целимся в саму форму, а не в начало секции: гость с уже выбранными датами
-    // иначе попадает на заголовок блока, а не на то, ради чего пришёл.
-    const target = document.getElementById("booking-form") ?? document.getElementById("booking");
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Двойной rAF — не украшение: в этой сборке Next.js history.pushState/replaceState
+    // «интегрируется» с роутером (см. node_modules/next/dist/docs/.../single-page-applications.md)
+    // и сам сбрасывает скролл к началу страницы, перебивая обычный scrollIntoView, вызванный
+    // в тот же тик. Планируем прокрутку на кадр после этого сброса, чтобы она побеждала последней.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        // Целимся в саму форму, а не в начало секции: гость с уже выбранными датами
+        // иначе попадает на заголовок блока, а не на то, ради чего пришёл.
+        const target = document.getElementById("booking-form") ?? document.getElementById("booking");
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
   }, []);
 
   const resetBooking = useCallback(() => {

@@ -1,0 +1,81 @@
+"use client";
+
+import { motion } from "motion/react";
+import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { serviceCategoryIcons } from "@/components/services/ServiceIcons";
+import type { ServiceCategory } from "@/types";
+
+/** Сколько из 12 колонок сетки занимает категория */
+export type CategorySpan = 12 | 6 | 4 | 3;
+
+/* Полные строки классов — Tailwind находит их в исходнике только целиком. */
+const smSpanClass: Record<CategorySpan, string> = {
+  12: "min-[480px]:col-span-12",
+  6: "min-[480px]:col-span-6",
+  4: "min-[480px]:col-span-4",
+  3: "min-[480px]:col-span-3",
+};
+const lgSpanClass: Record<CategorySpan, string> = {
+  12: "lg:col-span-12",
+  6: "lg:col-span-6",
+  4: "lg:col-span-4",
+  3: "lg:col-span-3",
+};
+/* Категория шире обычной колонки раскладывает пункты в несколько колонок — без пустоты справа. */
+const smListColumns: Record<CategorySpan, string> = {
+  12: "min-[480px]:columns-2",
+  6: "min-[480px]:columns-1",
+  4: "min-[480px]:columns-1",
+  3: "min-[480px]:columns-1",
+};
+const lgListColumns: Record<CategorySpan, string> = {
+  12: "lg:columns-3",
+  6: "lg:columns-2",
+  4: "lg:columns-1",
+  3: "lg:columns-1",
+};
+
+interface Props {
+  category: ServiceCategory;
+  smSpan: CategorySpan;
+  lgSpan: CategorySpan;
+  delay?: number;
+}
+
+export function ServiceCategoryColumn({ category, smSpan, lgSpan, delay = 0 }: Props) {
+  const Icon = category.icon ? serviceCategoryIcons[category.icon] : undefined;
+  const headingId = `services-category-${category.id}`;
+
+  return (
+    <motion.div
+      variants={fadeUpVariants}
+      initial="hidden"
+      whileInView="show"
+      viewport={{ once: true, amount: 0.3 }}
+      custom={delay}
+      className={`col-span-12 ${smSpanClass[smSpan]} ${lgSpanClass[lgSpan]} min-w-0 border-t border-foreground/15 pt-6`}
+    >
+      {/* Отступ под иконку появляется только вместе с иконкой: без неё заголовок стоит у края. */}
+      <div className="flex items-start gap-3">
+        {Icon && <Icon className="w-6 h-6 shrink-0 text-accent -mt-0.5" />}
+        <h3
+          id={headingId}
+          className="text-sm font-semibold uppercase tracking-wide leading-snug break-words text-balance"
+        >
+          {category.title}
+        </h3>
+      </div>
+
+      <ul
+        aria-labelledby={headingId}
+        className={`mt-4 gap-x-8 text-[15px] leading-snug ${smListColumns[smSpan]} ${lgListColumns[lgSpan]}`}
+      >
+        {category.items.map((item) => (
+          <li key={item} className="break-inside-avoid pb-2.5 opacity-80">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </motion.div>
+  );
+}

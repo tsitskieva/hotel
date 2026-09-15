@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { withStay } from "@/components/booking/stayParams";
 import { trustIcons } from "@/components/rooms-catalog/CatalogIcons";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 
 /**
  * Вводная часть каталога — намеренно компактная типографика, а не полноэкранный hero:
@@ -21,20 +21,9 @@ export function RoomsIntro() {
 
   return (
     <motion.div initial="hidden" animate="show">
-      <motion.nav
-        aria-label="Хлебные крошки"
-        className="flex items-center gap-2 text-sm text-foreground/60"
-        variants={fadeUpVariants}
-        custom={0}
-      >
-        <Link href={homeHref} className="hover:text-accent transition">
-          Главная
-        </Link>
-        <span aria-hidden>→</span>
-        <span aria-current="page" className="text-foreground">
-          Номера
-        </span>
-      </motion.nav>
+      <motion.div variants={fadeUpVariants} custom={0}>
+        <Breadcrumbs items={[{ label: "Главная", href: homeHref }, { label: "Номера" }]} />
+      </motion.div>
 
       <div className="mt-6 md:mt-8 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-8 lg:gap-12">
         <motion.div className="lg:max-w-[480px]" variants={fadeUpVariants} custom={0.08}>

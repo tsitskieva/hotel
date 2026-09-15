@@ -4,9 +4,11 @@ import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { DirectBookingForm } from "@/components/booking/DirectBookingForm";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { useBookingAnchor } from "@/components/booking/bookingAnchor";
 
 export function DirectBooking() {
   const { directBooking } = siteConfig;
+  useBookingAnchor();
 
   return (
     <section
