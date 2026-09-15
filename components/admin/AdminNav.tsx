@@ -12,7 +12,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Дашборд", href: "/admin" },
-  { label: "Брони", href: "/admin/bookings", comingSoon: true },
+  { label: "Брони", href: "/admin/bookings" },
   { label: "Шахматка", href: "/admin/chessboard", comingSoon: true },
   { label: "Номера и цены", href: "/admin/rooms", comingSoon: true },
   { label: "Услуги", href: "/admin/services", comingSoon: true },

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { sumRevenue } from "@/lib/db/bookings";
+import { toISODate } from "@/lib/dates";
 
 type Period = "today" | "7d" | "30d" | "month";
 
@@ -8,7 +9,7 @@ function rangeFor(period: Period): { from: string; to: string } {
   const now = new Date();
   const toDate = new Date(now);
   toDate.setDate(toDate.getDate() + 1);
-  const to = toDate.toISOString().slice(0, 10);
+  const to = toISODate(toDate);
 
   const fromDate = new Date(now);
   if (period === "today") {
@@ -21,7 +22,7 @@ function rangeFor(period: Period): { from: string; to: string } {
     fromDate.setDate(1);
   }
 
-  return { from: fromDate.toISOString().slice(0, 10), to };
+  return { from: toISODate(fromDate), to };
 }
 
 export async function GET(request: NextRequest) {

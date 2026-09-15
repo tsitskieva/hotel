@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { listBookings, sumRevenue } from "@/lib/db/bookings";
-import { computeFreeUnitsToday } from "@/lib/rooms/occupancy";
+import { toISODate } from "@/lib/dates";
+import { computeFreeUnitsOn } from "@/lib/rooms/occupancy";
 import { requireSession } from "@/lib/auth/requireSession";
 import { StatCard } from "@/components/admin/dashboard/StatCard";
 import { RevenuePeriodPicker } from "@/components/admin/dashboard/RevenuePeriodPicker";
@@ -15,8 +16,9 @@ export default async function AdminDashboardPage() {
   }
 
   const bookings = listBookings();
-  const today = new Date().toISOString().slice(0, 10);
-  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const now = new Date();
+  const today = toISODate(now);
+  const tomorrow = toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
 
   const checkInsToday = bookings.filter(
     (b) => b.checkIn === today && (b.status === "confirmed" || b.status === "pending")
@@ -24,7 +26,7 @@ export default async function AdminDashboardPage() {
   const checkOutsToday = bookings.filter(
     (b) => b.checkOut === today && (b.status === "confirmed" || b.status === "pending")
   ).length;
-  const freeUnits = computeFreeUnitsToday(siteConfig.rooms, bookings);
+  const freeUnits = computeFreeUnitsOn(siteConfig.rooms, bookings, today);
   const newRequests = bookings.filter((b) => b.status === "pending").length;
   const todayRevenue = sumRevenue(today, tomorrow);
 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { StatCard } from "@/components/admin/dashboard/StatCard";
 
 type Period = "today" | "7d" | "30d" | "month";
@@ -13,33 +14,55 @@ const PERIOD_LABELS: Record<Period, string> = {
 };
 
 export function RevenuePeriodPicker({ initialTotal }: { initialTotal: number }) {
+  const router = useRouter();
+  // Доход за «сегодня» уже посчитан сервером — запрос уходит только при смене периода.
   const [period, setPeriod] = useState<Period>("today");
   const [total, setTotal] = useState(initialTotal);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Номер последнего запроса: ответ на устаревший выбор периода не перезаписывает свежий.
+  const latestRequest = useRef(0);
+  // Период, к которому относится показанная сумма — к нему откатывается подпись при ошибке.
+  const shownPeriod = useRef<Period>("today");
 
-  useEffect(() => {
-    let active = true;
+  async function handlePeriodChange(next: Period) {
+    const requestId = ++latestRequest.current;
+    setPeriod(next);
     setLoading(true);
+    setFailed(false);
 
-    fetch(`/api/admin/dashboard/revenue?period=${period}`)
-      .then((res) => res.json())
-      .then((data: { total: number }) => {
-        if (active) setTotal(data.total);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    try {
+      const res = await fetch(`/api/admin/dashboard/revenue?period=${next}`);
+      if (res.status === 401) {
+        // Сессия истекла — повтор не поможет, нужен вход.
+        router.push("/admin/login");
+        return;
+      }
+      if (!res.ok) throw new Error(`revenue ${res.status}`);
+      const data = (await res.json()) as { total: number };
+      if (requestId === latestRequest.current) {
+        setTotal(data.total);
+        shownPeriod.current = next;
+      }
+    } catch {
+      // Сумма осталась от прежнего периода — возвращаем и подпись, чтобы они не разошлись.
+      if (requestId === latestRequest.current) {
+        setPeriod(shownPeriod.current);
+        setFailed(true);
+      }
+    } finally {
+      if (requestId === latestRequest.current) setLoading(false);
+    }
+  }
 
-    return () => {
-      active = false;
-    };
-  }, [period]);
+  const hint = loading ? "Обновляем…" : failed ? "Не удалось обновить — попробуйте ещё раз" : undefined;
 
   return (
-    <StatCard label="Доход" value={`${total.toLocaleString("ru-RU")} ₽`} hint={loading ? "Обновляем…" : undefined}>
+    <StatCard label="Доход" value={`${total.toLocaleString("ru-RU")} ₽`} hint={hint}>
       <select
         value={period}
-        onChange={(e) => setPeriod(e.target.value as Period)}
+        onChange={(e) => handlePeriodChange(e.target.value as Period)}
+        aria-label="Период дохода"
         className="rounded-lg border border-black/10 bg-background px-2 py-1 text-xs"
       >
         {Object.entries(PERIOD_LABELS).map(([value, label]) => (

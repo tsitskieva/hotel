@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/auth/requireSession";
 import { getBookingById, updateBookingStatus } from "@/lib/db/bookings";
 import { statusUpdateSchema } from "@/lib/validation";
 
@@ -6,6 +7,11 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
   const { id } = await params;
   const bookingId = Number(id);
 

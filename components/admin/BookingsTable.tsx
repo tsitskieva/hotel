@@ -64,8 +64,11 @@ export function BookingsTable({ initialBookings }: { initialBookings: BookingRec
                   {contactTypeLabel[booking.contactType]}: {booking.contact}
                 </td>
                 <td className="px-4 py-3">{room?.name ?? booking.roomId}</td>
-                <td className="px-4 py-3 whitespace-nowrap">
-                  {booking.checkIn} — {booking.checkOut}
+                {/* Перенос разрешён только между датами: сама дата не разрывается,
+                    а в узкой таблице колонка сжимается вдвое */}
+                <td className="px-4 py-3">
+                  <span className="whitespace-nowrap">{booking.checkIn} —</span>{" "}
+                  <span className="whitespace-nowrap">{booking.checkOut}</span>
                 </td>
                 <td className="px-4 py-3">{booking.guests}</td>
                 <td className="px-4 py-3">{services.length > 0 ? services.join(", ") : "—"}</td>
@@ -73,10 +76,13 @@ export function BookingsTable({ initialBookings }: { initialBookings: BookingRec
                   {booking.totalPrice.toLocaleString("ru-RU")} ₽
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex items-center gap-2">
+                  {/* flex-wrap: когда колонке не хватает места, список уходит под бейдж,
+                      а не вылезает за правый край карточки */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={booking.status} />
                     <select
                       value={booking.status}
+                      aria-label={`Статус брони: ${booking.guestName}`}
                       disabled={updatingId === booking.id}
                       onChange={(e) => handleStatusChange(booking.id, e.target.value as BookingStatus)}
                       className="rounded-lg border border-black/10 bg-background px-2 py-1 text-xs"

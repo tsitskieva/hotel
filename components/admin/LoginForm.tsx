@@ -22,13 +22,21 @@ export function LoginForm() {
         body: JSON.stringify({ email, password }),
       });
 
-      if (!res.ok) {
+      // 400 — пустые поля, 401 — неверные данные. Остальное (500 при незаданном SESSION_SECRET
+      // и т.п.) — не вина администратора, «неверный пароль» тут ввёл бы в заблуждение.
+      if (res.status === 400 || res.status === 401) {
         setError("Неверный email или пароль.");
+        return;
+      }
+      if (!res.ok) {
+        setError("Не удалось войти: ошибка на сервере. Сообщите разработчику.");
         return;
       }
 
       router.push("/admin");
       router.refresh();
+    } catch {
+      setError("Нет связи с сервером. Проверьте подключение и попробуйте ещё раз.");
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +74,11 @@ export function LoginForm() {
         />
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
 
       <button
         type="submit"

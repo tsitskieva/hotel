@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { siteConfig } from "@/config/site.config";
 import { getBookingMode, getPendingHours } from "@/lib/bookingMode";
 import { createBooking, getBookedRanges } from "@/lib/db/bookings";
+import { toISODate } from "@/lib/dates";
 import { notifyNewBooking } from "@/lib/notifications";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { bookingInputSchema } from "@/lib/validation";
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "unknown_service" }, { status: 400 });
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toISODate(new Date());
   if (input.checkIn >= input.checkOut) {
     return NextResponse.json({ error: "invalid_dates" }, { status: 400 });
   }
