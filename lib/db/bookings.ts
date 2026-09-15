@@ -1,5 +1,12 @@
 import { db } from "@/lib/db";
-import type { BookingInput, BookingRecord, BookingStatus, DateRange } from "@/types";
+import { BLOCKING_STATUSES } from "@/lib/bookingLifecycle";
+import type {
+  BookingInput,
+  BookingRecord,
+  BookingSource,
+  BookingStatus,
+  DateRange,
+} from "@/types";
 
 interface BookingRow {
   id: number;
@@ -13,9 +20,14 @@ interface BookingRow {
   contact: string;
   total_price: number;
   status: BookingStatus;
+  source: BookingSource;
+  internal_note: string;
   notified_telegram: number;
   notified_email: number;
   created_at: string;
+  updated_at: string | null;
+  checked_in_at: string | null;
+  checked_out_at: string | null;
 }
 
 function rowToRecord(row: BookingRow): BookingRecord {
@@ -31,20 +43,38 @@ function rowToRecord(row: BookingRow): BookingRecord {
     contact: row.contact,
     totalPrice: row.total_price,
     status: row.status,
+    source: row.source,
+    internalNote: row.internal_note,
     notifiedTelegram: Boolean(row.notified_telegram),
     notifiedEmail: Boolean(row.notified_email),
     createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    checkedInAt: row.checked_in_at,
+    checkedOutAt: row.checked_out_at,
   };
 }
 
+/** "?, ?, ?" под массив значений для IN (...) — better-sqlite3 массивы сам не раскрывает */
+function placeholders(values: readonly unknown[]): string {
+  return values.map(() => "?").join(", ");
+}
+
 export function createBooking(
-  input: BookingInput & { totalPrice: number; status: BookingStatus }
+  input: BookingInput & {
+    totalPrice: number;
+    status: BookingStatus;
+    source?: BookingSource;
+    internalNote?: string;
+  }
 ): BookingRecord {
   const stmt = db.prepare(`
     INSERT INTO bookings
-      (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact_type, contact, total_price, status)
+      (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact_type, contact,
+       total_price, status, source, internal_note, checked_in_at)
     VALUES
-      (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contactType, @contact, @totalPrice, @status)
+      (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contactType, @contact,
+       @totalPrice, @status, @source, @internalNote,
+       CASE WHEN @status = 'checked_in' THEN datetime('now') END)
   `);
 
   const result = stmt.run({
@@ -58,6 +88,8 @@ export function createBooking(
     contact: input.contact,
     totalPrice: input.totalPrice,
     status: input.status,
+    source: input.source ?? "guest",
+    internalNote: input.internalNote ?? "",
   });
 
   return getBookingById(Number(result.lastInsertRowid))!;
@@ -68,25 +100,129 @@ export function getBookingById(id: number): BookingRecord | undefined {
   return row ? rowToRecord(row) : undefined;
 }
 
-export function listBookings(): BookingRecord[] {
-  const rows = db.prepare("SELECT * FROM bookings ORDER BY created_at DESC").all() as BookingRow[];
-  return rows.map(rowToRecord);
+export interface BookingFilters {
+  statuses?: readonly BookingStatus[];
+  /** Проживание пересекается с периодом [from, to] — даты ГГГГ-ММ-ДД включительно */
+  from?: string;
+  to?: string;
+  /** Имя гостя или контакт; для телефона сравниваются только цифры */
+  query?: string;
 }
 
-/** Занятые диапазоны для номера: confirmed и pending блокируют календарь, cancelled — нет. */
-export function getBookedRanges(roomId: string): DateRange[] {
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+function buildWhere(filters: BookingFilters): { sql: string; params: unknown[] } {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters.statuses && filters.statuses.length > 0) {
+    conditions.push(`status IN (${placeholders(filters.statuses)})`);
+    params.push(...filters.statuses);
+  }
+  if (filters.from) {
+    conditions.push("check_out > ?");
+    params.push(filters.from);
+  }
+  if (filters.to) {
+    conditions.push("check_in <= ?");
+    params.push(filters.to);
+  }
+
+  const query = filters.query?.trim();
+  if (query) {
+    const text = `%${escapeLike(query.toLocaleLowerCase("ru-RU"))}%`;
+    const matches = ["casefold(guest_name) LIKE ? ESCAPE '\\'", "casefold(contact) LIKE ? ESCAPE '\\'"];
+    params.push(text, text);
+
+    // «8 900…» и «+7 900…» — один и тот же российский номер
+    let phoneDigits = query.replace(/\D/g, "");
+    if (phoneDigits.length === 11 && phoneDigits.startsWith("8")) phoneDigits = `7${phoneDigits.slice(1)}`;
+    if (phoneDigits.length >= 3) {
+      matches.push("digits(contact) LIKE ?");
+      params.push(`%${phoneDigits}%`);
+    }
+    conditions.push(`(${matches.join(" OR ")})`);
+  }
+
+  return { sql: conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "", params };
+}
+
+/** Страница списка броней: сначала новые. Фильтрация в SQL — список растёт вместе с отелем. */
+export function findBookings(
+  filters: BookingFilters,
+  { limit, offset }: { limit: number; offset: number }
+): { bookings: BookingRecord[]; total: number } {
+  const where = buildWhere(filters);
+  const { total } = db
+    .prepare(`SELECT COUNT(*) AS total FROM bookings ${where.sql}`)
+    .get(...where.params) as { total: number };
+  const rows = db
+    .prepare(`SELECT * FROM bookings ${where.sql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...where.params, limit, offset) as BookingRow[];
+
+  return { bookings: rows.map(rowToRecord), total };
+}
+
+/**
+ * Периоды, в которые бронь занимает номер этого типа (статусы из BLOCKING_STATUSES).
+ * excludeId — при редактировании бронь не должна конкурировать сама с собой.
+ */
+export function getBookedRanges(roomId: string, excludeId?: number): DateRange[] {
   const rows = db
     .prepare(
       `SELECT check_in, check_out FROM bookings
-       WHERE room_id = ? AND status IN ('confirmed', 'pending')`
+       WHERE room_id = ? AND status IN (${placeholders(BLOCKING_STATUSES)}) AND id != ?`
     )
-    .all(roomId) as { check_in: string; check_out: string }[];
+    .all(roomId, ...BLOCKING_STATUSES, excludeId ?? -1) as { check_in: string; check_out: string }[];
 
   return rows.map((r) => ({ checkIn: r.check_in, checkOut: r.check_out }));
 }
 
-export function updateBookingStatus(id: number, status: BookingStatus): BookingRecord | undefined {
-  db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(status, id);
+/**
+ * Меняет статус, только если бронь всё ещё в статусе `from`: два администратора, нажавшие
+ * разные кнопки одновременно, не перезапишут друг друга. undefined — статус уже изменился.
+ * Разрешён ли переход, проверяет вызывающий через lib/bookingLifecycle.ts.
+ */
+export function transitionBookingStatus(
+  id: number,
+  from: BookingStatus,
+  to: BookingStatus
+): BookingRecord | undefined {
+  const result = db
+    .prepare(
+      `UPDATE bookings SET
+         status = @to,
+         updated_at = datetime('now'),
+         checked_in_at = CASE WHEN @to = 'checked_in' THEN datetime('now') ELSE checked_in_at END,
+         checked_out_at = CASE WHEN @to = 'checked_out' THEN datetime('now') ELSE checked_out_at END
+       WHERE id = @id AND status = @from`
+    )
+    .run({ id, from, to });
+
+  return result.changes > 0 ? getBookingById(id) : undefined;
+}
+
+export function updateBookingNote(id: number, internalNote: string): BookingRecord | undefined {
+  db.prepare("UPDATE bookings SET internal_note = ?, updated_at = datetime('now') WHERE id = ?").run(
+    internalNote,
+    id
+  );
+  return getBookingById(id);
+}
+
+export function updateBookingDetails(
+  id: number,
+  details: BookingInput & { totalPrice: number }
+): BookingRecord | undefined {
+  db.prepare(
+    `UPDATE bookings SET
+       room_id = @roomId, check_in = @checkIn, check_out = @checkOut, guests = @guests,
+       upsell_ids = @upsellIds, guest_name = @guestName, contact_type = @contactType,
+       contact = @contact, total_price = @totalPrice, updated_at = datetime('now')
+     WHERE id = @id`
+  ).run({ ...details, upsellIds: JSON.stringify(details.upsellIds), id });
   return getBookingById(id);
 }
 
@@ -95,14 +231,59 @@ export function markNotified(id: number, channel: "telegram" | "email"): void {
   db.prepare(`UPDATE bookings SET ${column} = 1 WHERE id = ?`).run(id);
 }
 
-/** Доход за период — подтверждённые брони, заезд которых попадает в диапазон [from, to). */
+/** Брони, которые приносят доход: подтверждённые, текущие и завершённые проживания */
+const REVENUE_STATUSES: readonly BookingStatus[] = ["confirmed", "checked_in", "checked_out"];
+
+/** Доход за период — полная сумма броней, заезд которых попадает в диапазон [from, to). */
 export function sumRevenue(from: string, to: string): number {
   const row = db
     .prepare(
-      `SELECT COALESCE(SUM(total_price), 0) as total FROM bookings
-       WHERE status = 'confirmed' AND check_in >= ? AND check_in < ?`
+      `SELECT COALESCE(SUM(total_price), 0) AS total FROM bookings
+       WHERE status IN (${placeholders(REVENUE_STATUSES)}) AND check_in >= ? AND check_in < ?`
     )
-    .get(from, to) as { total: number };
+    .get(...REVENUE_STATUSES, from, to) as { total: number };
 
   return row.total;
+}
+
+/** Ожидаются или уже заехали сегодня. Новые заявки сюда не входят — у них своя карточка. */
+const ARRIVAL_STATUSES: readonly BookingStatus[] = ["confirmed", "checked_in"];
+/** Должны выехать сегодня или уже выехали */
+const DEPARTURE_STATUSES: readonly BookingStatus[] = ["confirmed", "checked_in", "checked_out"];
+
+export interface DashboardCounts {
+  arrivals: number;
+  departures: number;
+  newRequests: number;
+  /** room_id → сколько номеров этого типа занято в ночь на `date` */
+  occupiedByRoom: Record<string, number>;
+}
+
+/** Цифры дашборда отдельными COUNT-запросами — без загрузки всех броней в память. */
+export function getDashboardCounts(date: string): DashboardCounts {
+  const count = (sql: string, ...params: unknown[]) =>
+    (db.prepare(sql).get(...params) as { n: number }).n;
+
+  const occupiedRows = db
+    .prepare(
+      `SELECT room_id, COUNT(*) AS n FROM bookings
+       WHERE status IN (${placeholders(BLOCKING_STATUSES)}) AND check_in <= ? AND check_out > ?
+       GROUP BY room_id`
+    )
+    .all(...BLOCKING_STATUSES, date, date) as { room_id: string; n: number }[];
+
+  return {
+    arrivals: count(
+      `SELECT COUNT(*) AS n FROM bookings WHERE check_in = ? AND status IN (${placeholders(ARRIVAL_STATUSES)})`,
+      date,
+      ...ARRIVAL_STATUSES
+    ),
+    departures: count(
+      `SELECT COUNT(*) AS n FROM bookings WHERE check_out = ? AND status IN (${placeholders(DEPARTURE_STATUSES)})`,
+      date,
+      ...DEPARTURE_STATUSES
+    ),
+    newRequests: count("SELECT COUNT(*) AS n FROM bookings WHERE status = 'pending'"),
+    occupiedByRoom: Object.fromEntries(occupiedRows.map((r) => [r.room_id, r.n])),
+  };
 }

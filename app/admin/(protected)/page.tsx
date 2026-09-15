@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
-import { listBookings, sumRevenue } from "@/lib/db/bookings";
+import { getDashboardCounts, sumRevenue } from "@/lib/db/bookings";
 import { toISODate } from "@/lib/dates";
-import { computeFreeUnitsOn } from "@/lib/rooms/occupancy";
 import { requireSession } from "@/lib/auth/requireSession";
 import { StatCard } from "@/components/admin/dashboard/StatCard";
 import { RevenuePeriodPicker } from "@/components/admin/dashboard/RevenuePeriodPicker";
@@ -15,33 +14,32 @@ export default async function AdminDashboardPage() {
     redirect("/admin/login");
   }
 
-  const bookings = listBookings();
   const now = new Date();
   const today = toISODate(now);
   const tomorrow = toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
 
-  const checkInsToday = bookings.filter(
-    (b) => b.checkIn === today && (b.status === "confirmed" || b.status === "pending")
-  ).length;
-  const checkOutsToday = bookings.filter(
-    (b) => b.checkOut === today && (b.status === "confirmed" || b.status === "pending")
-  ).length;
-  const freeUnits = computeFreeUnitsOn(siteConfig.rooms, bookings, today);
-  const newRequests = bookings.filter((b) => b.status === "pending").length;
+  const counts = getDashboardCounts(today);
+  const totalUnits = siteConfig.rooms.reduce((sum, r) => sum + r.unitsCount, 0);
+  // Нижняя граница 0 на случай перебронирования сверх unitsCount в старых данных
+  const freeUnits = siteConfig.rooms.reduce(
+    (sum, room) => sum + Math.max(0, room.unitsCount - (counts.occupiedByRoom[room.id] ?? 0)),
+    0
+  );
   const todayRevenue = sumRevenue(today, tomorrow);
 
   return (
     <div>
       <h1 className="text-3xl font-semibold mb-8">Дашборд</h1>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Заезды сегодня" value={checkInsToday} />
-        <StatCard label="Выезды сегодня" value={checkOutsToday} />
+        <StatCard label="Заезды сегодня" value={counts.arrivals} />
+        <StatCard label="Выезды сегодня" value={counts.departures} />
+        <StatCard label="Свободно номеров" value={freeUnits} hint={`из ${totalUnits}`} />
         <StatCard
-          label="Свободно номеров"
-          value={freeUnits}
-          hint={`из ${siteConfig.rooms.reduce((sum, r) => sum + r.unitsCount, 0)}`}
+          label="Новых заявок"
+          value={counts.newRequests}
+          hint={counts.newRequests > 0 ? "Разобрать заявки →" : undefined}
+          href={counts.newRequests > 0 ? "/admin/bookings?status=pending" : undefined}
         />
-        <StatCard label="Новых заявок" value={newRequests} />
         <RevenuePeriodPicker initialTotal={todayRevenue} />
       </div>
     </div>

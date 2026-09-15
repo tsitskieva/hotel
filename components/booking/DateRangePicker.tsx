@@ -4,6 +4,8 @@ import { ru } from "date-fns/locale";
 import { useEffect, useState } from "react";
 import { DayPicker, type DateRange as PickerRange, type Matcher } from "react-day-picker";
 import "react-day-picker/style.css";
+import { siteConfig } from "@/config/site.config";
+import { fullyBookedNights } from "@/lib/availability";
 import type { DateRange } from "@/types";
 
 function toDate(value: string): Date {
@@ -39,14 +41,12 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
 
   // roomId может стать null уже после того, как ranges для прежнего номера подгрузились —
   // здесь, а не в эффекте, отсекаем их, чтобы не блокировать чужие занятые даты.
+  // Блокируются только ночи, когда заняты ВСЕ номера типа: одна чужая бронь при нескольких
+  // номерах дату не закрывает (то же правило, что на сервере, — lib/availability.ts).
+  const unitsCount = siteConfig.rooms.find((r) => r.id === roomId)?.unitsCount ?? 0;
   const disabledMatchers: Matcher[] = [
     { before: new Date(new Date().toDateString()) },
-    ...(roomId
-      ? bookedRanges.map((range) => ({
-          from: toDate(range.checkIn),
-          to: toDate(range.checkOut),
-        }))
-      : []),
+    ...(roomId && unitsCount > 0 ? fullyBookedNights(bookedRanges, unitsCount).map(toDate) : []),
   ];
 
   const selected: PickerRange | undefined =

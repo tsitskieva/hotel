@@ -1,7 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { getBookingById, updateBookingStatus } from "@/lib/db/bookings";
-import { statusUpdateSchema } from "@/lib/validation";
+import { isEditableStatus, transitionBlocker } from "@/lib/bookingLifecycle";
+import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
+import {
+  getBookingById,
+  transitionBookingStatus,
+  updateBookingDetails,
+  updateBookingNote,
+} from "@/lib/db/bookings";
+import { toISODate } from "@/lib/dates";
+import { bookingPatchSchema } from "@/lib/validation";
+import type { BookingRecord } from "@/types";
+
+function sameStay(booking: BookingRecord, next: Pick<BookingRecord, "roomId" | "checkIn" | "checkOut" | "guests" | "upsellIds">) {
+  const services = (ids: string[]) => [...ids].sort().join(",");
+  return (
+    booking.roomId === next.roomId &&
+    booking.checkIn === next.checkIn &&
+    booking.checkOut === next.checkOut &&
+    booking.guests === next.guests &&
+    services(booking.upsellIds) === services(next.upsellIds)
+  );
+}
 
 export async function PATCH(
   request: NextRequest,
@@ -19,16 +39,68 @@ export async function PATCH(
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
 
-  if (!getBookingById(bookingId)) {
+  const booking = getBookingById(bookingId);
+  if (!booking) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
-  const body = await request.json();
-  const parsed = statusUpdateSchema.safeParse(body);
+  const parsed = bookingPatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const updated = updateBookingStatus(bookingId, parsed.data.status);
-  return NextResponse.json({ booking: updated });
+  const action = parsed.data;
+  const today = toISODate(new Date());
+
+  if (action.type === "status") {
+    const blocker = transitionBlocker(booking, action.status, today);
+    if (blocker) {
+      return NextResponse.json({ error: blocker }, { status: 409 });
+    }
+    const updated = transitionBookingStatus(bookingId, booking.status, action.status);
+    if (!updated) {
+      // Кто-то успел изменить статус между чтением и записью
+      return NextResponse.json({ error: "status_changed" }, { status: 409 });
+    }
+    return NextResponse.json({ booking: updated });
+  }
+
+  if (action.type === "note") {
+    return NextResponse.json({ booking: updateBookingNote(bookingId, action.internalNote) });
+  }
+
+  // type === "details"
+  if (!isEditableStatus(booking.status)) {
+    return NextResponse.json({ error: "not_editable" }, { status: 409 });
+  }
+
+  const details = {
+    roomId: action.roomId,
+    checkIn: action.checkIn,
+    checkOut: action.checkOut,
+    guests: action.guests,
+    upsellIds: action.upsellIds,
+    guestName: action.guestName,
+    contactType: action.contactType,
+    contact: action.contact,
+  };
+  if (booking.status === "checked_in" && details.checkIn !== booking.checkIn) {
+    return NextResponse.json({ error: "check_in_locked" }, { status: 400 });
+  }
+
+  // Имя или контакт — без пересчёта: сумма брони по прежним ценам не должна меняться сама.
+  // Номер, даты, гости или услуги — заново проверяем свободные номера и считаем по текущим ценам.
+  let totalPrice = booking.totalPrice;
+  if (!sameStay(booking, details)) {
+    const quote = quoteStay(details, {
+      excludeBookingId: bookingId,
+      notBefore: details.checkIn !== booking.checkIn ? today : undefined,
+    });
+    if (!quote.ok) {
+      return NextResponse.json({ error: quote.error }, { status: stayErrorStatus(quote.error) });
+    }
+    totalPrice = quote.totalPrice;
+  }
+
+  return NextResponse.json({ booking: updateBookingDetails(bookingId, { ...details, totalPrice }) });
 }

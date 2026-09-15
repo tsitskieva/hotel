@@ -1,0 +1,425 @@
+"use client";
+
+import { addDays, format, parseISO } from "date-fns";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { siteConfig } from "@/config/site.config";
+import { formatPrice, formatServicePrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { apiErrorMessage } from "@/components/admin/bookings/bookingFormat";
+import { ADMIN_CREATE_STATUSES, STATUS_LABELS } from "@/lib/bookingLifecycle";
+import { calculateTotal, nightsBetween } from "@/lib/pricing";
+import type { BookingRecord, ContactType } from "@/types";
+
+const fieldClass =
+  "w-full rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent disabled:opacity-60";
+
+function nextDay(isoDate: string): string {
+  return format(addDays(parseISO(isoDate), 1), "yyyy-MM-dd");
+}
+
+function Field({
+  id,
+  label,
+  hint,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      {children}
+      {hint && <p className="text-xs opacity-60">{hint}</p>}
+    </div>
+  );
+}
+
+interface RoomAvailability {
+  roomId: string;
+  unitsCount: number;
+  free: number;
+}
+
+type CreateStatus = (typeof ADMIN_CREATE_STATUSES)[number];
+
+const CREATE_STATUS_HINTS: Record<CreateStatus, string> = {
+  confirmed: "Гость подтвердил бронь по телефону",
+  pending: "Нужно ещё связаться с гостем",
+  checked_in: "Гость уже на месте — только для заезда сегодня",
+};
+
+type Props =
+  | { mode: "create"; today: string }
+  | {
+      mode: "edit";
+      today: string;
+      booking: BookingRecord;
+      onCancel: () => void;
+      onSaved: (booking: BookingRecord) => void;
+    };
+
+/** Форма брони в админке: ручное создание (звонок, гость без записи) и изменение данных. */
+export function BookingForm(props: Props) {
+  const router = useRouter();
+  const { today } = props;
+  const initial = props.mode === "edit" ? props.booking : null;
+  const checkInLocked = initial?.status === "checked_in";
+
+  const [roomId, setRoomId] = useState(initial?.roomId ?? siteConfig.rooms[0]?.id ?? "");
+  const [checkIn, setCheckIn] = useState(initial?.checkIn ?? today);
+  const [checkOut, setCheckOut] = useState(initial?.checkOut ?? nextDay(today));
+  const [guests, setGuests] = useState(initial?.guests ?? 1);
+  const [upsellIds, setUpsellIds] = useState<string[]>(initial?.upsellIds ?? []);
+  const [guestName, setGuestName] = useState(initial?.guestName ?? "");
+  const [contactType, setContactType] = useState<ContactType>(initial?.contactType ?? "phone");
+  const [contact, setContact] = useState(initial?.contact ?? "");
+  const [status, setStatus] = useState<CreateStatus>("confirmed");
+  const [internalNote, setInternalNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const room = siteConfig.rooms.find((r) => r.id === roomId);
+  const datesValid = /^\d{4}-\d{2}-\d{2}$/.test(checkIn) && /^\d{4}-\d{2}-\d{2}$/.test(checkOut) && checkIn < checkOut;
+  const nights = datesValid ? nightsBetween(checkIn, checkOut) : 0;
+
+  // Свободные номера на выбранные даты. Ответ хранится вместе с ключом запроса — пока ключ
+  // не совпал с текущими датами, показываем «проверяем», а не устаревшие цифры.
+  const availabilityKey = datesValid ? `${checkIn}|${checkOut}` : "";
+  const [availability, setAvailability] = useState<{ key: string; rooms: RoomAvailability[] | null }>({
+    key: "",
+    rooms: null,
+  });
+
+  useEffect(() => {
+    if (!availabilityKey) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ checkIn, checkOut });
+    if (initial) query.set("excludeId", String(initial.id));
+
+    fetch(`/api/admin/availability?${query}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((data: { rooms: RoomAvailability[] }) => setAvailability({ key: availabilityKey, rooms: data.rooms }))
+      .catch((err: unknown) => {
+        if ((err as Error).name !== "AbortError") setAvailability({ key: availabilityKey, rooms: null });
+      });
+
+    return () => controller.abort();
+  }, [availabilityKey, checkIn, checkOut, initial]);
+
+  const roomsAvailability = availability.key === availabilityKey ? availability.rooms : undefined;
+  const freeFor = (id: string) => roomsAvailability?.find((r) => r.roomId === id)?.free;
+
+  const stayChanged =
+    !initial ||
+    initial.roomId !== roomId ||
+    initial.checkIn !== checkIn ||
+    initial.checkOut !== checkOut ||
+    initial.guests !== guests ||
+    [...initial.upsellIds].sort().join(",") !== [...upsellIds].sort().join(",");
+
+  const total = useMemo(() => {
+    if (!room || nights <= 0) return null;
+    return calculateTotal({
+      pricePerNight: room.pricePerNight,
+      nights,
+      guests,
+      services: siteConfig.services.filter((s) => upsellIds.includes(s.id)),
+    });
+  }, [room, nights, guests, upsellIds]);
+
+  function handleCheckInChange(value: string) {
+    setCheckIn(value);
+    // Выезд не может оказаться раньше заезда — сдвигаем его на следующий день
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && checkOut <= value) setCheckOut(nextDay(value));
+    if (value !== today && status === "checked_in") setStatus("confirmed");
+  }
+
+  function toggleService(id: string) {
+    setUpsellIds((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+
+    const stay = { roomId, checkIn, checkOut, guests, upsellIds, guestName, contactType, contact };
+
+    try {
+      const res =
+        props.mode === "create"
+          ? await fetch("/api/admin/bookings", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ...stay, status, internalNote }),
+            })
+          : await fetch(`/api/admin/bookings/${props.booking.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ type: "details", ...stay }),
+            });
+
+      if (res.status === 401) {
+        router.push("/admin/login");
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(apiErrorMessage(data.error));
+        return;
+      }
+
+      if (props.mode === "create") {
+        router.push(`/admin/bookings/${data.booking.id}`);
+      } else {
+        props.onSaved(data.booking);
+        router.refresh();
+      }
+    } catch {
+      setError("Нет связи с сервером. Проверьте подключение и попробуйте ещё раз.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const overCapacity = room ? guests > room.capacity : false;
+  const selectedRoomFree = freeFor(roomId);
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+      <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
+        <h2 className="text-lg font-semibold">Проживание</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field id="booking-check-in" label="Заезд" hint={checkInLocked ? "Гость уже заехал — дата заезда не меняется" : undefined}>
+            <input
+              id="booking-check-in"
+              type="date"
+              required
+              value={checkIn}
+              min={props.mode === "create" ? today : undefined}
+              disabled={checkInLocked}
+              onChange={(e) => handleCheckInChange(e.target.value)}
+              className={fieldClass}
+            />
+          </Field>
+          <Field id="booking-check-out" label="Выезд" hint={nights > 0 ? `${nights} ${nightsWord(nights)}` : undefined}>
+            <input
+              id="booking-check-out"
+              type="date"
+              required
+              value={checkOut}
+              min={/^\d{4}-\d{2}-\d{2}$/.test(checkIn) ? nextDay(checkIn) : undefined}
+              onChange={(e) => setCheckOut(e.target.value)}
+              className={fieldClass}
+            />
+          </Field>
+
+          <Field
+            id="booking-room"
+            label="Номер"
+            hint={
+              !datesValid
+                ? "Выберите даты — покажем свободные номера"
+                : roomsAvailability === undefined
+                  ? "Проверяем свободные номера…"
+                  : roomsAvailability === null
+                    ? "Не удалось проверить свободные номера — сервер проверит при сохранении"
+                    : selectedRoomFree === 0
+                      ? "На эти даты свободных номеров этого типа нет"
+                      : undefined
+            }
+          >
+            <select id="booking-room" value={roomId} onChange={(e) => setRoomId(e.target.value)} className={fieldClass}>
+              {siteConfig.rooms.map((r) => {
+                const free = freeFor(r.id);
+                return (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                    {free !== undefined ? ` — свободно ${free} из ${r.unitsCount}` : ""}
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
+
+          <Field
+            id="booking-guests"
+            label="Гостей"
+            hint={room ? (overCapacity ? `В этот номер — не больше ${room.capacity}` : `До ${room.capacity} в этом номере`) : undefined}
+          >
+            <input
+              id="booking-guests"
+              type="number"
+              required
+              min={1}
+              max={room?.capacity ?? 50}
+              value={guests}
+              onChange={(e) => setGuests(Math.max(1, Number(e.target.value) || 1))}
+              className={fieldClass}
+              aria-invalid={overCapacity || undefined}
+            />
+          </Field>
+        </div>
+      </section>
+
+      {siteConfig.services.length > 0 && (
+        <fieldset className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
+          <legend className="sr-only">Дополнительные услуги</legend>
+          <h2 className="text-lg font-semibold" aria-hidden="true">
+            Дополнительные услуги
+          </h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {siteConfig.services.map((service) => (
+              <label
+                key={service.id}
+                className="flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm cursor-pointer hover:bg-accent-soft/30 has-[:checked]:border-accent"
+              >
+                <input
+                  type="checkbox"
+                  checked={upsellIds.includes(service.id)}
+                  onChange={() => toggleService(service.id)}
+                  className="mt-0.5 accent-accent"
+                />
+                <span>
+                  <span className="block font-medium">{service.name}</span>
+                  <span className="block text-xs opacity-60">{formatServicePrice(service)}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
+        <h2 className="text-lg font-semibold">Гость</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field id="booking-name" label="Имя">
+              <input
+                id="booking-name"
+                required
+                maxLength={200}
+                autoComplete="off"
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                className={fieldClass}
+              />
+            </Field>
+          </div>
+          <Field id="booking-contact-type" label="Способ связи">
+            <select
+              id="booking-contact-type"
+              value={contactType}
+              onChange={(e) => setContactType(e.target.value as ContactType)}
+              className={fieldClass}
+            >
+              <option value="phone">Телефон</option>
+              <option value="telegram">Telegram</option>
+            </select>
+          </Field>
+          <Field id="booking-contact" label={contactType === "phone" ? "Телефон" : "Telegram"}>
+            <input
+              id="booking-contact"
+              required
+              maxLength={200}
+              autoComplete="off"
+              type={contactType === "phone" ? "tel" : "text"}
+              placeholder={contactType === "phone" ? "+7 900 000-00-00" : "@username"}
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+              className={fieldClass}
+            />
+          </Field>
+        </div>
+      </section>
+
+      {props.mode === "create" && (
+        <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
+          <fieldset className="flex flex-col gap-2">
+            <legend className="font-heading text-lg font-semibold mb-2">Статус</legend>
+            {ADMIN_CREATE_STATUSES.map((value) => {
+              const disabled = value === "checked_in" && checkIn !== today;
+              return (
+                <label
+                  key={value}
+                  className={`flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm has-[:checked]:border-accent ${
+                    disabled ? "opacity-50" : "cursor-pointer hover:bg-accent-soft/30"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="booking-status"
+                    value={value}
+                    checked={status === value}
+                    disabled={disabled}
+                    onChange={() => setStatus(value)}
+                    className="mt-0.5 accent-accent"
+                  />
+                  <span>
+                    <span className="block font-medium">{STATUS_LABELS[value]}</span>
+                    <span className="block text-xs opacity-60">{CREATE_STATUS_HINTS[value]}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          <Field id="booking-note" label="Внутренняя заметка" hint="Видна только персоналу отеля">
+            <textarea
+              id="booking-note"
+              rows={3}
+              maxLength={2000}
+              value={internalNote}
+              onChange={(e) => setInternalNote(e.target.value)}
+              className={fieldClass}
+            />
+          </Field>
+        </section>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
+      <div className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm opacity-60">
+            {initial && !stayChanged ? "Сумма брони" : "Итого"}
+            {nights > 0 && ` · ${nights} ${nightsWord(nights)}, ${guests} ${guestsWord(guests)}`}
+          </p>
+          <p className="text-2xl font-semibold font-heading">
+            {initial && !stayChanged ? formatPrice(initial.totalPrice) : total !== null ? formatPrice(total) : "—"}
+          </p>
+          {initial && stayChanged && (
+            <p className="text-xs opacity-60">Сумма будет пересчитана по текущим ценам</p>
+          )}
+        </div>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row">
+          {props.mode === "edit" && (
+            <button
+              type="button"
+              onClick={props.onCancel}
+              className="rounded-xl border border-black/10 px-5 py-2.5 text-sm hover:bg-accent-soft/60 transition"
+            >
+              Отмена
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition disabled:opacity-60"
+          >
+            {submitting ? "Сохраняем…" : props.mode === "create" ? "Создать бронь" : "Сохранить изменения"}
+          </button>
+        </div>
+      </div>
+
+    </form>
+  );
+}

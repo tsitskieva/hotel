@@ -7,19 +7,70 @@ interface ColumnMigration {
 }
 
 /**
- * lib/db.ts выполняет schema.sql (CREATE TABLE IF NOT EXISTS) до вызова этой функции —
- * её задача только добавлять новые колонки к уже существующим таблицам, для которых
- * SQLite не даёт декларативного "IF NOT EXISTS ADD COLUMN". Список пополняется по мере
+ * lib/db.ts выполняет schema.sql (CREATE TABLE IF NOT EXISTS) до вызова runMigrations —
+ * здесь только то, что декларативно не выразить: новые колонки в существующих таблицах
+ * (SQLite не знает "ADD COLUMN IF NOT EXISTS") и пересборки таблиц. Список пополняется по мере
  * появления новых фаз, ничего отсюда не удаляется задним числом.
  */
 const COLUMN_MIGRATIONS: ColumnMigration[] = [];
+
+/** Колонки bookings до фазы B — всё, что переносится из старой таблицы как есть */
+const LEGACY_BOOKING_COLUMNS = [
+  "id",
+  "room_id",
+  "check_in",
+  "check_out",
+  "guests",
+  "upsell_ids",
+  "guest_name",
+  "contact_type",
+  "contact",
+  "total_price",
+  "status",
+  "notified_telegram",
+  "notified_email",
+  "created_at",
+];
 
 function hasColumn(db: Database.Database, table: string, column: string): boolean {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   return columns.some((c) => c.name === column);
 }
 
-export function runMigrations(db: Database.Database): void {
+/**
+ * Фаза B: у старой таблицы bookings CHECK разрешал только confirmed/pending/cancelled, а SQLite
+ * не умеет менять CHECK на месте. Таблица переименовывается, schema.sql создаёт новую, данные
+ * переносятся (id сохраняются), старая удаляется. Всё — одной транзакцией: при сбое база
+ * остаётся прежней. IMMEDIATE сразу берёт блокировку записи, поэтому второе соединение
+ * (hot-reload, воркеры сборки) дождётся первого и увидит уже пересобранную таблицу.
+ */
+function rebuildBookingsForLifecycle(db: Database.Database, schemaSql: string): void {
+  if (hasColumn(db, "bookings", "internal_note")) return;
+
+  db.transaction(() => {
+    if (hasColumn(db, "bookings", "internal_note")) return;
+
+    // Индексы при переименовании уходят вместе со старой таблицей, и CREATE INDEX IF NOT EXISTS
+    // из schema.sql пропустил бы их для новой — поэтому сначала удаляем.
+    const indexes = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bookings' AND sql IS NOT NULL"
+      )
+      .all() as { name: string }[];
+    for (const { name } of indexes) db.exec(`DROP INDEX "${name}"`);
+
+    db.exec("ALTER TABLE bookings RENAME TO bookings_legacy");
+    db.exec(schemaSql);
+
+    const columns = LEGACY_BOOKING_COLUMNS.join(", ");
+    db.exec(`INSERT INTO bookings (${columns}) SELECT ${columns} FROM bookings_legacy`);
+    db.exec("DROP TABLE bookings_legacy");
+  }).immediate();
+}
+
+export function runMigrations(db: Database.Database, schemaSql: string): void {
+  rebuildBookingsForLifecycle(db, schemaSql);
+
   for (const migration of COLUMN_MIGRATIONS) {
     try {
       if (!hasColumn(db, migration.table, migration.column)) {

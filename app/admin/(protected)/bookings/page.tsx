@@ -1,22 +1,97 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookingsTable } from "@/components/admin/BookingsTable";
+import { BookingsFilterBar } from "@/components/admin/bookings/BookingsFilterBar";
 import { requireSession } from "@/lib/auth/requireSession";
-import { listBookings } from "@/lib/db/bookings";
+import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
+import { findBookings } from "@/lib/db/bookings";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminBookingsPage() {
+export default async function AdminBookingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const session = await requireSession();
   if (!session) {
     redirect("/admin/login");
   }
 
-  const bookings = listBookings();
+  const params = await searchParams;
+  const { filters, page, values } = parseBookingQuery((key) => {
+    const value = params[key];
+    return Array.isArray(value) ? value[0] : value;
+  });
+  const { bookings, total } = findBookings(filters, {
+    limit: BOOKINGS_PAGE_SIZE,
+    offset: (page - 1) * BOOKINGS_PAGE_SIZE,
+  });
+
+  const hasFilters = Boolean(values.status || values.from || values.to || values.q);
+  const firstShown = total === 0 ? 0 : (page - 1) * BOOKINGS_PAGE_SIZE + 1;
+  const lastShown = Math.min(page * BOOKINGS_PAGE_SIZE, total);
+
+  function pageHref(target: number): string {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(values)) if (value) query.set(key, value);
+    if (target > 1) query.set("page", String(target));
+    const qs = query.toString();
+    return qs ? `/admin/bookings?${qs}` : "/admin/bookings";
+  }
+
+  // Номер страницы из старой ссылки больше существующих — возвращаем на первую
+  if (total > 0 && bookings.length === 0) {
+    redirect(pageHref(1));
+  }
 
   return (
-    <div>
-      <h1 className="text-3xl font-semibold mb-8">Брони</h1>
-      <BookingsTable initialBookings={bookings} />
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-semibold">Брони</h1>
+        <Link
+          href="/admin/bookings/new"
+          className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
+        >
+          Новая бронь
+        </Link>
+      </div>
+
+      <BookingsFilterBar values={values} />
+
+      {total === 0 ? (
+        <div className="bg-card rounded-2xl shadow-sm p-8 text-center">
+          <p className="font-medium">{hasFilters ? "Ничего не найдено" : "Броней пока нет"}</p>
+          <p className="mt-1 text-sm opacity-60">
+            {hasFilters
+              ? "Попробуйте изменить поиск или сбросить фильтр."
+              : "Брони с сайта и созданные вручную появятся здесь."}
+          </p>
+        </div>
+      ) : (
+        <>
+          <p className="text-sm opacity-60" aria-live="polite">
+            {total > BOOKINGS_PAGE_SIZE ? `Показаны ${firstShown}–${lastShown} из ${total}` : `Найдено: ${total}`}
+          </p>
+          <BookingsTable bookings={bookings} />
+          {total > BOOKINGS_PAGE_SIZE && (
+            <nav aria-label="Страницы списка" className="flex items-center justify-between gap-3">
+              {page > 1 ? (
+                <Link href={pageHref(page - 1)} className="rounded-xl border border-black/10 px-4 py-2 text-sm hover:bg-accent-soft/60 transition">
+                  ← Назад
+                </Link>
+              ) : (
+                <span />
+              )}
+              {lastShown < total && (
+                <Link href={pageHref(page + 1)} className="rounded-xl border border-black/10 px-4 py-2 text-sm hover:bg-accent-soft/60 transition">
+                  Дальше →
+                </Link>
+              )}
+            </nav>
+          )}
+        </>
+      )}
     </div>
   );
 }

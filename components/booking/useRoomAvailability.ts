@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { siteConfig } from "@/config/site.config";
+import { freeUnitsForStay } from "@/lib/availability";
 import type { DateRange } from "@/types";
 
 export type AvailabilityStatus = "idle" | "loading" | "error" | "ready";
@@ -10,11 +11,6 @@ export interface AvailabilityState {
   status: AvailabilityStatus;
   /** Заполняется только при status === "ready" */
   unavailableRoomIds: string[];
-}
-
-/** Те же правила пересечения, что и на сервере при создании брони. */
-function rangesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
-  return aStart < bEnd && bStart < aEnd;
 }
 
 const IDLE: AvailabilityState = { status: "idle", unavailableRoomIds: [] };
@@ -61,10 +57,10 @@ export function useRoomAvailability(checkIn: string | null, checkOut: string | n
         if (!res.ok) throw new Error("availability_request_failed");
 
         const data: { bookedRanges?: DateRange[] } = await res.json();
-        const busy = (data.bookedRanges ?? []).some((range) =>
-          rangesOverlap(checkIn, checkOut, range.checkIn, range.checkOut)
-        );
-        return busy ? room.id : null;
+        // То же правило, что на сервере при создании брони: тип занят, только если хотя бы
+        // в одну из ночей заняты все его номера, а не при любой чужой брони на эти даты.
+        const free = freeUnitsForStay(data.bookedRanges ?? [], room.unitsCount, checkIn, checkOut);
+        return free === 0 ? room.id : null;
       })
     )
       .then((ids) => {

@@ -1,13 +1,56 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { listBookings } from "@/lib/db/bookings";
+import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
+import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
+import { createBooking, findBookings } from "@/lib/db/bookings";
+import { toISODate } from "@/lib/dates";
+import { adminBookingCreateSchema } from "@/lib/validation";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const bookings = listBookings();
-  return NextResponse.json({ bookings });
+  const { filters, page } = parseBookingQuery((key) => request.nextUrl.searchParams.get(key) ?? undefined);
+  const { bookings, total } = findBookings(filters, {
+    limit: BOOKINGS_PAGE_SIZE,
+    offset: (page - 1) * BOOKINGS_PAGE_SIZE,
+  });
+  return NextResponse.json({ bookings, total, page, pageSize: BOOKINGS_PAGE_SIZE });
+}
+
+/** Ручное создание брони: гость позвонил или пришёл без записи. Уведомление не отправляется. */
+export async function POST(request: NextRequest) {
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const parsed = adminBookingCreateSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const { status, internalNote, ...stay } = parsed.data;
+  const today = toISODate(new Date());
+
+  // «Гость заехал» при создании — только для заселения прямо сейчас
+  if (status === "checked_in" && stay.checkIn !== today) {
+    return NextResponse.json({ error: "check_in_not_today" }, { status: 400 });
+  }
+
+  const quote = quoteStay(stay, { notBefore: today });
+  if (!quote.ok) {
+    return NextResponse.json({ error: quote.error }, { status: stayErrorStatus(quote.error) });
+  }
+
+  const booking = createBooking({
+    ...stay,
+    totalPrice: quote.totalPrice,
+    status,
+    source: "admin",
+    internalNote,
+  });
+  return NextResponse.json({ booking }, { status: 201 });
 }

@@ -36,7 +36,8 @@ export function AdminNav() {
       </div>
       <ul className="px-3 pb-4 md:pb-8 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible">
         {NAV_ITEMS.map((item) => {
-          const active = pathname === item.href;
+          // Раздел подсвечен и на вложенных страницах: карточка брони — это тоже «Брони»
+          const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
           if (item.comingSoon) {
             return (
               <li key={item.href} className="shrink-0">
@@ -50,6 +51,7 @@ export function AdminNav() {
             <li key={item.href} className="shrink-0">
               <Link
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={`block rounded-xl px-3 py-2 text-sm transition whitespace-nowrap ${
                   active ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60"
                 }`}

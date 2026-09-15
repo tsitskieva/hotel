@@ -1,3 +1,6 @@
+-- Статус не ограничен CHECK намеренно: набор статусов живёт в lib/bookingLifecycle.ts и
+-- проверяется zod на входе. Иначе каждое расширение жизненного цикла требовало бы пересборки
+-- таблицы (SQLite не умеет менять CHECK на месте). Старые базы пересобирает lib/db/migrate.ts.
 CREATE TABLE IF NOT EXISTS bookings (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id           TEXT NOT NULL,
@@ -9,13 +12,24 @@ CREATE TABLE IF NOT EXISTS bookings (
   contact_type      TEXT NOT NULL CHECK (contact_type IN ('phone','telegram')),
   contact           TEXT NOT NULL,
   total_price       INTEGER NOT NULL,
-  status            TEXT NOT NULL CHECK (status IN ('confirmed','pending','cancelled')),
+  status            TEXT NOT NULL,
+  source            TEXT NOT NULL DEFAULT 'guest' CHECK (source IN ('guest','admin')),
+  -- Видна только персоналу
+  internal_note     TEXT NOT NULL DEFAULT '',
+  -- Карточка гостя появится в фазе D; до тех пор NULL
+  guest_id          INTEGER,
   notified_telegram INTEGER NOT NULL DEFAULT 0,
   notified_email    INTEGER NOT NULL DEFAULT 0,
-  created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at        TEXT,
+  checked_in_at     TEXT,
+  checked_out_at    TEXT
 );
 
+-- Индексы только по колонкам, которые были и в старой таблице: schema.sql выполняется
+-- до миграции, когда на старой базе новых колонок ещё нет.
 CREATE INDEX IF NOT EXISTS idx_bookings_room ON bookings(room_id, status);
+CREATE INDEX IF NOT EXISTS idx_bookings_dates ON bookings(check_in, check_out);
 
 -- Единственный админ-аккаунт сегодня; role закладывает будущие роли (ресепшен и т.д.),
 -- сами роли пока не реализуются.

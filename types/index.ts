@@ -464,8 +464,20 @@ export interface SiteConfig {
   };
 }
 
-export type BookingStatus = "confirmed" | "pending" | "cancelled";
+/**
+ * Жизненный цикл брони. Переходы между статусами и подписи — в lib/bookingLifecycle.ts.
+ * Значения хранятся в БД как есть: «pending» — это «Новая заявка», переименовывать нельзя.
+ */
+export type BookingStatus =
+  | "pending"
+  | "confirmed"
+  | "checked_in"
+  | "checked_out"
+  | "cancelled"
+  | "no_show";
 export type ContactType = "phone" | "telegram";
+/** Откуда пришла бронь: форма на сайте или ручное создание администратором */
+export type BookingSource = "guest" | "admin";
 
 export interface BookingRecord {
   id: number;
@@ -479,9 +491,16 @@ export interface BookingRecord {
   contact: string;
   totalPrice: number;
   status: BookingStatus;
+  source: BookingSource;
+  /** Заметка персонала. Гостю не показывается и в уведомления не уходит */
+  internalNote: string;
   notifiedTelegram: boolean;
   notifiedEmail: boolean;
+  /** Время в UTC, формат SQLite "ГГГГ-ММ-ДД ЧЧ:ММ:СС" — как у DEFAULT datetime('now') */
   createdAt: string;
+  updatedAt: string | null;
+  checkedInAt: string | null;
+  checkedOutAt: string | null;
 }
 
 export interface BookingInput {
