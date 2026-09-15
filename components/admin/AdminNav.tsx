@@ -1,0 +1,73 @@
+"use client";
+
+import { usePathname, useRouter } from "next/navigation";
+import Link from "next/link";
+
+interface NavItem {
+  label: string;
+  href: string;
+  /** Раздел ещё не реализован — рендерится как неактивная подпись, без ссылки. */
+  comingSoon?: boolean;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { label: "Дашборд", href: "/admin" },
+  { label: "Брони", href: "/admin/bookings", comingSoon: true },
+  { label: "Шахматка", href: "/admin/chessboard", comingSoon: true },
+  { label: "Номера и цены", href: "/admin/rooms", comingSoon: true },
+  { label: "Услуги", href: "/admin/services", comingSoon: true },
+  { label: "Гости", href: "/admin/guests", comingSoon: true },
+];
+
+export function AdminNav() {
+  const pathname = usePathname();
+  const router = useRouter();
+
+  async function handleLogout() {
+    await fetch("/api/admin/auth/logout", { method: "POST" });
+    router.push("/admin/login");
+    router.refresh();
+  }
+
+  return (
+    <nav className="md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-black/10 bg-card md:flex md:flex-col md:h-screen md:sticky md:top-0">
+      <div className="px-6 py-6 md:py-8">
+        <p className="font-heading text-lg font-semibold text-accent">Панорама · Админ</p>
+      </div>
+      <ul className="px-3 pb-4 md:pb-8 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible">
+        {NAV_ITEMS.map((item) => {
+          const active = pathname === item.href;
+          if (item.comingSoon) {
+            return (
+              <li key={item.href} className="shrink-0">
+                <span className="block rounded-xl px-3 py-2 text-sm opacity-40 cursor-default whitespace-nowrap">
+                  {item.label}
+                </span>
+              </li>
+            );
+          }
+          return (
+            <li key={item.href} className="shrink-0">
+              <Link
+                href={item.href}
+                className={`block rounded-xl px-3 py-2 text-sm transition whitespace-nowrap ${
+                  active ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60"
+                }`}
+              >
+                {item.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="px-3 pb-6 md:mt-auto">
+        <button
+          onClick={handleLogout}
+          className="w-full text-left rounded-xl px-3 py-2 text-sm opacity-70 hover:opacity-100 hover:bg-accent-soft/60 transition"
+        >
+          Выйти
+        </button>
+      </div>
+    </nav>
+  );
+}

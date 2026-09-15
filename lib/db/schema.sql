@@ -16,3 +16,13 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bookings_room ON bookings(room_id, status);
+
+-- Единственный админ-аккаунт сегодня; role закладывает будущие роли (ресепшен и т.д.),
+-- сами роли пока не реализуются.
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  email         TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin','reception')),
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);

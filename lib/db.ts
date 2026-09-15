@@ -1,6 +1,8 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { runMigrations } from "@/lib/db/migrate";
+import { ensureAdminSeeded } from "@/lib/db/users";
 
 const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "hotel.db");
 
@@ -14,6 +16,8 @@ function createConnection() {
   database.pragma("journal_mode = WAL");
   const schema = fs.readFileSync(path.join(process.cwd(), "lib/db/schema.sql"), "utf-8");
   database.exec(schema);
+  runMigrations(database);
+  ensureAdminSeeded(database);
   return database;
 }
 

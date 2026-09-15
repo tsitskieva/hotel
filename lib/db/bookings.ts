@@ -94,3 +94,15 @@ export function markNotified(id: number, channel: "telegram" | "email"): void {
   const column = channel === "telegram" ? "notified_telegram" : "notified_email";
   db.prepare(`UPDATE bookings SET ${column} = 1 WHERE id = ?`).run(id);
 }
+
+/** Доход за период — подтверждённые брони, заезд которых попадает в диапазон [from, to). */
+export function sumRevenue(from: string, to: string): number {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(total_price), 0) as total FROM bookings
+       WHERE status = 'confirmed' AND check_in >= ? AND check_in < ?`
+    )
+    .get(from, to) as { total: number };
+
+  return row.total;
+}

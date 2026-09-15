@@ -18,3 +18,8 @@ export type BookingInputParsed = z.infer<typeof bookingInputSchema>;
 export const statusUpdateSchema = z.object({
   status: z.enum(["confirmed", "pending", "cancelled"]),
 });
+
+export const loginSchema = z.object({
+  email: z.string().trim().min(1).max(200),
+  password: z.string().min(1).max(200),
+});

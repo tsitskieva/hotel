@@ -90,6 +90,7 @@ export const siteConfig: SiteConfig = {
         image: "/images/rooms/standard/standard-workspace.png",
       },
       pricePerNight: 6900,
+      unitsCount: 5,
       photo: "/images/rooms/standard/standard-main.png",
       gallery: [
         "/images/rooms/standard/standard-angle.png",
@@ -147,6 +148,7 @@ export const siteConfig: SiteConfig = {
         image: "/images/rooms/panoramic/panoramic-window-lounge.png",
       },
       pricePerNight: 8900,
+      unitsCount: 3,
       photo: "/images/rooms/panoramic/panoramic-main.png",
       gallery: [
         "/images/rooms/panoramic/panoramic-window-lounge.png",
@@ -204,6 +206,7 @@ export const siteConfig: SiteConfig = {
         image: "/images/rooms/suite/suite-living-room.png",
       },
       pricePerNight: 12900,
+      unitsCount: 2,
       photo: "/images/rooms/suite/suite-main.png",
       gallery: [
         "/images/rooms/suite/suite-living-room.png",
