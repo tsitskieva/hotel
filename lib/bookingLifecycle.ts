@@ -31,6 +31,12 @@ export const STATUS_LABELS: Record<BookingStatus, string> = {
  */
 export const BLOCKING_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
 
+/** Брони, которые приносят доход: подтверждённые, текущие и завершённые проживания */
+export const REVENUE_STATUSES: readonly BookingStatus[] = ["confirmed", "checked_in", "checked_out"];
+
+/** Гость действительно жил в отеле (или живёт сейчас) */
+export const STAY_STATUSES: readonly BookingStatus[] = ["checked_in", "checked_out"];
+
 /** Бронь ещё в работе — её данные можно редактировать. Остальные статусы — история. */
 export const EDITABLE_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
 

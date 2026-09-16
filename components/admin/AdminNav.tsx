@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 
 interface NavItem {
   label: string;
@@ -16,12 +17,19 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Шахматка", href: "/admin/chessboard" },
   { label: "Номера и цены", href: "/admin/rooms", comingSoon: true },
   { label: "Услуги", href: "/admin/services", comingSoon: true },
-  { label: "Гости", href: "/admin/guests", comingSoon: true },
+  { label: "Гости", href: "/admin/guests" },
 ];
 
 export function AdminNav() {
   const pathname = usePathname();
   const router = useRouter();
+  const activeItem = useRef<HTMLLIElement>(null);
+
+  // На телефоне меню прокручивается вбок: подтягиваем активный раздел в видимую часть,
+  // иначе непонятно, в каком разделе находишься
+  useEffect(() => {
+    activeItem.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [pathname]);
 
   async function handleLogout() {
     await fetch("/api/admin/auth/logout", { method: "POST" });
@@ -48,7 +56,7 @@ export function AdminNav() {
             );
           }
           return (
-            <li key={item.href} className="shrink-0">
+            <li key={item.href} ref={active ? activeItem : undefined} className="shrink-0">
               <Link
                 href={item.href}
                 aria-current={active ? "page" : undefined}

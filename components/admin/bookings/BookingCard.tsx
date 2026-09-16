@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { formatDate, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { NoteEditor } from "@/components/admin/NoteEditor";
+import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
 import {
@@ -53,16 +55,22 @@ async function patchBooking(id: number, body: object): Promise<{ booking?: Booki
   return { ...data, status: res.status };
 }
 
-export function BookingCard({ booking: initialBooking, today }: { booking: BookingRecord; today: string }) {
+export function BookingCard({
+  booking: initialBooking,
+  today,
+  guest,
+}: {
+  booking: BookingRecord;
+  today: string;
+  /** Карточка гостя этой брони; приходит с сервера и обновляется через router.refresh() */
+  guest: { id: number; bookingsCount: number } | null;
+}) {
   const router = useRouter();
   const [booking, setBooking] = useState(initialBooking);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState<Transition | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const [note, setNote] = useState(initialBooking.internalNote);
-  const [noteState, setNoteState] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
   const services = siteConfig.services.filter((s) => booking.upsellIds.includes(s.id));
@@ -93,18 +101,15 @@ export function BookingCard({ booking: initialBooking, today }: { booking: Booki
     }
   }
 
-  async function saveNote() {
-    setNoteState("saving");
-    try {
-      const result = await patchBooking(booking.id, { type: "note", internalNote: note });
-      if (result.status === 401) return router.push("/admin/login");
-      if (!result.booking) return setNoteState("error");
-      setBooking(result.booking);
-      setNote(result.booking.internalNote);
-      setNoteState("saved");
-    } catch {
-      setNoteState("error");
+  async function saveNote(draft: string): Promise<string | null> {
+    const result = await patchBooking(booking.id, { type: "note", internalNote: draft });
+    if (result.status === 401) {
+      router.push("/admin/login");
+      return null;
     }
+    if (!result.booking) return null;
+    setBooking(result.booking);
+    return result.booking.internalNote;
   }
 
   return (
@@ -221,6 +226,14 @@ export function BookingCard({ booking: initialBooking, today }: { booking: Booki
                   booking.contact
                 )}
               </p>
+              {guest && (
+                <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                  {guest.bookingsCount > 1 && <RepeatGuestBadge count={guest.bookingsCount} />}
+                  <Link href={`/admin/guests/${guest.id}`} className="text-accent hover:underline underline-offset-2">
+                    Карточка гостя →
+                  </Link>
+                </p>
+              )}
             </InfoBlock>
 
             <InfoBlock title="Проживание">
@@ -296,40 +309,14 @@ export function BookingCard({ booking: initialBooking, today }: { booking: Booki
         </>
       )}
 
-      <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
-        <div>
-          <label htmlFor="booking-internal-note" className="text-sm font-medium">
-            Внутренняя заметка
-          </label>
-          <p className="text-xs opacity-60">Видна только персоналу отеля — гостю не показывается</p>
-        </div>
-        <textarea
-          id="booking-internal-note"
-          rows={4}
-          maxLength={2000}
-          value={note}
-          onChange={(e) => {
-            setNote(e.target.value);
-            setNoteState("idle");
-          }}
-          placeholder="Например: поздний заезд около 23:00, просили детскую кроватку"
-          className="w-full rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent"
-        />
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={saveNote}
-            disabled={noteState === "saving" || note.trim() === booking.internalNote}
-            className={secondaryButton}
-          >
-            {noteState === "saving" ? "Сохраняем…" : "Сохранить заметку"}
-          </button>
-          <p aria-live="polite" className="text-sm">
-            {noteState === "saved" && <span className="opacity-60">Сохранено</span>}
-            {noteState === "error" && <span className="text-red-600">Не удалось сохранить заметку</span>}
-          </p>
-        </div>
-      </section>
+      <NoteEditor
+        id="booking-internal-note"
+        label="Внутренняя заметка"
+        hint="Видна только персоналу отеля — гостю не показывается"
+        placeholder="Например: поздний заезд около 23:00, просили детскую кроватку"
+        value={booking.internalNote}
+        onSave={saveNote}
+      />
     </div>
   );
 }

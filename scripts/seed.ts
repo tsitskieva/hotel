@@ -1,6 +1,7 @@
 import { siteConfig } from "@/config/site.config";
 import { db } from "@/lib/db";
 import { isBlockingStatus } from "@/lib/bookingLifecycle";
+import { normalizeContact } from "@/lib/guests";
 import { createBooking } from "@/lib/db/bookings";
 import { toISODate } from "@/lib/dates";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
@@ -111,7 +112,8 @@ function main() {
   const run = db.transaction(() => {
     if (reset) {
       db.prepare("DELETE FROM bookings").run();
-      db.prepare("DELETE FROM sqlite_sequence WHERE name = 'bookings'").run();
+      db.prepare("DELETE FROM guests").run();
+      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('bookings', 'guests')").run();
     }
 
     for (const seed of SEED_BOOKINGS) {
@@ -171,6 +173,12 @@ function main() {
       }
       created++;
     }
+
+    // Заметка о постоянном госте — видна в его карточке и напоминает, зачем она нужна
+    db.prepare("UPDATE guests SET notes = ? WHERE contact_type = 'phone' AND contact_key = ?").run(
+      "Постоянный гость, приезжает по работе. Предпочитает панорамный номер и поздний завтрак.",
+      normalizeContact("phone", "+7 900 000-00-09")
+    );
   });
 
   run();

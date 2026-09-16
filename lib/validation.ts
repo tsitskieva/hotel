@@ -41,6 +41,11 @@ export const bookingPatchSchema = z.discriminatedUnion("type", [
   bookingInputSchema.extend({ type: z.literal("details") }),
 ]);
 
+/** Заметка о госте — единственное, что меняется в карточке гостя: контакты берутся из броней */
+export const guestNotesSchema = z.object({
+  notes: z.string().trim().max(2000, "Заметка длиннее 2000 символов"),
+});
+
 export const loginSchema = z.object({
   email: z.string().trim().min(1).max(200),
   password: z.string().min(1).max(200),

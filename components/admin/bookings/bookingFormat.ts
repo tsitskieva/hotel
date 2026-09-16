@@ -76,6 +76,11 @@ export function formatTimestamp(value: string): string {
   });
 }
 
+/** Только дата из метки времени БД: «15.09.2026» */
+export function formatTimestampDate(value: string): string {
+  return new Date(`${value.replace(" ", "T")}Z`).toLocaleDateString("ru-RU");
+}
+
 /** Коды ошибок API броней → текст для администратора */
 const API_ERROR_MESSAGES: Record<string, string> = {
   unavailable: "На эти даты нет свободных номеров выбранного типа.",

@@ -54,7 +54,12 @@ const CREATE_STATUS_HINTS: Record<CreateStatus, string> = {
 };
 
 type Props =
-  | { mode: "create"; today: string }
+  | {
+      mode: "create";
+      today: string;
+      /** Бронь для уже известного гостя — из его карточки */
+      initialGuest?: Pick<BookingRecord, "guestName" | "contactType" | "contact">;
+    }
   | {
       mode: "edit";
       today: string;
@@ -68,6 +73,7 @@ export function BookingForm(props: Props) {
   const router = useRouter();
   const { today } = props;
   const initial = props.mode === "edit" ? props.booking : null;
+  const knownGuest = props.mode === "create" ? props.initialGuest : undefined;
   const checkInLocked = initial?.status === "checked_in";
 
   const [roomId, setRoomId] = useState(initial?.roomId ?? siteConfig.rooms[0]?.id ?? "");
@@ -75,9 +81,11 @@ export function BookingForm(props: Props) {
   const [checkOut, setCheckOut] = useState(initial?.checkOut ?? nextDay(today));
   const [guests, setGuests] = useState(initial?.guests ?? 1);
   const [upsellIds, setUpsellIds] = useState<string[]>(initial?.upsellIds ?? []);
-  const [guestName, setGuestName] = useState(initial?.guestName ?? "");
-  const [contactType, setContactType] = useState<ContactType>(initial?.contactType ?? "phone");
-  const [contact, setContact] = useState(initial?.contact ?? "");
+  const [guestName, setGuestName] = useState(initial?.guestName ?? knownGuest?.guestName ?? "");
+  const [contactType, setContactType] = useState<ContactType>(
+    initial?.contactType ?? knownGuest?.contactType ?? "phone"
+  );
+  const [contact, setContact] = useState(initial?.contact ?? knownGuest?.contact ?? "");
   const [status, setStatus] = useState<CreateStatus>("confirmed");
   const [internalNote, setInternalNote] = useState("");
   const [submitting, setSubmitting] = useState(false);

@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { upsertGuest } from "@/lib/db/guests";
+import type { ContactType } from "@/types";
 
 interface ColumnMigration {
   table: string;
@@ -68,8 +70,36 @@ function rebuildBookingsForLifecycle(db: Database.Database, schemaSql: string): 
   }).immediate();
 }
 
+/**
+ * Фаза D: у броней, созданных до появления гостей, guest_id пустой — находим или создаём гостя
+ * по контакту (в порядке создания броней, так что имя берётся из самой поздней). Новые брони
+ * привязываются сразу в createBooking, поэтому после первого запуска здесь ничего не делается.
+ * Индекс по guest_id — тоже здесь: в schema.sql его нельзя, на старой базе колонки ещё нет.
+ */
+function linkBookingsToGuests(db: Database.Database): void {
+  db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_guest ON bookings(guest_id)");
+
+  const unlinked = () =>
+    (db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE guest_id IS NULL").get() as { n: number }).n;
+  if (unlinked() === 0) return;
+
+  db.transaction(() => {
+    const rows = db
+      .prepare(
+        "SELECT id, guest_name, contact_type, contact FROM bookings WHERE guest_id IS NULL ORDER BY created_at, id"
+      )
+      .all() as { id: number; guest_name: string; contact_type: ContactType; contact: string }[];
+    const link = db.prepare("UPDATE bookings SET guest_id = ? WHERE id = ?");
+    for (const row of rows) {
+      const guestId = upsertGuest(db, { fullName: row.guest_name, contactType: row.contact_type, contact: row.contact });
+      link.run(guestId, row.id);
+    }
+  }).immediate();
+}
+
 export function runMigrations(db: Database.Database, schemaSql: string): void {
   rebuildBookingsForLifecycle(db, schemaSql);
+  linkBookingsToGuests(db);
 
   for (const migration of COLUMN_MIGRATIONS) {
     try {

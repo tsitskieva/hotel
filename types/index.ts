@@ -494,6 +494,8 @@ export interface BookingRecord {
   source: BookingSource;
   /** Заметка персонала. Гостю не показывается и в уведомления не уходит */
   internalNote: string;
+  /** Карточка гостя; проставляется при создании брони и смене контакта */
+  guestId: number | null;
   notifiedTelegram: boolean;
   notifiedEmail: boolean;
   /** Время в UTC, формат SQLite "ГГГГ-ММ-ДД ЧЧ:ММ:СС" — как у DEFAULT datetime('now') */
@@ -517,4 +519,31 @@ export interface BookingInput {
 export interface DateRange {
   checkIn: string;
   checkOut: string;
+}
+
+/** Гость: одна запись на контакт, к ней привязаны все его брони */
+export interface GuestRecord {
+  id: number;
+  /** Имя из последней записанной брони */
+  fullName: string;
+  contactType: ContactType;
+  contact: string;
+  /** Заметка о госте, видна только персоналу */
+  notes: string;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+/** Гость со сводкой по броням — считается при чтении, отдельно не хранится */
+export interface GuestWithStats extends GuestRecord {
+  /** Все обращения: брони в любом статусе, включая отменённые и заявки */
+  bookingsCount: number;
+  /** Сколько раз заезжал */
+  staysCount: number;
+  /** Сумма подтверждённых, текущих и завершённых броней */
+  revenue: number;
+  /** Когда оставил последнюю бронь — UTC "ГГГГ-ММ-ДД ЧЧ:ММ:СС" */
+  lastRequestAt: string | null;
+  /** Ближайший будущий заезд по заявке или подтверждённой брони */
+  nextCheckIn: string | null;
 }

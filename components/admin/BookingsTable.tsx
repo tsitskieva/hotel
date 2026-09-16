@@ -15,8 +15,9 @@ import type { BookingRecord } from "@/types";
  * Список броней: от 1280px — таблица, уже — карточки. Таблица из семи колонок рядом с меню
  * помещается только с этой ширины, иначе обрезается справа. Статус здесь только показывается:
  * действия с бронью — в её карточке, где видны все данные и правила переходов.
+ * В карточке гостя колонка гостя не нужна (showGuest={false}) — ссылкой становится номер брони.
  */
-export function BookingsTable({ bookings }: { bookings: BookingRecord[] }) {
+export function BookingsTable({ bookings, showGuest = true }: { bookings: BookingRecord[]; showGuest?: boolean }) {
   const router = useRouter();
 
   return (
@@ -26,7 +27,7 @@ export function BookingsTable({ bookings }: { bookings: BookingRecord[] }) {
           <thead>
             <tr className="text-left border-b border-black/10">
               <th className="px-4 py-3 font-medium">№</th>
-              <th className="px-4 py-3 font-medium">Гость</th>
+              {showGuest && <th className="px-4 py-3 font-medium">Гость</th>}
               <th className="px-4 py-3 font-medium">Номер</th>
               <th className="px-4 py-3 font-medium">Проживание</th>
               <th className="px-4 py-3 font-medium">Гостей</th>
@@ -38,23 +39,37 @@ export function BookingsTable({ bookings }: { bookings: BookingRecord[] }) {
             {bookings.map((booking) => (
               <tr
                 key={booking.id}
-                // Клик по строке — для мыши; с клавиатуры в карточку ведёт ссылка на имени гостя
+                // Клик по строке — для мыши; с клавиатуры в карточку ведёт ссылка (имя гостя или номер брони)
                 onClick={() => router.push(`/admin/bookings/${booking.id}`)}
                 className="border-b border-black/5 last:border-0 cursor-pointer hover:bg-accent-soft/30 transition"
               >
-                <td className="px-4 py-3 opacity-60 tabular-nums">{booking.id}</td>
-                <td className="px-4 py-3">
-                  <Link
-                    href={`/admin/bookings/${booking.id}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="font-medium hover:text-accent"
-                  >
-                    {booking.guestName}
-                  </Link>
-                  <p className="text-xs opacity-60">
-                    {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
-                  </p>
+                <td className="px-4 py-3 tabular-nums">
+                  {showGuest ? (
+                    <span className="opacity-60">{booking.id}</span>
+                  ) : (
+                    <Link
+                      href={`/admin/bookings/${booking.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-medium hover:text-accent"
+                    >
+                      №{booking.id}
+                    </Link>
+                  )}
                 </td>
+                {showGuest && (
+                  <td className="px-4 py-3">
+                    <Link
+                      href={`/admin/bookings/${booking.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-medium hover:text-accent"
+                    >
+                      {booking.guestName}
+                    </Link>
+                    <p className="text-xs opacity-60">
+                      {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
+                    </p>
+                  </td>
+                )}
                 <td className="px-4 py-3">{roomName(booking.roomId)}</td>
                 <td className="px-4 py-3">{stayLabel(booking.checkIn, booking.checkOut)}</td>
                 <td className="px-4 py-3">{booking.guests}</td>
@@ -77,10 +92,12 @@ export function BookingsTable({ bookings }: { bookings: BookingRecord[] }) {
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-medium">{booking.guestName}</p>
-                  <p className="text-xs opacity-60 break-words">
-                    {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
-                  </p>
+                  <p className="font-medium">{showGuest ? booking.guestName : `Бронь №${booking.id}`}</p>
+                  {showGuest && (
+                    <p className="text-xs opacity-60 break-words">
+                      {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
+                    </p>
+                  )}
                 </div>
                 <StatusBadge status={booking.status} />
               </div>
@@ -89,7 +106,8 @@ export function BookingsTable({ bookings }: { bookings: BookingRecord[] }) {
               </p>
               <p className="text-sm opacity-80">{stayLabel(booking.checkIn, booking.checkOut)}</p>
               <p className="mt-2 text-sm font-medium">
-                {formatPrice(booking.totalPrice)} <span className="opacity-50 font-normal">· №{booking.id}</span>
+                {formatPrice(booking.totalPrice)}
+                {showGuest && <span className="opacity-50 font-normal"> · №{booking.id}</span>}
               </p>
             </Link>
           </li>
