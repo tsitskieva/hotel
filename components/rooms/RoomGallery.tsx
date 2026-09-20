@@ -1,15 +1,32 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { RoomLightbox } from "@/components/rooms/RoomLightbox";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
-import type { Room } from "@/types";
+import type { ImageAsset, Room } from "@/types";
 
 export function RoomGallery({ room }: { room: Room }) {
-  const images = [room.photo, ...room.gallery];
+  /* Лайтбокс принимает кадры с собственными alt: на странице номера они выводятся из названия,
+     в других разделах (например, «Об отеле») приходят из данных. */
+  const photos: ImageAsset[] = [
+    { src: room.photo, alt: room.name },
+    ...room.gallery.map((src, i) => ({ src, alt: `${room.name} — вид ${i + 2}` })),
+  ];
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  // Плитка, с которой открыли: на неё возвращается фокус при закрытии.
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  function openLightbox(index: number, trigger: HTMLButtonElement) {
+    triggerRef.current = trigger;
+    setLightboxIndex(index);
+  }
+
+  function closeLightbox() {
+    setLightboxIndex(null);
+    triggerRef.current?.focus();
+  }
 
   return (
     <>
@@ -22,28 +39,28 @@ export function RoomGallery({ room }: { room: Room }) {
       >
         <button
           type="button"
-          onClick={() => setLightboxIndex(0)}
+          onClick={(e) => openLightbox(0, e.currentTarget)}
           className="group relative rounded-2xl overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full cursor-zoom-in"
         >
-          <Image src={images[0]} alt={room.name} fill unoptimized priority className="object-cover" />
+          <Image src={photos[0]!.src} alt={photos[0]!.alt} fill unoptimized priority className="object-cover" />
           <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
           <span
             className="absolute bottom-4 right-4 flex items-center gap-1.5 rounded-full bg-black/60 text-white
               text-sm px-4 py-2 backdrop-blur-sm"
           >
-            ▧ Все фото · {images.length}
+            ▧ Все фото · {photos.length}
           </span>
         </button>
 
         <div className="hidden lg:grid grid-cols-2 grid-rows-2 gap-3">
-          {images.slice(1, 5).map((src, i) => (
+          {photos.slice(1, 5).map((photo, i) => (
             <button
-              key={src}
+              key={photo.src}
               type="button"
-              onClick={() => setLightboxIndex(i + 1)}
+              onClick={(e) => openLightbox(i + 1, e.currentTarget)}
               className="group relative rounded-2xl overflow-hidden aspect-square cursor-zoom-in"
             >
-              <Image src={src} alt={`${room.name} — вид ${i + 2}`} fill unoptimized className="object-cover" />
+              <Image src={photo.src} alt={photo.alt} fill unoptimized className="object-cover" />
               <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
             </button>
           ))}
@@ -53,10 +70,10 @@ export function RoomGallery({ room }: { room: Room }) {
       <AnimatePresence>
         {lightboxIndex !== null && (
           <RoomLightbox
-            images={images}
-            alt={room.name}
+            photos={photos}
+            label={`Фотографии номера «${room.name}»`}
             initialIndex={lightboxIndex}
-            onClose={() => setLightboxIndex(null)}
+            onClose={closeLightbox}
           />
         )}
       </AnimatePresence>

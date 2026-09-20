@@ -1,3 +1,4 @@
+import { About } from "@/components/landing/About";
 import { Care } from "@/components/landing/Care";
 import { DirectBooking } from "@/components/landing/DirectBooking";
 import { Faq } from "@/components/landing/Faq";
@@ -23,6 +24,7 @@ export default function Home() {
       <BookingProvider>
       <Hero />
       <Rooms />
+      <About />
       <Care />
       <Location />
       <ReviewsTransition />

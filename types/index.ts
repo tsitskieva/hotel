@@ -107,6 +107,35 @@ export interface CareItem {
   description: string;
 }
 
+export interface AboutFact {
+  /** Крупная часть: «24», «5 минут», «с 2019» */
+  value: string;
+  /** Мелкая подпись под цифрой */
+  label: string;
+}
+
+export interface AboutSection {
+  /** Надзаголовок над заголовком секции */
+  eyebrow: string;
+  heading: string;
+  /** Количество абзацев не фиксировано: у другого отеля их может быть один или три */
+  paragraphs: string[];
+  button: { label: string; href: string };
+  /**
+   * Короткая строка фактов под кнопкой: 2–4 пункта. Цифра и подпись — отдельные поля,
+   * потому что формат у разных отелей разный: «24», «5 минут», «с 2019 года».
+   * Поля нет или список пуст — блока нет совсем.
+   */
+  facts?: AboutFact[];
+  /**
+   * Мозаика секции. Порядок задаёт раскладку: первый кадр — главный, он же крупнейший.
+   * Меньше 3 кадров — вместо мозаики один крупный кадр, 0 — секции нет совсем.
+   */
+  photos: ImageAsset[];
+  /** Декоративная подпись под мозаикой; нет значения — не выводится */
+  caption?: string;
+}
+
 export interface CareSection {
   eyebrow: string;
   heading: string;
@@ -420,10 +449,7 @@ export interface SiteConfig {
     subheadline: string;
     trustItems: string[];
   };
-  about: {
-    heading: string;
-    body: string;
-  };
+  about: AboutSection;
   rooms: Room[];
   services: Service[];
   /** Общая для всех номеров политика заезда/выезда — раздел "Условия проживания" на странице номера */
