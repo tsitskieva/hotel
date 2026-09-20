@@ -95,6 +95,7 @@ export async function PATCH(
     const quote = quoteStay(details, {
       excludeBookingId: bookingId,
       notBefore: details.checkIn !== booking.checkIn ? today : undefined,
+      requireActive: false,
     });
     if (!quote.ok) {
       return NextResponse.json({ error: quote.error }, { status: stayErrorStatus(quote.error) });

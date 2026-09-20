@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { siteConfig } from "@/config/site.config";
 import { requireSession } from "@/lib/auth/requireSession";
 import { freeUnitsForStay } from "@/lib/availability";
 import { MAX_STAY_NIGHTS } from "@/lib/bookingQuote";
 import { getBookedRanges } from "@/lib/db/bookings";
 import { nightsBetween } from "@/lib/pricing";
+import { getRooms } from "@/lib/rooms";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "invalid_dates" }, { status: 400 });
   }
 
-  const rooms = siteConfig.rooms.map((room) => ({
+  const rooms = getRooms().map((room) => ({
     roomId: room.id,
     unitsCount: room.unitsCount,
     free: freeUnitsForStay(

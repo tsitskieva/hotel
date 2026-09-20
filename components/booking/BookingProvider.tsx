@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSearchParams } from "next/navigation";
-import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useRoomAvailability, type AvailabilityState } from "@/components/booking/useRoomAvailability";
 import { nightsBetween } from "@/lib/pricing";
 import type { ContactType } from "@/types";
@@ -97,6 +97,7 @@ function parseCount(value: string | null, fallback: number, min: number): number
  */
 function BookingUrlSync() {
   const searchParams = useSearchParams();
+  const { rooms } = useCatalog();
   const { setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom } = useBooking();
   const applied = useRef(false);
 
@@ -110,7 +111,7 @@ function BookingUrlSync() {
 
     // На странице номера номер зафиксирован путём (roomId), а не query — ?room= в URL
     // не должен тихо переопределять lockRoom.
-    if (!lockRoom && room && siteConfig.rooms.some((r) => r.id === room)) {
+    if (!lockRoom && room && rooms.some((r) => r.id === room)) {
       setSelectedRoomId(room);
     }
 
@@ -132,7 +133,7 @@ function BookingUrlSync() {
       setDates(checkIn, checkOut);
       setStep("rooms");
     }
-  }, [searchParams, setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom]);
+  }, [searchParams, setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom, rooms]);
 
   return null;
 }

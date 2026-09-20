@@ -26,12 +26,12 @@ function CloseIcon() {
 interface Props {
   open: boolean;
   onClose: () => void;
-  /** Название выбранного номера — в панели оно единственное указание, что именно бронируется */
+  /** Название выбранного номера — в панели оно единственное указание, на что заявка */
   roomName: string;
 }
 
 /**
- * Панель бронирования каталога: гость не уходит со страницы /rooms и не попадает в отдельный
+ * Панель заявки в каталоге: гость не уходит со страницы /rooms и не попадает в отдельный
  * интерфейс — внутри тот же BookingWidget, что и на странице номера (variant="narrow": даты,
  * гости, свёрнутые услуги, итог), только шаг контактов открывается прямо здесь.
  *
@@ -105,7 +105,7 @@ export function BookingDrawer({ open, onClose, roomName }: Props) {
         <div className="fixed inset-0 z-[60]">
           <motion.button
             type="button"
-            aria-label="Закрыть панель бронирования"
+            aria-label="Закрыть панель заявки"
             onClick={onClose}
             className="absolute inset-0 w-full h-full bg-black/45 cursor-default"
             initial={{ opacity: 0 }}
@@ -130,7 +130,7 @@ export function BookingDrawer({ open, onClose, roomName }: Props) {
           >
             <div className="shrink-0 flex items-start justify-between gap-4 px-5 md:px-6 pt-5 pb-4 border-b border-black/8">
               <div className="min-w-0">
-                <p className="text-xs uppercase tracking-wide text-accent">Бронирование</p>
+                <p className="text-xs uppercase tracking-wide text-accent">Заявка</p>
                 <h2 id={titleId} className="mt-1 text-xl font-semibold truncate">
                   {roomName}
                 </h2>
@@ -138,7 +138,7 @@ export function BookingDrawer({ open, onClose, roomName }: Props) {
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Закрыть панель бронирования"
+                aria-label="Закрыть панель заявки"
                 className="shrink-0 -mr-1 p-1.5 rounded-lg opacity-60 hover:opacity-100 hover:text-accent transition"
               >
                 <CloseIcon />
@@ -146,7 +146,7 @@ export function BookingDrawer({ open, onClose, roomName }: Props) {
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <BookingWidget variant="narrow" proceedLabel="Продолжить бронирование" surface="panel" />
+              <BookingWidget variant="narrow" surface="panel" />
             </div>
           </motion.div>
         </div>

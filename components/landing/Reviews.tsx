@@ -155,7 +155,7 @@ export function Reviews() {
             href="#booking-panel"
             className="shrink-0 rounded-xl bg-accent text-white px-5 py-2.5 font-medium hover:brightness-110 transition"
           >
-            Проверить даты
+            {siteConfig.booking.cta.checkDates}
           </a>
         </motion.div>
       </div>

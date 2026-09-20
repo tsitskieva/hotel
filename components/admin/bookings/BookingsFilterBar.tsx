@@ -25,7 +25,7 @@ export function BookingsFilterBar({
       method="get"
       action="/admin/bookings"
       role="search"
-      aria-label="Поиск и фильтр броней"
+      aria-label="Поиск и фильтр заявок и броней"
       className="bg-card rounded-2xl shadow-sm p-4 md:p-5 grid grid-cols-2 gap-3 xl:grid-cols-[minmax(12rem,1fr)_auto_auto_auto_auto] xl:items-end"
     >
       <div className="col-span-2 md:col-span-1 flex flex-col gap-1.5">

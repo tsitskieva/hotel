@@ -14,10 +14,8 @@ export const nightsWord = (n: number) => plural(n, "ночь", "ночи", "но
 export const adultsWord = (n: number) => plural(n, "взрослый", "взрослых", "взрослых");
 export const childrenWord = (n: number) => plural(n, "ребёнок", "ребёнка", "детей");
 export const guestsWord = (n: number) => plural(n, "гость", "гостя", "гостей");
-export const roomsWord = (n: number) => plural(n, "номер", "номера", "номеров");
-/** Согласуется с roomsWord: «1 номер доступен», «2 номера доступны», «5 номеров доступно» */
-export const availableWord = (n: number) => plural(n, "доступен", "доступны", "доступно");
-export const variantsWord = (n: number) => plural(n, "вариант", "варианта", "вариантов");
+/** «1 категория номеров», «2 категории номеров», «5 категорий номеров» */
+export const categoriesWord = (n: number) => plural(n, "категория", "категории", "категорий");
 
 /** Родительный падеж — после «до» и «для»: «до 2 гостей», «для 3 гостей», «для 1 гостя». */
 export const guestsGenitive = (n: number) => (n === 1 ? "гостя" : "гостей");

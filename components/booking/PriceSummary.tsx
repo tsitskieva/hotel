@@ -1,6 +1,6 @@
 "use client";
 
-import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
 import {
@@ -13,6 +13,7 @@ import {
 import type { PricingLine } from "@/lib/pricing";
 
 export function PriceSummary() {
+  const { services } = useCatalog();
   const { checkIn, checkOut, nights, guests, adults, children } = useBooking();
   const { room, lines, total } = useBookingTotals();
 
@@ -21,7 +22,7 @@ export function PriceSummary() {
       return `${room?.name ?? "Номер"} × ${line.quantity} ${nightsWord(line.quantity)}`;
     }
 
-    const service = siteConfig.services.find((s) => s.id === line.serviceId);
+    const service = services.find((s) => s.id === line.serviceId);
     if (!service) return "Услуга";
 
     switch (service.unit) {
@@ -39,7 +40,7 @@ export function PriceSummary() {
   if (!room || nights <= 0) {
     return (
       <div className="border-t border-black/10 pt-4">
-        <p className="text-sm opacity-60">Выберите даты и номер — покажем итоговую стоимость.</p>
+        <p className="text-sm opacity-60">Выберите даты и номер — покажем предварительную стоимость.</p>
       </div>
     );
   }
@@ -47,7 +48,7 @@ export function PriceSummary() {
   return (
     <div className="border-t border-black/10 pt-3.5">
       <h3 className="font-sans! text-base font-semibold">
-        Итого за {nights} {nightsWord(nights)}
+        Предварительная стоимость за {nights} {nightsWord(nights)}
       </h3>
       <p className="mt-0.5 text-xs opacity-60">
         {checkIn && checkOut ? `${formatDateRange(checkIn, checkOut)} · ` : ""}
@@ -67,9 +68,12 @@ export function PriceSummary() {
       </dl>
 
       <div className="mt-3 pt-3 border-t border-black/10 flex items-baseline justify-between gap-3">
-        <span className="text-sm font-medium">Итого</span>
+        <span className="text-sm font-medium">Предварительная стоимость</span>
         <span className="text-2xl font-semibold tabular-nums">{formatPrice(total)}</span>
       </div>
+      {/* Требование модели заявки: цена до ответа администратора не окончательная,
+          и гость должен видеть это рядом с суммой, а не догадываться. */}
+      <p className="mt-1.5 text-xs opacity-60">Окончательную сумму подтвердит администратор</p>
     </div>
   );
 }

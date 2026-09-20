@@ -4,6 +4,7 @@ import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { ContactCta } from "@/components/layout/ContactCta";
 import { formatServicePrice } from "@/components/booking/formatting";
+import { getServiceById } from "@/lib/db/services";
 import { ServicesHero } from "@/components/services/ServicesHero";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
@@ -14,23 +15,27 @@ import type { FeaturedService } from "@/types";
 
 const page = siteConfig.servicesPage;
 
+// Цены услуг редактируются в админке — страница собирается на каждый запрос
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: `${page?.meta.title ?? "Услуги отеля"} — ${siteConfig.business.name}`,
   description: page?.meta.description,
 };
 
 /**
- * Цена карточки берётся только из siteConfig.services — той же записи, по которой считают форма
- * бронирования и сервер. Опечатка в serviceId не должна тихо спрятать цену: страница собирается
- * статически, поэтому ошибка остановит `next build` и будет видна сразу в dev.
+ * Цена карточки берётся из той же записи услуги, по которой считают форма бронирования и сервер,
+ * — теперь из БД, где её меняет администратор. Услугу могли снять с предложения или удалить
+ * опечаткой в serviceId: тогда карточка остаётся без цены, а не роняет всю страницу услуг.
  */
 function withPrice(service: FeaturedService): ServiceCardData {
   if (!service.serviceId) return service;
-  const source = siteConfig.services.find((s) => s.id === service.serviceId);
-  if (!source) {
-    throw new Error(
-      `servicesPage.featured: у услуги "${service.id}" serviceId "${service.serviceId}" не найден в siteConfig.services`
+  const source = getServiceById(service.serviceId);
+  if (!source || !source.isActive) {
+    console.warn(
+      `servicesPage.featured: услуга "${service.serviceId}" не найдена или снята с предложения — карточка "${service.id}" покажется без цены`
     );
+    return service;
   }
   return { ...service, priceLabel: formatServicePrice(source) };
 }

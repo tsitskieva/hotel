@@ -78,7 +78,7 @@ export function Header() {
               href={hasBookingAnchor ? "#booking" : "/rooms"}
               className="shrink-0 rounded-xl bg-accent text-white px-5 py-2.5 font-medium hover:brightness-110 transition"
             >
-              Проверить даты
+              {siteConfig.booking.cta.checkDates}
             </a>
           </div>
         </div>

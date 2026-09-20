@@ -47,17 +47,13 @@ export function ConfirmationMessage() {
         tabIndex={-1}
         className="mt-4 text-xl md:text-2xl font-semibold focus:outline-none"
       >
-        Бронирование отправлено
+        Заявка отправлена
       </h3>
       {/* Текст приходит с сервера: он различает мгновенное подтверждение и заявку,
           ожидающую администратора — подменять его на общий «спасибо» нельзя. */}
       <p className="mt-1.5 text-sm opacity-75">{result.message}</p>
 
       <dl className="mt-5 rounded-xl bg-accent-soft/40 px-4 py-4 text-sm space-y-2">
-        <div className="flex justify-between gap-4">
-          <dt className="opacity-65">Заявка</dt>
-          <dd className="font-medium">№{result.id}</dd>
-        </div>
         {room && (
           <div className="flex justify-between gap-4">
             <dt className="opacity-65">Номер</dt>
@@ -77,7 +73,7 @@ export function ConfirmationMessage() {
           <dd className="font-medium text-right">{guestsLabel(adults, children)}</dd>
         </div>
         <div className="flex justify-between gap-4 pt-2 border-t border-black/10">
-          <dt className="opacity-65">Итого</dt>
+          <dt className="opacity-65">Предварительная стоимость</dt>
           <dd className="text-lg font-semibold">{formatPrice(result.total)}</dd>
         </div>
       </dl>
@@ -106,7 +102,7 @@ export function ConfirmationMessage() {
           onClick={resetBooking}
           className="text-sm text-accent font-medium hover:brightness-110 transition"
         >
-          Оформить ещё одну бронь
+          Отправить ещё одну заявку
         </button>
       </div>
     </div>

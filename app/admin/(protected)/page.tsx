@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { siteConfig } from "@/config/site.config";
 import { getDashboardCounts, sumRevenue } from "@/lib/db/bookings";
+import { getActiveRooms } from "@/lib/rooms";
 import { toISODate } from "@/lib/dates";
 import { requireSession } from "@/lib/auth/requireSession";
 import { StatCard } from "@/components/admin/dashboard/StatCard";
@@ -19,9 +19,10 @@ export default async function AdminDashboardPage() {
   const tomorrow = toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
 
   const counts = getDashboardCounts(today);
-  const totalUnits = siteConfig.rooms.reduce((sum, r) => sum + r.unitsCount, 0);
+  const rooms = getActiveRooms();
+  const totalUnits = rooms.reduce((sum, r) => sum + r.unitsCount, 0);
   // Нижняя граница 0 на случай перебронирования сверх unitsCount в старых данных
-  const freeUnits = siteConfig.rooms.reduce(
+  const freeUnits = rooms.reduce(
     (sum, room) => sum + Math.max(0, room.unitsCount - (counts.occupiedByRoom[room.id] ?? 0)),
     0
   );

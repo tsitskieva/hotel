@@ -11,6 +11,14 @@ import { RoomAmenities } from "@/components/rooms/RoomAmenities";
 import { RoomFeature } from "@/components/rooms/RoomFeature";
 import { RoomConditions } from "@/components/rooms/RoomConditions";
 import { OtherRooms } from "@/components/rooms/OtherRooms";
+import { CatalogProvider } from "@/components/catalog/CatalogProvider";
+import { listActiveServices } from "@/lib/db/services";
+import { getActiveRooms } from "@/lib/rooms";
+
+
+// Цены и состав номеров меняются в админке — страница собирается на каждый запрос,
+// иначе гость видел бы цены, вмороженные в сборку.
+export const dynamic = "force-dynamic";
 
 export function generateStaticParams() {
   return siteConfig.rooms.map((room) => ({ roomId: room.id }));
@@ -28,19 +36,22 @@ export async function generateMetadata({
 
 export default async function RoomPage({ params }: { params: Promise<{ roomId: string }> }) {
   const { roomId } = await params;
-  const room = siteConfig.rooms.find((r) => r.id === roomId);
+  const rooms = getActiveRooms();
+  // Снятый с продажи номер для гостя не существует
+  const room = rooms.find((r) => r.id === roomId);
 
   if (!room) {
     notFound();
   }
 
-  const otherRooms = siteConfig.rooms.filter((r) => r.id !== room.id);
+  const otherRooms = rooms.filter((r) => r.id !== room.id);
 
   return (
     <>
       {/* Провайдер оборачивает только intro/галерею/story: этим блокам нужен useBooking()
           (кнопка "Проверить даты", breadcrumb "Главная", sticky-виджет). Amenities/Feature/
           Conditions/OtherRooms статичны и в контексте бронирования не нуждаются. */}
+      <CatalogProvider rooms={rooms} services={listActiveServices()}>
       <RoomPageProvider roomId={room.id}>
         <div className="px-6 md:px-12 pt-10 md:pt-14">
           <div className="max-w-[var(--container-width)] mx-auto">
@@ -53,6 +64,7 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
           </div>
         </div>
       </RoomPageProvider>
+      </CatalogProvider>
 
       <div className="px-6 md:px-12">
         <div className="max-w-[var(--container-width)] mx-auto">

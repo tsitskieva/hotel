@@ -78,7 +78,7 @@ export function Hero() {
           <DateCheckPanel
             variant="card"
             target="hero"
-            submitLabel="Найти номер"
+            submitLabel={siteConfig.directBooking.submitLabel}
             onSubmitSuccess={() => {
               setStep("rooms");
               shareDatesInUrl();

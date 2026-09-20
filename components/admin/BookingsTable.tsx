@@ -4,21 +4,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatPrice, guestsWord } from "@/components/booking/formatting";
 import { StatusBadge } from "@/components/admin/StatusBadge";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import {
   CONTACT_TYPE_LABELS,
   roomName,
   stayLabel,
 } from "@/components/admin/bookings/bookingFormat";
+import { recordNoun } from "@/lib/bookingLifecycle";
 import type { BookingRecord } from "@/types";
 
 /**
- * Список броней: от 1280px — таблица, уже — карточки. Таблица из семи колонок рядом с меню
+ * Список заявок и броней: от 1280px — таблица, уже — карточки. Таблица из семи колонок рядом с меню
  * помещается только с этой ширины, иначе обрезается справа. Статус здесь только показывается:
- * действия с бронью — в её карточке, где видны все данные и правила переходов.
- * В карточке гостя колонка гостя не нужна (showGuest={false}) — ссылкой становится номер брони.
+ * действия — в карточке записи, где видны все данные и правила переходов.
+ * В карточке гостя колонка гостя не нужна (showGuest={false}) — ссылкой становится номер записи.
  */
 export function BookingsTable({ bookings, showGuest = true }: { bookings: BookingRecord[]; showGuest?: boolean }) {
   const router = useRouter();
+  const catalog = useCatalog();
 
   return (
     <>
@@ -39,7 +42,7 @@ export function BookingsTable({ bookings, showGuest = true }: { bookings: Bookin
             {bookings.map((booking) => (
               <tr
                 key={booking.id}
-                // Клик по строке — для мыши; с клавиатуры в карточку ведёт ссылка (имя гостя или номер брони)
+                // Клик по строке — для мыши; с клавиатуры в карточку ведёт ссылка (имя гостя или номер записи)
                 onClick={() => router.push(`/admin/bookings/${booking.id}`)}
                 className="border-b border-black/5 last:border-0 cursor-pointer hover:bg-accent-soft/30 transition"
               >
@@ -70,7 +73,7 @@ export function BookingsTable({ bookings, showGuest = true }: { bookings: Bookin
                     </p>
                   </td>
                 )}
-                <td className="px-4 py-3">{roomName(booking.roomId)}</td>
+                <td className="px-4 py-3">{roomName(catalog, booking.roomId)}</td>
                 <td className="px-4 py-3">{stayLabel(booking.checkIn, booking.checkOut)}</td>
                 <td className="px-4 py-3">{booking.guests}</td>
                 <td className="px-4 py-3 whitespace-nowrap">{formatPrice(booking.totalPrice)}</td>
@@ -92,7 +95,9 @@ export function BookingsTable({ bookings, showGuest = true }: { bookings: Bookin
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-medium">{showGuest ? booking.guestName : `Бронь №${booking.id}`}</p>
+                  <p className="font-medium">
+                    {showGuest ? booking.guestName : `${recordNoun(booking.status)} №${booking.id}`}
+                  </p>
                   {showGuest && (
                     <p className="text-xs opacity-60 break-words">
                       {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
@@ -102,7 +107,7 @@ export function BookingsTable({ bookings, showGuest = true }: { bookings: Bookin
                 <StatusBadge status={booking.status} />
               </div>
               <p className="mt-3 text-sm">
-                {roomName(booking.roomId)} · {booking.guests} {guestsWord(booking.guests)}
+                {roomName(catalog, booking.roomId)} · {booking.guests} {guestsWord(booking.guests)}
               </p>
               <p className="text-sm opacity-80">{stayLabel(booking.checkIn, booking.checkOut)}</p>
               <p className="mt-2 text-sm font-medium">

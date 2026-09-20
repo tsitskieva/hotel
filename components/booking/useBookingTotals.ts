@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { calculateBreakdown } from "@/lib/pricing";
 
@@ -10,13 +10,14 @@ import { calculateBreakdown } from "@/lib/pricing";
  * показывают одни и те же числа, посчитанные общей с сервером логикой.
  */
 export function useBookingTotals() {
+  const { rooms, services: catalogServices } = useCatalog();
   const { nights, guests, selectedRoomId, upsellIds } = useBooking();
 
-  const room = siteConfig.rooms.find((r) => r.id === selectedRoomId) ?? null;
+  const room = rooms.find((r) => r.id === selectedRoomId) ?? null;
 
   const services = useMemo(
-    () => siteConfig.services.filter((service) => upsellIds.includes(service.id)),
-    [upsellIds]
+    () => catalogServices.filter((service) => upsellIds.includes(service.id)),
+    [catalogServices, upsellIds]
   );
 
   const lines = useMemo(() => {

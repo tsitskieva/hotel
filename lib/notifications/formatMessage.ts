@@ -1,4 +1,7 @@
 import { siteConfig } from "@/config/site.config";
+import { recordNoun } from "@/lib/bookingLifecycle";
+import { getServiceById } from "@/lib/db/services";
+import { getRoomById } from "@/lib/rooms";
 import type { BookingRecord } from "@/types";
 
 const contactTypeLabel: Record<BookingRecord["contactType"], string> = {
@@ -7,13 +10,11 @@ const contactTypeLabel: Record<BookingRecord["contactType"], string> = {
 };
 
 export function formatBookingMessage(booking: BookingRecord): string {
-  const room = siteConfig.rooms.find((r) => r.id === booking.roomId);
-  const services = booking.upsellIds
-    .map((id) => siteConfig.services.find((s) => s.id === id)?.name)
-    .filter(Boolean);
+  const room = getRoomById(booking.roomId);
+  const services = booking.upsellIds.map((id) => getServiceById(id)?.name).filter(Boolean);
 
   const lines = [
-    `Новая бронь — ${siteConfig.business.name}`,
+    `Новая ${recordNoun(booking.status).toLowerCase()} — ${siteConfig.business.name}`,
     `Гость: ${booking.guestName}`,
     `${contactTypeLabel[booking.contactType]}: ${booking.contact}`,
     `Номер: ${room?.name ?? booking.roomId}`,

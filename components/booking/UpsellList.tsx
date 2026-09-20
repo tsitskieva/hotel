@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { formatServicePrice } from "@/components/booking/formatting";
 
@@ -30,6 +31,7 @@ function PlusIcon({ open }: { open: boolean }) {
  * пересчёт стоимости не изменились — меняется только момент его показа.
  */
 export function UpsellList() {
+  const { services } = useCatalog();
   const { upsellIds, toggleUpsell } = useBooking();
   const [open, setOpen] = useState(false);
   const prefersReducedMotion = useReducedMotion();
@@ -40,7 +42,7 @@ export function UpsellList() {
 
   const copy = siteConfig.directBooking.servicesAccordion;
   const selectedCount = upsellIds.length;
-  const selectedNames = siteConfig.services
+  const selectedNames = services
     .filter((service) => upsellIds.includes(service.id))
     .map((service) => service.name)
     .join(", ");
@@ -88,7 +90,7 @@ export function UpsellList() {
             className="overflow-hidden"
           >
             <div className="px-3.5 pb-1.5 pt-1 border-t border-black/8">
-              {siteConfig.services.map((service) => (
+              {services.map((service) => (
                 <label
                   key={service.id}
                   className="flex items-center gap-3 py-2 border-b border-black/8 last:border-0 cursor-pointer group"

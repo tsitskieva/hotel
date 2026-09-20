@@ -13,10 +13,10 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Дашборд", href: "/admin" },
-  { label: "Брони", href: "/admin/bookings" },
+  { label: "Заявки и брони", href: "/admin/bookings" },
   { label: "Шахматка", href: "/admin/chessboard" },
-  { label: "Номера и цены", href: "/admin/rooms", comingSoon: true },
-  { label: "Услуги", href: "/admin/services", comingSoon: true },
+  { label: "Номера и цены", href: "/admin/rooms" },
+  { label: "Услуги", href: "/admin/services" },
   { label: "Гости", href: "/admin/guests" },
 ];
 
@@ -44,7 +44,7 @@ export function AdminNav() {
       </div>
       <ul className="px-3 pb-4 md:pb-8 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible">
         {NAV_ITEMS.map((item) => {
-          // Раздел подсвечен и на вложенных страницах: карточка брони — это тоже «Брони»
+          // Раздел подсвечен и на вложенных страницах: карточка заявки — это тоже «Заявки и брони»
           const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
           if (item.comingSoon) {
             return (

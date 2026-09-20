@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { BookingDrawer } from "@/components/booking/BookingDrawer";
 import { withStay } from "@/components/booking/stayParams";
@@ -70,7 +71,7 @@ export function RoomsCatalog() {
     return () => observer.disconnect();
   }, []);
 
-  const rooms = siteConfig.rooms;
+  const { rooms } = useCatalog();
   const hasDates = Boolean(checkIn && checkOut) && nights > 0;
 
   const controls = useMemo(() => deriveCatalogControls(rooms), [rooms]);

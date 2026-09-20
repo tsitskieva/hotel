@@ -39,7 +39,7 @@ export function RoomsSearch({ onSubmitSuccess }: { onSubmitSuccess: () => void }
       <DateCheckPanel
         variant="card"
         target="rooms"
-        submitLabel="Проверить доступность"
+        submitLabel={siteConfig.directBooking.submitLabel}
         onSubmitSuccess={onSubmitSuccess}
       />
 

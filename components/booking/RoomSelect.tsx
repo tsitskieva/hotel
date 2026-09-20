@@ -1,6 +1,6 @@
 "use client";
 
-import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 
 interface Props {
   value: string | null;
@@ -9,6 +9,8 @@ interface Props {
 }
 
 export function RoomSelect({ value, onChange, disabled }: Props) {
+  const { rooms } = useCatalog();
+
   return (
     <label className="block">
       <span className="block text-sm font-medium mb-1.5">Номер</span>
@@ -21,7 +23,7 @@ export function RoomSelect({ value, onChange, disabled }: Props) {
         <option value="" disabled>
           Выберите номер
         </option>
-        {siteConfig.rooms.map((room) => (
+        {rooms.map((room) => (
           <option key={room.id} value={room.id}>
             {room.name} — от {room.pricePerNight.toLocaleString("ru-RU")} ₽/ночь
           </option>

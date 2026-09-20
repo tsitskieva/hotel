@@ -1,10 +1,11 @@
-import { siteConfig } from "@/config/site.config";
 import { db } from "@/lib/db";
 import { isBlockingStatus } from "@/lib/bookingLifecycle";
 import { normalizeContact } from "@/lib/guests";
 import { createBooking } from "@/lib/db/bookings";
 import { toISODate } from "@/lib/dates";
+import { listActiveServices } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
+import { getActiveRooms } from "@/lib/rooms";
 import type { BookingSource, BookingStatus, ContactType } from "@/types";
 
 /**
@@ -17,13 +18,13 @@ import type { BookingSource, BookingStatus, ContactType } from "@/types";
  */
 
 interface SeedBooking {
-  /** Позиция типа номера в siteConfig.rooms */
+  /** Позиция типа номера среди продающихся */
   room: number;
   /** Заезд и выезд — смещение в днях от сегодня */
   from: number;
   to: number;
   guests: number;
-  /** Позиции в siteConfig.services */
+  /** Позиции среди действующих услуг */
   services: number[];
   guestName: string;
   contactType: ContactType;
@@ -94,9 +95,10 @@ function main() {
     return;
   }
 
-  const { rooms, services } = siteConfig;
+  const rooms = getActiveRooms();
+  const services = listActiveServices();
   if (rooms.length === 0) {
-    console.log("В siteConfig.rooms нет номеров — сидировать нечего.");
+    console.log("Нет номеров в продаже — сидировать нечего.");
     return;
   }
 

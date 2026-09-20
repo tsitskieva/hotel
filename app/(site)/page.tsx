@@ -8,10 +8,19 @@ import { Reviews } from "@/components/landing/Reviews";
 import { ReviewsTransition } from "@/components/landing/ReviewsTransition";
 import { Rooms } from "@/components/landing/Rooms";
 import { BookingProvider } from "@/components/booking/BookingProvider";
+import { CatalogProvider } from "@/components/catalog/CatalogProvider";
+import { listActiveServices } from "@/lib/db/services";
+import { getActiveRooms } from "@/lib/rooms";
+
+
+// Цены и состав номеров меняются в админке — страница собирается на каждый запрос,
+// иначе гость видел бы цены, вмороженные в сборку.
+export const dynamic = "force-dynamic";
 
 export default function Home() {
   return (
-    <BookingProvider>
+    <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
+      <BookingProvider>
       <Hero />
       <Rooms />
       <Care />
@@ -21,6 +30,7 @@ export default function Home() {
       <DirectBooking />
       <Faq />
       <Footer />
-    </BookingProvider>
+      </BookingProvider>
+    </CatalogProvider>
   );
 }

@@ -7,7 +7,7 @@ import { ClockIcon, WalletIcon } from "@/components/services/ServiceIcons";
 import type { FeaturedService } from "@/types";
 
 export interface ServiceCardData extends FeaturedService {
-  /** Строка цены, уже посчитанная на сервере из siteConfig.services (см. services/page.tsx) */
+  /** Строка цены, уже посчитанная на сервере по записи услуги в БД (см. services/page.tsx) */
   priceLabel?: string;
 }
 

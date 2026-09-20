@@ -3,11 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useBooking } from "@/components/booking/BookingProvider";
 import {
-  availableWord,
+  categoriesWord,
   formatDateRange,
   guestsLabel,
-  roomsWord,
-  variantsWord,
 } from "@/components/booking/formatting";
 import {
   EMPTY_FILTERS,
@@ -93,10 +91,7 @@ export function RoomsToolbar({
   if (hasDates && availability.status === "loading") {
     heading = "Проверяем доступность";
   } else if (hasDates && availableCount !== null) {
-    heading =
-      availableCount > 0
-        ? `${availableCount} ${roomsWord(availableCount)} ${availableWord(availableCount)}`
-        : "На эти даты всё занято";
+    heading = availableCount > 0 ? "Подходящие варианты" : "На эти даты всё занято";
   }
 
   const showFeatureRow = controls.enabled && !controls.useFilterPanel && controls.features.length > 0;
@@ -113,7 +108,7 @@ export function RoomsToolbar({
           <div className="flex items-center gap-3">
             <h2 className="text-2xl md:text-3xl font-semibold">{heading}</h2>
             <span className="shrink-0 rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent">
-              {shownCount} {variantsWord(shownCount)}
+              {shownCount} {categoriesWord(shownCount)} номеров
             </span>
           </div>
 

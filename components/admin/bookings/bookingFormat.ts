@@ -1,5 +1,5 @@
-import { siteConfig } from "@/config/site.config";
 import { formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
+import type { Catalog } from "@/components/catalog/CatalogProvider";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
 import type { BookingRecord, ContactType } from "@/types";
 
@@ -25,22 +25,29 @@ export function contactHref(contactType: ContactType, contact: string): string |
   return /^[A-Za-z0-9_]{4,}$/.test(username) ? `https://t.me/${username}` : null;
 }
 
-export function roomName(roomId: string): string {
-  return siteConfig.rooms.find((r) => r.id === roomId)?.name ?? roomId;
+export function roomName(catalog: Catalog, roomId: string): string {
+  return catalog.rooms.find((r) => r.id === roomId)?.name ?? roomId;
 }
 
 /** Названия услуг; услуга, которой больше нет в конфиге, помечается, а не пропадает молча */
-export function serviceNames(upsellIds: string[]): string[] {
-  return upsellIds.map(
-    (id) => siteConfig.services.find((s) => s.id === id)?.name ?? `${id} (больше не предлагается)`
-  );
+export function serviceNames(catalog: Catalog, upsellIds: string[]): string[] {
+  return upsellIds.map((id) => {
+    const service = catalog.services.find((s) => s.id === id);
+    if (!service) return `${id} (услуга удалена)`;
+    return service.isActive ? service.name : `${service.name} (снята с предложения)`;
+  });
 }
 
 /** Подпись строки разбивки стоимости — как в итоге формы бронирования на сайте */
-export function pricingLineLabel(line: PricingLine, booking: Pick<BookingRecord, "roomId" | "guests">, nights: number): string {
-  if (line.kind === "room") return `${roomName(booking.roomId)} × ${nights} ${nightsWord(nights)}`;
+export function pricingLineLabel(
+  catalog: Catalog,
+  line: PricingLine,
+  booking: Pick<BookingRecord, "roomId" | "guests">,
+  nights: number
+): string {
+  if (line.kind === "room") return `${roomName(catalog, booking.roomId)} × ${nights} ${nightsWord(nights)}`;
 
-  const service = siteConfig.services.find((s) => s.id === line.serviceId);
+  const service = catalog.services.find((s) => s.id === line.serviceId);
   if (!service) return "Услуга";
   const g = `${booking.guests} ${guestsWord(booking.guests)}`;
   const n = `${nights} ${nightsWord(nights)}`;
@@ -88,7 +95,9 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   invalid_dates: "Проверьте даты: выезд должен быть позже заезда, срок — не больше 180 ночей.",
   past_date: "Дата заезда уже прошла.",
   unknown_room: "Такого типа номера нет.",
-  unknown_service: "Одна из услуг больше не предлагается.",
+  unknown_service: "Одной из услуг больше нет.",
+  room_inactive: "Этот тип номера снят с продажи — верните его в разделе «Номера и цены».",
+  service_inactive: "Эта услуга снята с предложения — верните её в разделе «Услуги».",
   check_in_not_today: "Сразу заселить можно только с заездом сегодня.",
   check_in_locked: "Гость уже заехал — дату заезда изменить нельзя.",
   not_editable: "Завершённую или отменённую бронь изменить нельзя.",

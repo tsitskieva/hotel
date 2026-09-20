@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { freeUnitsForStay } from "@/lib/availability";
 import type { DateRange } from "@/types";
 
@@ -27,11 +27,12 @@ interface Resolved {
  * Занятость всех номеров на выбранные даты.
  *
  * Заменяет собой блокировку занятых дат, которая раньше жила в календаре
- * внутри виджета: даты теперь вводятся полем, а «Доступные номера» честно
+ * внутри виджета: даты теперь вводятся полем, а «Подходящие варианты» честно
  * показывают, что свободно. Серверная проверка при создании брони остаётся
  * авторитетной — это подсказка гостю, а не замена защите.
  */
 export function useRoomAvailability(checkIn: string | null, checkOut: string | null) {
+  const { rooms } = useCatalog();
   const [resolved, setResolved] = useState<Resolved | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -50,7 +51,7 @@ export function useRoomAvailability(checkIn: string | null, checkOut: string | n
     let active = true;
 
     Promise.all(
-      siteConfig.rooms.map(async (room) => {
+      rooms.map(async (room) => {
         const res = await fetch(`/api/availability?roomId=${encodeURIComponent(room.id)}`, {
           signal: controller.signal,
         });
@@ -80,7 +81,7 @@ export function useRoomAvailability(checkIn: string | null, checkOut: string | n
       active = false;
       controller.abort();
     };
-  }, [enabled, key, checkIn, checkOut]);
+  }, [enabled, key, checkIn, checkOut, rooms]);
 
   const retryAvailability = useCallback(() => setAttempt((n) => n + 1), []);
 

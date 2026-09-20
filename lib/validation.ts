@@ -46,6 +46,31 @@ export const guestNotesSchema = z.object({
   notes: z.string().trim().max(2000, "Заметка длиннее 2000 символов"),
 });
 
+/**
+ * Правка типа номера в админке. null в цене или описании — «вернуть значение из конфига»:
+ * структура номера остаётся в config/site.config.ts, база хранит только отличия.
+ */
+export const roomOverrideSchema = z.object({
+  pricePerNight: z.number().int().min(0, "Цена не может быть отрицательной").max(10_000_000).nullable(),
+  description: z.string().trim().max(500, "Описание длиннее 500 символов").nullable(),
+  isActive: z.boolean(),
+});
+
+const serviceFields = {
+  name: z.string().trim().min(1, "Укажите название").max(120),
+  description: z.string().trim().max(500, "Описание длиннее 500 символов").default(""),
+  price: z.number().int().min(0, "Цена не может быть отрицательной").max(10_000_000),
+  unit: z.enum(["once", "per_night", "per_person", "per_person_per_night"]),
+};
+
+export const serviceCreateSchema = z.object(serviceFields);
+
+/** Одно действие за запрос: правка данных услуги либо снятие с предложения и возврат */
+export const servicePatchSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("details"), ...serviceFields }),
+  z.object({ type: z.literal("active"), isActive: z.boolean() }),
+]);
+
 export const loginSchema = z.object({
   email: z.string().trim().min(1).max(200),
   password: z.string().min(1).max(200),

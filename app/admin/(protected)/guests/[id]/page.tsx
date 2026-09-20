@@ -73,7 +73,7 @@ export default async function AdminGuestPage({ params }: { params: Promise<{ id:
           )}
         </p>
         {otherNames.length > 0 && (
-          <p className="mt-1 text-sm opacity-60">Другие имена в бронях: {otherNames.join(", ")}</p>
+          <p className="mt-1 text-sm opacity-60">Другие имена в обращениях: {otherNames.join(", ")}</p>
         )}
       </div>
 
@@ -96,9 +96,9 @@ export default async function AdminGuestPage({ params }: { params: Promise<{ id:
       <GuestNotes guestId={guest.id} notes={guest.notes} />
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-xl font-semibold">История броней</h2>
+        <h2 className="text-xl font-semibold">История обращений</h2>
         {bookings.length === 0 ? (
-          <p className="text-sm opacity-60">Броней с этим контактом больше нет.</p>
+          <p className="text-sm opacity-60">Обращений с этим контактом больше нет.</p>
         ) : (
           <BookingsTable bookings={bookings} showGuest={false} />
         )}

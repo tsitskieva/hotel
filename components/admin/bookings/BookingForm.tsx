@@ -3,8 +3,8 @@
 import { addDays, format, parseISO } from "date-fns";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { siteConfig } from "@/config/site.config";
 import { formatPrice, formatServicePrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { apiErrorMessage } from "@/components/admin/bookings/bookingFormat";
 import { ADMIN_CREATE_STATUSES, STATUS_LABELS } from "@/lib/bookingLifecycle";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
@@ -71,12 +71,13 @@ type Props =
 /** Форма брони в админке: ручное создание (звонок, гость без записи) и изменение данных. */
 export function BookingForm(props: Props) {
   const router = useRouter();
+  const { rooms, services } = useCatalog();
   const { today } = props;
   const initial = props.mode === "edit" ? props.booking : null;
   const knownGuest = props.mode === "create" ? props.initialGuest : undefined;
   const checkInLocked = initial?.status === "checked_in";
 
-  const [roomId, setRoomId] = useState(initial?.roomId ?? siteConfig.rooms[0]?.id ?? "");
+  const [roomId, setRoomId] = useState(initial?.roomId ?? rooms.find((r) => r.isActive)?.id ?? rooms[0]?.id ?? "");
   const [checkIn, setCheckIn] = useState(initial?.checkIn ?? today);
   const [checkOut, setCheckOut] = useState(initial?.checkOut ?? nextDay(today));
   const [guests, setGuests] = useState(initial?.guests ?? 1);
@@ -91,7 +92,11 @@ export function BookingForm(props: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const room = siteConfig.rooms.find((r) => r.id === roomId);
+  const room = rooms.find((r) => r.id === roomId);
+  // Новую бронь оформляем только на то, что сейчас продаётся. У открытой брони номер или услугу
+  // могли снять с продажи позже — их оставляем в списке, иначе правка брони подменила бы её состав.
+  const bookableRooms = rooms.filter((r) => r.isActive || r.id === initial?.roomId);
+  const bookableServices = services.filter((s) => s.isActive || initial?.upsellIds.includes(s.id));
   const datesValid = /^\d{4}-\d{2}-\d{2}$/.test(checkIn) && /^\d{4}-\d{2}-\d{2}$/.test(checkOut) && checkIn < checkOut;
   const nights = datesValid ? nightsBetween(checkIn, checkOut) : 0;
 
@@ -136,9 +141,9 @@ export function BookingForm(props: Props) {
       pricePerNight: room.pricePerNight,
       nights,
       guests,
-      services: siteConfig.services.filter((s) => upsellIds.includes(s.id)),
+      services: services.filter((s) => upsellIds.includes(s.id)),
     });
-  }, [room, nights, guests, upsellIds]);
+  }, [room, nights, guests, upsellIds, services]);
 
   function handleCheckInChange(value: string) {
     setCheckIn(value);
@@ -243,7 +248,7 @@ export function BookingForm(props: Props) {
             }
           >
             <select id="booking-room" value={roomId} onChange={(e) => setRoomId(e.target.value)} className={fieldClass}>
-              {siteConfig.rooms.map((r) => {
+              {bookableRooms.map((r) => {
                 const free = freeFor(r.id);
                 return (
                   <option key={r.id} value={r.id}>
@@ -275,14 +280,14 @@ export function BookingForm(props: Props) {
         </div>
       </section>
 
-      {siteConfig.services.length > 0 && (
+      {bookableServices.length > 0 && (
         <fieldset className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
           <legend className="sr-only">Дополнительные услуги</legend>
           <h2 className="text-lg font-semibold" aria-hidden="true">
             Дополнительные услуги
           </h2>
           <div className="grid gap-2 sm:grid-cols-2">
-            {siteConfig.services.map((service) => (
+            {bookableServices.map((service) => (
               <label
                 key={service.id}
                 className="flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm cursor-pointer hover:bg-accent-soft/30 has-[:checked]:border-accent"

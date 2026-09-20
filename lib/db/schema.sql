@@ -31,6 +31,34 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE INDEX IF NOT EXISTS idx_bookings_room ON bookings(room_id, status);
 CREATE INDEX IF NOT EXISTS idx_bookings_dates ON bookings(check_in, check_out);
 
+-- Что администратор поменял у типа номера. Структура номера (фото, галерея, удобства,
+-- вместимость, количество номеров) остаётся в config/site.config.ts: её через админку не меняют.
+-- Нет строки или NULL в колонке — берётся значение из конфига (см. lib/rooms.ts).
+CREATE TABLE IF NOT EXISTS room_overrides (
+  room_id         TEXT PRIMARY KEY,
+  price_per_night INTEGER,
+  description     TEXT,
+  is_active       INTEGER NOT NULL DEFAULT 1,
+  updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Услуги, в отличие от номеров, полностью живут в БД: их нужно добавлять и убирать из админки,
+-- а оверлеем поверх конфига добавить новую услугу нельзя. config.services — начальное наполнение
+-- при первом запуске (lib/db/services.ts), дальше источник истины — эта таблица.
+-- «Удаление» услуги — is_active = 0: старые брони ссылаются на неё в upsell_ids.
+CREATE TABLE IF NOT EXISTS services (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  price       INTEGER NOT NULL,
+  unit        TEXT NOT NULL CHECK (unit IN ('once','per_night','per_person','per_person_per_night')),
+  photo       TEXT NOT NULL DEFAULT '',
+  is_active   INTEGER NOT NULL DEFAULT 1,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT
+);
+
 -- Гость узнаётся по нормализованному контакту (lib/guests.ts): телефон — цифры, Telegram — ник
 -- в нижнем регистре. Имя и контакт — как в последней записанной брони. Связь bookings.guest_id
 -- проставляет lib/db/bookings.ts; индекс по ней и заполнение для старых броней — lib/db/migrate.ts.

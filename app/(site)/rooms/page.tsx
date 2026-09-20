@@ -5,6 +5,10 @@ import { BookingProvider } from "@/components/booking/BookingProvider";
 import { BookingUrlWriter } from "@/components/booking/BookingUrlWriter";
 import { HeaderCtaFocusBridge } from "@/components/booking/HeaderCtaFocusBridge";
 import { RoomsCatalog } from "@/components/rooms-catalog/RoomsCatalog";
+import { CatalogProvider } from "@/components/catalog/CatalogProvider";
+import { listActiveServices } from "@/lib/db/services";
+import { getActiveRooms } from "@/lib/rooms";
+
 
 export const metadata: Metadata = {
   title: `Номера и люксы — ${siteConfig.business.name}`,
@@ -17,14 +21,20 @@ export const metadata: Metadata = {
  * на главной, поэтому даты из ссылки (/rooms?checkIn=…) подхватываются BookingUrlSync,
  * а проверка занятости стартует сама.
  */
+// Цены и состав номеров меняются в админке — страница собирается на каждый запрос,
+// иначе гость видел бы цены, вмороженные в сборку.
+export const dynamic = "force-dynamic";
+
 export default function RoomsPage() {
   return (
     <>
-      <BookingProvider>
-        <HeaderCtaFocusBridge target="rooms" />
-        <BookingUrlWriter />
-        <RoomsCatalog />
-      </BookingProvider>
+      <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
+        <BookingProvider>
+          <HeaderCtaFocusBridge target="rooms" />
+          <BookingUrlWriter />
+          <RoomsCatalog />
+        </BookingProvider>
+      </CatalogProvider>
       <Footer />
     </>
   );

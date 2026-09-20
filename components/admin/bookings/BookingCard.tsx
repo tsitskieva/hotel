@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { siteConfig } from "@/config/site.config";
 import { formatDate, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { NoteEditor } from "@/components/admin/NoteEditor";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { StatusBadge } from "@/components/admin/StatusBadge";
@@ -22,10 +22,11 @@ import {
 import {
   DESTRUCTIVE_TRANSITIONS,
   STATUS_LABELS,
-  TRANSITION_LABELS,
   allowedTransitions,
   isEditableStatus,
+  recordNoun,
   transitionBlocker,
+  transitionLabel,
 } from "@/lib/bookingLifecycle";
 import { calculateBreakdown, nightsBetween } from "@/lib/pricing";
 import type { BookingRecord, BookingStatus } from "@/types";
@@ -72,10 +73,11 @@ export function BookingCard({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const catalog = useCatalog();
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
-  const services = siteConfig.services.filter((s) => booking.upsellIds.includes(s.id));
+  const services = catalog.services.filter((s) => booking.upsellIds.includes(s.id));
   const breakdown = calculateBreakdown({
-    pricePerNight: siteConfig.rooms.find((r) => r.id === booking.roomId)?.pricePerNight ?? 0,
+    pricePerNight: catalog.rooms.find((r) => r.id === booking.roomId)?.pricePerNight ?? 0,
     nights,
     guests: booking.guests,
     services,
@@ -116,10 +118,12 @@ export function BookingCard({
     <div className="flex flex-col gap-6">
       <div>
         <Link href="/admin/bookings" className="text-sm opacity-70 hover:opacity-100 hover:text-accent">
-          ← Все брони
+          ← К списку
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-semibold">Бронь №{booking.id}</h1>
+          <h1 className="text-3xl font-semibold">
+            {recordNoun(booking.status)} №{booking.id}
+          </h1>
           <StatusBadge status={booking.status} />
         </div>
         <p className="mt-1 text-sm opacity-60" suppressHydrationWarning>
@@ -128,13 +132,14 @@ export function BookingCard({
       </div>
 
       {transitions.length > 0 && (
-        <section aria-label="Действия с бронью" className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
+        <section aria-label={`Действия с ${recordNoun(booking.status, "ins")} №${booking.id}`} className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
           {confirming ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm font-medium">
                 {confirming === "cancelled"
-                  ? `Отменить бронь №${booking.id}? Номер освободится, вернуть бронь будет нельзя.`
-                  : `Отметить, что гость не явился? Номер освободится, вернуть бронь будет нельзя.`}
+                  ? `${transitionLabel(booking.status, "cancelled")} №${booking.id}? ` +
+                    `Номер освободится, вернуть ${recordNoun(booking.status, "acc")} будет нельзя.`
+                  : `Отметить, что гость не явился? Номер освободится, вернуть ${recordNoun(booking.status, "acc")} будет нельзя.`}
               </p>
               <div className="flex gap-2">
                 <button
@@ -153,7 +158,7 @@ export function BookingCard({
                   disabled={busy}
                   className="rounded-xl bg-red-700 text-white px-4 py-2 text-sm font-medium hover:brightness-110 transition disabled:opacity-60"
                 >
-                  {busy ? "Сохраняем…" : `Да, ${TRANSITION_LABELS[confirming].toLowerCase()}`}
+                  {busy ? "Сохраняем…" : `Да, ${transitionLabel(booking.status, confirming).toLowerCase()}`}
                 </button>
               </div>
             </div>
@@ -176,7 +181,7 @@ export function BookingCard({
                         : `${secondaryButton} ${destructive ? "text-red-700" : ""}`
                     }
                   >
-                    {TRANSITION_LABELS[to]}
+                    {transitionLabel(booking.status, to)}
                   </button>
                 );
               })}
@@ -237,7 +242,7 @@ export function BookingCard({
             </InfoBlock>
 
             <InfoBlock title="Проживание">
-              <p className="text-lg font-medium">{roomName(booking.roomId)}</p>
+              <p className="text-lg font-medium">{roomName(catalog, booking.roomId)}</p>
               <p className="mt-1 text-sm">
                 {formatDate(booking.checkIn)} — {formatDate(booking.checkOut)} · {nights} {nightsWord(nights)}
               </p>
@@ -245,7 +250,7 @@ export function BookingCard({
                 {booking.guests} {guestsWord(booking.guests)}
               </p>
               {booking.upsellIds.length > 0 && (
-                <p className="mt-2 text-sm opacity-80">Услуги: {serviceNames(booking.upsellIds).join(", ")}</p>
+                <p className="mt-2 text-sm opacity-80">Услуги: {serviceNames(catalog, booking.upsellIds).join(", ")}</p>
               )}
             </InfoBlock>
 
@@ -253,18 +258,19 @@ export function BookingCard({
               <dl className="flex flex-col gap-1.5 text-sm">
                 {breakdown.map((line) => (
                   <div key={line.serviceId ?? "room"} className="flex justify-between gap-4">
-                    <dt className="opacity-80">{pricingLineLabel(line, booking, nights)}</dt>
+                    <dt className="opacity-80">{pricingLineLabel(catalog, line, booking, nights)}</dt>
                     <dd className="whitespace-nowrap">{formatPrice(line.amount)}</dd>
                   </div>
                 ))}
                 <div className="mt-2 pt-2 border-t border-black/10 flex justify-between gap-4 font-semibold">
-                  <dt>Сумма брони</dt>
+                  <dt>Сумма {recordNoun(booking.status, "gen")}</dt>
                   <dd className="whitespace-nowrap">{formatPrice(booking.totalPrice)}</dd>
                 </div>
               </dl>
               {breakdownTotal !== booking.totalPrice && (
                 <p className="mt-2 text-xs opacity-60">
-                  Разбивка — по текущим ценам. Цены изменились после бронирования, сумма брони осталась прежней.
+                  Разбивка — по текущим ценам. Цены изменились позже, сумма {recordNoun(booking.status, "gen")}{" "}
+                  осталась прежней.
                 </p>
               )}
             </InfoBlock>
@@ -298,12 +304,13 @@ export function BookingCard({
           {isEditableStatus(booking.status) ? (
             <div>
               <button type="button" onClick={() => setEditing(true)} className={secondaryButton}>
-                Изменить данные брони
+                Изменить данные
               </button>
             </div>
           ) : (
             <p className="text-sm opacity-60">
-              Бронь в статусе «{STATUS_LABELS[booking.status]}» — данные больше не меняются, заметку можно дополнить.
+              {recordNoun(booking.status)} в статусе «{STATUS_LABELS[booking.status]}» — данные больше не
+              меняются, заметку можно дополнить.
             </p>
           )}
         </>

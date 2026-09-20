@@ -48,7 +48,7 @@ export default async function AdminBookingsPage({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold">Брони</h1>
+        <h1 className="text-3xl font-semibold">Заявки и брони</h1>
         <Link
           href="/admin/bookings/new"
           className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
@@ -61,11 +61,11 @@ export default async function AdminBookingsPage({
 
       {total === 0 ? (
         <div className="bg-card rounded-2xl shadow-sm p-8 text-center">
-          <p className="font-medium">{hasFilters ? "Ничего не найдено" : "Броней пока нет"}</p>
+          <p className="font-medium">{hasFilters ? "Ничего не найдено" : "Заявок и броней пока нет"}</p>
           <p className="mt-1 text-sm opacity-60">
             {hasFilters
               ? "Попробуйте изменить поиск или сбросить фильтр."
-              : "Брони с сайта и созданные вручную появятся здесь."}
+              : "Заявки с сайта и брони, созданные вручную, появятся здесь."}
           </p>
         </div>
       ) : (

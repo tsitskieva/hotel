@@ -1,8 +1,9 @@
-import { siteConfig } from "@/config/site.config";
 import { freeUnitsForStay } from "@/lib/availability";
 import { getBookedRanges } from "@/lib/db/bookings";
+import { getServiceById } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
-import type { Room } from "@/types";
+import { getRoomById } from "@/lib/rooms";
+import type { ResolvedRoom } from "@/types";
 
 export type StayError =
   | "unknown_room"
@@ -10,7 +11,9 @@ export type StayError =
   | "invalid_dates"
   | "past_date"
   | "too_many_guests"
-  | "unavailable";
+  | "unavailable"
+  | "room_inactive"
+  | "service_inactive";
 
 /** HTTP-статус ответа: занятость — конфликт с чужими бронями, остальное — неверный запрос */
 export function stayErrorStatus(error: StayError): 400 | 409 {
@@ -25,7 +28,7 @@ export interface StayRequest {
   upsellIds: string[];
 }
 
-export type StayQuote = { ok: true; room: Room; totalPrice: number } | { ok: false; error: StayError };
+export type StayQuote = { ok: true; room: ResolvedRoom; totalPrice: number } | { ok: false; error: StayError };
 
 /**
  * Верхняя граница срока: проверка свободных номеров перебирает ночи, и запрос с выездом
@@ -43,13 +46,31 @@ export const MAX_STAY_NIGHTS = 180;
  */
 export function quoteStay(
   stay: StayRequest,
-  options: { notBefore?: string; excludeBookingId?: number } = {}
+  options: {
+    notBefore?: string;
+    excludeBookingId?: number;
+    /**
+     * Новая бронь: номер и услуги должны сейчас предлагаться. При редактировании старой брони —
+     * false: номер могли снять с продажи, а услугу убрать уже после того, как гость её выбрал,
+     * и это не повод запретить правку дат.
+     */
+     requireActive?: boolean;
+  } = {}
 ): StayQuote {
-  const room = siteConfig.rooms.find((r) => r.id === stay.roomId);
-  if (!room) return { ok: false, error: "unknown_room" };
+  const requireActive = options.requireActive ?? true;
 
-  const services = siteConfig.services.filter((s) => stay.upsellIds.includes(s.id));
-  if (services.length !== new Set(stay.upsellIds).size) return { ok: false, error: "unknown_service" };
+  // Цены берём из базы (lib/rooms.ts, lib/db/services.ts): администратор меняет их в админке,
+  // и расчёт обязан совпадать с тем, что видит гость на сайте.
+  const room = getRoomById(stay.roomId);
+  if (!room) return { ok: false, error: "unknown_room" };
+  if (requireActive && !room.isActive) return { ok: false, error: "room_inactive" };
+
+  const services = [...new Set(stay.upsellIds)].map((id) => getServiceById(id));
+  if (services.some((service) => !service)) return { ok: false, error: "unknown_service" };
+  const selected = services.filter((service) => service !== undefined);
+  if (requireActive && selected.some((service) => !service.isActive)) {
+    return { ok: false, error: "service_inactive" };
+  }
 
   const nights = nightsBetween(stay.checkIn, stay.checkOut);
   if (stay.checkIn >= stay.checkOut || nights > MAX_STAY_NIGHTS) return { ok: false, error: "invalid_dates" };
@@ -65,7 +86,7 @@ export function quoteStay(
     pricePerNight: room.pricePerNight,
     nights,
     guests: stay.guests,
-    services,
+    services: selected,
   });
 
   return { ok: true, room, totalPrice };

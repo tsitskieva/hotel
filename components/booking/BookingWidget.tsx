@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
 import { ConfirmationMessage } from "@/components/booking/ConfirmationMessage";
@@ -36,7 +37,7 @@ function LockIcon() {
 interface Props {
   /** narrow — колонка на странице номера: без списка вариантов и без второй колонки */
   variant?: "full" | "narrow";
-  /** Подпись кнопки перехода к контактам. В панели каталога — «Продолжить бронирование» */
+  /** Подпись кнопки перехода к контактам. По умолчанию — общая надпись из конфига. */
   proceedLabel?: string;
   /**
    * panel — виджет лежит в выезжающей панели бронирования: своя карточка ему не нужна,
@@ -47,7 +48,7 @@ interface Props {
 
 export function BookingWidget({
   variant = "full",
-  proceedLabel = "Забронировать",
+  proceedLabel = siteConfig.booking.cta.proceed,
   surface = "card",
 }: Props) {
   const {
@@ -70,6 +71,7 @@ export function BookingWidget({
   const { room } = useBookingTotals();
   const prefersReducedMotion = useReducedMotion();
 
+  const { rooms } = useCatalog();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gateMessage, setGateMessage] = useState<string | null>(null);
@@ -87,7 +89,7 @@ export function BookingWidget({
   const capacityExceeded = room ? guests > room.capacity : false;
   const canProceed = Boolean(room) && datesValid && !roomUnavailable && !capacityExceeded;
 
-  const roomThatFits = siteConfig.rooms.find(
+  const roomThatFits = rooms.find(
     (r) => r.capacity >= guests && !unavailableIds.includes(r.id)
   );
 
@@ -96,7 +98,7 @@ export function BookingWidget({
       setGateMessage(
         !datesValid
           ? "Проверьте даты и количество гостей в строке выше."
-          : "Выберите свободный номер, который вмещает всех гостей."
+          : "Выберите подходящий вариант, который вмещает всех гостей."
       );
       return;
     }

@@ -61,6 +61,32 @@ export const TRANSITION_LABELS: Record<Exclude<BookingStatus, "pending">, string
   no_show: "Гость не явился",
 };
 
+/**
+ * Как называется запись в этом статусе. До ответа администратора гость оставил заявку,
+ * бронирование появляется только после подтверждения — админка называет это теми же
+ * словами, что и сайт.
+ */
+const RECORD_NOUNS = {
+  request: { nom: "Заявка", gen: "заявки", acc: "заявку", ins: "заявкой" },
+  booking: { nom: "Бронь", gen: "брони", acc: "бронь", ins: "бронью" },
+} as const;
+
+export function recordNoun(
+  status: BookingStatus,
+  form: keyof (typeof RECORD_NOUNS)["request"] = "nom"
+): string {
+  return RECORD_NOUNS[status === "pending" ? "request" : "booking"][form];
+}
+
+/**
+ * Подпись перехода с учётом того, откуда он делается: не подтверждённую заявку
+ * отклоняют, подтверждённую бронь отменяют. Статус в обоих случаях один — «Отменена».
+ */
+export function transitionLabel(from: BookingStatus, to: Exclude<BookingStatus, "pending">): string {
+  if (to === "cancelled" && from === "pending") return "Отклонить заявку";
+  return TRANSITION_LABELS[to];
+}
+
 /** Необратимые действия — интерфейс переспрашивает перед ними */
 export const DESTRUCTIVE_TRANSITIONS: readonly BookingStatus[] = ["cancelled", "no_show"];
 

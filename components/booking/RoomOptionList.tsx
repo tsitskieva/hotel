@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { formatDateRange, formatPrice, guestsLabel } from "@/components/booking/formatting";
 import { withStay } from "@/components/booking/stayParams";
@@ -26,6 +27,7 @@ function ChevronRightIcon() {
 }
 
 export function RoomOptionList() {
+  const { rooms } = useCatalog();
   const {
     checkIn,
     checkOut,
@@ -41,7 +43,7 @@ export function RoomOptionList() {
   const headingId = useId();
 
   const { status, unavailableRoomIds } = availability;
-  const allBusy = status === "ready" && unavailableRoomIds.length === siteConfig.rooms.length;
+  const allBusy = status === "ready" && unavailableRoomIds.length === rooms.length;
 
   const subtitle = [
     checkIn && checkOut ? formatDateRange(checkIn, checkOut) : null,
@@ -53,7 +55,7 @@ export function RoomOptionList() {
   return (
     <div>
       <h3 id={headingId} className="font-sans! text-base font-semibold">
-        Доступные номера
+        Подходящие варианты
       </h3>
       <p className="mt-1 text-sm opacity-65">{subtitle}</p>
 
@@ -68,7 +70,7 @@ export function RoomOptionList() {
             status === "loading" ? "opacity-60" : ""
           }`}
         >
-          {siteConfig.rooms.map((room, index) => {
+          {rooms.map((room, index) => {
             const selected = room.id === selectedRoomId;
             const unavailable = unavailableRoomIds.includes(room.id);
             /* На мобильном по умолчанию видна одна карточка — выбранная, а пока
@@ -137,7 +139,7 @@ export function RoomOptionList() {
                         {room.area} м² · {room.layoutDetail}
                       </span>
                       <span className="block mt-0.5 text-xs opacity-65">
-                        {unavailable ? "Занят на выбранные даты" : room.highlight}
+                        {unavailable ? "Предварительно занят на эти даты" : room.highlight}
                       </span>
                     </span>
 
@@ -187,10 +189,11 @@ export function RoomOptionList() {
 
 /** Состояния проверки занятости: идёт / не удалось / всё занято. */
 function AvailabilityNotice() {
+  const { rooms } = useCatalog();
   const { availability, retryAvailability, setStep } = useBooking();
   const allBusy =
     availability.status === "ready" &&
-    availability.unavailableRoomIds.length === siteConfig.rooms.length;
+    availability.unavailableRoomIds.length === rooms.length;
 
   if (availability.status === "loading") {
     return (

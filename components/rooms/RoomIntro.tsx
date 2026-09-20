@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { AreaIcon, BedIcon, CapacityIcon, SignatureIcon } from "@/components/rooms/RoomIcons";
 import { bedValueForDisplay } from "@/components/rooms/formatting";
@@ -62,7 +63,7 @@ export function RoomIntro({ room }: { room: Room }) {
           onClick={() => requestDateFocus("section")}
           className="shrink-0 rounded-xl bg-accent text-white px-6 py-3 text-base font-medium hover:brightness-110 transition"
         >
-          Проверить даты
+          {siteConfig.booking.cta.checkDates}
         </button>
       </div>
     </div>

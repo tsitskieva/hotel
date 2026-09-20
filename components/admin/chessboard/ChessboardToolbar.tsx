@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { siteConfig } from "@/config/site.config";
 import { formatDate } from "@/components/booking/formatting";
+import type { ResolvedRoom } from "@/types";
 
 export const CHESSBOARD_PERIODS = [7, 14, 30] as const;
 export type ChessboardPeriod = (typeof CHESSBOARD_PERIODS)[number];
@@ -30,12 +30,14 @@ const navButton = "rounded-xl border border-black/10 px-3 py-2 text-sm hover:bg-
  * и сохраняются кнопкой «назад».
  */
 export function ChessboardToolbar({
+  rooms,
   query,
   defaults,
   shiftedBack,
   shiftedForward,
   lastDay,
 }: {
+  rooms: ResolvedRoom[];
   query: ChessboardQuery;
   defaults: ChessboardQuery;
   shiftedBack: string;
@@ -77,12 +79,12 @@ export function ChessboardToolbar({
             </Link>
           ))}
         </div>
-        {siteConfig.rooms.length > 1 && (
+        {rooms.length > 1 && (
           <div className="flex flex-wrap gap-1" role="group" aria-label="Тип номера">
             <Link href={href({ room: "" })} aria-current={!query.room ? "true" : undefined} className={`${segment} ${!query.room ? segmentActive : segmentIdle}`}>
               Все номера
             </Link>
-            {siteConfig.rooms.map((room) => (
+            {rooms.map((room) => (
               <Link
                 key={room.id}
                 href={href({ room: room.id })}

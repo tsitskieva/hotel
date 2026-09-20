@@ -75,6 +75,17 @@ export interface Room {
   gallery: string[];
 }
 
+/**
+ * Номер, каким его видят сайт и админка: структура из конфига, цена/описание/доступность —
+ * с учётом правок администратора (lib/rooms.ts).
+ */
+export interface ResolvedRoom extends Room {
+  /** Снят с продажи в админке — на сайте не показывается и забронировать нельзя */
+  isActive: boolean;
+  /** Цена или описание отличаются от заданных в конфиге */
+  isCustomised: boolean;
+}
+
 export type ServiceUnit = "once" | "per_night" | "per_person" | "per_person_per_night";
 
 export interface Service {
@@ -84,6 +95,11 @@ export interface Service {
   price: number;
   unit: ServiceUnit;
   photo: string;
+}
+
+/** Услуга из БД: в отличие от Service в конфиге, её можно снять с предложения */
+export interface ServiceRecord extends Service {
+  isActive: boolean;
 }
 
 export interface CareItem {
@@ -457,9 +473,27 @@ export interface SiteConfig {
      * поэтому появление этого текста означает договорённость с конкретным отелем.
      */
     priceNote?: string;
+    /**
+     * Подписи действий заявки. Одно действие — одна надпись на весь сайт: кнопка входа
+     * в форму стоит в шапке, карточках номеров, отзывах и каталоге, и расходиться
+     * по файлам она не должна.
+     */
+    cta: {
+      /** Вход в форму, когда даты ещё не выбраны */
+      checkDates: string;
+      /** Тот же вход, когда даты уже выбраны */
+      changeDates: string;
+      /** Тот же вход, когда не проходит число гостей */
+      changeGuests: string;
+      /** Переход от выбора варианта к контактам */
+      proceed: string;
+    };
+    /** Как назван канал связи в тексте после отправки: «свяжется с вами {...}» */
+    contactChannels: Record<ContactType, string>;
     messages: {
       instant: (datesLabel: string) => string;
-      pending: (hours: number) => string;
+      /** Срок берётся из pendingHours, канал — из contactChannels, номер — из записи в БД */
+      pending: (hours: number, channelLabel: string, id: number) => string;
     };
   };
 }

@@ -240,10 +240,10 @@ export function RoomCatalogCard({
                   }`}
                 >
                   {status === "idle"
-                    ? "Проверить даты"
+                    ? siteConfig.booking.cta.checkDates
                     : status === "busy"
-                      ? "Изменить даты"
-                      : "Изменить гостей"}
+                      ? siteConfig.booking.cta.changeDates
+                      : siteConfig.booking.cta.changeGuests}
                 </button>
               )}
             </div>

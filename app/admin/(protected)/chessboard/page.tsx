@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { siteConfig } from "@/config/site.config";
 import { ChessboardGrid } from "@/components/admin/chessboard/ChessboardGrid";
 import {
   CHESSBOARD_PERIODS,
@@ -15,6 +14,7 @@ import { STATUS_LABELS } from "@/lib/bookingLifecycle";
 import { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } from "@/lib/chessboard";
 import { toISODate } from "@/lib/dates";
 import { findBookingsInPeriod } from "@/lib/db/bookings";
+import { getRooms } from "@/lib/rooms";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +43,7 @@ export default async function ChessboardPage({
   // Вчерашний день слева — видно, кто выехал сегодня утром
   const defaults: ChessboardQuery = { from: shiftDays(today, -1), days: 14, room: "" };
 
+  const allRooms = getRooms();
   const params = await searchParams;
   const rawFrom = first(params.from) ?? "";
   const rawDays = Number(first(params.days));
@@ -50,12 +51,12 @@ export default async function ChessboardPage({
   const query: ChessboardQuery = {
     from: ISO_DATE.test(rawFrom) && shiftDays(rawFrom, 0) === rawFrom ? rawFrom : defaults.from,
     days: (CHESSBOARD_PERIODS as readonly number[]).includes(rawDays) ? (rawDays as ChessboardPeriod) : defaults.days,
-    room: siteConfig.rooms.some((r) => r.id === rawRoom) ? rawRoom : "",
+    room: allRooms.some((r) => r.id === rawRoom) ? rawRoom : "",
   };
 
   const days = chessboardDays(query.from, query.days);
   const lastDay = days[days.length - 1];
-  const rooms = query.room ? siteConfig.rooms.filter((r) => r.id === query.room) : siteConfig.rooms;
+  const rooms = query.room ? allRooms.filter((r) => r.id === query.room) : allRooms;
   const bookings = findBookingsInPeriod(query.from, addDay(lastDay), CHESSBOARD_STATUSES);
   const types = buildChessboard(rooms, bookings, days);
   const step = query.days === 30 ? 14 : 7;
@@ -74,6 +75,7 @@ export default async function ChessboardPage({
       </div>
 
       <ChessboardToolbar
+        rooms={allRooms}
         query={query}
         defaults={defaults}
         shiftedBack={shiftDays(query.from, -step)}

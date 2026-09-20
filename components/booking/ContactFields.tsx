@@ -128,7 +128,7 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
         Остался последний шаг
       </h3>
       <p className="mt-1.5 text-sm opacity-70">
-        Оставьте контакты, чтобы мы отправили подтверждение бронирования.
+        Оставьте контакты — администратор свяжется с вами и подтвердит наличие.
       </p>
 
       {room && nights > 0 && (
@@ -248,7 +248,7 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
         className="mt-5 w-full rounded-xl bg-accent text-white px-6 py-3.5 text-base font-semibold
           hover:brightness-110 transition disabled:opacity-60 disabled:cursor-wait"
       >
-        {submitting ? "Отправляем…" : "Подтвердить бронирование"}
+        {submitting ? "Отправляем…" : "Отправить заявку"}
       </button>
     </div>
   );

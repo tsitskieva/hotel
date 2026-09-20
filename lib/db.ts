@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { runMigrations } from "@/lib/db/migrate";
+import { ensureServicesSeeded } from "@/lib/db/services";
 import { ensureAdminSeeded } from "@/lib/db/users";
 
 const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "hotel.db");
@@ -42,6 +43,7 @@ function prepareDatabase(database: Database.Database) {
   runMigrations(database, schema);
   registerSqlFunctions(database);
   ensureAdminSeeded(database);
+  ensureServicesSeeded(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

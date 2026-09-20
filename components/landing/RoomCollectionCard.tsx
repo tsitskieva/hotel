@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
+import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { imageMaskVariants } from "@/components/landing/motionVariants";
 import type { Room } from "@/types";
@@ -18,7 +19,7 @@ export function RoomCollectionCard({
   const prefersReducedMotion = useReducedMotion();
 
   /* Номер сразу считается выбранным и виден в развёрнутом списке — независимо от того,
-     заполнены ли уже даты. Проверка дат/доступности остаётся на кнопке «Продолжить». */
+     заполнены ли уже даты. Проверка дат/доступности остаётся на кнопке полосы дат. */
   function handleCheckDates() {
     setSelectedRoomId(room.id);
     setStep("rooms");
@@ -69,7 +70,7 @@ export function RoomCollectionCard({
               onClick={handleCheckDates}
               className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
             >
-              Проверить даты
+              {siteConfig.booking.cta.checkDates}
             </button>
           </div>
         </div>

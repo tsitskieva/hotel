@@ -40,7 +40,11 @@ export async function POST(request: NextRequest) {
   const message =
     status === "confirmed"
       ? siteConfig.booking.messages.instant(formatDatesLabel(input.checkIn, input.checkOut))
-      : siteConfig.booking.messages.pending(getPendingHours());
+      : siteConfig.booking.messages.pending(
+          getPendingHours(),
+          siteConfig.booking.contactChannels[input.contactType],
+          booking.id
+        );
 
   return NextResponse.json({ id: booking.id, status: booking.status, total: quote.totalPrice, message });
 }
