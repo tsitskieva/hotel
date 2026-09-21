@@ -466,6 +466,53 @@ export interface NearbyPlace {
   href?: string;
 }
 
+/**
+ * Адрес здания отеля — **один на весь сайт**. Секция «Расположение» и колонка контактов в
+ * подвале показывают короткий вид (street + district), страница реквизитов — полный почтовый
+ * (formatPostalAddress в lib/legal.ts). Держать почтовый адрес отдельным полем нельзя: при
+ * адаптации под клиента поправят одно, забудут другое, и на сайте окажутся два разных адреса.
+ */
+export interface PostalAddress {
+  /** Индекс; на демо — нули по формату, как телефон */
+  postalCode: string;
+  /** Населённый пункт в том виде, в каком он идёт в адресе: «г. Ставрополь» */
+  city: string;
+  /** Улица и дом — короткий вид, которым отель называет себя на главной */
+  street: string;
+  /** Район — подпись под улицей; в почтовый адрес не входит */
+  district: string;
+}
+
+/**
+ * Сведения об исполнителе для страницы /legal/details и строки в подвале.
+ *
+ * Форма разбирает набор полей: у ИП нет КПП, а вместо ОГРН — ОГРНИП. Поэтому это размеченный
+ * union, а не общий объект с необязательными полями: ОГРНИП у ООО не получится указать даже
+ * по ошибке, и странице не нужно гадать, что показывать.
+ *
+ * Фактического адреса, телефона и почты здесь нет намеренно — они живут в location.address
+ * и contact, страница берёт их оттуда.
+ */
+interface LegalDetailsBase {
+  /** Форма сокращённо — для строки в подвале: «ООО», «ИП» */
+  formShort: string;
+  /** Форма полностью — для страницы: «Общество с ограниченной ответственностью» */
+  formLabel: string;
+  /** Наименование без формы: «Панорама» или ФИО предпринимателя */
+  name: string;
+  inn: string;
+  /** Юридический адрес, если он отличается от адреса отеля. Нет поля — адрес один */
+  legalAddress?: string;
+  /** Запись в реестре средств размещения; href пуст — показывается только номер */
+  registry?: { number: string; href?: string };
+  /** Категория объекта («три звезды»); присвоена не всем — тогда поля нет */
+  category?: string;
+}
+
+export type LegalDetails =
+  | (LegalDetailsBase & { form: "company"; ogrn: string; kpp: string })
+  | (LegalDetailsBase & { form: "entrepreneur"; ogrnip: string });
+
 /** Раздел, который существует в структуре сайта, но на демо ещё без материалов клиента. */
 export interface DemoStubPage {
   /** Адрес раздела: /info/<slug> */
@@ -521,7 +568,7 @@ export interface SiteConfig {
     eyebrow: string;
     heading: string;
     body: string;
-    address: { street: string; district: string };
+    address: PostalAddress;
     distances: LocationDistance[];
     routeButtonLabel: string;
     mapUrl: string;
@@ -546,6 +593,11 @@ export interface SiteConfig {
   servicesPage?: ServicesPageSection;
   faq: FaqSection;
   footer: FooterSection;
+  /**
+   * Сведения об исполнителе. Нет раздела — нет строки реквизитов в подвале и нет
+   * страницы /legal/details: у демо без юрлица ей нечего показывать.
+   */
+  legal?: LegalDetails;
   /** Разделы-заглушки демо и общий выключатель к ним */
   demoStubs: DemoStubsSection;
   booking: {

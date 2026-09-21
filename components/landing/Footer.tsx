@@ -1,17 +1,27 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
 import { resolveLinkHref } from "@/lib/links";
+import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
 import { REVIEWS_ANCHOR, hasReviews } from "@/lib/reviews";
 import { NewsletterForm } from "@/components/landing/NewsletterForm";
 import { socialIcons } from "@/components/landing/SocialIcons";
 
 const columnHeadingClass = "uppercase tracking-wide text-xs text-background/55 mb-4";
-const linkClass =
-  "text-background/80 hover:text-accent transition-colors " +
-  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+/**
+ * Ховер в подвале — осветление и подчёркивание, а не акцентный цвет: `--accent` на тёмном
+ * фоне даёт 3,71:1 и делает ссылку под курсором **хуже** читаемой, чем в покое (9,65:1).
+ * Правило одно на все ссылки подвала, иначе в одной полосе они ведут себя по-разному.
+ */
+const hoverClass = "hover:text-background hover:underline underline-offset-4 transition-colors";
+const focusClass =
+  "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+const linkClass = `text-background/80 ${hoverClass} ${focusClass}`;
+/** Нижняя полоса: текст мельче и приглушённее, ховер тот же. */
+const mutedLinkClass = `${hoverClass} ${focusClass}`;
 
 export function Footer() {
-  const { footer, business, contact, location } = siteConfig;
+  const { footer, business, contact, location, legal } = siteConfig;
   const year = new Date().getFullYear();
   const telHref = `tel:${contact.phone.replace(/[^+\d]/g, "")}`;
   // Ссылка без собственного href и без доступной заглушки не выводится вовсе:
@@ -99,7 +109,8 @@ export function Footer() {
                       rel="noopener noreferrer"
                       aria-label={`${social.label} — ${business.name} (откроется в новой вкладке)`}
                       className="w-10 h-10 rounded-full border border-background/20 text-background/80
-                        flex items-center justify-center hover:border-accent hover:text-accent transition-colors
+                        flex items-center justify-center transition-colors
+                        hover:border-background/60 hover:text-background
                         focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                       {Icon ? (
@@ -128,14 +139,30 @@ export function Footer() {
         <div className="h-px bg-background/15 mt-12 md:mt-14" aria-hidden />
 
         <div className="mt-6 flex flex-col gap-4 text-xs text-background/55 md:flex-row md:items-center md:justify-between">
-          <p>
-            © {year} {business.name}. Все права защищены.
-          </p>
+          {/* Реквизиты стоят под копирайтом, а не в списке документов справа: это сведения
+              об исполнителе, которые принято держать на виду на каждой странице, а ссылка
+              рядом ведёт на их полный состав. Нет раздела legal в конфиге — нет и строки. */}
+          <div className="space-y-2">
+            <p>
+              © {year} {business.name}. Все права защищены.
+            </p>
+            {legal && (
+              /* На узком экране ссылка встаёт отдельной строкой без разделителя: иначе строка
+                 реквизитов переносится, и точка повисает в начале строки перед ссылкой. */
+              <p className="flex flex-col gap-1 md:flex-row md:flex-wrap md:items-center md:gap-x-2">
+                <span>{legalFooterLine(legal)}</span>
+                <span aria-hidden className="hidden md:inline">·</span>
+                <Link href={LEGAL_DETAILS_PATH} className={mutedLinkClass}>
+                  Реквизиты
+                </Link>
+              </p>
+            )}
+          </div>
           {legalLinks.length > 0 && (
             <ul className="flex flex-col gap-2 md:flex-row md:items-center md:gap-6">
               {legalLinks.map((link) => (
                 <li key={link.label}>
-                  <Link href={link.resolved!} className="hover:text-accent transition-colors">
+                  <Link href={link.resolved!} className={mutedLinkClass}>
                     {link.label}
                   </Link>
                 </li>
