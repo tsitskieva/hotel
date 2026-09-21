@@ -4,6 +4,7 @@ import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
 import { createBooking, findBookings } from "@/lib/db/bookings";
 import { hotelToday } from "@/lib/dates";
+import { holdUntilForNewRecord } from "@/lib/roomHold";
 import { adminBookingCreateSchema } from "@/lib/validation";
 
 export async function GET(request: NextRequest) {
@@ -45,12 +46,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: quote.error }, { status: stayErrorStatus(quote.error) });
   }
 
+  // Заявка, созданная вручную, держит номер по тому же правилу, что заявка с сайта:
+  // гость, позвонивший в 19:30, ничем не отличается от гостя, отправившего форму в 19:30.
+  // Если администратор готов ответить сразу — он сразу её и подтверждает.
   const booking = createBooking({
     ...stay,
     totalPrice: quote.totalPrice,
     status,
     source: "admin",
     internalNote,
+    holdUntil: holdUntilForNewRecord(status),
   });
   return NextResponse.json({ booking }, { status: 201 });
 }

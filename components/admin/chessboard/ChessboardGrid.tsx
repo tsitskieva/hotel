@@ -34,6 +34,16 @@ function columnTone(isoDate: string, today: string): string {
 const stickyCell = "sticky left-0 z-10 text-left border-r border-black/10";
 
 /**
+ * Вид полосы просроченной заявки — светлее, с пунктирной рамкой. Экспортируется ради
+ * легенды над шахматкой: образец в легенде обязан выглядеть ровно как полоса в сетке.
+ */
+export const EXPIRED_HOLD_STYLE = "bg-amber-50 text-amber-900 border border-dashed border-amber-500";
+
+function barTone(bar: ChessboardBar): string {
+  return bar.holdExpired ? EXPIRED_HOLD_STYLE : STATUS_STYLES[bar.booking.status];
+}
+
+/**
  * Положение полосы в видимых днях: индексы колонок [start, end) и продолжается ли бронь
  * за краями периода. afterLast — день после последней колонки.
  */
@@ -51,6 +61,10 @@ function barSpan(bar: ChessboardBar, days: string[], afterLast: string) {
 function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: string[]; afterLast: string; today: string }) {
   const { booking } = bar;
   const span = barSpan(bar, days, afterLast);
+  // Заявка с истёкшим сроком удержания номер уже не держит, но из сетки не исчезает.
+  // Отличается не цветом (статус тот же), а пунктиром и значком: цвет не может быть
+  // единственным носителем смысла, а пунктир читается как «место не закреплено».
+  const holdNote = bar.holdExpired ? ", срок удержания истёк, номер не держит" : "";
   // Бронь, уходящая за край периода, не скругляется с этой стороны
   const radius =
     span.continuesLeft && span.continuesRight
@@ -65,13 +79,15 @@ function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: st
     <td colSpan={span.end - span.start} className={`p-0.5 ${columnTone(days[span.start], today)}`}>
       <Link
         href={`/admin/bookings/${booking.id}`}
-        title={`${booking.guestName} · ${formatDateRange(booking.checkIn, booking.checkOut)} · ${STATUS_LABELS[booking.status]}`}
-        className={`flex h-9 items-center gap-1 px-2 text-xs font-medium hover:brightness-95 focus-visible:outline-2 focus-visible:outline-accent ${STATUS_STYLES[booking.status]} ${radius}`}
+        title={`${booking.guestName} · ${formatDateRange(booking.checkIn, booking.checkOut)} · ${STATUS_LABELS[booking.status]}${holdNote}`}
+        className={`flex h-9 items-center gap-1 px-2 text-xs font-medium hover:brightness-95 focus-visible:outline-2 focus-visible:outline-accent ${barTone(bar)} ${radius}`}
       >
         {span.continuesLeft && <span aria-hidden="true">‹</span>}
+        {bar.holdExpired && <span aria-hidden="true">⌛</span>}
         <span className="truncate">{booking.guestName}</span>
         <span className="sr-only">
           , {formatDate(booking.checkIn)} — {formatDate(booking.checkOut)}, {STATUS_LABELS[booking.status]}
+          {holdNote}
         </span>
         {span.continuesRight && (
           <span aria-hidden="true" className="ml-auto">

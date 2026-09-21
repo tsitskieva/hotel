@@ -4,7 +4,7 @@ import { ACTIVE_STATUS_FILTER, BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/l
 import { BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 import { quoteStay } from "@/lib/bookingQuote";
 import { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } from "@/lib/chessboard";
-import { HOTEL_TIME_ZONE, hotelDateOf, shiftDays } from "@/lib/dates";
+import { HOTEL_TIME_ZONE, hotelDateOf, shiftDays, toSqliteTimestamp } from "@/lib/dates";
 import { db } from "@/lib/db";
 import {
   findBookings,
@@ -14,6 +14,12 @@ import {
   sumRevenue,
 } from "@/lib/db/bookings";
 import { findGuests } from "@/lib/db/guests";
+import {
+  HOTEL_SCHEDULE,
+  computeRequestHold,
+  holdsRoom,
+  requestHoldExpired,
+} from "@/lib/roomHold";
 import { getActiveRooms, getRooms } from "@/lib/rooms";
 import type { BookingStatus } from "@/types";
 
@@ -101,9 +107,13 @@ function sorted<T>(values: T[], key: (value: T) => string): T[] {
  * по created_at DESC, и фикстура должна лечь в хвост, а не перемешаться с демо-бронями.
  *
  * Состав намеренно разный: у первого типа номер занимают подтверждённые брони, у второго —
- * только новые заявки (именно их удержание станет срочным в следующей задаче), у третьего
- * одна подтверждённая бронь соседствует с отменёнными, неявкой и выехавшим — они номер
- * занимать не должны, и это обратный контроль: место обязано остаться свободным.
+ * только новые заявки, у третьего одна подтверждённая бронь соседствует с отменёнными,
+ * неявкой и выехавшим — они номер занимать не должны, и это обратный контроль: место
+ * обязано остаться свободным.
+ *
+ * Срок удержания у заявок фикстуры задан литералом и заведомо не истекает: фикстура
+ * проверяет правило занятости, а не срок, и её строки не должны шевелиться от того,
+ * каким моментом снят снимок. Истечение срока показывают демо-заявки сида.
  */
 function applyFixture(): { id: number; roomId: string; status: BookingStatus; checkIn: string }[] {
   const rooms = getActiveRooms();
@@ -118,9 +128,10 @@ function applyFixture(): { id: number; roomId: string; status: BookingStatus; ch
 
   const insert = db.prepare(
     `INSERT INTO bookings (id, room_id, check_in, check_out, guests, upsell_ids, guest_name,
-       contact_type, contact, total_price, status, source, internal_note, guest_id, created_at)
+       contact_type, contact, total_price, status, source, internal_note, guest_id, created_at, hold_until)
      VALUES (@id, @roomId, @checkIn, @checkOut, 1, '[]', @guestName,
-       'phone', '+7 900 000-90-01', 10000, @status, 'admin', 'фикстура снимка', NULL, '2000-01-01 00:00:00')`
+       'phone', '+7 900 000-90-01', 10000, @status, 'admin', 'фикстура снимка', NULL, '2000-01-01 00:00:00',
+       CASE WHEN @status = 'pending' THEN '2099-01-01 00:00:00' END)`
   );
 
   const added: { id: number; roomId: string; status: BookingStatus; checkIn: string }[] = [];
@@ -155,7 +166,7 @@ const fixture = flag("no-fixture") ? [] : applyFixture();
 // диапазона −30…+40 от «сегодня» — там демо-данные содержат брони всех шести статусов.
 
 const occupancy = getRooms().map((room) => {
-  const ranges = getBookedRanges(room.id);
+  const ranges = getBookedRanges(room.id, { now });
   const stays = (nights: number) =>
     Object.fromEntries(
       Array.from({ length: 71 }, (_, i) => {
@@ -182,7 +193,7 @@ const occupancyExcluding = getRooms().flatMap((room) => {
   return ids.map((excludeId) => ({
     roomId: room.id,
     excludeId,
-    bookedRanges: sorted(getBookedRanges(room.id, excludeId), (r) => `${r.checkIn}|${r.checkOut}`),
+    bookedRanges: sorted(getBookedRanges(room.id, { excludeId, now }), (r) => `${r.checkIn}|${r.checkOut}`),
   }));
 });
 
@@ -217,7 +228,7 @@ const chessboard = [-29, -15, -1, 13, 27].map((offset) => {
   const days = chessboardDays(from, 14);
   const lastDay = days[days.length - 1];
   const bookings = findBookingsInPeriod(from, addDay(lastDay), CHESSBOARD_STATUSES);
-  const types = buildChessboard(getRooms(), bookings, days);
+  const types = buildChessboard(getRooms(), bookings, days, now);
 
   return {
     from,
@@ -241,7 +252,7 @@ const chessboard = [-29, -15, -1, 13, 27].map((offset) => {
 
 const dashboard = [-7, -1, 0, 1, 7].map((offset) => {
   const date = day(offset);
-  const counts = getDashboardCounts(date);
+  const counts = getDashboardCounts(date, now);
   const activeRooms = getActiveRooms();
 
   return {
@@ -270,13 +281,13 @@ const revenue = {
 // Плюс вариант с notBefore — ровно как его зовёт POST /api/bookings.
 
 const quotes = getRooms().flatMap((room) => {
-  const ranges = getBookedRanges(room.id);
+  const ranges = getBookedRanges(room.id, { now });
   const full = [...fullyBookedNights(ranges, room.unitsCount)].sort();
   const free = Array.from({ length: 71 }, (_, i) => day(i - 30)).filter((d) => !full.includes(d));
   const ask = (checkIn: string, notBefore?: string) => {
     const quote = quoteStay(
       { roomId: room.id, checkIn, checkOut: addDay(checkIn), guests: 1, upsellIds: [] },
-      notBefore ? { notBefore } : {}
+      notBefore ? { notBefore, now } : { now }
     );
     return {
       roomId: room.id,
@@ -308,6 +319,33 @@ const guests = findGuests({}, { limit: 100, offset: 0, today }).guests.map((gues
   nextCheckIn: guest.nextCheckIn,
 }));
 
+// ── Удержание номера по заявке (раздел 9.1) ────────────────────────────────────
+// Правило на текущий момент и состояние каждой записи в базе: держит ли она номер и
+// до какого момента. Заявки печатаются все, остальные статусы — для контроля, что их
+// занятость от момента не зависит.
+
+const requestHold = {
+  schedule: HOTEL_SCHEDULE,
+  computed: (() => {
+    const hold = computeRequestHold(now);
+    return {
+      until: hold.until.toISOString(),
+      untilStored: toSqliteTimestamp(hold.until),
+      replyWindowStart: hold.replyWindowStart.toISOString(),
+      withinResponseTime: hold.withinResponseTime,
+    };
+  })(),
+  records: findBookings({}, { limit: 200, offset: 0 }).bookings
+    .map((booking) => ({
+      id: booking.id,
+      status: booking.status,
+      holdUntil: booking.holdUntil,
+      holdsRoom: holdsRoom(booking, now),
+      expired: requestHoldExpired(booking, now),
+    }))
+    .sort((a, b) => a.id - b.id),
+};
+
 // ── Вывод ──────────────────────────────────────────────────────────────────────
 
 const snapshot = {
@@ -328,6 +366,7 @@ const snapshot = {
   revenue,
   quotes,
   guests,
+  requestHold,
 };
 
 const out = arg("out");

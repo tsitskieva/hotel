@@ -57,6 +57,16 @@ export async function PATCH(
     if (blocker) {
       return NextResponse.json({ error: blocker }, { status: 409 });
     }
+    // Подтверждать нечего, если номер уже занят. Заявка с истёкшим сроком удержания
+    // (раздел 9.1) номер больше не держит, и за это время его могли занять; своя же
+    // заявка из проверки исключена, поэтому для не истёкшей заявки условие не срабатывает
+    // никогда — отдельной ветки «истёкшая/не истёкшая» здесь не нужно.
+    if (booking.status === "pending" && action.status === "confirmed") {
+      const quote = quoteStay(booking, { excludeBookingId: bookingId, requireActive: false });
+      if (!quote.ok && quote.error === "unavailable") {
+        return NextResponse.json({ error: "room_taken" }, { status: 409 });
+      }
+    }
     const updated = transitionBookingStatus(bookingId, booking.status, action.status);
     if (!updated) {
       // Кто-то успел изменить статус между чтением и записью

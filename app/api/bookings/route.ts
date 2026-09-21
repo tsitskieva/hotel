@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { siteConfig } from "@/config/site.config";
-import { getBookingMode, getPendingHours } from "@/lib/bookingMode";
+import { getBookingMode } from "@/lib/bookingMode";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
 import { createBooking } from "@/lib/db/bookings";
-import { hotelToday } from "@/lib/dates";
+import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
+import {
+  RESPONSE_HOURS,
+  computeRequestHold,
+  formatHoldDate,
+  formatHoldMoment,
+  formatHoldTime,
+} from "@/lib/roomHold";
+import type { RequestHold } from "@/lib/roomHold";
 import { notifyNewBooking } from "@/lib/notifications";
 import { bookingInputSchema } from "@/lib/validation";
 
@@ -20,6 +28,36 @@ function formatDatesLabel(checkIn: string, checkOut: string): string {
       month: "long",
     });
   return `${fmt(checkIn)} — ${fmt(checkOut)}`;
+}
+
+/**
+ * Текст после отправки заявки. Ветка выбирается по `withinResponseTime`, а не по сроку
+ * удержания: это разные вещи. Обещание «свяжемся после {начало окна}» — правда только
+ * тогда, когда администратор в ближайший срок ответа действительно не работает; при
+ * круглосуточном разборе перерыва нет, и гость должен увидеть обычный текст, хотя
+ * номер при этом придержан до конца следующих суток.
+ */
+function requestMessage(hold: RequestHold, id: number, channelLabel: string, now: Date): string {
+  const messages = siteConfig.booking.messages;
+
+  if (hold.withinResponseTime) {
+    return messages.request({
+      id,
+      channelLabel,
+      // Без точки: «ч» — сокращение единицы измерения, точку в конце ставит сам текст
+      responseLabel: `${RESPONSE_HOURS} ч`,
+      holdLabel: formatHoldMoment(hold.until, now),
+    });
+  }
+
+  return messages.requestDeferred({
+    id,
+    channelLabel,
+    replyDate: formatHoldDate(hold.replyWindowStart),
+    windowStart: formatHoldTime(hold.replyWindowStart),
+    holdTime: formatHoldTime(hold.until),
+    holdDate: formatHoldDate(hold.until),
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -42,18 +80,24 @@ export async function POST(request: NextRequest) {
   const mode = getBookingMode();
   const status = mode === "instant" ? "confirmed" : "pending";
 
-  const booking = createBooking({ ...input, totalPrice: quote.totalPrice, status, source: "guest" });
+  // Срок удержания считается один раз: этот же момент и записывается в заявку, и обещается
+  // гостю. Второй расчёт у границы окна дал бы другое окно — и обещание разошлось бы с базой.
+  const now = new Date();
+  const hold = status === "pending" ? computeRequestHold(now) : null;
+
+  const booking = createBooking({
+    ...input,
+    totalPrice: quote.totalPrice,
+    status,
+    source: "guest",
+    holdUntil: hold ? toSqliteTimestamp(hold.until) : null,
+  });
 
   await notifyNewBooking(booking);
 
-  const message =
-    status === "confirmed"
-      ? siteConfig.booking.messages.instant(formatDatesLabel(input.checkIn, input.checkOut))
-      : siteConfig.booking.messages.pending(
-          getPendingHours(),
-          siteConfig.booking.contactChannels[input.contactType],
-          booking.id
-        );
+  const message = hold
+    ? requestMessage(hold, booking.id, siteConfig.booking.contactChannels[input.contactType], now)
+    : siteConfig.booking.messages.instant(formatDatesLabel(input.checkIn, input.checkOut));
 
   return NextResponse.json({ id: booking.id, status: booking.status, total: quote.totalPrice, message });
 }

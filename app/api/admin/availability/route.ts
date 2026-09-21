@@ -36,7 +36,9 @@ export async function GET(request: NextRequest) {
     roomId: room.id,
     unitsCount: room.unitsCount,
     free: freeUnitsForStay(
-      getBookedRanges(room.id, Number.isInteger(excludeId) && excludeId > 0 ? excludeId : undefined),
+      getBookedRanges(room.id, {
+        excludeId: Number.isInteger(excludeId) && excludeId > 0 ? excludeId : undefined,
+      }),
       room.unitsCount,
       checkIn,
       checkOut

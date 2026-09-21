@@ -29,6 +29,7 @@ interface BookingRow {
   notified_telegram: number;
   notified_email: number;
   created_at: string;
+  hold_until: string | null;
   updated_at: string | null;
   checked_in_at: string | null;
   checked_out_at: string | null;
@@ -53,6 +54,7 @@ function rowToRecord(row: BookingRow): BookingRecord {
     notifiedTelegram: Boolean(row.notified_telegram),
     notifiedEmail: Boolean(row.notified_email),
     createdAt: row.created_at,
+    holdUntil: row.hold_until,
     updatedAt: row.updated_at,
     checkedInAt: row.checked_in_at,
     checkedOutAt: row.checked_out_at,
@@ -65,6 +67,13 @@ export function createBooking(
     status: BookingStatus;
     source?: BookingSource;
     internalNote?: string;
+    /**
+     * До какого момента заявка держит номер. Поле обязательное и считается вызывающим
+     * через holdUntilForNewRecord (lib/roomHold.ts): срок зависит от момента приёма, а тот
+     * же момент нужен вызывающему для текста гостю — считать его дважды нельзя, иначе
+     * обещанный срок и записанный разойдутся на границе окна.
+     */
+    holdUntil: string | null;
   }
 ): BookingRecord {
   // Гость создаётся или находится здесь, а не в роутах: бронь с сайта, ручная и из сида
@@ -80,10 +89,10 @@ export function createBooking(
       .prepare(
         `INSERT INTO bookings
            (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact_type, contact,
-            total_price, status, source, internal_note, guest_id, checked_in_at)
+            total_price, status, source, internal_note, guest_id, hold_until, checked_in_at)
          VALUES
            (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contactType, @contact,
-            @totalPrice, @status, @source, @internalNote, @guestId,
+            @totalPrice, @status, @source, @internalNote, @guestId, @holdUntil,
             CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
       )
       .run({
@@ -100,6 +109,7 @@ export function createBooking(
         source: input.source ?? "guest",
         internalNote: input.internalNote ?? "",
         guestId,
+        holdUntil: input.holdUntil,
       });
   });
 
@@ -191,9 +201,14 @@ export function findBookingsInPeriod(
 /**
  * Периоды, в которые бронь занимает номер этого типа — правило занятости целиком в
  * lib/roomHold.ts. excludeId — при редактировании бронь не должна конкурировать сама с собой.
+ * now — момент, на который считается занятость: у заявки она зависит от срока удержания.
+ * Значение по умолчанию годится везде, кроме скрипта-снимка, которому нужен заданный момент.
  */
-export function getBookedRanges(roomId: string, excludeId?: number): DateRange[] {
-  const hold = roomHoldCondition();
+export function getBookedRanges(
+  roomId: string,
+  { excludeId, now }: { excludeId?: number; now?: Date } = {}
+): DateRange[] {
+  const hold = roomHoldCondition(now);
   const rows = db
     .prepare(
       `SELECT check_in, check_out FROM bookings
@@ -297,12 +312,12 @@ export interface DashboardCounts {
 }
 
 /** Цифры дашборда отдельными COUNT-запросами — без загрузки всех броней в память. */
-export function getDashboardCounts(date: string): DashboardCounts {
+export function getDashboardCounts(date: string, now?: Date): DashboardCounts {
   const count = (sql: string, ...params: unknown[]) =>
     (db.prepare(sql).get(...params) as { n: number }).n;
 
   // «Свободно номеров» на дашборде — тот же счёт занятости, что у календаря и проверки заявки
-  const hold = roomHoldCondition();
+  const hold = roomHoldCondition(now);
   const occupiedRows = db
     .prepare(
       `SELECT room_id, COUNT(*) AS n FROM bookings

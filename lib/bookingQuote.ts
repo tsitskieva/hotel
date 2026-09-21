@@ -55,6 +55,11 @@ export function quoteStay(
      * и это не повод запретить правку дат.
      */
      requireActive?: boolean;
+    /**
+     * Момент, на который проверяется занятость: заявка держит номер только до своего срока
+     * (lib/roomHold.ts). По умолчанию — сейчас; задаётся ради воспроизводимости снимка.
+     */
+    now?: Date;
   } = {}
 ): StayQuote {
   const requireActive = options.requireActive ?? true;
@@ -77,7 +82,7 @@ export function quoteStay(
   if (options.notBefore && stay.checkIn < options.notBefore) return { ok: false, error: "past_date" };
   if (stay.guests > room.capacity) return { ok: false, error: "too_many_guests" };
 
-  const ranges = getBookedRanges(room.id, options.excludeBookingId);
+  const ranges = getBookedRanges(room.id, { excludeId: options.excludeBookingId, now: options.now });
   if (freeUnitsForStay(ranges, room.unitsCount, stay.checkIn, stay.checkOut) === 0) {
     return { ok: false, error: "unavailable" };
   }

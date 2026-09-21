@@ -100,7 +100,7 @@ export default async function AdminGuestPage({ params }: { params: Promise<{ id:
         {bookings.length === 0 ? (
           <p className="text-sm opacity-60">Обращений с этим контактом больше нет.</p>
         ) : (
-          <BookingsTable bookings={bookings} showGuest={false} />
+          <BookingsTable bookings={bookings} showGuest={false} nowIso={new Date().toISOString()} />
         )}
       </section>
     </div>

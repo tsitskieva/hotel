@@ -159,3 +159,43 @@ export function shiftDays(isoDate: string, delta: number): string {
   const shifted = new Date(Date.UTC(year, month - 1, day + delta, 12));
   return shifted.toISOString().slice(0, 10);
 }
+
+/**
+ * Первый существующий момент этой календарной даты по часам отеля.
+ *
+ * Почти всегда это полночь. Но полночь — единственный опасный час (см. `hotelInstant`):
+ * в поясе, переводящем часы ровно в полночь (America/Santiago, 2026-09-06), её не
+ * существует, и `hotelInstant` возвращает момент в предыдущих сутках. Тогда первым
+ * моментом суток оказывается конец провала, и мы шагаем к нему получасовыми шагами —
+ * переходы во всех известных поясах кратны получасу.
+ *
+ * Нужен границам окна обработки заявок (lib/roomHold.ts): круглосуточное окно задаётся
+ * полуночью с обеих сторон, и без этой поправки заявка, поданная поздним вечером в день
+ * перевода часов, получила бы срок удержания раньше момента собственной подачи.
+ */
+export function hotelDayStart(isoDate: string): Date {
+  const midnight = hotelInstant(isoDate, 0);
+  if (hotelDateOf(midnight) === isoDate) return midnight;
+
+  for (let minutes = 30; minutes <= 180; minutes += 30) {
+    const candidate = hotelInstant(isoDate, 0, minutes);
+    if (hotelDateOf(candidate) === isoDate) return candidate;
+  }
+  // Провала длиннее трёх часов не бывает ни в одном поясе. Если он всё же случился,
+  // молча вернуть момент из чужих суток хуже, чем упасть.
+  throw new Error(`Не удалось найти начало суток ${isoDate} в поясе ${HOTEL_TIME_ZONE}.`);
+}
+
+/**
+ * Момент в том виде, в каком его хранит база: UTC «ГГГГ-ММ-ДД ЧЧ:ММ:СС», как у
+ * DEFAULT (datetime('now')) в schema.sql. Формат с фиксированной шириной полей —
+ * поэтому обычное строковое сравнение в SQL работает как сравнение моментов.
+ */
+export function toSqliteTimestamp(instant: Date): string {
+  return instant.toISOString().replace("T", " ").slice(0, 19);
+}
+
+/** Обратное преобразование: момент из строки базы. Она в UTC, отсюда «Z». */
+export function fromSqliteTimestamp(value: string): Date {
+  return new Date(`${value.replace(" ", "T")}Z`);
+}

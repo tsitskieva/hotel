@@ -1,5 +1,6 @@
 import { addDay } from "@/lib/availability";
 import { hotelDateOf } from "@/lib/dates";
+import { requestHoldExpired } from "@/lib/roomHold";
 import type { BookingRecord, BookingStatus, Room } from "@/types";
 
 /**
@@ -34,6 +35,12 @@ export interface ChessboardBar {
   /** Фактический период на шахматке [start, end): у раннего выезда end — дата выезда */
   start: string;
   end: string;
+  /**
+   * Заявка с истёкшим сроком удержания: остаётся в сетке, но номер уже отпустила
+   * (раздел 9.1). Считается один раз здесь, на сервере: браузер администратора не должен
+   * считать это по своим часам — иначе разметка после гидратации разойдётся с серверной.
+   */
+  holdExpired: boolean;
 }
 
 export interface ChessboardRoomType {
@@ -42,7 +49,12 @@ export interface ChessboardRoomType {
   lanes: ChessboardBar[][];
   /** Брони сверх вместимости типа — тоже по дорожкам, чтобы пересекающиеся не накладывались */
   overflow: ChessboardBar[][];
-  /** Сколько мест занято в каждый день из `days` (включая переполнение) */
+  /**
+   * Сколько мест занято в каждый день из `days` (включая переполнение). Просроченные
+   * заявки сюда не входят: число под названием типа — это занятость, а заявка,
+   * отпустившая номер, его не занимает. Иначе администратор видел бы 0 свободных там,
+   * где сайт уже принимает заявки, и шахматка разошлась бы с дашбордом.
+   */
   occupied: number[];
 }
 
@@ -65,14 +77,24 @@ export function effectiveRange(booking: BookingRecord): { start: string; end: st
 /**
  * @param bookings брони, пересекающие период `days` (любые статусы — лишние отфильтруются)
  * @param days     дни шахматки подряд, ГГГГ-ММ-ДД
+ * @param now      момент, на который проверяются сроки удержания заявок
  */
-export function buildChessboard(rooms: Room[], bookings: BookingRecord[], days: string[]): ChessboardRoomType[] {
+export function buildChessboard(
+  rooms: Room[],
+  bookings: BookingRecord[],
+  days: string[],
+  now: Date = new Date()
+): ChessboardRoomType[] {
   const first = days[0];
   const afterLast = days.length > 0 ? addDay(days[days.length - 1]) : first;
 
   const bars: ChessboardBar[] = bookings
     .filter((b) => CHESSBOARD_STATUSES.includes(b.status))
-    .map((booking) => ({ booking, ...effectiveRange(booking) }))
+    .map((booking) => ({
+      booking,
+      ...effectiveRange(booking),
+      holdExpired: requestHoldExpired(booking, now),
+    }))
     .filter((bar) => bar.start < afterLast && bar.end > first)
     .sort((a, b) => (a.start === b.start ? a.booking.id - b.booking.id : a.start < b.start ? -1 : 1));
 
@@ -90,7 +112,10 @@ export function buildChessboard(rooms: Room[], bookings: BookingRecord[], days: 
     }
 
     const placed = [...lanes, ...overflow].flat();
-    const occupied = days.map((day) => placed.filter((bar) => bar.start <= day && day < bar.end).length);
+    const occupied = days.map(
+      (day) =>
+        placed.filter((bar) => !bar.holdExpired && bar.start <= day && day < bar.end).length
+    );
 
     return { room, lanes, overflow, occupied };
   });

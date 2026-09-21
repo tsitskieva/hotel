@@ -1,5 +1,3 @@
-import { siteConfig } from "@/config/site.config";
-
 export type BookingMode = "instant" | "pending";
 
 /**
@@ -8,8 +6,4 @@ export type BookingMode = "instant" | "pending";
  */
 export function getBookingMode(): BookingMode {
   return process.env.BOOKING_MODE === "instant" ? "instant" : "pending";
-}
-
-export function getPendingHours(): number {
-  return siteConfig.booking.pendingHours;
 }

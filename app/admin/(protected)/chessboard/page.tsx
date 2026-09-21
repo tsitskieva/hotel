@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChessboardGrid } from "@/components/admin/chessboard/ChessboardGrid";
+import { ChessboardGrid, EXPIRED_HOLD_STYLE } from "@/components/admin/chessboard/ChessboardGrid";
 import {
   CHESSBOARD_PERIODS,
   ChessboardToolbar,
@@ -34,7 +34,9 @@ export default async function ChessboardPage({
     redirect("/admin/login");
   }
 
-  const today = hotelToday();
+  // Один момент на весь рендер: и «сегодня», и сроки удержания заявок считаются от него
+  const now = new Date();
+  const today = hotelToday(now);
   // Вчерашний день слева — видно, кто выехал сегодня утром
   const defaults: ChessboardQuery = { from: shiftDays(today, -1), days: 14, room: "" };
 
@@ -53,7 +55,7 @@ export default async function ChessboardPage({
   const lastDay = days[days.length - 1];
   const rooms = query.room ? allRooms.filter((r) => r.id === query.room) : allRooms;
   const bookings = findBookingsInPeriod(query.from, addDay(lastDay), CHESSBOARD_STATUSES);
-  const types = buildChessboard(rooms, bookings, days);
+  const types = buildChessboard(rooms, bookings, days, now);
   const step = query.days === 30 ? 14 : 7;
   const hasOverflow = types.some((t) => t.overflow.length > 0);
 
@@ -94,11 +96,17 @@ export default async function ChessboardPage({
               {STATUS_LABELS[status]}
             </li>
           ))}
+          {/* Не статус, а состояние заявки: срок удержания вышел, номер отпущен */}
+          <li className={`rounded-full px-3 py-1 font-medium ${EXPIRED_HOLD_STYLE}`}>
+            <span aria-hidden="true" className="mr-1">⌛</span>
+            Новая заявка · срок вышел
+          </li>
         </ul>
         <p className="opacity-60 max-w-3xl">
           Строки — места внутри типа номера, а не конкретные комнаты: брони не закреплены за номером, поэтому
           раскладка пересчитывается и гость может оказаться в соседней строке. Число под названием типа — сколько
-          мест свободно в этот день.
+          мест свободно в этот день. Заявка с истёкшим сроком удержания остаётся в сетке пунктиром, но номер
+          больше не держит и в число занятых мест не входит — её нужно разобрать: подтвердить или отклонить.
         </p>
       </div>
     </div>

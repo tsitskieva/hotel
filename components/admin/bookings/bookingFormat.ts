@@ -1,6 +1,7 @@
 import { formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
 import type { Catalog } from "@/components/catalog/CatalogProvider";
 import { HOTEL_TIME_ZONE, hotelToday } from "@/lib/dates";
+import { requestHoldExpired } from "@/lib/roomHold";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
 import type { BookingRecord, ContactType } from "@/types";
 
@@ -99,6 +100,38 @@ export function formatTimestampDate(value: string): string {
   return timestampToDate(value).toLocaleDateString("ru-RU", { timeZone: HOTEL_TIME_ZONE });
 }
 
+/**
+ * Срок удержания номера по заявке (раздел 9.1) — короткая подпись для списка и полная для
+ * карточки. null означает «у записи нет срока»: подтверждённая бронь и заселённый гость
+ * держат номер, пока не закроются, и срок им показывать незачем.
+ *
+ * `now` приходит с сервера, а не берётся из часов браузера: иначе разметка после гидратации
+ * разошлась бы с серверной, а администратор в другом поясе видел бы другое состояние.
+ */
+export function holdLabel(
+  booking: Pick<BookingRecord, "status" | "holdUntil">,
+  now: Date
+): { expired: boolean; moment: string | null; short: string; full: string } | null {
+  if (booking.status !== "pending") return null;
+  const expired = requestHoldExpired(booking, now);
+
+  if (!booking.holdUntil) {
+    // Срока нет вовсе: заявка принята до появления правила и миграцией не заполнена.
+    // Номер она не держит, и молчать об этом нельзя.
+    return {
+      expired: true,
+      moment: null,
+      short: "срок не задан",
+      full: "Срок удержания не задан — номер не держится",
+    };
+  }
+
+  const moment = formatTimestamp(booking.holdUntil);
+  return expired
+    ? { expired, moment, short: `срок вышел ${moment}`, full: `Срок вышел ${moment} — номер свободен` }
+    : { expired, moment, short: `держит номер до ${moment}`, full: `Держит номер до ${moment}` };
+}
+
 /** Коды ошибок API броней → текст для администратора */
 const API_ERROR_MESSAGES: Record<string, string> = {
   unavailable: "На эти даты нет свободных номеров выбранного типа.",
@@ -115,6 +148,7 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   not_allowed: "Это действие недоступно для текущего статуса брони.",
   before_check_in: "Это можно отметить только начиная с даты заезда.",
   status_changed: "Статус брони только что изменился. Обновите страницу.",
+  room_taken: "Свободных номеров этого типа на эти даты больше нет.",
   invalid_input: "Проверьте заполнение полей.",
   not_found: "Бронь не найдена.",
 };

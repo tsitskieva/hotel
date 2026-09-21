@@ -7,6 +7,7 @@ import { StatusBadge } from "@/components/admin/StatusBadge";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import {
   CONTACT_TYPE_LABELS,
+  holdLabel,
   roomName,
   stayLabel,
 } from "@/components/admin/bookings/bookingFormat";
@@ -18,10 +19,35 @@ import type { BookingRecord } from "@/types";
  * помещается только с этой ширины, иначе обрезается справа. Статус здесь только показывается:
  * действия — в карточке записи, где видны все данные и правила переходов.
  * В карточке гостя колонка гостя не нужна (showGuest={false}) — ссылкой становится номер записи.
+ *
+ * Срок удержания стоит под бейджем статуса, а не отдельной колонкой: восьмая колонка в эту
+ * таблицу не помещается. Момент `nowIso` приходит с сервера — часы браузера здесь не годятся,
+ * разметка после гидратации разошлась бы с серверной.
  */
-export function BookingsTable({ bookings, showGuest = true }: { bookings: BookingRecord[]; showGuest?: boolean }) {
+/** Срок удержания заявки под бейджем статуса. У броней срока нет — ничего не рисуется. */
+function HoldNote({ booking, now }: { booking: BookingRecord; now: Date }) {
+  const hold = holdLabel(booking, now);
+  if (!hold) return null;
+  return (
+    <p className={`mt-1 text-xs ${hold.expired ? "text-amber-800 font-medium" : "opacity-60"}`}>
+      {hold.expired && <span aria-hidden="true" className="mr-1">⌛</span>}
+      {hold.short}
+    </p>
+  );
+}
+
+export function BookingsTable({
+  bookings,
+  showGuest = true,
+  nowIso,
+}: {
+  bookings: BookingRecord[];
+  showGuest?: boolean;
+  nowIso: string;
+}) {
   const router = useRouter();
   const catalog = useCatalog();
+  const now = new Date(nowIso);
 
   return (
     <>
@@ -79,6 +105,7 @@ export function BookingsTable({ bookings, showGuest = true }: { bookings: Bookin
                 <td className="px-4 py-3 whitespace-nowrap">{formatPrice(booking.totalPrice)}</td>
                 <td className="px-4 py-3">
                   <StatusBadge status={booking.status} />
+                  <HoldNote booking={booking} now={now} />
                 </td>
               </tr>
             ))}
@@ -106,6 +133,9 @@ export function BookingsTable({ bookings, showGuest = true }: { bookings: Bookin
                 </div>
                 <StatusBadge status={booking.status} />
               </div>
+              {/* В карточке срок стоит отдельной строкой: рядом с бейджем он на телефоне
+                  переносится на две строки и сжимает имя гостя */}
+              <HoldNote booking={booking} now={now} />
               <p className="mt-3 text-sm">
                 {roomName(catalog, booking.roomId)} · {booking.guests} {guestsWord(booking.guests)}
               </p>

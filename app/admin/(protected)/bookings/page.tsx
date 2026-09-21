@@ -73,7 +73,7 @@ export default async function AdminBookingsPage({
           <p className="text-sm opacity-60" aria-live="polite">
             {total > BOOKINGS_PAGE_SIZE ? `Показаны ${firstShown}–${lastShown} из ${total}` : `Найдено: ${total}`}
           </p>
-          <BookingsTable bookings={bookings} />
+          <BookingsTable bookings={bookings} nowIso={new Date().toISOString()} />
           {total > BOOKINGS_PAGE_SIZE && (
             <nav aria-label="Страницы списка" className="flex items-center justify-between gap-3">
               {page > 1 ? (

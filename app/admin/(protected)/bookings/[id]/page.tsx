@@ -20,8 +20,10 @@ export default async function AdminBookingPage({ params }: { params: Promise<{ i
     notFound();
   }
 
-  // «Сегодня» берём с сервера — по нему же сервер проверяет, можно ли отметить заезд
-  const today = hotelToday();
+  // «Сегодня» и «сейчас» берём с сервера: по «сегодня» сервер проверяет, можно ли отметить
+  // заезд, по моменту — истёк ли срок удержания заявки
+  const now = new Date();
+  const today = hotelToday(now);
   const guest = booking.guestId ? getGuestById(booking.guestId, today) : undefined;
 
   return (
@@ -29,6 +31,7 @@ export default async function AdminBookingPage({ params }: { params: Promise<{ i
       key={booking.id}
       booking={booking}
       today={today}
+      nowIso={now.toISOString()}
       guest={guest ? { id: guest.id, bookingsCount: guest.bookingsCount } : null}
     />
   );

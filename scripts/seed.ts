@@ -1,8 +1,8 @@
 import { db } from "@/lib/db";
-import { holdsRoom } from "@/lib/roomHold";
+import { holdUntilForNewRecord, holdsRoom } from "@/lib/roomHold";
 import { normalizeContact } from "@/lib/guests";
 import { createBooking } from "@/lib/db/bookings";
-import { hotelInstant, hotelToday, shiftDays } from "@/lib/dates";
+import { hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } from "@/lib/dates";
 import { listActiveServices } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
@@ -34,6 +34,12 @@ interface SeedBooking {
   status: BookingStatus;
   source?: BookingSource;
   note?: string;
+  /**
+   * Сколько дней назад пришла заявка. По умолчанию — только что; двое суток назад означают,
+   * что срок удержания (раздел 9.1) давно вышел и номер отпущен. Демо обязано показывать
+   * оба состояния: иначе на встрече не видно, что правило вообще работает.
+   */
+  requestedDaysAgo?: number;
 }
 
 // Повторные гости (Смирнова, Лебедев, Волков) — одинаковый контакт в нескольких бронях.
@@ -62,10 +68,10 @@ const SEED_BOOKINGS: SeedBooking[] = [
   { room: 0, from: 0, to: 4, guests: 2, services: [], guestName: "Ольга Белова", contactType: "phone", contact: "+7 900 000-00-05", status: "pending", note: "Просит номер на высоком этаже" },
 
   // Будущие
-  { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contactType: "telegram", contact: "@demo_morozov", status: "pending" },
+  { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contactType: "telegram", contact: "@demo_morozov", status: "pending", requestedDaysAgo: 2 },
   { room: 1, from: 6, to: 9, guests: 2, services: [0], guestName: "Виктория Павлова", contactType: "phone", contact: "+7 900 000-00-13", status: "pending" },
   { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contactType: "phone", contact: "+7 900 000-00-01", status: "confirmed", source: "admin" },
-  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contactType: "telegram", contact: "@demo_volkov", status: "pending" },
+  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contactType: "telegram", contact: "@demo_volkov", status: "pending", requestedDaysAgo: 2 },
 
   // Отменённые
   { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contactType: "phone", contact: "+7 900 000-00-08", status: "cancelled" },
@@ -89,11 +95,6 @@ function momentAt(days: number, hour: number): Date {
 function notInFuture(date: Date): Date {
   const latest = Date.now() - 10 * 60_000;
   return date.getTime() > latest ? new Date(latest) : date;
-}
-
-/** Тот же формат, что у DEFAULT (datetime('now')) в schema.sql — UTC "ГГГГ-ММ-ДД ЧЧ:ММ:СС" */
-function sqliteTimestamp(date: Date): string {
-  return date.toISOString().replace("T", " ").slice(0, 19);
 }
 
 function main() {
@@ -136,7 +137,15 @@ function main() {
         `${room.id}|${dayOffset(seed.from + i)}`
       );
 
-      const blocksRoom = holdsRoom({ status: seed.status });
+      // Момент приёма заявки: от него считается срок удержания, и по нему же видно,
+      // держит она ещё номер или уже отпустила.
+      const requestedAt =
+        seed.requestedDaysAgo !== undefined
+          ? momentAt(-seed.requestedDaysAgo, 10)
+          : new Date(Date.now() - (created + 1) * 17 * 60_000);
+      const holdUntil = holdUntilForNewRecord(seed.status, requestedAt);
+
+      const blocksRoom = holdsRoom({ status: seed.status, holdUntil });
       if (blocksRoom && nights.some((night) => (nightLoad.get(night) ?? 0) >= room.unitsCount)) {
         skipped.push(`${seed.guestName} (${room.name}, ${checkIn})`);
         continue;
@@ -165,19 +174,19 @@ function main() {
         status: seed.status,
         source: seed.source ?? "guest",
         internalNote: seed.note ?? "",
+        holdUntil,
       });
 
       const wasCheckedIn = seed.status === "checked_in" || seed.status === "checked_out";
       setTimestamps.run({
         id: booking.id,
-        // Новые заявки пришли за последние часы, остальные брони — за неделю до заезда (но не позже вчера)
-        createdAt: sqliteTimestamp(
-          seed.status === "pending"
-            ? new Date(Date.now() - (created + 1) * 17 * 60_000)
-            : momentAt(Math.min(seed.from - 7, -1), 10)
+        // Заявки пришли тогда, когда посчитан их срок удержания; остальные брони — за неделю
+        // до заезда (но не позже вчера)
+        createdAt: toSqliteTimestamp(
+          seed.status === "pending" ? requestedAt : momentAt(Math.min(seed.from - 7, -1), 10)
         ),
-        checkedInAt: wasCheckedIn ? sqliteTimestamp(notInFuture(momentAt(seed.from, 15))) : null,
-        checkedOutAt: seed.status === "checked_out" ? sqliteTimestamp(notInFuture(momentAt(seed.to, 11))) : null,
+        checkedInAt: wasCheckedIn ? toSqliteTimestamp(notInFuture(momentAt(seed.from, 15))) : null,
+        checkedOutAt: seed.status === "checked_out" ? toSqliteTimestamp(notInFuture(momentAt(seed.to, 11))) : null,
       });
 
       if (blocksRoom) {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { formatDate, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { formatDate, formatDateRange, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { NoteEditor } from "@/components/admin/NoteEditor";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
@@ -15,6 +15,7 @@ import {
   apiErrorMessage,
   contactHref,
   formatTimestamp,
+  holdLabel,
   pricingLineLabel,
   roomName,
   serviceNames,
@@ -59,10 +60,13 @@ async function patchBooking(id: number, body: object): Promise<{ booking?: Booki
 export function BookingCard({
   booking: initialBooking,
   today,
+  nowIso,
   guest,
 }: {
   booking: BookingRecord;
   today: string;
+  /** Момент, на который показан срок удержания. С сервера — не из часов браузера. */
+  nowIso: string;
   /** Карточка гостя этой брони; приходит с сервера и обновляется через router.refresh() */
   guest: { id: number; bookingsCount: number } | null;
 }) {
@@ -85,6 +89,30 @@ export function BookingCard({
   const breakdownTotal = breakdown.reduce((sum, line) => sum + line.amount, 0);
   const href = contactHref(booking.contactType, booking.contact);
   const transitions = allowedTransitions(booking.status) as readonly Transition[];
+  const hold = holdLabel(booking, new Date(nowIso));
+  const roomLabel = roomName(catalog, booking.roomId);
+  const stayDates = formatDateRange(booking.checkIn, booking.checkOut);
+
+  /**
+   * Почему подтвердить не вышло — словами, а не кодом ошибки. Просроченная заявка номер
+   * не держит (раздел 9.1), и за это время его могли занять: администратор должен понимать,
+   * что именно произошло, и что делать дальше.
+   */
+  function transitionErrorMessage(code: unknown): string {
+    if (code !== "room_taken") return apiErrorMessage(code);
+    if (hold?.expired) {
+      const since = hold.moment ? `истёк ${hold.moment}` : "не был задан";
+      return (
+        `Срок удержания ${since}, и за это время свободных номеров категории «${roomLabel}» ` +
+        `на ${stayDates} не осталось. Подтвердить заявку нельзя: предложите гостю другие даты ` +
+        `или другую категорию, либо отклоните заявку.`
+      );
+    }
+    return (
+      `Свободных номеров категории «${roomLabel}» на ${stayDates} не осталось, хотя заявка ещё держит номер. ` +
+      `Это перебронирование — разберитесь в шахматке, прежде чем подтверждать.`
+    );
+  }
 
   async function runTransition(to: Transition) {
     setBusy(true);
@@ -92,7 +120,7 @@ export function BookingCard({
     try {
       const result = await patchBooking(booking.id, { type: "status", status: to });
       if (result.status === 401) return router.push("/admin/login");
-      if (!result.booking) return setActionError(apiErrorMessage(result.error));
+      if (!result.booking) return setActionError(transitionErrorMessage(result.error));
       setBooking(result.booking);
       setConfirming(null);
       router.refresh();
@@ -130,6 +158,14 @@ export function BookingCard({
           {SOURCE_LABELS[booking.source]} · {formatTimestamp(booking.createdAt)}
         </p>
       </div>
+
+      {hold?.expired && (
+        <p role="status" className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-900">
+          <span aria-hidden="true" className="mr-1">⌛</span>
+          {hold.moment ? `Срок удержания истёк ${hold.moment}.` : "Срок удержания не задан."} Номер снова
+          доступен другим гостям. Заявку нужно разобрать: подтвердить, если номер свободен, или отклонить.
+        </p>
+      )}
 
       {transitions.length > 0 && (
         <section aria-label={`Действия с ${recordNoun(booking.status, "ins")} №${booking.id}`} className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
@@ -283,6 +319,14 @@ export function BookingCard({
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
                 <dt className="opacity-60">Создана</dt>
                 <dd>{formatTimestamp(booking.createdAt)}</dd>
+                {hold && (
+                  <>
+                    <dt className="opacity-60">{hold.expired ? "Срок удержания" : "Держит номер до"}</dt>
+                    <dd className={hold.expired ? "text-amber-800 font-medium" : undefined}>
+                      {hold.expired ? hold.full : formatTimestamp(booking.holdUntil!)}
+                    </dd>
+                  </>
+                )}
                 {booking.checkedInAt && (
                   <>
                     <dt className="opacity-60">Заезд отмечен</dt>

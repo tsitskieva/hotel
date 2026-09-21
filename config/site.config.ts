@@ -847,7 +847,12 @@ export const siteConfig: SiteConfig = {
   },
 
   booking: {
-    pendingHours: 2,
+    // Часы разбора заявок, а не работы отеля: стойка «Панорамы» круглосуточная, и это
+    // остаётся. Срок ответа — и обещание гостю, и порог переноса на следующее окно.
+    requests: {
+      processingWindow: { start: "09:00", end: "21:00" },
+      responseHours: 2,
+    },
     cta: {
       checkDates: "Проверить даты",
       changeDates: "Изменить даты",
@@ -861,9 +866,14 @@ export const siteConfig: SiteConfig = {
     },
     messages: {
       instant: (datesLabel) => `Забронировано! Ждём вас ${datesLabel}.`,
-      pending: (hours, channelLabel, id) =>
+      request: ({ id, channelLabel, responseLabel, holdLabel }) =>
         `Заявка №${id} отправлена. Администратор проверит наличие и свяжется с вами ${channelLabel} ` +
-        `в течение ${hours} ч. Бронирование считается подтверждённым после ответа администратора.`,
+        `в течение ${responseLabel}. Номер придержан за вами до ${holdLabel}. ` +
+        `Бронирование считается подтверждённым после ответа администратора.`,
+      requestDeferred: ({ id, channelLabel, replyDate, windowStart, holdTime, holdDate }) =>
+        `Заявка №${id} отправлена. Администратор проверит наличие и свяжется с вами ${channelLabel} ` +
+        `${replyDate} после ${windowStart}. Номер придержан за вами до ${holdTime}, ${holdDate}. ` +
+        `Бронирование считается подтверждённым после ответа администратора.`,
     },
   },
 };

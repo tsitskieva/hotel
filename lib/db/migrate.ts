@@ -1,5 +1,7 @@
 import type Database from "better-sqlite3";
+import { fromSqliteTimestamp, toSqliteTimestamp } from "@/lib/dates";
 import { upsertGuest } from "@/lib/db/guests";
+import { computeRequestHold } from "@/lib/roomHold";
 import type { ContactType } from "@/types";
 
 interface ColumnMigration {
@@ -14,7 +16,10 @@ interface ColumnMigration {
  * (SQLite не знает "ADD COLUMN IF NOT EXISTS") и пересборки таблиц. Список пополняется по мере
  * появления новых фаз, ничего отсюда не удаляется задним числом.
  */
-const COLUMN_MIGRATIONS: ColumnMigration[] = [];
+const COLUMN_MIGRATIONS: ColumnMigration[] = [
+  // Срок удержания номера по заявке (раздел 9.1). Заполнение старых строк — в backfillRequestHolds
+  { table: "bookings", column: "hold_until", ddl: "ALTER TABLE bookings ADD COLUMN hold_until TEXT" },
+];
 
 /** Колонки bookings до фазы B — всё, что переносится из старой таблицы как есть */
 const LEGACY_BOOKING_COLUMNS = [
@@ -97,6 +102,30 @@ function linkBookingsToGuests(db: Database.Database): void {
   }).immediate();
 }
 
+/**
+ * Раздел 9.1: у заявок, принятых до появления колонки, срок удержания пуст. Заполняем его
+ * тем же правилом, применённым к моменту приёма, — ровно то, что записалось бы, существуй
+ * колонка раньше. Часть старых заявок окажется просроченной, и это правильный ответ:
+ * они действительно лежат дольше обещанного срока.
+ *
+ * Пустой срок у заявки означает «не держит номер», поэтому заполнение обязано случиться
+ * до того, как кто-нибудь спросит про занятость, — и оно идёт здесь, при подготовке базы.
+ */
+function backfillRequestHolds(db: Database.Database): void {
+  const rows = db
+    .prepare("SELECT id, created_at FROM bookings WHERE status = 'pending' AND hold_until IS NULL")
+    .all() as { id: number; created_at: string }[];
+  if (rows.length === 0) return;
+
+  db.transaction(() => {
+    const setHold = db.prepare("UPDATE bookings SET hold_until = ? WHERE id = ?");
+    for (const row of rows) {
+      const hold = computeRequestHold(fromSqliteTimestamp(row.created_at));
+      setHold.run(toSqliteTimestamp(hold.until), row.id);
+    }
+  }).immediate();
+}
+
 export function runMigrations(db: Database.Database, schemaSql: string): void {
   rebuildBookingsForLifecycle(db, schemaSql);
   linkBookingsToGuests(db);
@@ -112,4 +141,7 @@ export function runMigrations(db: Database.Database, schemaSql: string): void {
       console.warn(`[db migrate] не удалось применить ${migration.table}.${migration.column}:`, error);
     }
   }
+
+  // После COLUMN_MIGRATIONS: заполнять колонку можно только когда она уже есть
+  backfillRequestHolds(db);
 }
