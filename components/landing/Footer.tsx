@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
 import { resolveLinkHref } from "@/lib/links";
+import { REVIEWS_ANCHOR, hasReviews } from "@/lib/reviews";
 import { NewsletterForm } from "@/components/landing/NewsletterForm";
 import { socialIcons } from "@/components/landing/SocialIcons";
 
@@ -18,6 +19,8 @@ export function Footer() {
   const legalLinks = footer.legalLinks
     .map((link) => ({ ...link, resolved: resolveLinkHref(link.href, link.stub) }))
     .filter((link) => link.resolved !== null);
+  // По той же причине: отзывов нет — секции нет, и якорь на неё ведёт в пустоту.
+  const navLinks = footer.navLinks.filter((link) => link.href !== REVIEWS_ANCHOR || hasReviews());
 
   return (
     <footer id="contacts" className="bg-surface-dark text-background px-6 md:px-12 pt-14 md:pt-16 pb-8">
@@ -44,7 +47,7 @@ export function Footer() {
           <nav aria-label="Навигация в подвале">
             <p className={columnHeadingClass}>{footer.navHeading}</p>
             <ul className="space-y-2.5 text-sm">
-              {footer.navLinks.map((link) => (
+              {navLinks.map((link) => (
                 <li key={link.href}>
                   <Link href={link.href} className={linkClass}>
                     {link.label}

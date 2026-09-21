@@ -12,6 +12,7 @@ import { BookingProvider } from "@/components/booking/BookingProvider";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { listActiveServices } from "@/lib/db/services";
 import { getActiveRooms } from "@/lib/rooms";
+import { hasReviews } from "@/lib/reviews";
 
 
 // Цены и состав номеров меняются в админке — страница собирается на каждый запрос,
@@ -27,8 +28,14 @@ export default function Home() {
       <About />
       <Care />
       <Location />
-      <ReviewsTransition />
-      <Reviews />
+      {/* Отзывов нет — уходят обе секции: тёмная зона подписана «из отзывов гостей»
+          и без отзывов обещает то, чего под ней не будет. Соседи смыкаются сами. */}
+      {hasReviews() && (
+        <>
+          <ReviewsTransition />
+          <Reviews />
+        </>
+      )}
       <DirectBooking />
       <Faq />
       <Footer />

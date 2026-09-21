@@ -146,42 +146,66 @@ export interface CareSection {
   linkHref: string;
 }
 
-export interface ReviewNote {
+export interface Review {
   text: string;
   name: string;
-  city: string;
-  rating: number;
-  /** Площадка, откуда отзыв — «Яндекс Карты», Google, Booking.com */
+  /** Город или контекст поездки: «Москва», «деловая поездка, 3 ночи». Необязательно. */
+  context?: string;
+  /** Оценка, если площадка её даёт. Нет поля — ряд звёзд не рисуется вовсе. */
+  rating?: number;
+  /** Шкала площадки. По умолчанию 5; Островок и Booking ставят оценки из десяти. */
+  ratingScale?: number;
+  /** Площадка, где оставлен отзыв: «Яндекс Карты», «2ГИС», «Островок». */
   source: string;
-  /** Человекочитаемая давность/дата: «март 2026» — не точная дата бронирования */
+  /**
+   * Только месяц и год: «август 2026». Относительная давность («3 месяца назад») запрещена:
+   * в статичных данных она через полгода становится ложью, а месяц и год остаются верными.
+   */
   date: string;
+  /**
+   * Прямая ссылка на этот отзыв на площадке. Есть — источник кликабельный, нет — обычный текст.
+   * Заглушки /info/* сюда не подставляются: они описывают разделы сайта, а не внешние площадки.
+   */
+  url?: string;
+}
+
+/**
+ * Агрегированная оценка площадки. Либо объект целиком, либо его нет и блок рейтинга
+ * не выводится. Площадка и дата обязательны: «4,8 на Яндекс Картах, по данным на
+ * сентябрь 2026» — проверяемое утверждение, «4,8» в одиночку — нет.
+ */
+export interface AggregateRating {
+  /** «4,8» */
+  value: string;
+  /** С предлогом, как в остальном конфиге: «на Яндекс Картах» */
+  source: string;
+  /** «по данным на сентябрь 2026» */
+  asOf: string;
+  /** «126 отзывов». Необязательно. */
+  count?: string;
 }
 
 export interface ReviewsShowcase {
   eyebrow: string;
   /** Крупная фраза в тёмной переходной зоне перед секцией */
   transitionHeading: string;
+  transitionCaption: string;
   /** H2 секции отзывов */
   heading: string;
   intro: string;
-  quote: {
-    text: string;
-    author: string;
-    context: string;
-    /** Как у ReviewNote — не обязательны, если для этой цитаты источник/давность неизвестны */
-    source?: string;
-    date?: string;
-  };
-  /** Без rating-агрегатора у отеля (или мало отзывов) — все три поля опускаются,
-   *  и блок агрегированного рейтинга в Reviews.tsx скрывается целиком. */
-  ratingValue?: string;
-  ratingSource?: string;
-  ratingCount?: string;
+  /** Выделенный отзыв крупным планом. Нет — левая колонка обходится заголовком и интро. */
+  featured?: Review;
+  aggregateRating?: AggregateRating;
   highlightsLabel: string;
+  /** Пустой массив — блок «Чаще всего отмечают» не выводится вместе с подписью. */
   highlights: string[];
-  notes: ReviewNote[];
-  transitionCaption: string;
-  allReviewsLabel: string;
+  reviews: Review[];
+  /**
+   * Страница отеля на площадке со всеми отзывами. Нет поля — строка ссылки не выводится,
+   * кнопка проверки дат остаётся. Поиск по адресу вместо карточки отеля сюда не годится:
+   * ссылка обещает отзывы и обязана вести на отзывы.
+   */
+  allReviews?: { label: string; url: string; source: string };
 }
 
 export interface GalleryItem {
