@@ -53,26 +53,35 @@ export function formatServicePrice(service: Pick<Service, "price" | "unit">): st
   return unit ? `${formatPrice(service.price)} ${unit}` : formatPrice(service.price);
 }
 
+/**
+ * Календарные даты проживания печатаются мимо всех часовых поясов — и сервера, и браузера.
+ * Дата «21 сентября» не момент времени: у неё нет часа, и сдвинуться на 20-е она не должна
+ * ни при каком поясе. Поэтому разбор — полночь UTC, а печать — всегда с `timeZone: "UTC"`
+ * и через `getUTC*`. Локальная полночь тоже читается обратно правильно, но только пока
+ * разбор и печать идут в одном и том же поясе, а это условие легко потерять при правке.
+ */
+const UTC = { timeZone: "UTC" } as const;
+
 function toDate(value: string): Date {
-  return new Date(`${value}T00:00:00`);
+  return new Date(`${value}T00:00:00Z`);
 }
 
 /** «12–15 июня» внутри одного месяца, «28 июня – 3 июля» на стыке месяцев. */
 export function formatDateRange(checkIn: string, checkOut: string): string {
   const from = toDate(checkIn);
   const to = toDate(checkOut);
-  const sameMonth = from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear();
-  const toLabel = to.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+  const sameMonth = from.getUTCMonth() === to.getUTCMonth() && from.getUTCFullYear() === to.getUTCFullYear();
+  const toLabel = to.toLocaleDateString("ru-RU", { ...UTC, day: "numeric", month: "long" });
 
-  if (sameMonth) return `${from.getDate()}–${toLabel}`;
+  if (sameMonth) return `${from.getUTCDate()}–${toLabel}`;
 
-  const fromLabel = from.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+  const fromLabel = from.toLocaleDateString("ru-RU", { ...UTC, day: "numeric", month: "long" });
   return `${fromLabel} – ${toLabel}`;
 }
 
 /** Дата в том же виде, в каком её показывает поле ввода: 12.06.2026 */
 export function formatDate(value: string): string {
-  return toDate(value).toLocaleDateString("ru-RU");
+  return toDate(value).toLocaleDateString("ru-RU", UTC);
 }
 
 const SHORT_MONTHS = [
@@ -83,13 +92,5 @@ const SHORT_MONTHS = [
 /** Короткий читаемый формат для полей выбора дат: «25 сен 2026». */
 export function formatDateShort(value: string): string {
   const date = toDate(value);
-  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}`;
-}
-
-export function todayISO(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }

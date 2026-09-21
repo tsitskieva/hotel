@@ -8,7 +8,7 @@ import {
   updateBookingDetails,
   updateBookingNote,
 } from "@/lib/db/bookings";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { bookingPatchSchema } from "@/lib/validation";
 import type { BookingRecord } from "@/types";
 
@@ -50,7 +50,7 @@ export async function PATCH(
   }
 
   const action = parsed.data;
-  const today = toISODate(new Date());
+  const today = hotelToday();
 
   if (action.type === "status") {
     const blocker = transitionBlocker(booking, action.status, today);

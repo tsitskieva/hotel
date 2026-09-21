@@ -1,5 +1,6 @@
 import { formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
 import type { Catalog } from "@/components/catalog/CatalogProvider";
+import { HOTEL_TIME_ZONE, hotelToday } from "@/lib/dates";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
 import type { BookingRecord, ContactType } from "@/types";
 
@@ -63,18 +64,28 @@ export function pricingLineLabel(
   }
 }
 
-/** «15–19 сентября · 4 ночи»; год — только если заезд не в текущем году */
+/** «15–19 сентября · 4 ночи»; год — только если заезд не в текущем году отеля */
 export function stayLabel(checkIn: string, checkOut: string): string {
   const nights = nightsBetween(checkIn, checkOut);
   const year = checkIn.slice(0, 4);
-  const yearSuffix = year !== String(new Date().getFullYear()) ? ` ${year}` : "";
+  const yearSuffix = year !== hotelToday().slice(0, 4) ? ` ${year}` : "";
   return `${formatDateRange(checkIn, checkOut)}${yearSuffix} · ${nights} ${nightsWord(nights)}`;
 }
 
-/** Метка времени из БД (UTC "ГГГГ-ММ-ДД ЧЧ:ММ:СС") в местное «15.09.2026, 13:40» */
+/**
+ * Момент из БД (UTC «ГГГГ-ММ-ДД ЧЧ:ММ:СС») во время отеля: «15.09.2026, 13:40».
+ *
+ * Пояс задан явно, а не взят у окружения. Иначе одна и та же запись выглядит по-разному
+ * на сервере и в браузере администратора: при рендере на сервере — в поясе VPS, после
+ * гидратации — в поясе его ноутбука. Администратор отеля должен видеть время своей стойки.
+ */
+function timestampToDate(value: string): Date {
+  return new Date(`${value.replace(" ", "T")}Z`);
+}
+
 export function formatTimestamp(value: string): string {
-  const date = new Date(`${value.replace(" ", "T")}Z`);
-  return date.toLocaleString("ru-RU", {
+  return timestampToDate(value).toLocaleString("ru-RU", {
+    timeZone: HOTEL_TIME_ZONE,
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -83,9 +94,9 @@ export function formatTimestamp(value: string): string {
   });
 }
 
-/** Только дата из метки времени БД: «15.09.2026» */
+/** Только дата из момента БД, по времени отеля: «15.09.2026» */
 export function formatTimestampDate(value: string): string {
-  return new Date(`${value.replace(" ", "T")}Z`).toLocaleDateString("ru-RU");
+  return timestampToDate(value).toLocaleDateString("ru-RU", { timeZone: HOTEL_TIME_ZONE });
 }
 
 /** Коды ошибок API броней → текст для администратора */

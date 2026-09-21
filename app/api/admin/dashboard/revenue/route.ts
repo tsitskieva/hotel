@@ -1,28 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { sumRevenue } from "@/lib/db/bookings";
-import { toISODate } from "@/lib/dates";
+import { hotelToday, shiftDays } from "@/lib/dates";
 
 type Period = "today" | "7d" | "30d" | "month";
 
+/**
+ * Границы периода — календарные даты по времени отеля, арифметика по строкам.
+ * `to` не включается: `sumRevenue` берёт заезды в [from, to).
+ */
 function rangeFor(period: Period): { from: string; to: string } {
-  const now = new Date();
-  const toDate = new Date(now);
-  toDate.setDate(toDate.getDate() + 1);
-  const to = toISODate(toDate);
+  const today = hotelToday();
+  const to = shiftDays(today, 1);
 
-  const fromDate = new Date(now);
-  if (period === "today") {
-    // from остаётся сегодняшним днём
-  } else if (period === "7d") {
-    fromDate.setDate(fromDate.getDate() - 6);
-  } else if (period === "30d") {
-    fromDate.setDate(fromDate.getDate() - 29);
-  } else {
-    fromDate.setDate(1);
-  }
-
-  return { from: toISODate(fromDate), to };
+  if (period === "7d") return { from: shiftDays(today, -6), to };
+  if (period === "30d") return { from: shiftDays(today, -29), to };
+  // Месяц — с первого числа текущего месяца отеля
+  if (period === "month") return { from: `${today.slice(0, 7)}-01`, to };
+  return { from: today, to };
 }
 
 export async function GET(request: NextRequest) {

@@ -1,5 +1,5 @@
 import { siteConfig } from "@/config/site.config";
-import { todayISO } from "@/components/booking/formatting";
+import { hotelToday } from "@/lib/dates";
 
 /** Сколько гостей вообще можно разместить в одном номере — бронь на несколько
  *  номеров система не поддерживает, поэтому это жёсткий предел формы. */
@@ -20,9 +20,12 @@ export type SearchErrors = Partial<Record<SearchField, string>>;
 export function validateSearch({ checkIn, checkOut, adults, children }: SearchValues): SearchErrors {
   const errors: SearchErrors = {};
 
+  // Прошедшая дата — относительно «сегодня» ОТЕЛЯ, а не часов браузера гостя: гость из
+  // Владивостока в 2 ночи не должен получать отказ на дату, которая по месту ещё
+  // сегодняшняя, — и наоборот. Тот же предел проверяет сервер (notBefore в quoteStay).
   if (!checkIn) {
     errors.checkIn = "Укажите дату заезда";
-  } else if (checkIn < todayISO()) {
+  } else if (checkIn < hotelToday()) {
     errors.checkIn = "Дата заезда не может быть в прошлом";
   }
 

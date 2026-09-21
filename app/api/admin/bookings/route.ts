@@ -3,7 +3,7 @@ import { requireSession } from "@/lib/auth/requireSession";
 import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
 import { createBooking, findBookings } from "@/lib/db/bookings";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { adminBookingCreateSchema } from "@/lib/validation";
 
 export async function GET(request: NextRequest) {
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
   }
 
   const { status, internalNote, ...stay } = parsed.data;
-  const today = toISODate(new Date());
+  const today = hotelToday();
 
   // «Гость заехал» при создании — только для заселения прямо сейчас
   if (status === "checked_in" && stay.checkIn !== today) {

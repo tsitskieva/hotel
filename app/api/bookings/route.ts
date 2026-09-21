@@ -3,13 +3,22 @@ import { siteConfig } from "@/config/site.config";
 import { getBookingMode, getPendingHours } from "@/lib/bookingMode";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
 import { createBooking } from "@/lib/db/bookings";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { notifyNewBooking } from "@/lib/notifications";
 import { bookingInputSchema } from "@/lib/validation";
 
+/**
+ * Даты в сообщении гостю. `timeZone: "UTC"` обязателен: `new Date("2026-09-21")` — это
+ * полночь UTC, и печать в поясе сервера западнее UTC показала бы гостю «20 сентября»
+ * вместо 21-го. Календарная дата не должна зависеть ни от какого пояса.
+ */
 function formatDatesLabel(checkIn: string, checkOut: string): string {
   const fmt = (d: string) =>
-    new Date(d).toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+    new Date(`${d}T00:00:00Z`).toLocaleDateString("ru-RU", {
+      timeZone: "UTC",
+      day: "numeric",
+      month: "long",
+    });
   return `${fmt(checkIn)} — ${fmt(checkOut)}`;
 }
 
@@ -25,7 +34,7 @@ export async function POST(request: NextRequest) {
 
   // Та же проверка, что при ручном создании брони в админке: номер, услуги, даты,
   // вместимость номера и свободные номера типа по каждой ночи.
-  const quote = quoteStay(input, { notBefore: toISODate(new Date()) });
+  const quote = quoteStay(input, { notBefore: hotelToday() });
   if (!quote.ok) {
     return NextResponse.json({ error: quote.error }, { status: stayErrorStatus(quote.error) });
   }

@@ -5,7 +5,7 @@ import { CONTACT_TYPE_LABELS, formatTimestampDate } from "@/components/admin/boo
 import { GuestsFilterBar } from "@/components/admin/guests/GuestsFilterBar";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { requireSession } from "@/lib/auth/requireSession";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { findGuests } from "@/lib/db/guests";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +34,7 @@ export default async function AdminGuestsPage({
 
   const { guests, total } = findGuests(
     { query: q || undefined, repeatOnly: repeat },
-    { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, today: toISODate(new Date()) }
+    { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, today: hotelToday() }
   );
 
   function pageHref(target: number): string {

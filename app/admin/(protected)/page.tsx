@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getDashboardCounts, sumRevenue } from "@/lib/db/bookings";
 import { getActiveRooms } from "@/lib/rooms";
-import { toISODate } from "@/lib/dates";
+import { hotelToday, shiftDays } from "@/lib/dates";
 import { requireSession } from "@/lib/auth/requireSession";
 import { StatCard } from "@/components/admin/dashboard/StatCard";
 import { RevenuePeriodPicker } from "@/components/admin/dashboard/RevenuePeriodPicker";
@@ -14,9 +14,8 @@ export default async function AdminDashboardPage() {
     redirect("/admin/login");
   }
 
-  const now = new Date();
-  const today = toISODate(now);
-  const tomorrow = toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  const today = hotelToday();
+  const tomorrow = shiftDays(today, 1);
 
   const counts = getDashboardCounts(today);
   const rooms = getActiveRooms();

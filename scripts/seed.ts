@@ -2,15 +2,17 @@ import { db } from "@/lib/db";
 import { holdsRoom } from "@/lib/roomHold";
 import { normalizeContact } from "@/lib/guests";
 import { createBooking } from "@/lib/db/bookings";
-import { toISODate } from "@/lib/dates";
+import { hotelInstant, hotelToday, shiftDays } from "@/lib/dates";
 import { listActiveServices } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
 import type { BookingSource, BookingStatus, ContactType } from "@/types";
 
 /**
- * Демо-брони для показа админки. Даты считаются от сегодняшнего дня, поэтому перед встречей
- * достаточно `npm run db:seed -- --reset` — дашборд и список броней снова «живые».
+ * Демо-брони для показа админки. Даты считаются от сегодняшнего дня отеля, поэтому перед
+ * встречей достаточно `npm run db:seed -- --reset` — дашборд и список броней снова «живые».
+ * Часовой пояс сервера на результат не влияет: под `TZ=UTC` и `TZ=Europe/Moscow` сид даёт
+ * побайтово одну и ту же базу.
  *
  * Номера и услуги берутся из siteConfig по позиции, а не по id: после реskin под другой отель
  * сид продолжает работать. Бронь, для которой в какую-то ночь не хватает номеров этого типа
@@ -70,9 +72,17 @@ const SEED_BOOKINGS: SeedBooking[] = [
   { room: 2, from: 2, to: 5, guests: 2, services: [], guestName: "Татьяна Медведева", contactType: "phone", contact: "+7 900 000-00-18", status: "cancelled" },
 ];
 
-function dayOffset(days: number, hour = 10): Date {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour, 0, 0);
+/** Календарная дата через `days` дней от сегодняшнего дня отеля */
+function dayOffset(days: number): string {
+  return shiftDays(hotelToday(), days);
+}
+
+/**
+ * Момент, когда часы отеля показывали `hour` в этот день. Настенное время отеля, а не
+ * сервера: «заезд отмечен в 15:00» должен быть 15:00 у стойки и под `TZ=UTC` тоже.
+ */
+function momentAt(days: number, hour: number): Date {
+  return hotelInstant(dayOffset(days), hour);
 }
 
 /** Метка времени не позже, чем 10 минут назад: сегодняшний заезд «в 15:00» не должен оказаться в будущем */
@@ -120,10 +130,10 @@ function main() {
 
     for (const seed of SEED_BOOKINGS) {
       const room = rooms[seed.room % rooms.length];
-      const checkIn = toISODate(dayOffset(seed.from));
-      const checkOut = toISODate(dayOffset(seed.to));
+      const checkIn = dayOffset(seed.from);
+      const checkOut = dayOffset(seed.to);
       const nights = Array.from({ length: seed.to - seed.from }, (_, i) =>
-        `${room.id}|${toISODate(dayOffset(seed.from + i))}`
+        `${room.id}|${dayOffset(seed.from + i)}`
       );
 
       const blocksRoom = holdsRoom({ status: seed.status });
@@ -164,10 +174,10 @@ function main() {
         createdAt: sqliteTimestamp(
           seed.status === "pending"
             ? new Date(Date.now() - (created + 1) * 17 * 60_000)
-            : dayOffset(Math.min(seed.from - 7, -1))
+            : momentAt(Math.min(seed.from - 7, -1), 10)
         ),
-        checkedInAt: wasCheckedIn ? sqliteTimestamp(notInFuture(dayOffset(seed.from, 15))) : null,
-        checkedOutAt: seed.status === "checked_out" ? sqliteTimestamp(notInFuture(dayOffset(seed.to, 11))) : null,
+        checkedInAt: wasCheckedIn ? sqliteTimestamp(notInFuture(momentAt(seed.from, 15))) : null,
+        checkedOutAt: seed.status === "checked_out" ? sqliteTimestamp(notInFuture(momentAt(seed.to, 11))) : null,
       });
 
       if (blocksRoom) {
@@ -185,7 +195,7 @@ function main() {
 
   run();
 
-  console.log(`${reset ? "Брони пересозданы" : "Добавлено"}: ${created} демо-броней от ${toISODate(new Date())}.`);
+  console.log(`${reset ? "Брони пересозданы" : "Добавлено"}: ${created} демо-броней от ${hotelToday()}.`);
   if (skipped.length > 0) {
     console.log(`Пропущено из-за нехватки номеров (unitsCount): ${skipped.join("; ")}`);
   }

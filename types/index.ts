@@ -539,6 +539,12 @@ export interface SiteConfig {
     type: string;
     tagline: string;
     location: string;
+    /**
+     * Часовой пояс отеля — имя из базы IANA, например "Europe/Moscow".
+     * По нему считается всё, что зависит от «сейчас»: прошедшие даты, дашборд, шахматка,
+     * показ меток времени. Пояс сервера ни на что не влияет (lib/dates.ts).
+     */
+    timezone: string;
   };
   theme: {
     accentColor: string;

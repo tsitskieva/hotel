@@ -1,5 +1,5 @@
 import { addDay } from "@/lib/availability";
-import { toISODate } from "@/lib/dates";
+import { hotelDateOf } from "@/lib/dates";
 import type { BookingRecord, BookingStatus, Room } from "@/types";
 
 /**
@@ -54,7 +54,9 @@ export function effectiveRange(booking: BookingRecord): { start: string; end: st
   if (booking.status !== "checked_out" || !booking.checkedOutAt) {
     return { start: booking.checkIn, end: booking.checkOut };
   }
-  const departed = toISODate(new Date(`${booking.checkedOutAt.replace(" ", "T")}Z`));
+  // Дата фактического выезда — по времени отеля: выезд в 00:30 по месту при сервере в UTC
+  // иначе попал бы в предыдущие сутки и полоса в шахматке кончилась бы на день раньше
+  const departed = hotelDateOf(new Date(`${booking.checkedOutAt.replace(" ", "T")}Z`));
   // Хотя бы одна ночь: заехал и выехал в один день — всё равно был в номере
   const end = departed < booking.checkOut ? departed : booking.checkOut;
   return { start: booking.checkIn, end: end > booking.checkIn ? end : addDay(booking.checkIn) };

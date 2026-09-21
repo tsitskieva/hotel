@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
 import { requireSession } from "@/lib/auth/requireSession";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { getGuestById } from "@/lib/db/guests";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export default async function AdminNewBookingPage({
     redirect("/admin/login");
   }
 
-  const today = toISODate(new Date());
+  const today = hotelToday();
   // «Новая бронь для гостя» из карточки гостя: имя и контакт подставляются, остальное — как обычно
   const { guest: guestParam } = await searchParams;
   const guestId = Number(Array.isArray(guestParam) ? guestParam[0] : guestParam);

@@ -6,7 +6,7 @@ import { CONTACT_TYPE_LABELS, contactHref, formatTimestampDate } from "@/compone
 import { GuestNotes } from "@/components/admin/guests/GuestNotes";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { requireSession } from "@/lib/auth/requireSession";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { findBookingsByGuest } from "@/lib/db/bookings";
 import { getGuestById } from "@/lib/db/guests";
 
@@ -29,7 +29,7 @@ export default async function AdminGuestPage({ params }: { params: Promise<{ id:
 
   const { id } = await params;
   const guestId = Number(id);
-  const guest = Number.isInteger(guestId) ? getGuestById(guestId, toISODate(new Date())) : undefined;
+  const guest = Number.isInteger(guestId) ? getGuestById(guestId, hotelToday()) : undefined;
   if (!guest) {
     notFound();
   }

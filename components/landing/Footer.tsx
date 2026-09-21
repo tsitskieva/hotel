@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
+import { hotelToday } from "@/lib/dates";
 import { resolveLinkHref } from "@/lib/links";
 import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
 import { REVIEWS_ANCHOR, hasReviews } from "@/lib/reviews";
@@ -22,7 +23,8 @@ const mutedLinkClass = `${hoverClass} ${focusClass}`;
 
 export function Footer() {
   const { footer, business, contact, location, legal } = siteConfig;
-  const year = new Date().getFullYear();
+  // Год отеля: у гостя за линией смены даты Новый год наступает в другой момент
+  const year = hotelToday().slice(0, 4);
   const telHref = `tel:${contact.phone.replace(/[^+\d]/g, "")}`;
   // Ссылка без собственного href и без доступной заглушки не выводится вовсе:
   // мёртвый пункт в подвале хуже отсутствующего.

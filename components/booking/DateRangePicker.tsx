@@ -6,8 +6,18 @@ import { DayPicker, type DateRange as PickerRange, type Matcher } from "react-da
 import "react-day-picker/style.css";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { fullyBookedNights } from "@/lib/availability";
+import { hotelToday } from "@/lib/dates";
 import type { DateRange } from "@/types";
 
+/**
+ * Эти два перевода намеренно идут по ЛОКАЛЬНОМУ времени браузера, в отличие от всего
+ * остального в проекте. DayPicker работает с `Date` как с «календарным днём в поясе
+ * браузера»: день, по которому гость щёлкнул, приходит сюда локальной полуночью, и день,
+ * который мы просим подсветить или заблокировать, он тоже сопоставляет локально. Перевод
+ * этих дат в пояс отеля сдвинул бы выбор гостя на сутки — то есть сломал бы именно то,
+ * что чинится в остальном коде. Пояс отеля попадает сюда только через `hotelToday()` ниже:
+ * там он определяет, КАКАЯ дата считается сегодняшней, а не как она превращается в `Date`.
+ */
 function toDate(value: string): Date {
   return new Date(`${value}T00:00:00`);
 }
@@ -46,7 +56,8 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
   // номерах дату не закрывает (то же правило, что на сервере, — lib/availability.ts).
   const unitsCount = rooms.find((r) => r.id === roomId)?.unitsCount ?? 0;
   const disabledMatchers: Matcher[] = [
-    { before: new Date(new Date().toDateString()) },
+    // Прошедшее — по времени отеля: у гостя в другом поясе своё «сегодня» может отличаться
+    { before: toDate(hotelToday()) },
     ...(roomId && unitsCount > 0 ? fullyBookedNights(bookedRanges, unitsCount).map(toDate) : []),
   ];
 

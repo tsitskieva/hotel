@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { db } from "@/lib/db";
 import { REVENUE_STATUSES, STAY_STATUSES } from "@/lib/bookingLifecycle";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { escapeLike, placeholders } from "@/lib/db/sql";
 import { normalizeContact } from "@/lib/guests";
 import type { BookingStatus, ContactType, GuestWithStats } from "@/types";
@@ -144,5 +144,5 @@ export function getGuestById(id: number, today: string): GuestWithStats | undefi
 
 export function updateGuestNotes(id: number, notes: string): GuestWithStats | undefined {
   db.prepare("UPDATE guests SET notes = ?, updated_at = datetime('now') WHERE id = ?").run(notes, id);
-  return getGuestById(id, toISODate(new Date()));
+  return getGuestById(id, hotelToday());
 }

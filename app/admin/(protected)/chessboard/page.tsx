@@ -12,18 +12,13 @@ import { requireSession } from "@/lib/auth/requireSession";
 import { addDay } from "@/lib/availability";
 import { STATUS_LABELS } from "@/lib/bookingLifecycle";
 import { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } from "@/lib/chessboard";
-import { toISODate } from "@/lib/dates";
+import { hotelToday, shiftDays } from "@/lib/dates";
 import { findBookingsInPeriod } from "@/lib/db/bookings";
 import { getRooms } from "@/lib/rooms";
 
 export const dynamic = "force-dynamic";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-function shiftDays(isoDate: string, delta: number): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + delta, 12)).toISOString().slice(0, 10);
-}
 
 function first(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -39,7 +34,7 @@ export default async function ChessboardPage({
     redirect("/admin/login");
   }
 
-  const today = toISODate(new Date());
+  const today = hotelToday();
   // Вчерашний день слева — видно, кто выехал сегодня утром
   const defaults: ChessboardQuery = { from: shiftDays(today, -1), days: 14, room: "" };
 

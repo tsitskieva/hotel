@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { toISODate } from "@/lib/dates";
+import { hotelToday } from "@/lib/dates";
 import { getGuestById, updateGuestNotes } from "@/lib/db/guests";
 import { guestNotesSchema } from "@/lib/validation";
 
@@ -18,7 +18,7 @@ export async function PATCH(
   if (!Number.isInteger(guestId)) {
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
-  if (!getGuestById(guestId, toISODate(new Date()))) {
+  if (!getGuestById(guestId, hotelToday())) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 

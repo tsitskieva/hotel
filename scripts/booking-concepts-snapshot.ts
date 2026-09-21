@@ -4,7 +4,7 @@ import { ACTIVE_STATUS_FILTER, BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/l
 import { BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 import { quoteStay } from "@/lib/bookingQuote";
 import { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } from "@/lib/chessboard";
-import { toISODate } from "@/lib/dates";
+import { HOTEL_TIME_ZONE, hotelDateOf, shiftDays } from "@/lib/dates";
 import { db } from "@/lib/db";
 import {
   findBookings,
@@ -40,14 +40,27 @@ import type { BookingStatus } from "@/types";
  * детерминирована и одинакова в обоих прогонах; отключается флагом --no-fixture.
  *
  * Время передаётся моментом, а не датой: срок удержания заявки истекает внутри суток,
- * и проверять его придётся на конкретных моментах. Календарная дата выводится отсюда же.
+ * и проверять его придётся на конкретных моментах. Календарная дата выводится отсюда же —
+ * по часовому поясу отеля (lib/dates.ts), а не по поясу сервера.
  *
- * ВНИМАНИЕ, часовые пояса. Скрипт повторяет текущее поведение кода, а оно неоднородно:
- * «сегодня» считается по локальному времени сервера (toISODate → date-fns format),
- * а время создания заявки пишется в UTC (datetime('now') в SQLite). Это известный дефект
- * из реестра задач, и чинить его здесь нельзя — снимок обязан воспроизводить то, что есть.
- * Когда до часовых поясов дойдут руки, этот скрипт правится вместе с кодом: смысл --now
- * изменится, и снимки, снятые до правки, перестанут быть сравнимыми с новыми.
+ * ЧАСОВЫЕ ПОЯСА. Снимок обязан не зависеть от пояса сервера. Это и есть главная проверка
+ * для правки часовых поясов: один и тот же --now под разными TZ должен давать побайтово
+ * одинаковый JSON. Ломается это около полуночи по времени отеля, поэтому проверять нужно
+ * именно там, а не в середине дня:
+ *
+ *   for TZ_NAME in UTC Europe/Moscow Asia/Vladivostok America/Los_Angeles; do
+ *     cp /tmp/base.db /tmp/snap.db
+ *     TZ=$TZ_NAME DATABASE_PATH=/tmp/snap.db npx tsx scripts/booking-concepts-snapshot.ts \
+ *       --now="2026-09-22T00:30:00+03:00" --out=/tmp/tz-${TZ_NAME//\//_}.json
+ *   done
+ *   # все файлы обязаны совпасть
+ *
+ * Снимки, снятые ДО правки часовых поясов, сравнимы с новыми только под тем поясом, в
+ * котором живёт сам отель (для «Панорамы» — TZ=Europe/Moscow): там «сегодня» по серверу и
+ * «сегодня» по отелю совпадали, и диф должен быть пустым, кроме новой строки hotelTimeZone.
+ * Под любым другим TZ старый снимок считал «сегодня» по серверу — расхождение с ним
+ * ожидаемо и является целью правки. Правильный ориентир для таких прогонов — не старый
+ * снимок своего пояса, а новый снимок пояса отеля.
  */
 
 function arg(name: string): string | undefined {
@@ -65,12 +78,11 @@ if (Number.isNaN(now.getTime())) {
   console.error(`Не разобран --now=${rawNow}. Нужен ISO-момент, например 2026-09-21T14:30:00+03:00`);
   process.exit(2);
 }
-const today = toISODate(now);
+const today = hotelDateOf(now);
 
-/** Дата со смещением в днях от `today` — полдень UTC, чтобы переход на летнее время не сдвигал день */
+/** Дата со смещением в днях от `today` */
 function day(offset: number): string {
-  const [y, m, d] = today.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + offset, 12)).toISOString().slice(0, 10);
+  return shiftDays(today, offset);
 }
 
 /** Сортировка, чтобы порядок строк из SQL (без ORDER BY) не давал ложных расхождений */
@@ -299,9 +311,12 @@ const guests = findGuests({}, { limit: 100, offset: 0, today }).guests.map((gues
 // ── Вывод ──────────────────────────────────────────────────────────────────────
 
 const snapshot = {
-  // Печатается в снимок намеренно: два прогона с разным моментом обязаны
-  // разойтись в первой же строке дифа, а не размазаться по датам ниже.
+  // Печатаются в снимок намеренно: два прогона с разным моментом или разным поясом отеля
+  // обязаны разойтись в первых же строках дифа, а не размазаться по датам ниже.
+  // Пояса СЕРВЕРА здесь нет и быть не должно: снимок от него не зависит, и печать его
+  // сделала бы дифы между прогонами в разных TZ заведомо непустыми.
   now: now.toISOString(),
+  hotelTimeZone: HOTEL_TIME_ZONE,
   today,
   chessboardStatuses: [...CHESSBOARD_STATUSES] as BookingStatus[],
   fixture,
@@ -319,7 +334,7 @@ const out = arg("out");
 const json = `${JSON.stringify(snapshot, null, 2)}\n`;
 if (out) {
   fs.writeFileSync(out, json);
-  console.error(`Снимок: ${out} (now=${snapshot.now}, today=${today})`);
+  console.error(`Снимок: ${out} (now=${snapshot.now}, пояс отеля=${HOTEL_TIME_ZONE}, today=${today})`);
 } else {
   process.stdout.write(json);
 }

@@ -1,3 +1,4 @@
+import { shiftDays } from "@/lib/dates";
 import type { DateRange } from "@/types";
 
 /**
@@ -14,10 +15,7 @@ import type { DateRange } from "@/types";
 
 /** Следующий календарный день для даты ГГГГ-ММ-ДД */
 export function addDay(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  // Полдень UTC: переход на летнее время не сдвигает календарную дату
-  const next = new Date(Date.UTC(y, m - 1, d + 1, 12));
-  return next.toISOString().slice(0, 10);
+  return shiftDays(isoDate, 1);
 }
 
 /** Ночи проживания: даты заезда включительно по дату выезда не включительно */

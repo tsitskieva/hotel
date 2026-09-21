@@ -126,7 +126,7 @@ export function BookingCard({
           </h1>
           <StatusBadge status={booking.status} />
         </div>
-        <p className="mt-1 text-sm opacity-60" suppressHydrationWarning>
+        <p className="mt-1 text-sm opacity-60">
           {SOURCE_LABELS[booking.source]} · {formatTimestamp(booking.createdAt)}
         </p>
       </div>
@@ -275,26 +275,30 @@ export function BookingCard({
               )}
             </InfoBlock>
 
+            {/* suppressHydrationWarning здесь больше не нужен: formatTimestamp печатает время
+                в поясе отеля, поэтому сервер и браузер дают одну и ту же строку. Если
+                предупреждение о гидратации вернётся — значит пояс где-то снова взялся
+                у окружения, и глушить его нельзя. */}
             <InfoBlock title="История">
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
                 <dt className="opacity-60">Создана</dt>
-                <dd suppressHydrationWarning>{formatTimestamp(booking.createdAt)}</dd>
+                <dd>{formatTimestamp(booking.createdAt)}</dd>
                 {booking.checkedInAt && (
                   <>
                     <dt className="opacity-60">Заезд отмечен</dt>
-                    <dd suppressHydrationWarning>{formatTimestamp(booking.checkedInAt)}</dd>
+                    <dd>{formatTimestamp(booking.checkedInAt)}</dd>
                   </>
                 )}
                 {booking.checkedOutAt && (
                   <>
                     <dt className="opacity-60">Выезд отмечен</dt>
-                    <dd suppressHydrationWarning>{formatTimestamp(booking.checkedOutAt)}</dd>
+                    <dd>{formatTimestamp(booking.checkedOutAt)}</dd>
                   </>
                 )}
                 {booking.updatedAt && (
                   <>
                     <dt className="opacity-60">Изменена</dt>
-                    <dd suppressHydrationWarning>{formatTimestamp(booking.updatedAt)}</dd>
+                    <dd>{formatTimestamp(booking.updatedAt)}</dd>
                   </>
                 )}
               </dl>

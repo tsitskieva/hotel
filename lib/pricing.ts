@@ -82,6 +82,12 @@ export function calculateTotal(input: PricingInput): number {
   return calculateBreakdown(input).reduce((sum, line) => sum + line.amount, 0);
 }
 
+/**
+ * Ночи между двумя календарными датами. `new Date("ГГГГ-ММ-ДД")` по спецификации —
+ * полночь UTC (а не локальная), причём для обеих границ одинаково, поэтому разность точная
+ * и от часового пояса не зависит. Суффикс времени здесь добавлять нельзя: `T00:00:00` без `Z`
+ * дал бы локальную полночь и вернул бы зависимость от пояса.
+ */
 export function nightsBetween(checkIn: string, checkOut: string): number {
   const inDate = new Date(checkIn);
   const outDate = new Date(checkOut);

@@ -12,13 +12,14 @@ const MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "и�
 const FIRST_COLUMN_MOBILE_REM = 6;
 const MIN_DAY_PX = 44;
 
+/** Подписи колонок — из календарной даты, мимо любых поясов (см. components/booking/formatting.ts) */
 function dayInfo(isoDate: string) {
-  const date = new Date(`${isoDate}T00:00:00`);
-  const weekday = date.getDay();
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  const weekday = date.getUTCDay();
   return {
-    day: date.getDate(),
+    day: date.getUTCDate(),
     weekday: WEEKDAYS[weekday],
-    month: MONTHS[date.getMonth()],
+    month: MONTHS[date.getUTCMonth()],
     weekend: weekday === 0 || weekday === 6,
   };
 }
