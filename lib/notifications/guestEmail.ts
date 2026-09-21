@@ -1,0 +1,190 @@
+import { siteConfig } from "@/config/site.config";
+import {
+  formatDateRange,
+  formatPrice,
+  guestsWord,
+  nightsWord,
+} from "@/components/booking/formatting";
+import { getServiceById } from "@/lib/db/services";
+import { guestRequestUrl } from "@/lib/guestLink";
+import { guestStatusView } from "@/lib/guestStatus";
+import { nightsBetween } from "@/lib/pricing";
+import { getRoomById } from "@/lib/rooms";
+import type { BookingRecord, BookingStatus, GuestEmailKind } from "@/types";
+
+/**
+ * Письма гостю — раздел 9 файла состояния. Их два: заявка принята и статус изменился.
+ *
+ * Тексты статусов берутся из guestStatusView() — ровно те же, что на странице заявки.
+ * Своих формулировок здесь нет намеренно: письмо и страница рассказывают гостю об одной
+ * и той же заявке, и разойтись они не должны. Новое здесь только тема письма.
+ *
+ * Писем на заселение, выезд, неявку и истечение срока удержания нет.
+ */
+
+export interface GuestEmailContent {
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/** Какое письмо полагается записи в этом статусе; null — письма нет */
+export function guestEmailKindFor(status: BookingStatus): GuestEmailKind | null {
+  switch (status) {
+    case "pending":
+      return "received";
+    case "confirmed":
+      return "confirmed";
+    case "cancelled":
+      return "closed";
+    default:
+      return null;
+  }
+}
+
+function subjectFor(kind: GuestEmailKind, booking: BookingRecord): string {
+  const { subjects } = siteConfig.booking.guestEmail;
+  const hotelName = siteConfig.business.name;
+
+  switch (kind) {
+    case "received":
+      return subjects.received({ id: booking.id, hotelName });
+    case "confirmed":
+      return subjects.confirmed({ hotelName });
+    case "closed":
+      return subjects.closed({ id: booking.id, hotelName });
+  }
+}
+
+/** Состав заявки теми же подписями, что на странице заявки */
+function summaryRows(booking: BookingRecord): [string, string][] {
+  const nights = nightsBetween(booking.checkIn, booking.checkOut);
+  // Категорию и услуги берём даже снятые с продажи: гость заказывал именно их
+  const room = getRoomById(booking.roomId);
+  const services = booking.upsellIds.map((id) => getServiceById(id)?.name ?? "Дополнительная услуга");
+
+  const rows: [string, string][] = [
+    ["Номер заявки", `№${booking.id}`],
+    ["Категория", room?.name ?? booking.roomId],
+    ["Даты", `${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`],
+    ["Гости", `${booking.guests} ${guestsWord(booking.guests)}`],
+  ];
+  if (services.length > 0) rows.push(["Услуги", services.join(", ")]);
+  rows.push(["Предварительная стоимость", formatPrice(booking.totalPrice)]);
+
+  return rows;
+}
+
+/** В HTML попадают имя гостя, названия номеров и услуг — всё это может содержать `<` и `&` */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Письмо без картинок, таблиц-раскладок и рекламы: одна колонка, крупный текст, ссылка
+ * отдельной строкой. Так оно читается с телефона и не выглядит рассылкой для спам-фильтра.
+ * Стили только инлайновые — почтовые клиенты вырезают <style> без предупреждения.
+ */
+function renderHtml(parts: {
+  heading: string;
+  body: string;
+  submitted: string | null;
+  rows: [string, string][];
+  url: string;
+  guestName: string;
+}): string {
+  const rows = parts.rows
+    .map(
+      ([label, value]) =>
+        `<tr>` +
+        `<td style="padding:6px 16px 6px 0;color:#6b6259;font-size:15px;vertical-align:top">${escapeHtml(label)}</td>` +
+        `<td style="padding:6px 0;font-size:15px;font-weight:600;vertical-align:top">${escapeHtml(value)}</td>` +
+        `</tr>`
+    )
+    .join("");
+
+  return `<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 16px;background:#F6F1EA;color:#2B2621;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;line-height:1.5">
+  <div style="max-width:600px;margin:0 auto">
+    <p style="margin:0 0 20px;font-size:14px;color:#6b6259">${escapeHtml(siteConfig.business.name)}</p>
+
+    <div style="background:#FFFFFF;border-radius:16px;padding:24px">
+      <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3">${escapeHtml(parts.heading)}</h1>
+      <p style="margin:0 0 8px;font-size:16px">${escapeHtml(parts.guestName)}, здравствуйте.</p>
+      <p style="margin:0;font-size:16px">${escapeHtml(parts.body)}</p>
+      ${parts.submitted ? `<p style="margin:16px 0 0;font-size:14px;color:#6b6259">${escapeHtml(parts.submitted)}</p>` : ""}
+
+      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:20px 0 0;border-top:1px solid #E6DED4;border-collapse:collapse">
+        ${rows}
+      </table>
+
+      <p style="margin:24px 0 0;font-size:16px">
+        <a href="${escapeHtml(parts.url)}" style="color:#C1622D;font-weight:600;word-break:break-all">Открыть страницу заявки</a>
+      </p>
+      <p style="margin:8px 0 0;font-size:13px;color:#6b6259;word-break:break-all">${escapeHtml(parts.url)}</p>
+    </div>
+
+    <p style="margin:20px 0 0;font-size:13px;color:#6b6259">
+      ${escapeHtml(siteConfig.contact.phone)} · ${escapeHtml(siteConfig.contact.email)}<br>
+      Ответьте на это письмо, если у вас есть вопросы по поездке.
+    </p>
+  </div>
+</body>
+</html>`;
+}
+
+function renderText(parts: {
+  heading: string;
+  body: string;
+  submitted: string | null;
+  rows: [string, string][];
+  url: string;
+  guestName: string;
+}): string {
+  return [
+    parts.heading,
+    "",
+    `${parts.guestName}, здравствуйте.`,
+    "",
+    parts.body,
+    ...(parts.submitted ? ["", parts.submitted] : []),
+    "",
+    ...parts.rows.map(([label, value]) => `${label}: ${value}`),
+    "",
+    "Страница заявки:",
+    parts.url,
+    "",
+    `${siteConfig.business.name}`,
+    `${siteConfig.contact.phone} · ${siteConfig.contact.email}`,
+    "Ответьте на это письмо, если у вас есть вопросы по поездке.",
+  ].join("\n");
+}
+
+export function buildGuestEmail(
+  booking: BookingRecord,
+  kind: GuestEmailKind,
+  siteUrl: string
+): GuestEmailContent {
+  const view = guestStatusView(booking);
+  const parts = {
+    heading: view.heading,
+    body: view.body,
+    // «Заявка отправлена 21 сентября в 13:40» — есть только у неразобранной заявки
+    submitted: view.submitted,
+    rows: summaryRows(booking),
+    url: guestRequestUrl(booking.guestToken, siteUrl),
+    guestName: booking.guestName,
+  };
+
+  return {
+    subject: subjectFor(kind, booking),
+    text: renderText(parts),
+    html: renderHtml(parts),
+  };
+}

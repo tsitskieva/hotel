@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { siteConfig } from "@/config/site.config";
 import { getBookingMode } from "@/lib/bookingMode";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
@@ -12,8 +12,9 @@ import {
   formatHoldTime,
 } from "@/lib/roomHold";
 import type { RequestHold } from "@/lib/roomHold";
-import { notifyNewBooking } from "@/lib/notifications";
-import { bookingInputSchema } from "@/lib/validation";
+import { notifyGuestEmail, notifyNewBooking, withinGuestBudget } from "@/lib/notifications";
+import { resolveSiteUrl } from "@/lib/siteUrl";
+import { guestBookingInputSchema } from "@/lib/validation";
 
 /**
  * Даты в сообщении гостю. `timeZone: "UTC"` обязателен: `new Date("2026-09-21")` — это
@@ -62,7 +63,7 @@ function requestMessage(hold: RequestHold, id: number, channelLabel: string, now
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const parsed = bookingInputSchema.safeParse(body);
+  const parsed = guestBookingInputSchema.safeParse(body);
 
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
@@ -93,7 +94,16 @@ export async function POST(request: NextRequest) {
     holdUntil: hold ? toSqliteTimestamp(hold.until) : null,
   });
 
-  await notifyNewBooking(booking);
+  // Письмо гостю и письмо администратору уходят параллельно, и ответ ждёт только первое —
+  // не дольше общего потолка (lib/notifications/index.ts). Заявка уже принята: гость не должен
+  // ждать чужой почтовый сервер. Что не успело, доживает после ответа и дописывает свой
+  // настоящий исход в историю писем, поэтому администратор увидит в карточке итог, а не
+  // «не удалось» по факту одного лишь истёкшего ожидания.
+  const guestEmail = notifyGuestEmail(booking, resolveSiteUrl(request));
+  const sending = Promise.allSettled([notifyNewBooking(booking), guestEmail]);
+  after(() => sending);
+
+  const emailOutcome = await withinGuestBudget(guestEmail);
 
   const message = hold
     ? requestMessage(hold, booking.id, siteConfig.booking.contactChannels[input.contactType], now)
@@ -107,5 +117,10 @@ export async function POST(request: NextRequest) {
     // Токен своей заявки — по нему гость открывает её страницу. Адрес собирает клиент
     // через lib/guestLink.ts: форма ссылок описана там одним местом.
     requestToken: booking.guestToken,
+    /**
+     * Адрес, на который письмо действительно ушло, — иначе null. Экран успеха обещает
+     * письмо только по этому полю: обещать письмо, которого не будет, нельзя.
+     */
+    emailSentTo: emailOutcome === "sent" ? booking.contactEmail : null,
   });
 }

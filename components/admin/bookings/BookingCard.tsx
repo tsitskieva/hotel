@@ -12,6 +12,8 @@ import { StatusBadge } from "@/components/admin/StatusBadge";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
 import {
   CONTACT_TYPE_LABELS,
+  GUEST_EMAIL_KIND_LABELS,
+  GUEST_EMAIL_OUTCOME_LABELS,
   SOURCE_LABELS,
   apiErrorMessage,
   contactHref,
@@ -32,7 +34,7 @@ import {
 } from "@/lib/bookingLifecycle";
 import { guestLinkValid, guestRequestPath } from "@/lib/guestLink";
 import { calculateBreakdown, nightsBetween } from "@/lib/pricing";
-import type { BookingRecord, BookingStatus } from "@/types";
+import type { BookingRecord, BookingStatus, GuestEmailLog } from "@/types";
 
 type Transition = Exclude<BookingStatus, "pending">;
 
@@ -64,6 +66,7 @@ export function BookingCard({
   today,
   nowIso,
   guest,
+  emails,
 }: {
   booking: BookingRecord;
   today: string;
@@ -71,6 +74,8 @@ export function BookingCard({
   nowIso: string;
   /** Карточка гостя этой брони; приходит с сервера и обновляется через router.refresh() */
   guest: { id: number; bookingsCount: number } | null;
+  /** История писем гостю (раздел 9); обновляется тем же router.refresh() */
+  emails: GuestEmailLog[];
 }) {
   const router = useRouter();
   const [booking, setBooking] = useState(initialBooking);
@@ -292,6 +297,49 @@ export function BookingCard({
                   <p className="mt-2 text-xs opacity-60">
                     Ссылка устарела — страница заявки открывалась до {formatDate(booking.checkOut)}
                     {" "}плюс запас. Гостю она больше ничего не покажет.
+                  </p>
+                )}
+              </div>
+
+              {/* Письма гостю (раздел 9). Администратор должен видеть, дошло ли письмо:
+                  гость, который его не получил, иначе выглядит просто молчащим. */}
+              <div className="mt-4 pt-4 border-t border-black/10">
+                <h3 className="font-sans! text-sm font-medium opacity-60">Письма гостю</h3>
+                {booking.contactEmail ? (
+                  <>
+                    <p className="mt-1.5 text-sm break-words">
+                      <a
+                        href={`mailto:${booking.contactEmail}`}
+                        className="text-accent underline underline-offset-2"
+                      >
+                        {booking.contactEmail}
+                      </a>
+                    </p>
+                    {emails.length > 0 ? (
+                      <dl className="mt-2 flex flex-col gap-1 text-sm">
+                        {emails.map((email) => (
+                          <div key={email.id} className="flex flex-wrap justify-between gap-x-4">
+                            <dt className="opacity-80">{GUEST_EMAIL_KIND_LABELS[email.kind]}</dt>
+                            <dd
+                              className={
+                                email.outcome === "sent" ? "opacity-80" : "text-amber-800 font-medium"
+                              }
+                            >
+                              {GUEST_EMAIL_OUTCOME_LABELS[email.outcome]}
+                              {", "}
+                              {formatTimestamp(email.createdAt)}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p className="mt-2 text-sm opacity-65">Писем пока не было.</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="mt-1.5 text-sm opacity-65">
+                    Гость не указал почту — писем по этой заявке нет. Ссылку можно скопировать
+                    выше и отправить самому.
                   </p>
                 )}
               </div>

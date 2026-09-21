@@ -649,6 +649,8 @@ export interface SiteConfig {
     };
     /** Как назван канал связи в тексте после отправки: «свяжется с вами {...}» */
     contactChannels: Record<ContactType, string>;
+    /** Почта гостя: поле формы и письма по заявке — раздел 9 файла состояния */
+    guestEmail: GuestEmailSettings;
     messages: {
       instant: (datesLabel: string) => string;
       /**
@@ -677,9 +679,41 @@ export interface SiteConfig {
         holdTime: string;
         holdDate: string;
       }) => string;
+      /**
+       * Строка про отправленное письмо на экране после отправки. Показывается только тогда,
+       * когда письмо действительно ушло: обещать письмо, которого не будет, нельзя.
+       */
+      emailSent: (address: string) => string;
     };
     /** Страница заявки для гостя — раздел 9 файла состояния */
     guestPage: GuestRequestPage;
+  };
+}
+
+/**
+ * Почта гостя — раздел 9 файла состояния. Единственный канал уведомлений: мессенджеров
+ * и SMS нет, и подключаемой системы каналов тоже.
+ *
+ * Тексты самих писем здесь не живут: и страница заявки, и письмо берут статусные формулировки
+ * из GuestRequestPage.status. Иначе гость прочитал бы про свою заявку две разные версии.
+ */
+export interface GuestEmailSettings {
+  /**
+   * Обязательно ли поле в форме заявки. Правило гостевой формы; в админке почта всегда
+   * необязательна — администратор записывает то, что гость назвал по телефону.
+   */
+  required: boolean;
+  label: string;
+  /** Пояснение под полем: зачем почта нужна и что придёт */
+  hint: string;
+  /** Темы писем. Отличаются от заголовков на странице — тему читают в списке писем */
+  subjects: {
+    /** Заявка принята */
+    received: (parts: { id: number; hotelName: string }) => string;
+    /** Администратор подтвердил */
+    confirmed: (parts: { hotelName: string }) => string;
+    /** Заявка отклонена или бронь отменена */
+    closed: (parts: { id: number; hotelName: string }) => string;
   };
 }
 
@@ -773,6 +807,11 @@ export interface BookingRecord {
   guestName: string;
   contactType: ContactType;
   contact: string;
+  /**
+   * Почта гостя — необязательная (раздел 9). Пусто, если гость её не оставил: тогда писем
+   * по этой заявке нет вовсе, а ссылку администратор передаёт гостю сам.
+   */
+  contactEmail: string | null;
   totalPrice: number;
   status: BookingStatus;
   source: BookingSource;
@@ -780,6 +819,7 @@ export interface BookingRecord {
   internalNote: string;
   /** Карточка гостя; проставляется при создании брони и смене контакта */
   guestId: number | null;
+  /** История: уведомление в Telegram выключено 21 сентября 2026, новые заявки его не шлют */
   notifiedTelegram: boolean;
   notifiedEmail: boolean;
   /**
@@ -810,6 +850,28 @@ export interface BookingInput {
   guestName: string;
   contactType: ContactType;
   contact: string;
+  /** Необязательная почта гостя; отсутствует или пусто — писем по заявке не будет */
+  contactEmail?: string | null;
+}
+
+/** Какое письмо отправлялось гостю. Заселение, выезд, неявка и истечение срока писем не шлют. */
+export type GuestEmailKind = "received" | "confirmed" | "closed";
+
+/**
+ * Чем кончилась попытка отправки. `unconfigured` — отправлять было нечем: не заданы
+ * настройки почты либо адрес сайта, без которого в письме нет ссылки на заявку.
+ */
+export type GuestEmailOutcome = "sent" | "failed" | "unconfigured";
+
+/** Строка истории писем по заявке: её видит администратор в карточке */
+export interface GuestEmailLog {
+  id: number;
+  bookingId: number;
+  kind: GuestEmailKind;
+  outcome: GuestEmailOutcome;
+  /** Адрес на момент отправки: гость мог потом его исправить */
+  address: string;
+  createdAt: string;
 }
 
 export interface DateRange {

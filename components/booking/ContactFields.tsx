@@ -14,7 +14,7 @@ import {
 } from "@/components/booking/formatting";
 import type { ContactType } from "@/types";
 
-type ContactField = "guestName" | "contact" | "consent";
+type ContactField = "guestName" | "contact" | "contactEmail" | "consent";
 type ContactErrors = Partial<Record<ContactField, string>>;
 
 /** Согласие готово к реальной ссылке: появится linkHref в конфиге — подпись поведёт на него.
@@ -64,10 +64,13 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
     setContactType,
     contact,
     setContact,
+    contactEmail,
+    setContactEmail,
     consent,
     setConsent,
     setStep,
   } = useBooking();
+  const emailSettings = siteConfig.booking.guestEmail;
   const { room, total } = useBookingTotals();
 
   const [errors, setErrors] = useState<ContactErrors>({});
@@ -75,6 +78,7 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
   const fieldRefs = useRef<Record<ContactField, HTMLElement | null>>({
     guestName: null,
     contact: null,
+    contactEmail: null,
     consent: null,
   });
   const idPrefix = useId();
@@ -85,6 +89,7 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
   }, []);
 
   const errorId = (field: ContactField) => `${idPrefix}-${field}`;
+  const emailHintId = `${idPrefix}-contactEmail-hint`;
 
   function handleConfirm() {
     const nextErrors: ContactErrors = {};
@@ -92,11 +97,19 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
     if (!contact.trim()) {
       nextErrors.contact = contactType === "phone" ? "Укажите телефон" : "Укажите Telegram";
     }
+    // Почта необязательна, пока отель не решил иначе. Но заполненный с ошибкой адрес —
+    // это хуже пустого поля: гость будет ждать письмо, которое никуда не уйдёт.
+    const email = contactEmail.trim();
+    if (!email) {
+      if (emailSettings.required) nextErrors.contactEmail = "Укажите электронную почту";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      nextErrors.contactEmail = "Проверьте адрес почты";
+    }
     if (!consent) nextErrors.consent = "Подтвердите согласие на обработку персональных данных";
 
     setErrors(nextErrors);
 
-    const firstInvalid = (["guestName", "contact", "consent"] as ContactField[]).find(
+    const firstInvalid = (["guestName", "contact", "contactEmail", "consent"] as ContactField[]).find(
       (field) => nextErrors[field]
     );
     if (firstInvalid) {
@@ -207,6 +220,42 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
           {errors.contact && (
             <p id={errorId("contact")} className="mt-1.5 text-sm text-red-600">
               {errors.contact}
+            </p>
+          )}
+        </label>
+
+        <label className="block">
+          <span className="block text-sm font-medium mb-1.5">
+            {emailSettings.label}
+            {!emailSettings.required && <span className="opacity-60"> — необязательно</span>}
+          </span>
+          <input
+            ref={(node) => {
+              fieldRefs.current.contactEmail = node;
+            }}
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            value={contactEmail}
+            onChange={(e) => {
+              setContactEmail(e.target.value);
+              setErrors((current) => ({ ...current, contactEmail: undefined }));
+            }}
+            placeholder="name@example.com"
+            aria-invalid={Boolean(errors.contactEmail)}
+            aria-describedby={
+              // Пояснение читается всегда, ошибка добавляется к нему, а не заменяет его:
+              // гость должен слышать, зачем поле, даже когда ошибся в адресе
+              errors.contactEmail ? `${emailHintId} ${errorId("contactEmail")}` : emailHintId
+            }
+            className={inputClassName("contactEmail")}
+          />
+          <p id={emailHintId} className="mt-1.5 text-sm opacity-70">
+            {emailSettings.hint}
+          </p>
+          {errors.contactEmail && (
+            <p id={errorId("contactEmail")} className="mt-1.5 text-sm text-red-600">
+              {errors.contactEmail}
             </p>
           )}
         </label>

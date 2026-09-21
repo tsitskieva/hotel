@@ -26,8 +26,8 @@ export function ConfirmationMessage() {
   }, []);
 
   /**
-   * Заявка остаётся в браузере: писем нет, и закрытая вкладка иначе означала бы потерянную
-   * ссылку. При следующем заходе о ней напомнит RequestReminder.
+   * Заявка остаётся в браузере: почта необязательна, и у гостя без неё закрытая вкладка
+   * означала бы потерянную ссылку. При следующем заходе о ней напомнит RequestReminder.
    */
   useEffect(() => {
     if (result) rememberRequest({ id: result.id, token: result.requestToken });
@@ -113,6 +113,15 @@ export function ConfirmationMessage() {
           />
         </div>
         <p className="mt-3 text-sm opacity-75">{siteConfig.booking.guestPage.saveLinkHint}</p>
+
+        {/* Строка про письмо — только когда письмо действительно ушло: сервер сообщает
+            адрес лишь в этом случае. Гость без почты и гость, чьё письмо не отправилось,
+            не должны ждать того, чего не будет. */}
+        {result.emailSentTo && (
+          <p className="mt-2 text-sm opacity-75">
+            {siteConfig.booking.messages.emailSent(result.emailSentTo)}
+          </p>
+        )}
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">

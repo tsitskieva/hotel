@@ -87,6 +87,9 @@ export function BookingForm(props: Props) {
     initial?.contactType ?? knownGuest?.contactType ?? "phone"
   );
   const [contact, setContact] = useState(initial?.contact ?? knownGuest?.contact ?? "");
+  // Карточка гостя почту не хранит: контакты в ней — из последней брони, и адреса там нет.
+  // Поэтому при создании брони для известного гостя поле пустое, а не подставленное.
+  const [contactEmail, setContactEmail] = useState(initial?.contactEmail ?? "");
   const [status, setStatus] = useState<CreateStatus>("confirmed");
   const [internalNote, setInternalNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -161,7 +164,17 @@ export function BookingForm(props: Props) {
     setSubmitting(true);
     setError(null);
 
-    const stay = { roomId, checkIn, checkOut, guests, upsellIds, guestName, contactType, contact };
+    const stay = {
+      roomId,
+      checkIn,
+      checkOut,
+      guests,
+      upsellIds,
+      guestName,
+      contactType,
+      contact,
+      contactEmail,
+    };
 
     try {
       const res =
@@ -348,6 +361,28 @@ export function BookingForm(props: Props) {
               className={fieldClass}
             />
           </Field>
+          {/* Почта необязательна и здесь, и в форме на сайте — но по другой причине:
+              администратор записывает то, что гость назвал по телефону, и требовать
+              у него адрес нечем. Правило обязательности из конфига сюда не переносится. */}
+          <div className="sm:col-span-2">
+            <Field id="booking-email" label="Электронная почта — необязательно">
+              <input
+                id="booking-email"
+                type="email"
+                maxLength={200}
+                autoComplete="off"
+                placeholder="name@example.com"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                className={fieldClass}
+                aria-describedby="booking-email-hint"
+              />
+            </Field>
+            <p id="booking-email-hint" className="mt-1.5 text-sm opacity-65">
+              Гостю уходят письма о заявке: при приёме — со ссылкой, дальше — при подтверждении
+              и закрытии. Ошиблись в адресе — исправьте здесь, следующее письмо уйдёт на новый.
+            </p>
+          </div>
         </div>
       </section>
 

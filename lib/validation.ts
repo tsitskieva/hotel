@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { siteConfig } from "@/config/site.config";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 
 /** ГГГГ-ММ-ДД и существующая календарная дата: «2026-02-30» не пройдёт */
@@ -9,6 +10,19 @@ const dateString = z
     const date = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
   }, "Такой даты нет");
+
+/**
+ * Почта гостя — необязательная (раздел 9). Пустая строка приходит из формы, когда поле
+ * просто не заполнили, и означает «почты нет», а не ошибку ввода. Нижний регистр — чтобы
+ * один и тот же адрес не попадал в базу в двух написаниях.
+ */
+const contactEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(200, "Адрес длиннее 200 символов")
+  .refine((value) => value === "" || z.email().safeParse(value).success, "Проверьте адрес почты")
+  .optional();
 
 export const bookingInputSchema = z.object({
   roomId: z.string().min(1),
@@ -22,7 +36,18 @@ export const bookingInputSchema = z.object({
   guestName: z.string().trim().min(1, "Укажите имя").max(200),
   contactType: z.enum(["phone", "telegram"]),
   contact: z.string().trim().min(1, "Укажите телефон или Telegram").max(200),
+  contactEmail,
 });
+
+/**
+ * Заявка с сайта. От базовой схемы отличается одним: обязательность почты задаётся данными
+ * отеля, а не кодом. В админке этого правила нет — администратор записывает то, что гость
+ * назвал по телефону, и требовать у него почту нечем.
+ */
+export const guestBookingInputSchema = bookingInputSchema.refine(
+  (input) => !siteConfig.booking.guestEmail.required || Boolean(input.contactEmail),
+  { path: ["contactEmail"], message: "Укажите электронную почту" }
+);
 
 export type BookingInputParsed = z.infer<typeof bookingInputSchema>;
 

@@ -1,10 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
 import { createBooking, findBookings } from "@/lib/db/bookings";
 import { hotelToday } from "@/lib/dates";
+import { notifyGuestEmail, withinGuestBudget } from "@/lib/notifications";
 import { holdUntilForNewRecord } from "@/lib/roomHold";
+import { resolveSiteUrl } from "@/lib/siteUrl";
 import { adminBookingCreateSchema } from "@/lib/validation";
 
 export async function GET(request: NextRequest) {
@@ -21,7 +23,11 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ bookings, total, page, pageSize: BOOKINGS_PAGE_SIZE });
 }
 
-/** Ручное создание брони: гость позвонил или пришёл без записи. Уведомление не отправляется. */
+/**
+ * Ручное создание брони: гость позвонил или пришёл без записи. Администратору уведомление
+ * не отправляется — он сам её и создал. Гостю письмо уходит, если администратор записал его
+ * почту: по начальному статусу — о приёме заявки либо о подтверждении брони.
+ */
 export async function POST(request: NextRequest) {
   const session = await requireSession();
   if (!session) {
@@ -57,5 +63,10 @@ export async function POST(request: NextRequest) {
     internalNote,
     holdUntil: holdUntilForNewRecord(status),
   });
+
+  const sending = notifyGuestEmail(booking, resolveSiteUrl(request));
+  after(() => sending);
+  await withinGuestBudget(sending);
+
   return NextResponse.json({ booking }, { status: 201 });
 }

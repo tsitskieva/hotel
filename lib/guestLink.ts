@@ -45,6 +45,14 @@ export function guestRequestPath(token: string): string {
 }
 
 /**
+ * Полный адрес страницы заявки — для письма: в письме относительной ссылки не бывает.
+ * Откуда берётся `origin` и почему не из заголовков запроса — lib/siteUrl.ts.
+ */
+export function guestRequestUrl(token: string, origin: string): string {
+  return new URL(guestRequestPath(token), origin).toString();
+}
+
+/**
  * Адрес, по которому браузер спрашивает, жива ли ещё запомненная заявка. Стоит рядом со
  * страницей намеренно: два адреса с одним токеном должны меняться вместе.
  */

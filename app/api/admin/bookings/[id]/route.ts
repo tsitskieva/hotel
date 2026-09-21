@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { isEditableStatus, transitionBlocker } from "@/lib/bookingLifecycle";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
@@ -9,6 +9,8 @@ import {
   updateBookingNote,
 } from "@/lib/db/bookings";
 import { hotelToday } from "@/lib/dates";
+import { notifyGuestEmail, withinGuestBudget } from "@/lib/notifications";
+import { resolveSiteUrl } from "@/lib/siteUrl";
 import { bookingPatchSchema } from "@/lib/validation";
 import type { BookingRecord } from "@/types";
 
@@ -72,6 +74,15 @@ export async function PATCH(
       // Кто-то успел изменить статус между чтением и записью
       return NextResponse.json({ error: "status_changed" }, { status: 409 });
     }
+
+    // Гостю уходит письмо о подтверждении и о закрытии заявки; на заезд, выезд и неявку
+    // писем нет — какие именно, решает guestEmailKindFor по новому статусу.
+    // Ответ ждёт отправку не дольше того же потолка, что и гость: иначе администратор
+    // смотрел бы на кнопку, пока чужой почтовый сервер думает.
+    const sending = notifyGuestEmail(updated, resolveSiteUrl(request));
+    after(() => sending);
+    await withinGuestBudget(sending);
+
     return NextResponse.json({ booking: updated });
   }
 
@@ -93,6 +104,10 @@ export async function PATCH(
     guestName: action.guestName,
     contactType: action.contactType,
     contact: action.contact,
+    // Гость ошибся в адресе и позвонил — администратор исправляет почту здесь, и следующее
+    // письмо уходит уже на верный адрес. Повторно отправлять прежние письма не нужно:
+    // гость на линии, а страницу заявки он получит от администратора ссылкой.
+    contactEmail: action.contactEmail,
   };
   if (booking.status === "checked_in" && details.checkIn !== booking.checkIn) {
     return NextResponse.json({ error: "check_in_locked" }, { status: 400 });

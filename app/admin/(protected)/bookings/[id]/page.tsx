@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { BookingCard } from "@/components/admin/bookings/BookingCard";
 import { requireSession } from "@/lib/auth/requireSession";
 import { getBookingById } from "@/lib/db/bookings";
+import { findGuestEmails } from "@/lib/db/guestEmails";
 import { getGuestById } from "@/lib/db/guests";
 import { hotelToday } from "@/lib/dates";
 
@@ -33,6 +34,7 @@ export default async function AdminBookingPage({ params }: { params: Promise<{ i
       today={today}
       nowIso={now.toISOString()}
       guest={guest ? { id: guest.id, bookingsCount: guest.bookingsCount } : null}
+      emails={findGuestEmails(booking.id)}
     />
   );
 }

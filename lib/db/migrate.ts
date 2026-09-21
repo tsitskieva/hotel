@@ -23,6 +23,9 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // Токен страницы заявки для гостя (раздел 9). Уникальный индекс и заполнение старых
   // строк — в backfillGuestTokens: ALTER TABLE ADD COLUMN с UNIQUE SQLite не принимает.
   { table: "bookings", column: "guest_token", ddl: "ALTER TABLE bookings ADD COLUMN guest_token TEXT" },
+  // Необязательная почта гостя (раздел 9). Старые заявки остаются без неё: писем по ним
+  // не было и задним числом не появится.
+  { table: "bookings", column: "contact_email", ddl: "ALTER TABLE bookings ADD COLUMN contact_email TEXT" },
 ];
 
 /** Колонки bookings до фазы B — всё, что переносится из старой таблицы как есть */

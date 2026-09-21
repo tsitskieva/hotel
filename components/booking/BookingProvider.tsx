@@ -32,6 +32,11 @@ export interface BookingResult {
   total: number;
   /** Токен страницы заявки: ссылку на неё гость сохраняет себе (раздел 9) */
   requestToken: string;
+  /**
+   * Адрес, на который ушло письмо со ссылкой, — или null, если письма не будет: гость не
+   * оставил почту либо отправка не удалась. Решает сервер: он один знает, ушло ли письмо.
+   */
+  emailSentTo: string | null;
 }
 
 interface BookingContextValue {
@@ -60,6 +65,8 @@ interface BookingContextValue {
   setContactType: (value: ContactType) => void;
   contact: string;
   setContact: (value: string) => void;
+  contactEmail: string;
+  setContactEmail: (value: string) => void;
   consent: boolean;
   setConsent: (value: boolean) => void;
 
@@ -160,6 +167,7 @@ export function BookingProvider({
   const [guestName, setGuestName] = useState("");
   const [contactType, setContactType] = useState<ContactType>("phone");
   const [contact, setContact] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
   const [consent, setConsent] = useState(false);
   const [step, setStep] = useState<BookingStep>(initialStep);
   const [result, setResult] = useState<BookingResult | null>(null);
@@ -207,6 +215,7 @@ export function BookingProvider({
     setUpsellIds([]);
     setGuestName("");
     setContact("");
+    setContactEmail("");
     setConsent(false);
     setStep(initialStep);
   }, [initialStep, setDates]);
@@ -236,6 +245,8 @@ export function BookingProvider({
       setContactType,
       contact,
       setContact,
+      contactEmail,
+      setContactEmail,
       consent,
       setConsent,
       step,
@@ -264,6 +275,7 @@ export function BookingProvider({
       guestName,
       contactType,
       contact,
+      contactEmail,
       consent,
       step,
       result,

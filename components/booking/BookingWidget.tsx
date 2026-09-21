@@ -66,6 +66,7 @@ export function BookingWidget({
     guestName,
     contactType,
     contact,
+    contactEmail,
     availability,
     setResult,
   } = useBooking();
@@ -126,6 +127,7 @@ export function BookingWidget({
           guestName,
           contactType,
           contact,
+          contactEmail,
         }),
       });
 
@@ -140,7 +142,13 @@ export function BookingWidget({
         return;
       }
 
-      setResult({ id: data.id, message: data.message, total: data.total, requestToken: data.requestToken });
+      setResult({
+        id: data.id,
+        message: data.message,
+        total: data.total,
+        requestToken: data.requestToken,
+        emailSentTo: data.emailSentTo ?? null,
+      });
       setStep("success");
     } catch {
       setError("Не удалось отправить заявку. Проверьте соединение и попробуйте ещё раз.");

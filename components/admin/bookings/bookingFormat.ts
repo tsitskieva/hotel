@@ -3,7 +3,7 @@ import type { Catalog } from "@/components/catalog/CatalogProvider";
 import { HOTEL_TIME_ZONE, hotelToday } from "@/lib/dates";
 import { requestHoldExpired } from "@/lib/roomHold";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
-import type { BookingRecord, ContactType } from "@/types";
+import type { BookingRecord, ContactType, GuestEmailKind, GuestEmailOutcome } from "@/types";
 
 /** Подписи и ссылки для броней в админке. Цены и даты — из components/booking/formatting.ts. */
 
@@ -151,6 +151,22 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   room_taken: "Свободных номеров этого типа на эти даты больше нет.",
   invalid_input: "Проверьте заполнение полей.",
   not_found: "Бронь не найдена.",
+};
+
+/**
+ * Письма гостю (раздел 9) — как они называются в карточке. Вид письма и исход отдельно:
+ * администратор должен видеть, какое именно письмо не дошло, а не только что «что-то не ушло».
+ */
+export const GUEST_EMAIL_KIND_LABELS: Record<GuestEmailKind, string> = {
+  received: "Заявка принята",
+  confirmed: "Бронирование подтверждено",
+  closed: "Заявка закрыта",
+};
+
+export const GUEST_EMAIL_OUTCOME_LABELS: Record<GuestEmailOutcome, string> = {
+  sent: "отправлено",
+  failed: "не удалось",
+  unconfigured: "почта не настроена",
 };
 
 export function apiErrorMessage(code: unknown): string {

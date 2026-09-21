@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   guest_name        TEXT NOT NULL,
   contact_type      TEXT NOT NULL CHECK (contact_type IN ('phone','telegram')),
   contact           TEXT NOT NULL,
+  -- Необязательная почта гостя (раздел 9). NULL — гость её не оставил, писем по заявке нет.
+  contact_email     TEXT,
   total_price       INTEGER NOT NULL,
   status            TEXT NOT NULL,
   source            TEXT NOT NULL DEFAULT 'guest' CHECK (source IN ('guest','admin')),
@@ -18,6 +20,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   internal_note     TEXT NOT NULL DEFAULT '',
   -- Карточка гостя появится в фазе D; до тех пор NULL
   guest_id          INTEGER,
+  -- Уведомление администратору в Telegram выключено 21 сентября 2026: канал один — почта.
+  -- Колонка остаётся, чтобы по старым заявкам было видно, что сообщение уходило.
   notified_telegram INTEGER NOT NULL DEFAULT 0,
   notified_email    INTEGER NOT NULL DEFAULT 0,
   created_at        TEXT NOT NULL DEFAULT (datetime('now')),
@@ -39,6 +43,22 @@ CREATE TABLE IF NOT EXISTS bookings (
 -- до миграции, когда на старой базе новых колонок ещё нет.
 CREATE INDEX IF NOT EXISTS idx_bookings_room ON bookings(room_id, status);
 CREATE INDEX IF NOT EXISTS idx_bookings_dates ON bookings(check_in, check_out);
+
+-- История писем гостю по заявке (раздел 9): строка на каждую попытку отправки, включая
+-- неудачную и пропущенную. Нужна администратору в карточке: он должен видеть, дошло ли до
+-- гостя письмо, а не гадать. Отдельной таблицей, а не колонками в bookings: писем по одной
+-- заявке несколько, и статус может меняться не один раз.
+-- Адрес пишется тот, на который отправляли: гость мог позже его исправить.
+CREATE TABLE IF NOT EXISTS guest_emails (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  booking_id INTEGER NOT NULL REFERENCES bookings(id),
+  kind       TEXT NOT NULL CHECK (kind IN ('received','confirmed','closed')),
+  outcome    TEXT NOT NULL CHECK (outcome IN ('sent','failed','unconfigured')),
+  address    TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_guest_emails_booking ON guest_emails(booking_id, id);
 
 -- Что администратор поменял у типа номера. Структура номера (фото, галерея, удобства,
 -- вместимость, количество номеров) остаётся в config/site.config.ts: её через админку не меняют.

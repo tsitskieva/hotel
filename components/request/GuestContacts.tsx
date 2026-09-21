@@ -13,6 +13,9 @@ const CONTACT_LABELS: Record<ContactType, string> = {
  * которым заявка тихо умирает: администратор звонит не туда, гость ждёт звонка, и оба
  * считают, что дело за другим. Скрытые цифры не дали бы это заметить, а защищать здесь
  * нечего: страница и так открывается только по ссылке самого гостя.
+ *
+ * По той же причине показывается и почта, если гость её оставил: на неё уходят письма
+ * о заявке, и опечатку в адресе гость иначе не заметит — он просто не дождётся письма.
  */
 export function GuestContacts({ booking }: { booking: BookingRecord }) {
   return (
@@ -27,6 +30,12 @@ export function GuestContacts({ booking }: { booking: BookingRecord }) {
           <dt className="opacity-65">{CONTACT_LABELS[booking.contactType]}</dt>
           <dd className="font-medium text-right break-all">{booking.contact}</dd>
         </div>
+        {booking.contactEmail && (
+          <div className="flex justify-between gap-4">
+            <dt className="opacity-65">Почта</dt>
+            <dd className="font-medium text-right break-all">{booking.contactEmail}</dd>
+          </div>
+        )}
       </dl>
       <p className="mt-3 text-sm opacity-65">
         Проверьте, что здесь всё верно. Если в данных ошибка — позвоните нам:{" "}

@@ -22,6 +22,7 @@ interface BookingRow {
   guest_name: string;
   contact_type: "phone" | "telegram";
   contact: string;
+  contact_email: string | null;
   total_price: number;
   status: BookingStatus;
   source: BookingSource;
@@ -48,6 +49,7 @@ function rowToRecord(row: BookingRow): BookingRecord {
     guestName: row.guest_name,
     contactType: row.contact_type,
     contact: row.contact,
+    contactEmail: row.contact_email,
     totalPrice: row.total_price,
     status: row.status,
     source: row.source,
@@ -92,11 +94,12 @@ export function createBooking(
       .prepare(
         `INSERT INTO bookings
            (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact_type, contact,
-            total_price, status, source, internal_note, guest_id, guest_token, hold_until, checked_in_at)
+            contact_email, total_price, status, source, internal_note, guest_id, guest_token,
+            hold_until, checked_in_at)
          VALUES
            (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contactType, @contact,
-            @totalPrice, @status, @source, @internalNote, @guestId, @guestToken, @holdUntil,
-            CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
+            @contactEmail, @totalPrice, @status, @source, @internalNote, @guestId, @guestToken,
+            @holdUntil, CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
       )
       .run({
         roomId: input.roomId,
@@ -107,6 +110,8 @@ export function createBooking(
         guestName: input.guestName,
         contactType: input.contactType,
         contact: input.contact,
+        // Пустая строка и отсутствие поля — одно и то же: почты нет
+        contactEmail: input.contactEmail || null,
         totalPrice: input.totalPrice,
         status: input.status,
         source: input.source ?? "guest",
@@ -285,9 +290,18 @@ export function updateBookingDetails(
       `UPDATE bookings SET
          room_id = @roomId, check_in = @checkIn, check_out = @checkOut, guests = @guests,
          upsell_ids = @upsellIds, guest_name = @guestName, contact_type = @contactType,
-         contact = @contact, total_price = @totalPrice, guest_id = @guestId, updated_at = datetime('now')
+         contact = @contact, contact_email = @contactEmail, total_price = @totalPrice,
+         guest_id = @guestId, updated_at = datetime('now')
        WHERE id = @id`
-    ).run({ ...details, upsellIds: JSON.stringify(details.upsellIds), guestId, id });
+    ).run({
+      ...details,
+      upsellIds: JSON.stringify(details.upsellIds),
+      // Гость ошибся в адресе и позвонил — администратор исправляет его здесь, и следующее
+      // письмо уходит уже на верный: письма собираются по записи в момент отправки
+      contactEmail: details.contactEmail || null,
+      guestId,
+      id,
+    });
   })();
   return getBookingById(id);
 }
@@ -300,9 +314,9 @@ export function findBookingsByGuest(guestId: number): BookingRecord[] {
   return rows.map(rowToRecord);
 }
 
-export function markNotified(id: number, channel: "telegram" | "email"): void {
-  const column = channel === "telegram" ? "notified_telegram" : "notified_email";
-  db.prepare(`UPDATE bookings SET ${column} = 1 WHERE id = ?`).run(id);
+/** Письмо администратору о новой заявке ушло. Второго канала нет — см. lib/notifications/index.ts */
+export function markAdminEmailNotified(id: number): void {
+  db.prepare("UPDATE bookings SET notified_email = 1 WHERE id = ?").run(id);
 }
 
 /** Доход за период — полная сумма броней, заезд которых попадает в диапазон [from, to). */
