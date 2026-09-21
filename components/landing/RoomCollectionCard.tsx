@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { imageMaskVariants } from "@/components/landing/motionVariants";
 import type { Room } from "@/types";
@@ -66,12 +67,9 @@ export function RoomCollectionCard({
             >
               О номере →
             </Link>
-            <button
-              onClick={handleCheckDates}
-              className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
-            >
+            <Button size="sm" onClick={handleCheckDates}>
               {siteConfig.booking.cta.checkDates}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

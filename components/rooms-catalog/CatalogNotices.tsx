@@ -2,6 +2,7 @@
 
 import { siteConfig } from "@/config/site.config";
 import { formatDateRange } from "@/components/booking/formatting";
+import { Button } from "@/components/ui/Button";
 
 const telHref = `tel:${siteConfig.contact.phone.replace(/[^+\d]/g, "")}`;
 
@@ -29,19 +30,12 @@ export function AllBusyNotice({
         и поможем с размещением.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={onEditSearch}
-          className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
-        >
+        <Button size="sm" onClick={onEditSearch}>
           Изменить даты
-        </button>
-        <a
-          href={telHref}
-          className="rounded-xl border border-accent/40 text-accent px-5 py-2.5 text-sm font-medium hover:bg-accent-soft/70 transition"
-        >
+        </Button>
+        <Button href={telHref} size="sm" variant="outline">
           Связаться с отелем
-        </a>
+        </Button>
       </div>
     </div>
   );

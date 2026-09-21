@@ -201,8 +201,13 @@ export interface BookingConsent {
   /** Текст рядом с чекбоксом. Подстрока {link} заменяется ссылкой на документ. */
   text: string;
   linkLabel: string;
-  /** Пустая строка — документа ещё нет, {link} рендерится обычным текстом без ссылки */
+  /** Пустая строка — документа клиента ещё нет; куда вести на демо, решает stub */
   linkHref: string;
+  /**
+   * Тот же документ стоит в юридических ссылках футера, и вести они обязаны одинаково:
+   * один документ не может открываться по-разному в двух местах сайта.
+   */
+  stub?: string;
 }
 
 export interface DirectBookingSection {
@@ -351,8 +356,8 @@ export interface ServicesPageSection {
     eyebrow?: string;
     heading: string;
     text?: string;
-    /** Без href ссылка рендерится неактивным текстом — пока нет страницы, куда вести */
-    link?: { label: string; href?: string };
+    /** Без href и без stub ссылка не выводится вовсе — вести некуда */
+    link?: { label: string; href?: string; stub?: string };
     image?: ImageAsset;
   };
   help?: HelpBlock;
@@ -382,7 +387,10 @@ export interface FaqSection {
 
 export interface FooterLink {
   label: string;
+  /** Пустая строка означает «раздел не реализован» — см. resolveLinkHref в lib/links.ts */
   href: string;
+  /** Куда вести на демо, пока href пуст: slug раздела из demoStubs.pages */
+  stub?: string;
 }
 
 export interface FooterSocialLink {
@@ -426,7 +434,31 @@ export interface NearbyPlace {
   description: string;
   image: string;
   alt: string;
-  href: string;
+  /**
+   * Адрес места на внешнем ресурсе. Поля нет — карточка выводится без ссылки «Подробнее»:
+   * название и время в пути несут всё нужное. Подставлять сюда общий пин отеля или поиск
+   * по названию нельзя — и то и другое уводит гостя не туда, куда обещает подпись.
+   */
+  href?: string;
+}
+
+/** Раздел, который существует в структуре сайта, но на демо ещё без материалов клиента. */
+export interface DemoStubPage {
+  /** Адрес раздела: /info/<slug> */
+  slug: string;
+  /** Надзаголовок — категория раздела, чтобы гость понимал, куда попал */
+  kind: string;
+  /** Заголовок: совпадает с текстом ссылки, по которой пришли */
+  title: string;
+}
+
+export interface DemoStubsSection {
+  /**
+   * false — раздела /info на сайте нет: страницы отдают 404, а ссылки без собственного
+   * href не выводятся вовсе. Положение для реального клиента.
+   */
+  enabled: boolean;
+  pages: DemoStubPage[];
 }
 
 export interface SiteConfig {
@@ -490,6 +522,8 @@ export interface SiteConfig {
   servicesPage?: ServicesPageSection;
   faq: FaqSection;
   footer: FooterSection;
+  /** Разделы-заглушки демо и общий выключатель к ним */
+  demoStubs: DemoStubsSection;
   booking: {
     pendingHours: number;
     /**

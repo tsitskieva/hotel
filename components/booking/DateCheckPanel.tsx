@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
 import { DateRangePicker } from "@/components/booking/DateRangePicker";
+import { Button } from "@/components/ui/Button";
 import { formatDateShort, guestsLabelFull } from "@/components/booking/formatting";
 import {
   firstInvalidField,
@@ -346,16 +347,14 @@ export function DateCheckPanel({
       </div>
 
       {onSubmitSuccess && !isBar && (
-        <button
-          type="button"
+        <Button
+          emphasis="strong"
           onClick={handleSubmit}
           disabled={checking}
-          className="w-full lg:w-auto shrink-0 rounded-xl bg-accent text-white px-7 lg:px-11 py-2.5 lg:py-3
-            text-sm md:text-base font-semibold tracking-wide hover:brightness-110 transition
-            disabled:opacity-70 disabled:cursor-wait"
+          className="w-full lg:w-auto shrink-0 lg:px-11 tracking-wide disabled:cursor-wait"
         >
           {checking ? "Проверяем…" : submitLabel}
-        </button>
+        </Button>
       )}
 
       {isBar && onCollapse && (

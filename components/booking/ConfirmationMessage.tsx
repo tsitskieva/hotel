@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef } from "react";
+import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
 import {
@@ -82,19 +82,13 @@ export function ConfirmationMessage() {
         {/* Страницы деталей брони в проекте нет — вместо неё ведём туда, где
             гостю действительно есть что посмотреть. */}
         {lockRoom || !room ? (
-          <Link
-            href="/"
-            className="rounded-xl bg-accent text-white px-6 py-3 text-sm font-medium hover:brightness-110 transition"
-          >
+          <Button href="/" size="sm">
             Вернуться на главную
-          </Link>
+          </Button>
         ) : (
-          <Link
-            href={`/rooms/${room.id}`}
-            className="rounded-xl bg-accent text-white px-6 py-3 text-sm font-medium hover:brightness-110 transition"
-          >
+          <Button href={`/rooms/${room.id}`} size="sm">
             Перейти к номеру
-          </Link>
+          </Button>
         )}
 
         <button

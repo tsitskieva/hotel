@@ -19,12 +19,16 @@ export function OtherRoomCard({ room }: { room: Room }) {
           {room.area} м² · {room.layoutDetail}
         </p>
         <p className="mt-1 text-sm opacity-70 truncate">{room.highlight}</p>
-        <div className="mt-2 flex items-center justify-between gap-3">
+        {/* Цена не переносится по словам, поэтому уступать в этой строке должна подпись справа:
+            со shrink-0 у обеих сторон пара не влезала в колонку на узких экранах и страница
+            ехала вбок. flex-wrap уводит подпись на свою строку, а отсутствие shrink-0
+            позволяет ей ужаться, если и там не хватило места. */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p className="text-base font-semibold whitespace-nowrap">
             от {room.pricePerNight.toLocaleString("ru-RU")} ₽
             <span className="text-xs font-normal opacity-60"> /ночь</span>
           </p>
-          <span className="text-sm text-accent font-medium shrink-0">Смотреть номер →</span>
+          <span className="text-sm text-accent font-medium">Смотреть номер →</span>
         </div>
       </div>
     </Link>

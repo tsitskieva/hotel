@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { HeaderLogoLink } from "@/components/layout/HeaderLogoLink";
 import { useHasBookingAnchor } from "@/components/booking/bookingAnchor";
+import { Button } from "@/components/ui/Button";
 
 /* "Номера" и "Услуги" — отдельные страницы, остальные пункты остаются якорями главной.
    path вместо id означает: это адрес, а не секция, и у него бывает активное состояние —
@@ -71,15 +72,16 @@ export function Header() {
               {siteConfig.contact.phone}
             </a>
 
-            <a
+            <Button
               /* Общее правило шаблона (см. bookingAnchor.ts): на странице с реальным виджетом
                  бронирования — относительный якорь к полосе дат, гостя никуда не уводим;
                  на странице без виджета — каталог /rooms, где даты действительно выбираются. */
               href={hasBookingAnchor ? "#booking" : "/rooms"}
-              className="shrink-0 rounded-xl bg-accent text-white px-5 py-2.5 font-medium hover:brightness-110 transition"
+              size="sm"
+              className="shrink-0"
             >
               {siteConfig.booking.cta.checkDates}
-            </a>
+            </Button>
           </div>
         </div>
       </div>

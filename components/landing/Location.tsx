@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { NearbyPlaceCard } from "@/components/landing/NearbyPlaceCard";
 import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
 import { fadeUpVariants, fadeInRowVariants, mapRevealVariants } from "@/components/landing/motionVariants";
@@ -53,7 +54,9 @@ export function Location() {
                     variants={fadeInRowVariants}
                     custom={0.24 + index * 0.05}
                   >
-                    <span className="flex items-center gap-2.5">
+                    {/* min-w-0: правая часть строки shrink-0, поэтому подпись слева должна
+                        уметь переноситься — иначе на 320px пара не влезает в строку. */}
+                    <span className="flex items-center gap-2.5 min-w-0">
                       <DistanceIcon className="w-[18px] h-[18px] shrink-0 opacity-70" aria-hidden />
                       {distance.label}
                     </span>
@@ -66,22 +69,28 @@ export function Location() {
               })}
             </ul>
 
-            <a
+            <Button
               href={location.mapUrl}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`${location.routeButtonLabel} до отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
-              className="group inline-flex items-center gap-3 rounded-xl bg-accent text-white px-8 py-3.5 font-medium hover:brightness-110 transition"
+              /* gap-3: стрелка уезжает вправо на hover, и при 8px запас под ход выглядит тесно */
+              className="group gap-3"
             >
               {location.routeButtonLabel}
               <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
                 →
               </span>
-            </a>
+            </Button>
           </motion.div>
 
           <motion.div
-            className="lg:col-span-2 relative rounded-[28px] overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full min-h-[320px] lg:min-h-[420px]"
+            /* aspect-ratio и min-height спорят друг с другом: пока обе заданы, элемент считает
+               ширину как min-height * 4/3 (≈427px) и вылезает за свою колонку — на экранах уже
+               ~454px страница ехала вбок. min-w-0 снимает автоминимум колонки, max-w-full не даёт
+               элементу стать шире неё. Пропорция 4:3 остаётся ведущей, min-height — только пол
+               высоты на самых узких экранах. */
+            className="lg:col-span-2 relative min-w-0 max-w-full rounded-[28px] overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full min-h-[280px] lg:min-h-[420px]"
             initial="hidden"
             whileInView="show"
             viewport={{ once: true, amount: 0.2 }}

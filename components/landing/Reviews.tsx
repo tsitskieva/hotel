@@ -2,6 +2,7 @@
 
 import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 
 export function Reviews() {
@@ -151,12 +152,9 @@ export function Reviews() {
             </span>
           </a>
 
-          <a
-            href="#booking-panel"
-            className="shrink-0 rounded-xl bg-accent text-white px-5 py-2.5 font-medium hover:brightness-110 transition"
-          >
+          <Button href="#booking-panel" className="shrink-0">
             {siteConfig.booking.cta.checkDates}
-          </a>
+          </Button>
         </motion.div>
       </div>
     </section>

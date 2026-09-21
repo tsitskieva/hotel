@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
@@ -225,15 +226,14 @@ export function BookingWidget({
                         <PriceSummary />
 
                         <div>
-                          <button
-                            type="button"
+                          <Button
+                            emphasis="strong"
                             onClick={handleProceed}
-                            className="w-full rounded-xl bg-accent text-white px-6 py-3.5 text-base font-semibold
-                              hover:brightness-110 transition disabled:opacity-50"
+                            className="w-full"
                             disabled={!canProceed}
                           >
                             {proceedLabel}
-                          </button>
+                          </Button>
 
                           <div aria-live="polite">
                             {gateMessage && !canProceed && (

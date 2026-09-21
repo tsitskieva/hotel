@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
+import { resolveLinkHref } from "@/lib/links";
+import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
 import {
@@ -15,18 +17,18 @@ import type { ContactType } from "@/types";
 type ContactField = "guestName" | "contact" | "consent";
 type ContactErrors = Partial<Record<ContactField, string>>;
 
-/** Согласие готово к реальной ссылке: как только в конфиге появится linkHref,
- *  подпись сама станет ссылкой. Плейсхолдеры "" и "#" ссылкой не считаются. */
+/** Согласие готово к реальной ссылке: появится linkHref в конфиге — подпись поведёт на него.
+ *  Пока его нет, ведём на тот же раздел, что первый пункт юридических ссылок футера:
+ *  один документ не может открываться по-разному в двух местах сайта. */
 function ConsentLabel() {
-  const { text, linkLabel, linkHref } = siteConfig.directBooking.consent;
-  const href = linkHref.trim();
-  const hasLink = href !== "" && href !== "#";
+  const { text, linkLabel, linkHref, stub } = siteConfig.directBooking.consent;
+  const href = resolveLinkHref(linkHref, stub);
   const [before, after = ""] = text.split("{link}");
 
   return (
     <>
       {before}
-      {hasLink ? (
+      {href ? (
         <a
           href={href}
           target="_blank"
@@ -241,15 +243,14 @@ export function ContactFields({ onSubmit, submitting, error }: Props) {
         {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
       </div>
 
-      <button
-        type="button"
+      <Button
+        emphasis="strong"
         onClick={handleConfirm}
         disabled={submitting}
-        className="mt-5 w-full rounded-xl bg-accent text-white px-6 py-3.5 text-base font-semibold
-          hover:brightness-110 transition disabled:opacity-60 disabled:cursor-wait"
+        className="mt-5 w-full disabled:cursor-wait"
       >
         {submitting ? "Отправляем…" : "Отправить заявку"}
-      </button>
+      </Button>
     </div>
   );
 }

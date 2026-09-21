@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { CoverImage } from "@/components/layout/CoverImage";
 import { sectionRiseVariants } from "@/components/landing/motionVariants";
 import { ArrowRightIcon } from "@/components/services/ServiceIcons";
+import { resolveLinkHref } from "@/lib/links";
 import type { ServicesPageSection } from "@/types";
 
 type Props = NonNullable<ServicesPageSection["teaser"]>;
@@ -16,6 +17,10 @@ type Props = NonNullable<ServicesPageSection["teaser"]>;
  * не добирают контраста AA.
  */
 export function FeatureTeaser({ eyebrow, heading, text, link, image }: Props) {
+  // Вести некуда — ссылки нет вовсе. Раньше здесь оставался инертный текст со стрелкой:
+  // он выглядел как ссылка и ею не был.
+  const linkHref = link ? resolveLinkHref(link.href, link.stub) : null;
+
   return (
     <motion.section
       aria-labelledby="services-teaser-heading"
@@ -36,24 +41,17 @@ export function FeatureTeaser({ eyebrow, heading, text, link, image }: Props) {
         </h2>
         {text && <p className="mt-3 text-base md:text-lg opacity-80 leading-relaxed max-w-md">{text}</p>}
 
-        {link &&
-          (link.href ? (
-            <Link
-              href={link.href}
-              className="group mt-6 self-start inline-flex items-center gap-2 font-medium text-accent-deep
-                hover:gap-3 transition-all rounded-sm
-                focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-deep"
-            >
-              {link.label}
-              <ArrowRightIcon className="w-[18px] h-[18px]" />
-            </Link>
-          ) : (
-            /* Страницы пока нет: текст без href, фокуса и hover — не фиктивная ссылка "#". */
-            <span className="mt-6 self-start inline-flex items-center gap-2 font-medium text-accent-deep">
-              {link.label}
-              <ArrowRightIcon className="w-[18px] h-[18px]" />
-            </span>
-          ))}
+        {link && linkHref && (
+          <Link
+            href={linkHref}
+            className="group mt-6 self-start inline-flex items-center gap-2 font-medium text-accent-deep
+              hover:gap-3 transition-all rounded-sm
+              focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-deep"
+          >
+            {link.label}
+            <ArrowRightIcon className="w-[18px] h-[18px]" />
+          </Link>
+        )}
       </div>
 
       {image && (

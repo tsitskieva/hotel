@@ -26,18 +26,23 @@ export function NearbyPlaceCard({ place }: { place: NearbyPlace }) {
           <h3 className="text-xl font-semibold mb-2">{place.title}</h3>
           <p className="text-sm text-background/80">{place.description}</p>
         </div>
-        <a
-          href={place.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Подробнее о месте «${place.title}» (откроется в новой вкладке)`}
-          className="mt-4 shrink-0 inline-flex items-center gap-1.5 text-sm text-accent hover:text-accent/70 transition w-fit"
-        >
-          Подробнее
-          <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
-            →
-          </span>
-        </a>
+        {/* Ссылки нет — карточка обходится без неё: название и время в пути несут всё нужное.
+            Подставлять сюда общий пин отеля нельзя — «Подробнее о кофейне» открывало карточку
+            самого отеля. */}
+        {place.href && (
+          <a
+            href={place.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Подробнее о месте «${place.title}» (откроется в новой вкладке)`}
+            className="mt-4 shrink-0 inline-flex items-center gap-1.5 text-sm text-accent hover:text-accent/70 transition w-fit"
+          >
+            Подробнее
+            <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
+              →
+            </span>
+          </a>
+        )}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { formatDateRange, formatPrice, guestsLabel } from "@/components/booking/formatting";
@@ -223,13 +224,9 @@ function AvailabilityNotice() {
           Попробуйте сдвинуть даты или напишите нам — подскажем ближайшие свободные.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-4">
-          <button
-            type="button"
-            onClick={() => setStep("search")}
-            className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition"
-          >
+          <Button size="sm" onClick={() => setStep("search")}>
             Изменить даты
-          </button>
+          </Button>
           <a
             href={`tel:${siteConfig.contact.phone.replace(/[^+\d]/g, "")}`}
             className="text-sm text-accent font-medium hover:brightness-110 transition"

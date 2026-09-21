@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { calculateTotal } from "@/lib/pricing";
 import {
   formatDateRange,
@@ -214,37 +215,25 @@ export function RoomCatalogCard({
               </div>
 
               {status === "checking" ? (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full sm:w-auto shrink-0 rounded-xl bg-accent text-white px-6 py-3 text-base font-medium opacity-70 cursor-wait"
-                >
+                <Button disabled className="w-full sm:w-auto shrink-0 cursor-wait">
                   Проверяем…
-                </button>
+                </Button>
               ) : selectable ? (
-                <button
-                  type="button"
-                  onClick={onSelect}
-                  className="w-full sm:w-auto shrink-0 rounded-xl bg-accent text-white px-6 py-3 text-base font-medium hover:brightness-110 transition"
-                >
+                <Button onClick={onSelect} className="w-full sm:w-auto shrink-0">
                   Выбрать номер
-                </button>
+                </Button>
               ) : (
-                <button
-                  type="button"
+                <Button
                   onClick={onEditSearch}
-                  className={`w-full sm:w-auto shrink-0 rounded-xl px-6 py-3 text-base font-medium transition ${
-                    status === "idle"
-                      ? "bg-accent text-white hover:brightness-110"
-                      : "border border-accent/40 text-accent hover:bg-accent-soft/60"
-                  }`}
+                  variant={status === "idle" ? "accent" : "outline"}
+                  className="w-full sm:w-auto shrink-0"
                 >
                   {status === "idle"
                     ? siteConfig.booking.cta.checkDates
                     : status === "busy"
                       ? siteConfig.booking.cta.changeDates
                       : siteConfig.booking.cta.changeGuests}
-                </button>
+                </Button>
               )}
             </div>
           </div>

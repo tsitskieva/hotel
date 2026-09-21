@@ -3,13 +3,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { SupportIcon } from "@/components/rooms-catalog/CatalogIcons";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import type { ContactChannel, HelpBlock } from "@/types";
-
-const outlineButtonClass =
-  "rounded-xl border border-accent/40 text-accent px-6 py-3 text-base font-medium hover:bg-card transition " +
-  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 interface ResolvedChannel {
   key: string;
@@ -87,13 +84,13 @@ function ContactsDisclosure({ label, channels }: { label: string; channels: Reso
 
   return (
     <div ref={rootRef} className="relative shrink-0 self-stretch md:self-auto">
-      <button
+      <Button
         ref={buttonRef}
-        type="button"
+        variant="outline"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className={`${outlineButtonClass} inline-flex items-center gap-2 ${open ? "bg-card" : ""}`}
+        className={open ? "bg-card" : ""}
       >
         {label}
         <svg
@@ -108,7 +105,7 @@ function ContactsDisclosure({ label, channels }: { label: string; channels: Reso
         >
           <path d="M6 9l6 6 6-6" />
         </svg>
-      </button>
+      </Button>
 
       {/* На mobile панель раскрывается в потоке под кнопкой — ничего не перекрывает;
           с md — карточкой под кнопкой, выровненной по её правому краю. */}
@@ -156,9 +153,9 @@ export function ContactCta({ block }: { block: HelpBlock }) {
   let control: React.ReactNode = null;
   if (action.type === "call" && phone) {
     control = (
-      <a href={`tel:${digits(phone)}`} className={`shrink-0 self-start md:self-auto ${outlineButtonClass}`}>
+      <Button href={`tel:${digits(phone)}`} variant="outline" className="shrink-0 self-start md:self-auto">
         {buttonLabel}
-      </a>
+      </Button>
     );
   } else if (channels.length > 0) {
     control = <ContactsDisclosure label={buttonLabel} channels={channels} />;

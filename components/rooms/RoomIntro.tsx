@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { AreaIcon, BedIcon, CapacityIcon, SignatureIcon } from "@/components/rooms/RoomIcons";
 import { bedValueForDisplay } from "@/components/rooms/formatting";
@@ -53,18 +54,17 @@ export function RoomIntro({ room }: { room: Room }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-5 shrink-0">
+      {/* Цена набрана крупно и не переносится по словам, кнопка тоже не ужимается — на узких
+          экранах пара не помещалась в строку и страница ехала вбок. flex-wrap уводит кнопку
+          под цену вместо того, чтобы выталкивать её за край. */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3 shrink-0">
         <p className="text-2xl font-semibold whitespace-nowrap">
           от {room.pricePerNight.toLocaleString("ru-RU")} ₽
           <span className="text-base font-normal opacity-60"> /ночь</span>
         </p>
-        <button
-          type="button"
-          onClick={() => requestDateFocus("section")}
-          className="shrink-0 rounded-xl bg-accent text-white px-6 py-3 text-base font-medium hover:brightness-110 transition"
-        >
+        <Button onClick={() => requestDateFocus("section")} className="shrink-0">
           {siteConfig.booking.cta.checkDates}
-        </button>
+        </Button>
       </div>
     </div>
   );

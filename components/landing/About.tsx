@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CoverImage } from "@/components/layout/CoverImage";
@@ -13,6 +12,7 @@ import {
 import { bindShortWords } from "@/components/landing/typography";
 import { RoomLightbox } from "@/components/rooms/RoomLightbox";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 
 /**
  * «Об отеле»: текст слева, мозаика из фотографий справа. Всё содержимое — в siteConfig.about,
@@ -121,15 +121,13 @@ export function About() {
             whileInView="show"
             viewport={{ once: true, amount: 0.5 }}
           >
-            <Link
-              href={about.button.href}
-              className="group inline-flex items-center gap-3 rounded-xl bg-accent text-white px-8 py-3 font-medium hover:brightness-110 transition"
-            >
+            {/* gap-3: стрелка уезжает вправо на hover, и при 8px запас под ход выглядит тесно */}
+            <Button href={about.button.href} className="group gap-3">
               {about.button.label}
               <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
                 →
               </span>
-            </Link>
+            </Button>
           </motion.div>
 
           {facts.length > 0 && (

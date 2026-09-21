@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
+import { resolveLinkHref } from "@/lib/links";
 import { NewsletterForm } from "@/components/landing/NewsletterForm";
 import { socialIcons } from "@/components/landing/SocialIcons";
 
@@ -12,6 +13,11 @@ export function Footer() {
   const { footer, business, contact, location } = siteConfig;
   const year = new Date().getFullYear();
   const telHref = `tel:${contact.phone.replace(/[^+\d]/g, "")}`;
+  // Ссылка без собственного href и без доступной заглушки не выводится вовсе:
+  // мёртвый пункт в подвале хуже отсутствующего.
+  const legalLinks = footer.legalLinks
+    .map((link) => ({ ...link, resolved: resolveLinkHref(link.href, link.stub) }))
+    .filter((link) => link.resolved !== null);
 
   return (
     <footer id="contacts" className="bg-surface-dark text-background px-6 md:px-12 pt-14 md:pt-16 pb-8">
@@ -122,16 +128,17 @@ export function Footer() {
           <p>
             © {year} {business.name}. Все права защищены.
           </p>
-          <ul className="flex flex-col gap-2 md:flex-row md:items-center md:gap-6">
-            {footer.legalLinks.map((link) => (
-              <li key={link.label}>
-                {/* Реальных страниц пока нет — плейсхолдеры до отдельной задачи */}
-                <a href={link.href} className="hover:text-accent transition-colors">
-                  {link.label}
-                </a>
-              </li>
-            ))}
-          </ul>
+          {legalLinks.length > 0 && (
+            <ul className="flex flex-col gap-2 md:flex-row md:items-center md:gap-6">
+              {legalLinks.map((link) => (
+                <li key={link.label}>
+                  <Link href={link.resolved!} className="hover:text-accent transition-colors">
+                    {link.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </footer>

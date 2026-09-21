@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { motion } from "motion/react";
 import { CoverImage } from "@/components/layout/CoverImage";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { ArrowRightIcon } from "@/components/services/ServiceIcons";
+import { Button } from "@/components/ui/Button";
 import type { ServicesPageSection } from "@/types";
 
 type Props = NonNullable<ServicesPageSection["bookingCta"]>;
@@ -44,15 +44,14 @@ export function BookingCta({ eyebrow, heading, text, button, image }: Props) {
               {heading}
             </h2>
             {text && <p className="mt-4 text-base md:text-lg text-background max-w-md">{text}</p>}
-            <Link
+            <Button
               href={button.href}
-              className="mt-8 self-start inline-flex items-center gap-2 min-h-12 rounded-xl bg-card text-accent-deep
-                px-6 py-3 text-base font-semibold hover:bg-background transition
-                focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-background"
+              variant="inverse"
+              className="mt-8 self-start focus-visible:outline-offset-4"
             >
               {button.label}
               <ArrowRightIcon className="w-[18px] h-[18px]" />
-            </Link>
+            </Button>
           </div>
         </motion.div>
       </div>
