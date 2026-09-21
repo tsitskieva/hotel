@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS bookings (
   notified_telegram INTEGER NOT NULL DEFAULT 0,
   notified_email    INTEGER NOT NULL DEFAULT 0,
   created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Токен страницы заявки для гостя (раздел 9). Уникальность держит индекс из
+  -- lib/db/migrate.ts, а не UNIQUE в колонке: на старой базе колонку добавляет ALTER TABLE,
+  -- а добавить ALTER'ом колонку с UNIQUE SQLite не умеет — и объявление здесь разошлось бы
+  -- с тем, что реально получается у мигрировавшей базы.
+  guest_token       TEXT,
   -- До какого момента заявка держит номер (раздел 9.1). Формат как у created_at — UTC
   -- "ГГГГ-ММ-ДД ЧЧ:ММ:СС", поэтому сравнение сроков в SQL обычное строковое. Пусто у
   -- остальных статусов: они держат номер, пока не закроются. Правило — lib/roomHold.ts.

@@ -678,7 +678,74 @@ export interface SiteConfig {
         holdDate: string;
       }) => string;
     };
+    /** Страница заявки для гостя — раздел 9 файла состояния */
+    guestPage: GuestRequestPage;
   };
+}
+
+/**
+ * Страница заявки, доступная гостю по ссылке с токеном: срок жизни ссылки и тексты статусов.
+ *
+ * Тексты отдельные от админки намеренно. В админке статусы написаны от лица отеля («Гость
+ * не явился», «Отклонить заявку»), и показывать их гостю нельзя. Здесь же — что произошло
+ * с его поездкой и что делать дальше.
+ *
+ * Все моменты в подстановках абсолютные, по времени отеля: «21 сентября», «21:00». Никаких
+ * «сегодня» и «завтра» — страницу открывают когда угодно и с какого угодно устройства.
+ */
+export interface GuestRequestPage {
+  /**
+   * Сколько дней после выезда ссылка ещё открывается. Дальше — «ссылка устарела»:
+   * страница показывает персональные данные и бессрочно висеть не должна.
+   */
+  linkExtraDays: number;
+  /** Пояснение под ссылкой на экране после отправки — обещание, которое даёт отель */
+  saveLinkHint: string;
+  /**
+   * Ссылка просрочена или неверна. Ответ один и тот же в обоих случаях намеренно: по нему
+   * нельзя понять, существует ли такая заявка.
+   */
+  expired: GuestStatusText;
+  /** Заголовок и текст для каждого состояния заявки */
+  status: {
+    /** Новая заявка, номер придержан, ответ ожидается в течение срока ответа */
+    pendingHeld: (parts: {
+      channelLabel: string;
+      holdTime: string;
+      holdDate: string;
+    }) => GuestStatusText;
+    /**
+     * То же, но администратор возьмётся за заявку только в следующем окне обработки —
+     * та же развилка, что на экране после отправки (booking.messages.requestDeferred).
+     */
+    pendingDeferred: (parts: {
+      channelLabel: string;
+      replyDate: string;
+      windowStart: string;
+      holdTime: string;
+      holdDate: string;
+    }) => GuestStatusText;
+    /** Заявка всё ещё новая, но срок удержания истёк — номер могут занять другие */
+    pendingExpired: (parts: { hotelPhone: string }) => GuestStatusText;
+    confirmed: (parts: { checkInDate: string; checkInPolicy: string }) => GuestStatusText;
+    checkedIn: (parts: { hotelPhone: string }) => GuestStatusText;
+    checkedOut: (parts: { hotelName: string }) => GuestStatusText;
+    noShow: (parts: { hotelPhone: string }) => GuestStatusText;
+    /**
+     * Заявка закрыта. Текст нейтральный: отказ по заявке и отмена подтверждённой брони
+     * дают один статус `cancelled`, и по данным записи их не различить — см. раздел 9
+     * файла состояния. Обещать гостю «администратор предложит другие даты» там, где бронь
+     * просто отменили, хуже, чем сказать нейтрально.
+     */
+    closed: (parts: { hotelPhone: string }) => GuestStatusText;
+  };
+}
+
+export interface GuestStatusText {
+  /** Крупно, первой строкой страницы */
+  heading: string;
+  /** Что происходит дальше */
+  body: string;
 }
 
 /**
@@ -715,6 +782,11 @@ export interface BookingRecord {
   guestId: number | null;
   notifiedTelegram: boolean;
   notifiedEmail: boolean;
+  /**
+   * Токен страницы заявки для гостя (раздел 9). Назначается при создании записи и не
+   * меняется. Гостю уходит не он сам, а готовый адрес — lib/guestLink.ts.
+   */
+  guestToken: string;
   /** Время в UTC, формат SQLite "ГГГГ-ММ-ДД ЧЧ:ММ:СС" — как у DEFAULT datetime('now') */
   createdAt: string;
   /**

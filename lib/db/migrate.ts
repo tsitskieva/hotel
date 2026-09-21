@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { fromSqliteTimestamp, toSqliteTimestamp } from "@/lib/dates";
 import { upsertGuest } from "@/lib/db/guests";
+import { createGuestToken } from "@/lib/guestLink";
 import { computeRequestHold } from "@/lib/roomHold";
 import type { ContactType } from "@/types";
 
@@ -19,6 +20,9 @@ interface ColumnMigration {
 const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // Срок удержания номера по заявке (раздел 9.1). Заполнение старых строк — в backfillRequestHolds
   { table: "bookings", column: "hold_until", ddl: "ALTER TABLE bookings ADD COLUMN hold_until TEXT" },
+  // Токен страницы заявки для гостя (раздел 9). Уникальный индекс и заполнение старых
+  // строк — в backfillGuestTokens: ALTER TABLE ADD COLUMN с UNIQUE SQLite не принимает.
+  { table: "bookings", column: "guest_token", ddl: "ALTER TABLE bookings ADD COLUMN guest_token TEXT" },
 ];
 
 /** Колонки bookings до фазы B — всё, что переносится из старой таблицы как есть */
@@ -126,6 +130,32 @@ function backfillRequestHolds(db: Database.Database): void {
   }).immediate();
 }
 
+/**
+ * Раздел 9: у заявок и броней, принятых до появления страницы заявки, токена нет. Выдаём
+ * каждой свой — ровно то, что записалось бы, существуй колонка раньше. Ссылка на такую
+ * заявку начинает работать сразу после миграции, и администратор может её скопировать.
+ *
+ * Уникальный индекс создаётся здесь же, а не в schema.sql: там он выполнялся бы на старой
+ * базе до добавления колонки. Частичный (`WHERE guest_token IS NOT NULL`) — чтобы индекс
+ * можно было создать до заполнения, когда все значения ещё пусты, и чтобы пустые строки
+ * не считались дубликатами друг друга.
+ */
+function backfillGuestTokens(db: Database.Database): void {
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_guest_token ON bookings(guest_token) WHERE guest_token IS NOT NULL"
+  );
+
+  const rows = db
+    .prepare("SELECT id FROM bookings WHERE guest_token IS NULL")
+    .all() as { id: number }[];
+  if (rows.length === 0) return;
+
+  db.transaction(() => {
+    const setToken = db.prepare("UPDATE bookings SET guest_token = ? WHERE id = ?");
+    for (const row of rows) setToken.run(createGuestToken(), row.id);
+  }).immediate();
+}
+
 export function runMigrations(db: Database.Database, schemaSql: string): void {
   rebuildBookingsForLifecycle(db, schemaSql);
   linkBookingsToGuests(db);
@@ -142,6 +172,7 @@ export function runMigrations(db: Database.Database, schemaSql: string): void {
     }
   }
 
-  // После COLUMN_MIGRATIONS: заполнять колонку можно только когда она уже есть
+  // После COLUMN_MIGRATIONS: заполнять колонки можно только когда они уже есть
   backfillRequestHolds(db);
+  backfillGuestTokens(db);
 }

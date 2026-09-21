@@ -99,5 +99,13 @@ export async function POST(request: NextRequest) {
     ? requestMessage(hold, booking.id, siteConfig.booking.contactChannels[input.contactType], now)
     : siteConfig.booking.messages.instant(formatDatesLabel(input.checkIn, input.checkOut));
 
-  return NextResponse.json({ id: booking.id, status: booking.status, total: quote.totalPrice, message });
+  return NextResponse.json({
+    id: booking.id,
+    status: booking.status,
+    total: quote.totalPrice,
+    message,
+    // Токен своей заявки — по нему гость открывает её страницу. Адрес собирает клиент
+    // через lib/guestLink.ts: форма ссылок описана там одним местом.
+    requestToken: booking.guestToken,
+  });
 }

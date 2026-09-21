@@ -6,6 +6,7 @@ import { useState } from "react";
 import { formatDate, formatDateRange, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { NoteEditor } from "@/components/admin/NoteEditor";
+import { CopyLinkButton } from "@/components/booking/CopyLinkButton";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
@@ -29,6 +30,7 @@ import {
   transitionBlocker,
   transitionLabel,
 } from "@/lib/bookingLifecycle";
+import { guestLinkValid, guestRequestPath } from "@/lib/guestLink";
 import { calculateBreakdown, nightsBetween } from "@/lib/pricing";
 import type { BookingRecord, BookingStatus } from "@/types";
 
@@ -275,6 +277,24 @@ export function BookingCard({
                   </Link>
                 </p>
               )}
+
+              {/* Автоматической отправки ссылки пока нет: администратор вставляет её сам,
+                  когда пишет гостю. Срок жизни ссылки считается по тому же «сегодня», что
+                  пришло с сервера, — иначе после полуночи браузер и сервер разошлись бы. */}
+              <div className="mt-4">
+                <CopyLinkButton
+                  path={guestRequestPath(booking.guestToken)}
+                  label="Скопировать ссылку для гостя"
+                  disabled={!guestLinkValid(booking, today)}
+                  className={secondaryButton}
+                />
+                {!guestLinkValid(booking, today) && (
+                  <p className="mt-2 text-xs opacity-60">
+                    Ссылка устарела — страница заявки открывалась до {formatDate(booking.checkOut)}
+                    {" "}плюс запас. Гостю она больше ничего не покажет.
+                  </p>
+                )}
+              </div>
             </InfoBlock>
 
             <InfoBlock title="Проживание">

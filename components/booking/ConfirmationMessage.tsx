@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
+import { CopyLinkButton } from "@/components/booking/CopyLinkButton";
+import { rememberRequest } from "@/components/booking/requestMemory";
+import { guestRequestPath } from "@/lib/guestLink";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
 import {
@@ -21,7 +25,21 @@ export function ConfirmationMessage() {
     headingRef.current?.focus({ preventScroll: true });
   }, []);
 
+  /**
+   * Заявка остаётся в браузере: писем нет, и закрытая вкладка иначе означала бы потерянную
+   * ссылку. При следующем заходе о ней напомнит RequestReminder.
+   */
+  useEffect(() => {
+    if (result) rememberRequest({ id: result.id, token: result.requestToken });
+  }, [result]);
+
   if (!result) return null;
+
+  const requestPath = guestRequestPath(result.requestToken);
+  const requestUrl =
+    typeof window === "undefined"
+      ? requestPath
+      : new URL(requestPath, window.location.origin).toString();
 
   return (
     <div className="max-w-xl py-2">
@@ -78,17 +96,37 @@ export function ConfirmationMessage() {
         </div>
       </dl>
 
+      {/* Ссылка на заявку — то, ради чего экран вообще существует: по ней гость в любой
+          момент проверит статус. Поэтому она крупная и стоит выше кнопок навигации. */}
+      <div className="mt-5 rounded-xl border border-accent/30 bg-card px-4 py-4">
+        <p className="text-sm font-medium">Ссылка на вашу заявку</p>
+        <p className="mt-2 text-sm break-all">
+          <a href={requestPath} className="text-accent underline underline-offset-2">
+            {requestUrl}
+          </a>
+        </p>
+        <div className="mt-3">
+          <CopyLinkButton
+            path={requestPath}
+            label="Скопировать ссылку"
+            className="rounded-xl bg-accent text-white px-4 py-2 text-sm font-medium hover:brightness-110 transition"
+          />
+        </div>
+        <p className="mt-3 text-sm opacity-75">{siteConfig.booking.guestPage.saveLinkHint}</p>
+      </div>
+
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        {/* Страницы деталей брони в проекте нет — вместо неё ведём туда, где
-            гостю действительно есть что посмотреть. */}
-        {lockRoom || !room ? (
-          <Button href="/" size="sm">
-            Вернуться на главную
-          </Button>
-        ) : (
-          <Button href={`/rooms/${room.id}`} size="sm">
+        <Button href={requestPath} size="sm">
+          Открыть страницу заявки
+        </Button>
+
+        {!lockRoom && room && (
+          <a
+            href={`/rooms/${room.id}`}
+            className="text-sm text-accent font-medium hover:brightness-110 transition"
+          >
             Перейти к номеру
-          </Button>
+          </a>
         )}
 
         <button

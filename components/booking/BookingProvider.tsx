@@ -30,6 +30,8 @@ export interface BookingResult {
   id: number;
   message: string;
   total: number;
+  /** Токен страницы заявки: ссылку на неё гость сохраняет себе (раздел 9) */
+  requestToken: string;
 }
 
 interface BookingContextValue {

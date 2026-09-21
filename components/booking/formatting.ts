@@ -79,6 +79,11 @@ export function formatDateRange(checkIn: string, checkOut: string): string {
   return `${fromLabel} – ${toLabel}`;
 }
 
+/** Одна дата словами: «12 июня». Для фраз, где цифры через точку читались бы хуже. */
+export function formatDateLong(value: string): string {
+  return toDate(value).toLocaleDateString("ru-RU", { ...UTC, day: "numeric", month: "long" });
+}
+
 /** Дата в том же виде, в каком её показывает поле ввода: 12.06.2026 */
 export function formatDate(value: string): string {
   return toDate(value).toLocaleDateString("ru-RU", UTC);

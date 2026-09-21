@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { REVENUE_STATUSES } from "@/lib/bookingLifecycle";
+import { createGuestToken, isGuestToken } from "@/lib/guestLink";
 import { roomHoldCondition } from "@/lib/roomHold";
 import { upsertGuest } from "@/lib/db/guests";
 import { escapeLike, placeholders } from "@/lib/db/sql";
@@ -28,6 +29,7 @@ interface BookingRow {
   guest_id: number | null;
   notified_telegram: number;
   notified_email: number;
+  guest_token: string;
   created_at: string;
   hold_until: string | null;
   updated_at: string | null;
@@ -53,6 +55,7 @@ function rowToRecord(row: BookingRow): BookingRecord {
     guestId: row.guest_id,
     notifiedTelegram: Boolean(row.notified_telegram),
     notifiedEmail: Boolean(row.notified_email),
+    guestToken: row.guest_token,
     createdAt: row.created_at,
     holdUntil: row.hold_until,
     updatedAt: row.updated_at,
@@ -89,10 +92,10 @@ export function createBooking(
       .prepare(
         `INSERT INTO bookings
            (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact_type, contact,
-            total_price, status, source, internal_note, guest_id, hold_until, checked_in_at)
+            total_price, status, source, internal_note, guest_id, guest_token, hold_until, checked_in_at)
          VALUES
            (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contactType, @contact,
-            @totalPrice, @status, @source, @internalNote, @guestId, @holdUntil,
+            @totalPrice, @status, @source, @internalNote, @guestId, @guestToken, @holdUntil,
             CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
       )
       .run({
@@ -109,6 +112,9 @@ export function createBooking(
         source: input.source ?? "guest",
         internalNote: input.internalNote ?? "",
         guestId,
+        // Токен выдаётся здесь, а не вызывающим: он нужен каждой записи без исключений,
+        // и забыть его при создании брони из админки или из сида быть не должно.
+        guestToken: createGuestToken(),
         holdUntil: input.holdUntil,
       });
   });
@@ -118,6 +124,19 @@ export function createBooking(
 
 export function getBookingById(id: number): BookingRecord | undefined {
   const row = db.prepare("SELECT * FROM bookings WHERE id = ?").get(id) as BookingRow | undefined;
+  return row ? rowToRecord(row) : undefined;
+}
+
+/**
+ * Запись по токену страницы заявки — единственный способ, которым гость попадает к своим
+ * данным. Строка из адреса сначала проверяется на форму токена: мусор и попытки подставить
+ * что-то своё не должны доходить до запроса.
+ */
+export function getBookingByGuestToken(token: string): BookingRecord | undefined {
+  if (!isGuestToken(token)) return undefined;
+  const row = db.prepare("SELECT * FROM bookings WHERE guest_token = ?").get(token) as
+    | BookingRow
+    | undefined;
   return row ? rowToRecord(row) : undefined;
 }
 

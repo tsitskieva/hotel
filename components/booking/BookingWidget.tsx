@@ -140,7 +140,7 @@ export function BookingWidget({
         return;
       }
 
-      setResult({ id: data.id, message: data.message, total: data.total });
+      setResult({ id: data.id, message: data.message, total: data.total, requestToken: data.requestToken });
       setStep("success");
     } catch {
       setError("Не удалось отправить заявку. Проверьте соединение и попробуйте ещё раз.");
