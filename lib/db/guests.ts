@@ -4,7 +4,7 @@ import { REVENUE_STATUSES, STAY_STATUSES } from "@/lib/bookingLifecycle";
 import { toISODate } from "@/lib/dates";
 import { escapeLike, placeholders } from "@/lib/db/sql";
 import { normalizeContact } from "@/lib/guests";
-import type { ContactType, GuestWithStats } from "@/types";
+import type { BookingStatus, ContactType, GuestWithStats } from "@/types";
 
 interface GuestStatsRow {
   id: number;
@@ -63,18 +63,33 @@ export function upsertGuest(
   return row.id;
 }
 
-/** Сводка по броням гостя одним запросом: без загрузки броней в память */
+/**
+ * Заезд, который ещё состоится: гость оставил заявку или бронь подтверждена, но он пока
+ * не приехал. Заехавший в этот счёт не идёт — его заезд уже позади. Отдельное правило,
+ * не пересекается ни с занятостью номера, ни с фильтром «В работе».
+ */
+const UPCOMING_ARRIVAL_STATUSES: readonly BookingStatus[] = ["pending", "confirmed"];
+
+/**
+ * Сводка по броням гостя одним запросом: без загрузки броней в память.
+ * Параметры позиционные — порядок групп статусов здесь и в statsParams обязан совпадать.
+ */
 function statsSelect(): string {
   return `SELECT g.*,
       COUNT(b.id) AS bookings_count,
       SUM(CASE WHEN b.status IN (${placeholders(STAY_STATUSES)}) THEN 1 ELSE 0 END) AS stays_count,
       SUM(CASE WHEN b.status IN (${placeholders(REVENUE_STATUSES)}) THEN b.total_price ELSE 0 END) AS revenue,
       MAX(b.created_at) AS last_request_at,
-      MIN(CASE WHEN b.status IN ('pending', 'confirmed') AND b.check_in >= ? THEN b.check_in END) AS next_check_in
+      MIN(CASE WHEN b.status IN (${placeholders(UPCOMING_ARRIVAL_STATUSES)}) AND b.check_in >= ? THEN b.check_in END) AS next_check_in
     FROM guests g`;
 }
 
-const statsParams = (today: string) => [...STAY_STATUSES, ...REVENUE_STATUSES, today];
+const statsParams = (today: string) => [
+  ...STAY_STATUSES,
+  ...REVENUE_STATUSES,
+  ...UPCOMING_ARRIVAL_STATUSES,
+  today,
+];
 
 export interface GuestFilters {
   /** Имя, телефон или Telegram */

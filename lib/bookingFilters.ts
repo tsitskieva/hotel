@@ -1,4 +1,4 @@
-import { BLOCKING_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
+import { BOOKING_STATUSES, IN_PROGRESS_STATUSES } from "@/lib/bookingLifecycle";
 import type { BookingFilters } from "@/lib/db/bookings";
 import type { BookingStatus } from "@/types";
 
@@ -33,7 +33,7 @@ export function parseBookingQuery(get: (key: string) => string | undefined): Par
 
   const statuses: readonly BookingStatus[] | undefined =
     status === ACTIVE_STATUS_FILTER
-      ? BLOCKING_STATUSES
+      ? IN_PROGRESS_STATUSES
       : status
         ? [status as BookingStatus]
         : undefined;

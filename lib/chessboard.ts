@@ -1,5 +1,4 @@
 import { addDay } from "@/lib/availability";
-import { BLOCKING_STATUSES } from "@/lib/bookingLifecycle";
 import { toISODate } from "@/lib/dates";
 import type { BookingRecord, BookingStatus, Room } from "@/types";
 
@@ -17,8 +16,18 @@ import type { BookingRecord, BookingStatus, Room } from "@/types";
  * строку. Номер 1 в шахматке — это «одно из мест этого типа», а не комната 101.
  */
 
-/** Какие брони видны в шахматке: занимающие номер и уже выехавшие (контекст прошлых дней) */
-export const CHESSBOARD_STATUSES: readonly BookingStatus[] = [...BLOCKING_STATUSES, "checked_out"];
+/**
+ * Какие брони видны в шахматке: ожидаемые, живущие и уже выехавшие (контекст прошлых дней).
+ * Список задан здесь целиком и намеренно не собирается из занимающих номер (lib/roomHold.ts):
+ * шахматка показывает работу администратора, а не занятость. Бронь, отпустившая номер,
+ * из сетки исчезать не должна. Порядок значим — по нему строится легенда над шахматкой.
+ */
+export const CHESSBOARD_STATUSES: readonly BookingStatus[] = [
+  "pending",
+  "confirmed",
+  "checked_in",
+  "checked_out",
+];
 
 export interface ChessboardBar {
   booking: BookingRecord;

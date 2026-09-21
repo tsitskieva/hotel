@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { isBlockingStatus } from "@/lib/bookingLifecycle";
+import { holdsRoom } from "@/lib/roomHold";
 import { normalizeContact } from "@/lib/guests";
 import { createBooking } from "@/lib/db/bookings";
 import { toISODate } from "@/lib/dates";
@@ -126,7 +126,7 @@ function main() {
         `${room.id}|${toISODate(dayOffset(seed.from + i))}`
       );
 
-      const blocksRoom = isBlockingStatus(seed.status);
+      const blocksRoom = holdsRoom({ status: seed.status });
       if (blocksRoom && nights.some((night) => (nightLoad.get(night) ?? 0) >= room.unitsCount)) {
         skipped.push(`${seed.guestName} (${room.name}, ${checkIn})`);
         continue;

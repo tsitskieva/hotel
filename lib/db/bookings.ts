@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
-import { BLOCKING_STATUSES, REVENUE_STATUSES } from "@/lib/bookingLifecycle";
+import { REVENUE_STATUSES } from "@/lib/bookingLifecycle";
+import { roomHoldCondition } from "@/lib/roomHold";
 import { upsertGuest } from "@/lib/db/guests";
 import { escapeLike, placeholders } from "@/lib/db/sql";
 import type {
@@ -188,16 +189,17 @@ export function findBookingsInPeriod(
 }
 
 /**
- * Периоды, в которые бронь занимает номер этого типа (статусы из BLOCKING_STATUSES).
- * excludeId — при редактировании бронь не должна конкурировать сама с собой.
+ * Периоды, в которые бронь занимает номер этого типа — правило занятости целиком в
+ * lib/roomHold.ts. excludeId — при редактировании бронь не должна конкурировать сама с собой.
  */
 export function getBookedRanges(roomId: string, excludeId?: number): DateRange[] {
+  const hold = roomHoldCondition();
   const rows = db
     .prepare(
       `SELECT check_in, check_out FROM bookings
-       WHERE room_id = ? AND status IN (${placeholders(BLOCKING_STATUSES)}) AND id != ?`
+       WHERE room_id = ? AND ${hold.sql} AND id != ?`
     )
-    .all(roomId, ...BLOCKING_STATUSES, excludeId ?? -1) as { check_in: string; check_out: string }[];
+    .all(roomId, ...hold.params, excludeId ?? -1) as { check_in: string; check_out: string }[];
 
   return rows.map((r) => ({ checkIn: r.check_in, checkOut: r.check_out }));
 }
@@ -299,13 +301,15 @@ export function getDashboardCounts(date: string): DashboardCounts {
   const count = (sql: string, ...params: unknown[]) =>
     (db.prepare(sql).get(...params) as { n: number }).n;
 
+  // «Свободно номеров» на дашборде — тот же счёт занятости, что у календаря и проверки заявки
+  const hold = roomHoldCondition();
   const occupiedRows = db
     .prepare(
       `SELECT room_id, COUNT(*) AS n FROM bookings
-       WHERE status IN (${placeholders(BLOCKING_STATUSES)}) AND check_in <= ? AND check_out > ?
+       WHERE ${hold.sql} AND check_in <= ? AND check_out > ?
        GROUP BY room_id`
     )
-    .all(...BLOCKING_STATUSES, date, date) as { room_id: string; n: number }[];
+    .all(...hold.params, date, date) as { room_id: string; n: number }[];
 
   return {
     arrivals: count(

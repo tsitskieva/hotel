@@ -1,10 +1,13 @@
 import type { BookingStatus } from "@/types";
 
 /**
- * Единственный источник правил жизненного цикла брони: подписи, какие статусы занимают
- * номер и какие переходы разрешены. Им пользуются и кнопки карточки брони, и сервер —
- * поэтому интерфейс не может предложить действие, которое сервер отклонит.
+ * Единственный источник правил жизненного цикла брони: подписи, названия записи и какие
+ * переходы разрешены. Им пользуются и кнопки карточки брони, и сервер — поэтому интерфейс
+ * не может предложить действие, которое сервер отклонит.
  * Модуль без зависимостей от БД: импортируется и на клиенте.
+ *
+ * Занятость номера живёт отдельно, в lib/roomHold.ts: она скоро перестанет определяться
+ * одним лишь статусом, и фрагментам SQL в этом модуле не место.
  */
 
 export const BOOKING_STATUSES = [
@@ -26,10 +29,15 @@ export const STATUS_LABELS: Record<BookingStatus, string> = {
 };
 
 /**
- * Занимают номер на свои ночи. Выехавший гость номер освобождает — в том числе при раннем
- * выезде до даты check_out; отменённая бронь и неявка — тоже.
+ * Бронь в работе у администратора: её ещё предстоит разобрать, и она показывается фильтром
+ * «В работе» в списке броней.
+ *
+ * Состав совпадает с занимающими номер (lib/roomHold.ts) и с редактируемыми — но это три
+ * разных правила, и переиспользовать одно вместо другого нельзя. Ближайший пример: заявка,
+ * отпустившая номер по истечении срока удержания, из работы не уходит — её нужно увидеть
+ * и закрыть, иначе она потеряется.
  */
-export const BLOCKING_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
+export const IN_PROGRESS_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
 
 /** Брони, которые приносят доход: подтверждённые, текущие и завершённые проживания */
 export const REVENUE_STATUSES: readonly BookingStatus[] = ["confirmed", "checked_in", "checked_out"];
@@ -37,7 +45,7 @@ export const REVENUE_STATUSES: readonly BookingStatus[] = ["confirmed", "checked
 /** Гость действительно жил в отеле (или живёт сейчас) */
 export const STAY_STATUSES: readonly BookingStatus[] = ["checked_in", "checked_out"];
 
-/** Бронь ещё в работе — её данные можно редактировать. Остальные статусы — история. */
+/** Данные брони ещё можно редактировать. Остальные статусы — история. */
 export const EDITABLE_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
 
 /** Статусы, в которые бронь переходит при создании администратором */
@@ -108,10 +116,6 @@ export function transitionBlocker(
   if (!TRANSITIONS[booking.status].includes(to)) return "not_allowed";
   if ((to === "checked_in" || to === "no_show") && today < booking.checkIn) return "before_check_in";
   return null;
-}
-
-export function isBlockingStatus(status: BookingStatus): boolean {
-  return BLOCKING_STATUSES.includes(status);
 }
 
 export function isEditableStatus(status: BookingStatus): boolean {
