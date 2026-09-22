@@ -46,11 +46,14 @@ export function LoginForm() {
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
         <label htmlFor="email" className="text-sm font-medium">
-          Email
+          Логин
         </label>
+        {/* Поле входа — обычный текст, не type="email": логин админки не обязан быть
+            адресом почты. С type="email" браузер отказывался отправлять форму с
+            коротким логином вроде «admin», и учётная запись была недостижима. */}
         <input
           id="email"
-          type="email"
+          type="text"
           required
           autoComplete="username"
           value={email}
