@@ -1,4 +1,6 @@
+import { lookup } from "node:dns/promises";
 import fs from "node:fs/promises";
+import net from "node:net";
 import path from "node:path";
 import nodemailer from "nodemailer";
 import { siteConfig } from "@/config/site.config";
@@ -36,11 +38,87 @@ export interface MailMessage {
 }
 
 /**
- * Соединение не должно висеть вечно, если сервер не отвечает. Это предохранитель, а не
- * то время, которое ждёт гость: у него свой общий потолок (lib/notifications/index.ts),
- * и он короче — заявка не ждёт письма.
+ * Сколько ждём TCP-подключения к ОДНОМУ адресу почтового сервера.
+ *
+ * Раньше здесь стояло 20 секунд на всё, и это оказалось миной. Хостинги часто режут
+ * исходящие соединения на почтовые порты по одному типу адресов: пакеты не отвергаются,
+ * а молча отбрасываются. Сокет висит до таймаута, и письмо уходит на двадцатой секунде —
+ * далеко за бюджетом гостя, хотя по второму типу адресов сервер отвечает за 11 мс.
+ * Обнаружено на VPS студии 22 сентября 2026 (IPv4 зарезан, IPv6 работает), но это
+ * свойство хостинга, а не конкретного сервера: у следующего клиента будет так же.
+ *
+ * Поэтому ждём мало и быстро идём к следующему адресу.
  */
-const SMTP_TIMEOUT_MS = 20_000;
+const SMTP_CONNECT_TIMEOUT_MS = 1_500;
+
+/**
+ * Потолок на ВЕСЬ перебор адресов. Держится внутри бюджета гостя
+ * (GUEST_EMAIL_BUDGET_MS = 5 с, lib/notifications/index.ts): даже если не отвечает ни один
+ * адрес, гость получает честное «не удалось» вовремя, а не ждёт неизвестно чего.
+ */
+const SMTP_CONNECT_BUDGET_MS = 4_000;
+
+/** Приветствие сервера — уже после установленного соединения, поэтому отдельно и короче */
+const SMTP_GREETING_TIMEOUT_MS = 3_000;
+
+/** Передача письма. Здесь спешить некуда: соединение живое, и заявка этого уже не ждёт */
+const SMTP_SOCKET_TIMEOUT_MS = 20_000;
+
+/**
+ * Адрес, с которого письмо ушло в прошлый раз. Живёт в памяти процесса и нужен ровно
+ * затем, чтобы не платить таймаутом за мёртвые адреса на каждом письме: со второго письма
+ * перебора обычно нет вовсе. Адрес перестал отвечать — забываем его и запоминаем новый.
+ */
+let lastGoodAddress: string | null = null;
+
+/**
+ * Коды nodemailer, означающие «соединиться не удалось». Только при них имеет смысл
+ * пробовать следующий адрес.
+ *
+ * Всё остальное — EAUTH, EENVELOPE, EMESSAGE — означает, что соединение состоялось и
+ * разговор с сервером шёл. Повторять такую отправку на другом адресе нельзя: сервер мог
+ * уже принять письмо, и гость получил бы его дважды.
+ */
+const CONNECT_ERROR_CODES = new Set(["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS"]);
+
+/**
+ * Адреса почтового сервера в том порядке, в котором их стоит пробовать.
+ *
+ * Семьи адресов **чередуются**, а не идут блоками: если у сервера несколько адресов одного
+ * типа и зарезан именно этот тип, перебор блоками съел бы весь бюджет ещё до того, как
+ * дошёл бы до рабочего типа. Первой идёт та семья, которую система назвала первой, —
+ * её предпочтение мы не переопределяем.
+ *
+ * Пустой список означает «резолв не дал ничего»; вызывающая сторона тогда работает по
+ * имени, как раньше.
+ */
+async function smtpAddresses(host: string): Promise<string[]> {
+  if (net.isIP(host)) return [host];
+
+  let resolved: { address: string; family: number }[];
+  try {
+    resolved = await lookup(host, { all: true });
+  } catch {
+    return [];
+  }
+  if (!resolved.length) return [];
+
+  const v6 = resolved.filter((a) => a.family === 6).map((a) => a.address);
+  const v4 = resolved.filter((a) => a.family === 4).map((a) => a.address);
+  const [first, second] = resolved[0].family === 4 ? [v4, v6] : [v6, v4];
+
+  const order: string[] = [];
+  for (let i = 0; i < Math.max(first.length, second.length); i++) {
+    if (first[i]) order.push(first[i]);
+    if (second[i]) order.push(second[i]);
+  }
+
+  // Запомненный рабочий адрес — первым, остальные сохраняют чередование
+  if (lastGoodAddress && order.includes(lastGoodAddress)) {
+    return [lastGoodAddress, ...order.filter((a) => a !== lastGoodAddress)];
+  }
+  return order;
+}
 
 /** Адрес отправителя из SMTP_FROM: строка может быть и «Имя <адрес>», и голым адресом */
 function senderAddress(): string | null {
@@ -124,30 +202,76 @@ export async function sendMail(message: MailMessage): Promise<MailOutcome> {
     return "unconfigured";
   }
 
-  try {
+  const port = Number(SMTP_PORT ?? 587);
+  const envelope = {
+    from,
+    replyTo,
+    to: message.to,
+    subject: message.subject,
+    text: message.text,
+    html: message.html,
+  };
+
+  // Резолв не дал ничего — работаем по имени, пусть адрес выбирает nodemailer
+  const resolved = await smtpAddresses(SMTP_HOST);
+  const targets = resolved.length ? resolved : [SMTP_HOST];
+  const deadline = Date.now() + SMTP_CONNECT_BUDGET_MS;
+  let lastError: unknown = null;
+
+  for (const [index, target] of targets.entries()) {
+    // Первому адресу даём полный таймаут всегда: иначе при исчерпанном бюджете
+    // не была бы предпринята ни одна попытка
+    const remaining = deadline - Date.now();
+    const connectionTimeout =
+      index === 0 ? SMTP_CONNECT_TIMEOUT_MS : Math.min(SMTP_CONNECT_TIMEOUT_MS, remaining);
+    if (index > 0 && connectionTimeout < 300) {
+      console.warn("[notifications] Бюджет на подключение исчерпан — остальные адреса не пробую");
+      break;
+    }
+
     const transporter = nodemailer.createTransport({
-      host: SMTP_HOST,
-      port: Number(SMTP_PORT ?? 587),
-      secure: Number(SMTP_PORT) === 465,
+      host: target,
+      port,
+      secure: port === 465,
+      // Подключаемся к адресу, а имя для проверки сертификата передаём отдельно:
+      // без servername TLS сверял бы сертификат с IP и разваливался
+      ...(net.isIP(target) ? { tls: { servername: SMTP_HOST } } : {}),
       auth: { user: SMTP_USER, pass: SMTP_PASS },
-      connectionTimeout: SMTP_TIMEOUT_MS,
-      greetingTimeout: SMTP_TIMEOUT_MS,
-      socketTimeout: SMTP_TIMEOUT_MS,
+      connectionTimeout,
+      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
     });
 
-    await transporter.sendMail({
-      from,
-      replyTo,
-      to: message.to,
-      subject: message.subject,
-      text: message.text,
-      html: message.html,
-    });
-    return "sent";
-  } catch (err) {
-    console.error("[notifications] Не удалось отправить email:", err);
-    return "failed";
+    try {
+      await transporter.sendMail(envelope);
+      lastGoodAddress = net.isIP(target) ? target : null;
+      return "sent";
+    } catch (err) {
+      lastError = err;
+      const code = (err as { code?: string }).code ?? "";
+
+      // Соединение состоялось — повторять на другом адресе нельзя: письмо могло уйти
+      if (!CONNECT_ERROR_CODES.has(code)) {
+        console.error("[notifications] Не удалось отправить email:", err);
+        return "failed";
+      }
+
+      // Запомненный адрес перестал отвечать — забываем, дальше запомнится рабочий
+      if (lastGoodAddress === target) lastGoodAddress = null;
+      console.warn(
+        `[notifications] ${target} не отвечает (${code}) — пробую следующий адрес почтового сервера`
+      );
+    } finally {
+      transporter.close();
+    }
   }
+
+  console.error(
+    `[notifications] Не удалось отправить email: ни один адрес ${SMTP_HOST} не ответил ` +
+      `(проверено: ${targets.join(", ")})`,
+    lastError
+  );
+  return "failed";
 }
 
 /** Письмо администратору о новой заявке. Адрес получателя — из настроек, не из заявки. */
