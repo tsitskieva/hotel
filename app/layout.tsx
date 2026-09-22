@@ -17,6 +17,9 @@ const manrope = Manrope({
 export const metadata: Metadata = {
   title: siteConfig.business.name,
   description: siteConfig.hero.subheadline,
+  // Демо-витрина не индексируется. robots.txt только просит не обходить адрес —
+  // запрет на индексацию даёт именно этот мета-тег. Снимается при сдаче реального сайта.
+  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({
