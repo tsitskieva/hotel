@@ -859,9 +859,11 @@ export type GuestEmailKind = "received" | "confirmed" | "closed";
 
 /**
  * Чем кончилась попытка отправки. `unconfigured` — отправлять было нечем: не заданы
- * настройки почты либо адрес сайта, без которого в письме нет ссылки на заявку.
+ * настройки почты либо адрес сайта, без которого в письме нет ссылки на заявку. `demo` —
+ * адрес на зарезервированном для документации домене (example.com/.org/.net), и рубильник
+ * demoStubs.enabled включён: письмо не уходило в сеть намеренно, а не потерялось.
  */
-export type GuestEmailOutcome = "sent" | "failed" | "unconfigured";
+export type GuestEmailOutcome = "sent" | "failed" | "unconfigured" | "demo";
 
 /** Строка истории писем по заявке: её видит администратор в карточке */
 export interface GuestEmailLog {

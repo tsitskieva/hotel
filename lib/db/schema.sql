@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS guest_emails (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   booking_id INTEGER NOT NULL REFERENCES bookings(id),
   kind       TEXT NOT NULL CHECK (kind IN ('received','confirmed','closed')),
-  outcome    TEXT NOT NULL CHECK (outcome IN ('sent','failed','unconfigured')),
+  outcome    TEXT NOT NULL CHECK (outcome IN ('sent','failed','unconfigured','demo')),
   address    TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

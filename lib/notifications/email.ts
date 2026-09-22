@@ -11,7 +11,20 @@ import { siteConfig } from "@/config/site.config";
  * одной точки: появится другой канал — он встанет рядом, а не размажется по роутам.
  */
 
-export type MailOutcome = "sent" | "failed" | "unconfigured";
+export type MailOutcome = "sent" | "failed" | "unconfigured" | "demo";
+
+/**
+ * Домены, зарезервированные под документацию (RFC 2606) — на них в принципе не бывает
+ * настоящего почтового ящика. Демо-заявки используют только их: адрес есть, а живому
+ * человеку письмо в любом случае не дойдёт.
+ */
+const DEMO_EMAIL_DOMAINS = ["example.com", "example.org", "example.net"];
+
+/** Только точное совпадение домена — не любой адрес, который на example.com «похож» */
+function isDemoAddress(address: string): boolean {
+  const domain = address.split("@")[1]?.trim().toLowerCase();
+  return domain !== undefined && DEMO_EMAIL_DOMAINS.includes(domain);
+}
 
 export interface MailMessage {
   to: string;
@@ -93,6 +106,17 @@ export async function sendMail(message: MailMessage): Promise<MailOutcome> {
     // иначе письмо в файле выглядело бы настроенным, а на рабочем сервере не ушло бы
     const sender = from.address ? `${from.name} <${from.address}>` : `${from.name} <SMTP_FROM не задан>`;
     return writePreview(message, sender, replyTo);
+  }
+
+  // Демо-рубильник — тот же, что у страниц-заглушек нереализованных разделов
+  // (siteConfig.demoStubs.enabled). Пока он включён, зарезервированные для документации
+  // домены не уходят в сеть вовсе: на показе администратор может подтвердить демо-заявку
+  // с таким адресом, не рискуя ни реальной отправкой, ни строкой «не удалось» в истории.
+  // Любой другой адрес, включая настоящую почту владельца отеля, идёт обычным путём —
+  // у реального клиента рубильник выключен, и это условие никогда не сработает.
+  if (siteConfig.demoStubs.enabled && isDemoAddress(message.to)) {
+    console.warn(`[notifications] Демо-адрес ${message.to} — письмо не отправлено, рубильник demoStubs.enabled`);
+    return "demo";
   }
 
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !from.address) {

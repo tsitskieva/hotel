@@ -34,11 +34,15 @@ export function logGuestEmail(entry: {
   kind: GuestEmailKind;
   outcome: GuestEmailOutcome;
   address: string;
+  /** Не задано — берётся datetime('now'), как раньше. Нужно только сид-скрипту (scripts/
+   *  seed.ts): без него вся история демо-писем датировалась бы моментом запуска сида,
+   *  а не временем самой заявки. */
+  createdAt?: string;
 }): void {
   db.prepare(
-    `INSERT INTO guest_emails (booking_id, kind, outcome, address)
-     VALUES (@bookingId, @kind, @outcome, @address)`
-  ).run(entry);
+    `INSERT INTO guest_emails (booking_id, kind, outcome, address, created_at)
+     VALUES (@bookingId, @kind, @outcome, @address, COALESCE(@createdAt, datetime('now')))`
+  ).run({ ...entry, createdAt: entry.createdAt ?? null });
 }
 
 /** Письма по заявке — в порядке отправки, как их читал бы гость */

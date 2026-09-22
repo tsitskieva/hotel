@@ -83,6 +83,43 @@ function rebuildBookingsForLifecycle(db: Database.Database, schemaSql: string): 
 }
 
 /**
+ * Есть ли уже исход `demo` в CHECK на guest_emails.outcome. Колонки здесь не меняются —
+ * добавить нечего, поэтому меткой служит сам текст CREATE TABLE, а не PRAGMA table_info.
+ */
+function guestEmailsAllowsDemoOutcome(db: Database.Database): boolean {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'guest_emails'")
+    .get() as { sql: string } | undefined;
+  return Boolean(row?.sql.includes("'demo'"));
+}
+
+/**
+ * Исход `demo` у писем гостю (раздел 9, рубильник demoStubs.enabled): SQLite не умеет менять
+ * CHECK на месте, поэтому пересборка — тем же приёмом, что rebuildBookingsForLifecycle выше.
+ */
+function rebuildGuestEmailsForDemoOutcome(db: Database.Database, schemaSql: string): void {
+  if (guestEmailsAllowsDemoOutcome(db)) return;
+
+  db.transaction(() => {
+    if (guestEmailsAllowsDemoOutcome(db)) return;
+
+    const indexes = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'guest_emails' AND sql IS NOT NULL"
+      )
+      .all() as { name: string }[];
+    for (const { name } of indexes) db.exec(`DROP INDEX "${name}"`);
+
+    db.exec("ALTER TABLE guest_emails RENAME TO guest_emails_legacy");
+    db.exec(schemaSql);
+
+    const columns = "id, booking_id, kind, outcome, address, created_at";
+    db.exec(`INSERT INTO guest_emails (${columns}) SELECT ${columns} FROM guest_emails_legacy`);
+    db.exec("DROP TABLE guest_emails_legacy");
+  }).immediate();
+}
+
+/**
  * Фаза D: у броней, созданных до появления гостей, guest_id пустой — находим или создаём гостя
  * по контакту (в порядке создания броней, так что имя берётся из самой поздней). Новые брони
  * привязываются сразу в createBooking, поэтому после первого запуска здесь ничего не делается.
@@ -161,6 +198,7 @@ function backfillGuestTokens(db: Database.Database): void {
 
 export function runMigrations(db: Database.Database, schemaSql: string): void {
   rebuildBookingsForLifecycle(db, schemaSql);
+  rebuildGuestEmailsForDemoOutcome(db, schemaSql);
   linkBookingsToGuests(db);
 
   for (const migration of COLUMN_MIGRATIONS) {

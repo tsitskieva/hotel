@@ -78,6 +78,11 @@ export function BookingWidget({
   const [error, setError] = useState<string | null>(null);
   const [gateMessage, setGateMessage] = useState<string | null>(null);
 
+  // Единственное место, где виджет занимает всю ширину секции: только на главной
+  // (variant="full" surface="card" — DirectBookingForm.tsx). В панели каталога и на
+  // странице номера колонка и так узкая, двухколоночная раскладка шагов там не нужна.
+  const wide = variant === "full" && surface === "card";
+
   const expanded = step !== "search";
   const showRoomList = variant === "full" && !lockRoom;
   const unavailableIds = availability.unavailableRoomIds;
@@ -144,6 +149,7 @@ export function BookingWidget({
 
       setResult({
         id: data.id,
+        status: data.status,
         message: data.message,
         total: data.total,
         requestToken: data.requestToken,
@@ -259,10 +265,15 @@ export function BookingWidget({
                   )}
 
                   {step === "contacts" && (
-                    <ContactFields onSubmit={handleSubmit} submitting={submitting} error={error} />
+                    <ContactFields
+                      onSubmit={handleSubmit}
+                      submitting={submitting}
+                      error={error}
+                      wide={wide}
+                    />
                   )}
 
-                  {step === "success" && <ConfirmationMessage />}
+                  {step === "success" && <ConfirmationMessage wide={wide} />}
                 </motion.div>
               </AnimatePresence>
             </div>

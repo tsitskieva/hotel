@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Button, type ButtonEmphasis, type ButtonSize, type ButtonVariant } from "@/components/ui/Button";
 
 /**
  * Копирование ссылки на страницу заявки — и на экране после отправки, и в карточке заявки
@@ -43,12 +44,24 @@ async function copyToClipboard(text: string): Promise<boolean> {
 export function CopyLinkButton({
   path,
   label,
+  variant,
+  size = "md",
+  emphasis = "normal",
   className,
   disabled,
 }: {
   /** Относительный путь страницы заявки: «/request/<токен>» */
   path: string;
   label: string;
+  /**
+   * Задан — кнопка рендерится через общий компонент `Button` и получает его вид: правки
+   * контраста/размера в `Button` подхватываются здесь сами, без ручного копирования
+   * классов. Не задан — прежнее поведение: обычная `<button>` с `className` как есть
+   * (так админка держит свой нейтральный стиль, не завязанный на `Button`).
+   */
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  emphasis?: ButtonEmphasis;
   className?: string;
   disabled?: boolean;
 }) {
@@ -70,11 +83,27 @@ export function CopyLinkButton({
     if (copied) timer.current = setTimeout(() => setState("idle"), 4000);
   }
 
+  const content = state === "copied" ? "Скопировано" : label;
+
   return (
     <div className="flex flex-col gap-2">
-      <button type="button" onClick={handleCopy} disabled={disabled} className={className}>
-        {state === "copied" ? "Скопировано" : label}
-      </button>
+      {variant ? (
+        <Button
+          type="button"
+          onClick={handleCopy}
+          disabled={disabled}
+          variant={variant}
+          size={size}
+          emphasis={emphasis}
+          className={className}
+        >
+          {content}
+        </Button>
+      ) : (
+        <button type="button" onClick={handleCopy} disabled={disabled} className={className}>
+          {content}
+        </button>
+      )}
 
       {/* Подтверждение для экранного диктора: цвет и подпись кнопки он не озвучивает */}
       <span role="status" aria-live="polite" className="sr-only">

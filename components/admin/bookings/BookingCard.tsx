@@ -322,7 +322,11 @@ export function BookingCard({
                             <dt className="opacity-80">{GUEST_EMAIL_KIND_LABELS[email.kind]}</dt>
                             <dd
                               className={
-                                email.outcome === "sent" ? "opacity-80" : "text-amber-800 font-medium"
+                                // demo — тоже спокойный исход: письмо не потерялось, его
+                                // намеренно не отправили на зарезервированный адрес
+                                email.outcome === "sent" || email.outcome === "demo"
+                                  ? "opacity-80"
+                                  : "text-amber-800 font-medium"
                               }
                             >
                               {GUEST_EMAIL_OUTCOME_LABELS[email.outcome]}

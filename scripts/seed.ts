@@ -2,11 +2,12 @@ import { db } from "@/lib/db";
 import { holdUntilForNewRecord, holdsRoom } from "@/lib/roomHold";
 import { normalizeContact } from "@/lib/guests";
 import { createBooking } from "@/lib/db/bookings";
+import { logGuestEmail } from "@/lib/db/guestEmails";
 import { hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } from "@/lib/dates";
 import { listActiveServices } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
-import type { BookingSource, BookingStatus, ContactType } from "@/types";
+import type { BookingSource, BookingStatus, ContactType, GuestEmailKind } from "@/types";
 
 /**
  * Демо-брони для показа админки. Даты считаются от сегодняшнего дня отеля, поэтому перед
@@ -40,7 +41,23 @@ interface SeedBooking {
    * оба состояния: иначе на встрече не видно, что правило вообще работает.
    */
   requestedDaysAgo?: number;
+  /**
+   * Только зарезервированные для документации домены (example.com/.org/.net, RFC 2606) —
+   * у демо-заявок нет реальной почты, и она никогда не должна на неё попасть. Заданный
+   * адрес получает историю писем ниже (см. HISTORY_FOR_STATUS): блок «Письма гостю»
+   * в админке иначе пуст на всех демо-заявках сразу, и функцию не видно.
+   */
+  contactEmail?: string;
 }
+
+/** Какие письма получила бы заявка в этом статусе, в порядке отправки — see guestEmailKindFor
+ *  (lib/notifications/guestEmail.ts). Дублируется здесь узким списком: сиду нужны только
+ *  статусы демо-заявок, а не полный набор переходов жизненного цикла. */
+const HISTORY_FOR_STATUS: Partial<Record<BookingStatus, GuestEmailKind[]>> = {
+  pending: ["received"],
+  confirmed: ["received", "confirmed"],
+  cancelled: ["received", "closed"],
+};
 
 // Повторные гости (Смирнова, Лебедев, Волков) — одинаковый контакт в нескольких бронях.
 const SEED_BOOKINGS: SeedBooking[] = [
@@ -64,17 +81,17 @@ const SEED_BOOKINGS: SeedBooking[] = [
 
   // Заезды сегодня: один уже заселён, один ожидается, одна заявка ещё не подтверждена
   { room: 1, from: 0, to: 3, guests: 2, services: [3, 1], guestName: "Максим Лебедев", contactType: "phone", contact: "+7 900 000-00-09", status: "checked_in", source: "admin", note: "Постоянный гость. Встретить трансфером в 13:00" },
-  { room: 0, from: 0, to: 2, guests: 1, services: [], guestName: "Дмитрий Орлов", contactType: "telegram", contact: "@demo_orlov", status: "confirmed" },
-  { room: 0, from: 0, to: 4, guests: 2, services: [], guestName: "Ольга Белова", contactType: "phone", contact: "+7 900 000-00-05", status: "pending", note: "Просит номер на высоком этаже" },
+  { room: 0, from: 0, to: 2, guests: 1, services: [], guestName: "Дмитрий Орлов", contactType: "telegram", contact: "@demo_orlov", status: "confirmed", contactEmail: "dmitry.orlov@example.com" },
+  { room: 0, from: 0, to: 4, guests: 2, services: [], guestName: "Ольга Белова", contactType: "phone", contact: "+7 900 000-00-05", status: "pending", note: "Просит номер на высоком этаже", contactEmail: "olga.belova@example.com" },
 
   // Будущие
   { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contactType: "telegram", contact: "@demo_morozov", status: "pending", requestedDaysAgo: 2 },
   { room: 1, from: 6, to: 9, guests: 2, services: [0], guestName: "Виктория Павлова", contactType: "phone", contact: "+7 900 000-00-13", status: "pending" },
   { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contactType: "phone", contact: "+7 900 000-00-01", status: "confirmed", source: "admin" },
-  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contactType: "telegram", contact: "@demo_volkov", status: "pending", requestedDaysAgo: 2 },
+  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contactType: "telegram", contact: "@demo_volkov", status: "pending", requestedDaysAgo: 2, contactEmail: "kirill.volkov@example.net" },
 
   // Отменённые
-  { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contactType: "phone", contact: "+7 900 000-00-08", status: "cancelled" },
+  { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contactType: "phone", contact: "+7 900 000-00-08", status: "cancelled", contactEmail: "irina.kovaleva@example.org" },
   { room: 2, from: 2, to: 5, guests: 2, services: [], guestName: "Татьяна Медведева", contactType: "phone", contact: "+7 900 000-00-18", status: "cancelled" },
 ];
 
@@ -124,9 +141,14 @@ function main() {
 
   const run = db.transaction(() => {
     if (reset) {
+      // guest_emails первой: FOREIGN KEY на bookings(id) не даёт удалить брони, пока на них
+      // есть ссылки. Без этой строки старые письма (в том числе с реальной почтой из ручных
+      // тестов через живую форму) остаются в базе и рискуют привязаться к чужим новым
+      // заявкам — id заявок при пересборке начинаются заново с 1.
+      db.prepare("DELETE FROM guest_emails").run();
       db.prepare("DELETE FROM bookings").run();
       db.prepare("DELETE FROM guests").run();
-      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('bookings', 'guests')").run();
+      db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('bookings', 'guests', 'guest_emails')").run();
     }
 
     for (const seed of SEED_BOOKINGS) {
@@ -165,6 +187,7 @@ function main() {
         guestName: seed.guestName,
         contactType: seed.contactType,
         contact: seed.contact,
+        contactEmail: seed.contactEmail,
         totalPrice: calculateTotal({
           pricePerNight: room.pricePerNight,
           nights: nightsBetween(checkIn, checkOut),
@@ -178,16 +201,36 @@ function main() {
       });
 
       const wasCheckedIn = seed.status === "checked_in" || seed.status === "checked_out";
+      // Заявки пришли тогда, когда посчитан их срок удержания; остальные брони — за неделю
+      // до заезда (но не позже вчера)
+      const bookingCreatedAt =
+        seed.status === "pending" ? requestedAt : momentAt(Math.min(seed.from - 7, -1), 10);
       setTimestamps.run({
         id: booking.id,
-        // Заявки пришли тогда, когда посчитан их срок удержания; остальные брони — за неделю
-        // до заезда (но не позже вчера)
-        createdAt: toSqliteTimestamp(
-          seed.status === "pending" ? requestedAt : momentAt(Math.min(seed.from - 7, -1), 10)
-        ),
+        createdAt: toSqliteTimestamp(bookingCreatedAt),
         checkedInAt: wasCheckedIn ? toSqliteTimestamp(notInFuture(momentAt(seed.from, 15))) : null,
         checkedOutAt: seed.status === "checked_out" ? toSqliteTimestamp(notInFuture(momentAt(seed.to, 11))) : null,
       });
+
+      // История писем гостю (раздел 9) — только у заявок с почтой, и только зарезервированные
+      // для документации адреса: sendMail() распознаёт их сам и возвращает "demo" (лог этой
+      // же цепочкой), поэтому история здесь пишет ровно то, что дал бы живой прогон.
+      if (seed.contactEmail) {
+        const history = HISTORY_FOR_STATUS[seed.status] ?? [];
+        history.forEach((kind, index) => {
+          logGuestEmail({
+            bookingId: booking.id,
+            kind,
+            outcome: "demo",
+            address: seed.contactEmail!,
+            // Первое письмо — вскоре после приёма заявки, следующее (смена статуса) —
+            // позже: часы, а не минуты, иначе выглядит так, будто администратор ответил мгновенно
+            createdAt: toSqliteTimestamp(
+              new Date(bookingCreatedAt.getTime() + (index === 0 ? 4 : 3 * 60) * 60_000)
+            ),
+          });
+        });
+      }
 
       if (blocksRoom) {
         for (const night of nights) nightLoad.set(night, (nightLoad.get(night) ?? 0) + 1);

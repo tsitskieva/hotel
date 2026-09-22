@@ -167,6 +167,9 @@ export const GUEST_EMAIL_OUTCOME_LABELS: Record<GuestEmailOutcome, string> = {
   sent: "отправлено",
   failed: "не удалось",
   unconfigured: "почта не настроена",
+  // Зарезервированный для документации домен (example.com/.org/.net) — письмо намеренно
+  // не уходило в сеть, а не потерялось: см. demoStubs.enabled в lib/notifications/email.ts.
+  demo: "демо-адрес",
 };
 
 export function apiErrorMessage(code: unknown): string {

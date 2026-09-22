@@ -28,6 +28,12 @@ export type DateFocusTarget = "hero" | "section" | "rooms";
 
 export interface BookingResult {
   id: number;
+  /**
+   * Только эти два статуса приходят от POST /api/bookings: `confirmed` — режим instant,
+   * `pending` — обычная заявка (BOOKING_MODE по умолчанию). Решает, как экран успеха
+   * подписывает номер заявки в заголовке (ConfirmationMessage.tsx).
+   */
+  status: "pending" | "confirmed";
   message: string;
   total: number;
   /** Токен страницы заявки: ссылку на неё гость сохраняет себе (раздел 9) */
