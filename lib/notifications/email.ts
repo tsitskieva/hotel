@@ -234,8 +234,10 @@ export async function sendMail(message: MailMessage): Promise<MailOutcome> {
       port,
       secure: port === 465,
       // Подключаемся к адресу, а имя для проверки сертификата передаём отдельно:
-      // без servername TLS сверял бы сертификат с IP и разваливался
-      ...(net.isIP(target) ? { tls: { servername: SMTP_HOST } } : {}),
+      // без servername TLS сверял бы сертификат с IP и разваливался.
+      // Если в настройках сам SMTP_HOST задан адресом, а не именем, подставлять нечего:
+      // RFC 6066 запрещает IP в servername, и Node это игнорирует с предупреждением.
+      ...(net.isIP(target) && !net.isIP(SMTP_HOST) ? { tls: { servername: SMTP_HOST } } : {}),
       auth: { user: SMTP_USER, pass: SMTP_PASS },
       connectionTimeout,
       greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
@@ -266,10 +268,12 @@ export async function sendMail(message: MailMessage): Promise<MailOutcome> {
     }
   }
 
+  // Печатаем код и текст, а не объект ошибки целиком: при ошибке TLS nodemailer
+  // прикладывает к ней весь сертификат, и журнал становится нечитаемым
+  const { code, message: reason } = (lastError ?? {}) as { code?: string; message?: string };
   console.error(
     `[notifications] Не удалось отправить email: ни один адрес ${SMTP_HOST} не ответил ` +
-      `(проверено: ${targets.join(", ")})`,
-    lastError
+      `(проверено: ${targets.join(", ")}; последняя ошибка: ${code ?? "нет кода"} — ${reason ?? "без описания"})`
   );
   return "failed";
 }
