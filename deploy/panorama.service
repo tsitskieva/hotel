@@ -1,0 +1,74 @@
+# Служба сайта «Панорама». Устанавливается ВРУЧНУЮ:
+#
+#   scp deploy/panorama.service root@<сервер>:/etc/systemd/system/panorama.service
+#   ssh root@<сервер> 'systemctl daemon-reload && systemctl restart panorama'
+#
+# Выкладка (scripts/deploy.sh) юнит намеренно не трогает: перезапись systemd-конфигурации
+# на каждом выкладывании — лишний риск для машины, где рядом живут чужие службы.
+
+[Unit]
+Description=Panorama hotel demo (Next.js)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/panorama/current
+Environment="NODE_ENV=production"
+EnvironmentFile=/var/www/panorama/shared/panorama.env
+
+# Node вызывается напрямую, без npm. Причина не в скорости: npm во время работы
+# пишет в /root/.npm, а этим каталогом пользуется root при сборке сайта студии —
+# право записи туда позволило бы подменить пакеты в чужой сборке.
+ExecStart=/root/.nvm/versions/node/v22.23.1/bin/node \
+  /var/www/panorama/current/node_modules/next/dist/bin/next start -p 3100 -H 127.0.0.1
+
+Restart=always
+RestartSec=5
+
+# --- Ресурсы ---
+# Потолок памяти: утечка в сайте упрётся в лимит и перезапустится, а не утянет
+# за собой сайт студии и Telegram-бота на машине с 1.9 ГБ.
+MemoryMax=600M
+CPUWeight=50
+
+# --- Что можно писать ---
+# Вся файловая система только для чтения, кроме двух каталогов ниже.
+ProtectSystem=strict
+ReadWritePaths=/var/www/panorama/shared/data
+ReadWritePaths=/var/www/panorama/current/.next/cache
+PrivateTmp=yes
+
+# --- Что можно читать ---
+# Поверх /root монтируется пустая файловая система, и наружу пробрасывается только
+# Node из nvm. Закрывает заодно /root/.ssh, /root/.npm, код Telegram-бота в /root/change
+# и историю команд root.
+#
+# Именно TemporaryFileSystem, а не ProtectHome=yes: ProtectHome перекрывает /root целиком
+# и уже после этого не даёт увидеть проброшенный каталог — служба не находит node
+# и падает с 203/EXEC. Проверено.
+TemporaryFileSystem=/root:ro
+BindReadOnlyPaths=/root/.nvm/versions/node/v22.23.1
+
+# Чужое на этой машине: настройки X-Change с паролем базы, исходники сайта студии,
+# закрытые ключи сертификатов, данные PostgreSQL, ключи SSH, резервные копии.
+InaccessiblePaths=/opt
+InaccessiblePaths=/var/www/northscript
+InaccessiblePaths=/etc/letsencrypt
+InaccessiblePaths=/var/lib/postgresql
+InaccessiblePaths=/var/backups
+InaccessiblePaths=/etc/ssh
+InaccessiblePaths=/home
+
+# --- Прочее ---
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

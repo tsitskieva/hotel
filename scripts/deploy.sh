@@ -90,8 +90,11 @@ fi
 echo "  npm run build"
 run_capped npm run build
 
-# Кэш сборки для next start не нужен и занимает сотни мегабайт
+# Кэш сборки для next start не нужен и занимает сотни мегабайт.
+# Но сам каталог нужен: во время работы туда пишется оптимизированная графика, и он
+# указан в ReadWritePaths юнита — systemd не запустит службу, если пути не существует.
 rm -rf .next/cache
+mkdir -p .next/cache
 echo "  размер релиза: \$(du -sh "$APP/releases/$REL" | cut -f1)"
 REMOTE
 
