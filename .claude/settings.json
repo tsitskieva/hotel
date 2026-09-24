@@ -1,0 +1,57 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(ssh)",
+      "Bash(ssh *)",
+      "Bash(*/ssh *)",
+      "Bash(scp)",
+      "Bash(scp *)",
+      "Bash(*/scp *)",
+      "Bash(sftp)",
+      "Bash(sftp *)",
+      "Bash(rsync)",
+      "Bash(rsync *)",
+      "Bash(*/rsync *)",
+      "Bash(ssh-copy-id *)",
+      "Bash(sshfs *)",
+      "Bash(autossh *)",
+      "Bash(mosh *)",
+      "Bash(npm run deploy*)",
+      "Bash(npm run rollback*)",
+      "Bash(npm run remote*)",
+      "Bash(npm run-script deploy*)",
+      "Bash(npm run-script rollback*)",
+      "Bash(npm run-script remote*)",
+      "Bash(bash *scripts/*.sh*)",
+      "Bash(sh *scripts/*.sh*)",
+      "Bash(zsh *scripts/*.sh*)",
+      "Bash(source *scripts/*.sh*)",
+      "Bash(. *scripts/*.sh*)",
+      "Bash(./scripts/*.sh*)",
+      "Bash(scripts/*.sh*)",
+      "Bash(*147.45.146.140*)",
+      "Bash(*hotel.northscript.ru*)",
+      "Read(~/.ssh/**)",
+      "Edit(~/.ssh/**)",
+      "Edit(/.claude/settings.json)",
+      "Write(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Write(/.claude/settings.local.json)",
+      "Edit(/.claude/hooks/block-server-access.py)",
+      "Write(/.claude/hooks/block-server-access.py)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-server-access.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
