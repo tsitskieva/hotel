@@ -27,19 +27,22 @@ export function Hero() {
   const imageY = useTransform(scrollYProgress, [0, 1], [0, prefersReducedMotion ? 0 : 40]);
   const recedeOpacity = useTransform(scrollYProgress, [0, 1], [0, prefersReducedMotion ? 0 : 0.16]);
 
-  const trustNodes = siteConfig.hero.trustItems.flatMap((item, index) => {
-    const nodes = [];
-    if (index > 0) {
-      nodes.push(<span key={`sep-${index}`} aria-hidden className="h-3.5 w-px bg-white/30" />);
-    }
-    nodes.push(
-      <span key={item} className="inline-flex items-center gap-1.5">
-        {index === 0 && <span aria-hidden>★</span>}
-        {item}
-      </span>
-    );
-    return nodes;
-  });
+  /* Разделитель — левый край самого пункта (псевдоэлемент), а не отдельный элемент между
+     пунктами: при переносе он всегда идёт вместе со своим пунктом. Ряд сдвинут влево ровно на
+     ширину этого отступа, а обёртка обрезает выступ, поэтому у пункта, который оказался первым
+     в строке, разделитель уходит за край и не виден. Ни в конце строки, ни в начале новой он
+     не остаётся — при любом числе и длине пунктов. Расстояния прежние: 12px + 1px + 12px. */
+  const trustNodes = siteConfig.hero.trustItems.map((item, index) => (
+    <span
+      key={item}
+      className="relative inline-flex items-center gap-1.5 pl-[calc(1.5rem+1px)]
+        before:absolute before:left-3 before:top-1/2 before:h-3.5 before:w-px
+        before:-translate-y-1/2 before:bg-white/30"
+    >
+      {index === 0 && <span aria-hidden>★</span>}
+      {item}
+    </span>
+  ));
 
   return (
     <section ref={heroRef} className="relative hero-viewport overflow-hidden flex flex-col">
@@ -66,8 +69,10 @@ export function Hero() {
               {siteConfig.hero.headline}
             </h1>
             <p className="text-base md:text-xl opacity-90">{siteConfig.hero.subheadline}</p>
-            <div className="mt-4 md:mt-6 flex flex-wrap items-center gap-3 text-sm md:text-base opacity-90">
-              {trustNodes}
+            <div className="mt-4 md:mt-6 overflow-hidden text-sm md:text-base opacity-90">
+              <div className="-ml-[calc(1.5rem+1px)] flex flex-wrap items-center gap-y-3">
+                {trustNodes}
+              </div>
             </div>
           </div>
         </div>

@@ -31,6 +31,7 @@
       "Bash(scripts/*.sh*)",
       "Bash(*147.45.146.140*)",
       "Bash(*hotel.northscript.ru*)",
+      "WebFetch(domain:hotel.northscript.ru)",
       "Read(~/.ssh/**)",
       "Edit(~/.ssh/**)",
       "Edit(/.claude/settings.json)",
@@ -38,7 +39,9 @@
       "Edit(/.claude/settings.local.json)",
       "Write(/.claude/settings.local.json)",
       "Edit(/.claude/hooks/block-server-access.py)",
-      "Write(/.claude/hooks/block-server-access.py)"
+      "Write(/.claude/hooks/block-server-access.py)",
+      "Edit(/.claude/hooks/block-prod-site-browser.py)",
+      "Write(/.claude/hooks/block-prod-site-browser.py)"
     ]
   },
   "hooks": {
@@ -49,6 +52,15 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-server-access.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-prod-site-browser.py\""
           }
         ]
       }
