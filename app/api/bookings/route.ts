@@ -38,13 +38,12 @@ function formatDatesLabel(checkIn: string, checkOut: string): string {
  * круглосуточном разборе перерыва нет, и гость должен увидеть обычный текст, хотя
  * номер при этом придержан до конца следующих суток.
  */
-function requestMessage(hold: RequestHold, id: number, channelLabel: string, now: Date): string {
+function requestMessage(hold: RequestHold, id: number, now: Date): string {
   const messages = siteConfig.booking.messages;
 
   if (hold.withinResponseTime) {
     return messages.request({
       id,
-      channelLabel,
       // Без точки: «ч» — сокращение единицы измерения, точку в конце ставит сам текст
       responseLabel: `${RESPONSE_HOURS} ч`,
       holdLabel: formatHoldMoment(hold.until, now),
@@ -53,7 +52,6 @@ function requestMessage(hold: RequestHold, id: number, channelLabel: string, now
 
   return messages.requestDeferred({
     id,
-    channelLabel,
     replyDate: formatHoldDate(hold.replyWindowStart),
     windowStart: formatHoldTime(hold.replyWindowStart),
     holdTime: formatHoldTime(hold.until),
@@ -106,7 +104,7 @@ export async function POST(request: NextRequest) {
   const emailOutcome = await withinGuestBudget(guestEmail);
 
   const message = hold
-    ? requestMessage(hold, booking.id, siteConfig.booking.contactChannels[input.contactType], now)
+    ? requestMessage(hold, booking.id, now)
     : siteConfig.booking.messages.instant(formatDatesLabel(input.checkIn, input.checkOut));
 
   return NextResponse.json({

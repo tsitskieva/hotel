@@ -1,9 +1,9 @@
 import type Database from "better-sqlite3";
 import { fromSqliteTimestamp, toSqliteTimestamp } from "@/lib/dates";
+import { DB_PATH } from "@/lib/db/path";
 import { upsertGuest } from "@/lib/db/guests";
 import { createGuestToken } from "@/lib/guestLink";
 import { computeRequestHold } from "@/lib/roomHold";
-import type { ContactType } from "@/types";
 
 interface ColumnMigration {
   table: string;
@@ -28,7 +28,11 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   { table: "bookings", column: "contact_email", ddl: "ALTER TABLE bookings ADD COLUMN contact_email TEXT" },
 ];
 
-/** Колонки bookings до фазы B — всё, что переносится из старой таблицы как есть */
+/**
+ * Колонки bookings до фазы B — всё, что переносится из старой таблицы как есть.
+ * `contact_type` здесь нет намеренно: в целевой схеме колонки не существует, а к моменту
+ * переливки guardTelegramContacts уже доказал, что все контакты — телефоны.
+ */
 const LEGACY_BOOKING_COLUMNS = [
   "id",
   "room_id",
@@ -37,7 +41,6 @@ const LEGACY_BOOKING_COLUMNS = [
   "guests",
   "upsell_ids",
   "guest_name",
-  "contact_type",
   "contact",
   "total_price",
   "status",
@@ -46,40 +49,74 @@ const LEGACY_BOOKING_COLUMNS = [
   "created_at",
 ];
 
+function addMissingColumns(db: Database.Database): void {
+  for (const migration of COLUMN_MIGRATIONS) {
+    try {
+      if (!hasColumn(db, migration.table, migration.column)) {
+        db.exec(migration.ddl);
+      }
+    } catch (error) {
+      // Защита от гонки при hot-reload в dev (несколько соединений пытаются добавить
+      // одну и ту же колонку одновременно) — не критично, не должно ронять сервер.
+      console.warn(`[db migrate] не удалось применить ${migration.table}.${migration.column}:`, error);
+    }
+  }
+}
+
 function hasColumn(db: Database.Database, table: string, column: string): boolean {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   return columns.some((c) => c.name === column);
 }
 
 /**
- * Фаза B: у старой таблицы bookings CHECK разрешал только confirmed/pending/cancelled, а SQLite
- * не умеет менять CHECK на месте. Таблица переименовывается, schema.sql создаёт новую, данные
- * переносятся (id сохраняются), старая удаляется. Всё — одной транзакцией: при сбое база
- * остаётся прежней. IMMEDIATE сразу берёт блокировку записи, поэтому второе соединение
- * (hot-reload, воркеры сборки) дождётся первого и увидит уже пересобранную таблицу.
+ * Пересобрать таблицу по нынешней schema.sql: SQLite не умеет менять CHECK и UNIQUE на месте
+ * и не даёт удалить колонку, участвующую в них. Приём один: переименовать старую, создать
+ * новую по схеме, перелить перечисленные колонки (id сохраняются), старую удалить.
+ *
+ * `shouldRun` проверяется дважды — до транзакции и внутри неё: соединений может быть
+ * несколько (hot-reload, воркеры сборки), и второе не должно пересобирать уже пересобранное.
+ * IMMEDIATE сразу берёт блокировку записи, поэтому второе дождётся первого. При сбое внутри
+ * транзакции база остаётся прежней.
+ *
+ * Колонки перечисляются поимённо, а не через `*`: порядок колонок в старой и новой таблице
+ * совпадать не обязан, а молча перепутать местами контакт и имя — ровно та тихая потеря
+ * данных, которой здесь быть не должно.
  */
-function rebuildBookingsForLifecycle(db: Database.Database, schemaSql: string): void {
-  if (hasColumn(db, "bookings", "internal_note")) return;
+function recreateTable(
+  db: Database.Database,
+  schemaSql: string,
+  table: string,
+  columns: string,
+  shouldRun: () => boolean
+): void {
+  if (!shouldRun()) return;
 
   db.transaction(() => {
-    if (hasColumn(db, "bookings", "internal_note")) return;
+    if (!shouldRun()) return;
 
     // Индексы при переименовании уходят вместе со старой таблицей, и CREATE INDEX IF NOT EXISTS
     // из schema.sql пропустил бы их для новой — поэтому сначала удаляем.
     const indexes = db
       .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bookings' AND sql IS NOT NULL"
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL"
       )
-      .all() as { name: string }[];
+      .all(table) as { name: string }[];
     for (const { name } of indexes) db.exec(`DROP INDEX "${name}"`);
 
-    db.exec("ALTER TABLE bookings RENAME TO bookings_legacy");
+    db.exec(`ALTER TABLE ${table} RENAME TO ${table}_legacy`);
     db.exec(schemaSql);
-
-    const columns = LEGACY_BOOKING_COLUMNS.join(", ");
-    db.exec(`INSERT INTO bookings (${columns}) SELECT ${columns} FROM bookings_legacy`);
-    db.exec("DROP TABLE bookings_legacy");
+    db.exec(`INSERT INTO ${table} (${columns}) SELECT ${columns} FROM ${table}_legacy`);
+    db.exec(`DROP TABLE ${table}_legacy`);
   }).immediate();
+}
+
+/**
+ * Фаза B: у старой таблицы bookings CHECK разрешал только confirmed/pending/cancelled.
+ */
+function rebuildBookingsForLifecycle(db: Database.Database, schemaSql: string): void {
+  recreateTable(db, schemaSql, "bookings", LEGACY_BOOKING_COLUMNS.join(", "), () =>
+    !hasColumn(db, "bookings", "internal_note")
+  );
 }
 
 /**
@@ -93,30 +130,35 @@ function guestEmailsAllowsDemoOutcome(db: Database.Database): boolean {
   return Boolean(row?.sql.includes("'demo'"));
 }
 
-/**
- * Исход `demo` у писем гостю (раздел 9, рубильник demoStubs.enabled): SQLite не умеет менять
- * CHECK на месте, поэтому пересборка — тем же приёмом, что rebuildBookingsForLifecycle выше.
- */
+const GUEST_EMAILS_COLUMNS = "id, booking_id, kind, outcome, address, created_at";
+
+/** Исход `demo` у писем гостю (раздел 9, рубильник demoStubs.enabled) */
 function rebuildGuestEmailsForDemoOutcome(db: Database.Database, schemaSql: string): void {
-  if (guestEmailsAllowsDemoOutcome(db)) return;
+  recreateTable(db, schemaSql, "guest_emails", GUEST_EMAILS_COLUMNS, () =>
+    !guestEmailsAllowsDemoOutcome(db)
+  );
+}
 
-  db.transaction(() => {
-    if (guestEmailsAllowsDemoOutcome(db)) return;
+/**
+ * Починить внешний ключ guest_emails после пересборки bookings.
+ *
+ * ALTER TABLE RENAME переписывает ссылки на переименованную таблицу в ЧУЖИХ определениях:
+ * после «bookings → bookings_legacy» guest_emails начинает ссылаться на bookings_legacy,
+ * а её мы тут же удаляем — и ключ повисает в пустоту. Отключение foreign_keys на время
+ * пересборки нужно, чтобы удаление вообще прошло, но саму перезапись оно не отменяет.
+ *
+ * Поэтому определение guest_emails пересоздаётся из schema.sql, где ссылка записана верно.
+ * Проверка — по тексту определения: чинить нужно ровно тогда, когда ссылка уехала.
+ */
+function repairGuestEmailsReference(db: Database.Database, schemaSql: string): void {
+  const referencesBookings = () => {
+    const row = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'guest_emails'")
+      .get() as { sql: string } | undefined;
+    return Boolean(row?.sql.includes("REFERENCES bookings(id)"));
+  };
 
-    const indexes = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'guest_emails' AND sql IS NOT NULL"
-      )
-      .all() as { name: string }[];
-    for (const { name } of indexes) db.exec(`DROP INDEX "${name}"`);
-
-    db.exec("ALTER TABLE guest_emails RENAME TO guest_emails_legacy");
-    db.exec(schemaSql);
-
-    const columns = "id, booking_id, kind, outcome, address, created_at";
-    db.exec(`INSERT INTO guest_emails (${columns}) SELECT ${columns} FROM guest_emails_legacy`);
-    db.exec("DROP TABLE guest_emails_legacy");
-  }).immediate();
+  recreateTable(db, schemaSql, "guest_emails", GUEST_EMAILS_COLUMNS, () => !referencesBookings());
 }
 
 /**
@@ -125,6 +167,77 @@ function rebuildGuestEmailsForDemoOutcome(db: Database.Database, schemaSql: stri
  * привязываются сразу в createBooking, поэтому после первого запуска здесь ничего не делается.
  * Индекс по guest_id — тоже здесь: в schema.sql его нельзя, на старой базе колонки ещё нет.
  */
+/**
+ * Контакт гостя — только телефон (задача 2). Колонки contact_type больше нет, но база на
+ * сервере переживает релизы, и в ней могли остаться записи с контактом Telegram.
+ *
+ * Такие записи миграция НЕ удаляет и НЕ переписывает: телефона у них нет, выдумать его
+ * нечем, а молча потерять единственный способ связи с гостем — хуже, чем не подняться.
+ * Поэтому она останавливается и говорит, что сделать. Проверка идёт до всех пересборок:
+ * после них старых значений уже не увидеть.
+ */
+function guardTelegramContacts(db: Database.Database): void {
+  const count = (table: string) =>
+    hasColumn(db, table, "contact_type")
+      ? (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE contact_type <> 'phone'`).get() as {
+          n: number;
+        }).n
+      : 0;
+
+  const bookings = count("bookings");
+  const guests = count("guests");
+  if (bookings === 0 && guests === 0) return;
+
+  throw new Error(
+    `В базе есть записи с контактом Telegram: заявок — ${bookings}, гостей — ${guests}. ` +
+      "Поддержка Telegram-контакта гостя удалена, и миграция не переписывает такие записи сама: " +
+      "телефона у них нет.\n" +
+      "Что сделать:\n" +
+      "  локальная или демо-база — npm run db:clear, затем npm run db:seed -- --reset;\n" +
+      "  боевая база — очистить заявки и гостей ДО выкладки новой версии.\n" +
+      `База: ${DB_PATH}`
+  );
+}
+
+/** Снять колонку contact_type: метка — сама колонка, нет её — делать нечего */
+function dropContactType(
+  db: Database.Database,
+  schemaSql: string,
+  table: "bookings" | "guests",
+  columns: string
+): void {
+  recreateTable(db, schemaSql, table, columns, () => hasColumn(db, table, "contact_type"));
+}
+
+/** Колонки, переносимые при снятии contact_type */
+const BOOKINGS_WITHOUT_CONTACT_TYPE = [
+  "id",
+  "room_id",
+  "check_in",
+  "check_out",
+  "guests",
+  "upsell_ids",
+  "guest_name",
+  "contact",
+  "contact_email",
+  "total_price",
+  "status",
+  "source",
+  "internal_note",
+  "guest_id",
+  "notified_telegram",
+  "notified_email",
+  "created_at",
+  "guest_token",
+  "hold_until",
+  "updated_at",
+  "checked_in_at",
+  "checked_out_at",
+].join(", ");
+
+const GUESTS_WITHOUT_CONTACT_TYPE =
+  "id, full_name, contact, contact_key, notes, created_at, updated_at";
+
 function linkBookingsToGuests(db: Database.Database): void {
   db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_guest ON bookings(guest_id)");
 
@@ -135,12 +248,12 @@ function linkBookingsToGuests(db: Database.Database): void {
   db.transaction(() => {
     const rows = db
       .prepare(
-        "SELECT id, guest_name, contact_type, contact FROM bookings WHERE guest_id IS NULL ORDER BY created_at, id"
+        "SELECT id, guest_name, contact FROM bookings WHERE guest_id IS NULL ORDER BY created_at, id"
       )
-      .all() as { id: number; guest_name: string; contact_type: ContactType; contact: string }[];
+      .all() as { id: number; guest_name: string; contact: string }[];
     const link = db.prepare("UPDATE bookings SET guest_id = ? WHERE id = ?");
     for (const row of rows) {
-      const guestId = upsertGuest(db, { fullName: row.guest_name, contactType: row.contact_type, contact: row.contact });
+      const guestId = upsertGuest(db, { fullName: row.guest_name, contact: row.contact });
       link.run(guestId, row.id);
     }
   }).immediate();
@@ -197,23 +310,63 @@ function backfillGuestTokens(db: Database.Database): void {
 }
 
 export function runMigrations(db: Database.Database, schemaSql: string): void {
-  rebuildBookingsForLifecycle(db, schemaSql);
-  rebuildGuestEmailsForDemoOutcome(db, schemaSql);
-  linkBookingsToGuests(db);
+  // До стража: испорченная ссылка guest_emails (см. repairGuestEmailsReference) ломает
+  // и запись истории писем, и удаление заявок. Если сначала остановиться на Telegram-записях,
+  // получится тупик: миграция не идёт, а очистка, которую она предлагает, на такой базе
+  // не проходит. Починка ссылки Telegram-записей не касается, поэтому её можно делать раньше.
+  repairGuestEmailsReference(db, schemaSql);
 
-  for (const migration of COLUMN_MIGRATIONS) {
-    try {
-      if (!hasColumn(db, migration.table, migration.column)) {
-        db.exec(migration.ddl);
-      }
-    } catch (error) {
-      // Защита от гонки при hot-reload в dev (несколько соединений пытаются добавить
-      // одну и ту же колонку одновременно) — не критично, не должно ронять сервер.
-      console.warn(`[db migrate] не удалось применить ${migration.table}.${migration.column}:`, error);
+  // Дальше — страж: остальные шаги переливают таблицы уже без contact_type, и после них
+  // Telegram-записей было бы не отличить от телефонных.
+  guardTelegramContacts(db);
+
+  /**
+   * Пересборка таблицы здесь делается так: переименовать старую, создать новую по schema.sql,
+   * перелить, старую удалить. При включённых внешних ключах ALTER TABLE RENAME заодно
+   * переписывает ссылки на таблицу в ЧУЖИХ определениях: внешний ключ guest_emails начинает
+   * указывать на bookings_legacy, и удалить её уже нельзя — FOREIGN KEY constraint failed.
+   *
+   * Поэтому на время пересборки ключи выключаются — порядок из документации SQLite для
+   * изменений схемы, которые ALTER TABLE не выражает. Так RENAME чужих определений не трогает,
+   * и guest_emails продолжает ссылаться на bookings, которую schema.sql тут же создаёт заново.
+   *
+   * PRAGMA foreign_keys не действует внутри транзакции, поэтому переключается снаружи. Обратно
+   * включается в любом случае, включая исключение, — иначе настройка пережила бы миграцию и
+   * повлияла на обычную работу. После пересборки — foreign_key_check: раз проверку отключали,
+   * надо доказать, что ничего не разъехалось, а не полагаться на это.
+   */
+  const foreignKeys = db.pragma("foreign_keys", { simple: true });
+  db.pragma("foreign_keys = OFF");
+  try {
+    rebuildTables(db, schemaSql);
+    const broken = db.pragma("foreign_key_check") as unknown[];
+    if (broken.length > 0) {
+      throw new Error(
+        `[db migrate] после пересборки таблиц нарушены внешние ключи (${broken.length}). ` +
+          "База не изменена дальше этого места; сообщите разработчику."
+      );
     }
+  } finally {
+    db.pragma(`foreign_keys = ${foreignKeys ? "ON" : "OFF"}`);
   }
 
-  // После COLUMN_MIGRATIONS: заполнять колонки можно только когда они уже есть
+  linkBookingsToGuests(db);
+
+  // После addMissingColumns: заполнять колонки можно только когда они уже есть
   backfillRequestHolds(db);
   backfillGuestTokens(db);
+}
+
+function rebuildTables(db: Database.Database, schemaSql: string): void {
+  rebuildBookingsForLifecycle(db, schemaSql);
+  rebuildGuestEmailsForDemoOutcome(db, schemaSql);
+
+  // contact_email добавляется в COLUMN_MIGRATIONS, а переливка при снятии contact_type
+  // перечисляет колонки поимённо — поэтому сначала колонка, потом пересборка.
+  addMissingColumns(db);
+  dropContactType(db, schemaSql, "bookings", BOOKINGS_WITHOUT_CONTACT_TYPE);
+  dropContactType(db, schemaSql, "guests", GUESTS_WITHOUT_CONTACT_TYPE);
+
+  // Ещё раз: пересборки bookings выше могли увести ссылку заново
+  repairGuestEmailsReference(db, schemaSql);
 }

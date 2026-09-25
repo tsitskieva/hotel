@@ -88,7 +88,6 @@ async function main() {
       guests: 2,
       upsellIds: [],
       guestName: "Проверка страницы заявки",
-      contactType: "phone",
       contact: "+7 900 000-00-99",
       totalPrice: calculateTotal({
         pricePerNight: room.pricePerNight,
@@ -135,7 +134,6 @@ async function printStatusTexts() {
 
   const pending = (createdAt: Date) => ({
     status: "pending" as const,
-    contactType: "phone" as const,
     checkIn: shiftDays(today, 14),
     createdAt: toSqliteTimestamp(createdAt),
     holdUntil: toSqliteTimestamp(computeRequestHold(createdAt).until),

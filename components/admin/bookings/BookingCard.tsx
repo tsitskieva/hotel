@@ -11,7 +11,6 @@ import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
 import {
-  CONTACT_TYPE_LABELS,
   GUEST_EMAIL_KIND_LABELS,
   GUEST_EMAIL_OUTCOME_LABELS,
   SOURCE_LABELS,
@@ -94,7 +93,7 @@ export function BookingCard({
     services,
   });
   const breakdownTotal = breakdown.reduce((sum, line) => sum + line.amount, 0);
-  const href = contactHref(booking.contactType, booking.contact);
+  const href = contactHref(booking.contact);
   const transitions = allowedTransitions(booking.status) as readonly Transition[];
   const hold = holdLabel(booking, new Date(nowIso));
   const roomLabel = roomName(catalog, booking.roomId);
@@ -260,14 +259,9 @@ export function BookingCard({
             <InfoBlock title="Гость">
               <p className="text-lg font-medium">{booking.guestName}</p>
               <p className="mt-1 text-sm break-words">
-                {CONTACT_TYPE_LABELS[booking.contactType]}:{" "}
+                Телефон:{" "}
                 {href ? (
-                  <a
-                    href={href}
-                    target={booking.contactType === "telegram" ? "_blank" : undefined}
-                    rel={booking.contactType === "telegram" ? "noopener noreferrer" : undefined}
-                    className="text-accent underline underline-offset-2"
-                  >
+                  <a href={href} className="text-accent underline underline-offset-2">
                     {booking.contact}
                   </a>
                 ) : (

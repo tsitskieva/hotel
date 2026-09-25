@@ -102,7 +102,6 @@ export async function PATCH(
     guests: action.guests,
     upsellIds: action.upsellIds,
     guestName: action.guestName,
-    contactType: action.contactType,
     contact: action.contact,
     // Гость ошибся в адресе и позвонил — администратор исправляет почту здесь, и следующее
     // письмо уходит уже на верный адрес. Повторно отправлять прежние письма не нужно:

@@ -9,7 +9,9 @@ CREATE TABLE IF NOT EXISTS bookings (
   guests            INTEGER NOT NULL,
   upsell_ids        TEXT NOT NULL DEFAULT '[]',
   guest_name        TEXT NOT NULL,
-  contact_type      TEXT NOT NULL CHECK (contact_type IN ('phone','telegram')),
+  -- Телефон гостя в едином виде: приводит его lib/phone.ts на входе (zod), поэтому одно
+  -- и то же написание с сайта и из админки попадает в базу одинаковым. Канал связи гостя
+  -- больше не выбирается: контакт — только телефон, колонка contact_type убрана миграцией.
   contact           TEXT NOT NULL,
   -- Необязательная почта гостя (раздел 9). NULL — гость её не оставил, писем по заявке нет.
   contact_email     TEXT,
@@ -88,20 +90,19 @@ CREATE TABLE IF NOT EXISTS services (
   updated_at  TEXT
 );
 
--- Гость узнаётся по нормализованному контакту (lib/guests.ts): телефон — цифры, Telegram — ник
--- в нижнем регистре. Имя и контакт — как в последней записанной брони. Связь bookings.guest_id
+-- Гость узнаётся по нормализованному телефону (lib/phone.ts): цифры E.164 без «+».
+-- Имя и контакт — как в последней записанной брони. Связь bookings.guest_id
 -- проставляет lib/db/bookings.ts; индекс по ней и заполнение для старых броней — lib/db/migrate.ts.
 CREATE TABLE IF NOT EXISTS guests (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   full_name    TEXT NOT NULL,
-  contact_type TEXT NOT NULL CHECK (contact_type IN ('phone','telegram')),
   contact      TEXT NOT NULL,
   contact_key  TEXT NOT NULL,
   -- Заметка о госте, видна только персоналу
   notes        TEXT NOT NULL DEFAULT '',
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at   TEXT,
-  UNIQUE (contact_type, contact_key)
+  UNIQUE (contact_key)
 );
 
 -- Единственный админ-аккаунт сегодня; role закладывает будущие роли (ресепшен и т.д.),

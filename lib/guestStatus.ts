@@ -43,7 +43,7 @@ export function isActiveForGuest(status: BookingStatus): boolean {
  * записанное значение, а не пересчёт: расписание отеля могли поменять после приёма заявки.
  */
 function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
-  const { guestPage, contactChannels } = siteConfig.booking;
+  const { guestPage } = siteConfig.booking;
   const created = fromSqliteTimestamp(booking.createdAt);
   const submitted = `Заявка отправлена ${formatHoldDate(created)} в ${formatHoldTime(created)}.`;
 
@@ -58,16 +58,14 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
   const until = fromSqliteTimestamp(booking.holdUntil!);
   const holdTime = formatHoldTime(until);
   const holdDate = formatHoldDate(until);
-  const channelLabel = contactChannels[booking.contactType];
   const hold = computeRequestHold(created);
 
   if (hold.withinResponseTime) {
-    return { ...guestPage.status.pendingHeld({ channelLabel, holdTime, holdDate }), submitted };
+    return { ...guestPage.status.pendingHeld({ holdTime, holdDate }), submitted };
   }
 
   return {
     ...guestPage.status.pendingDeferred({
-      channelLabel,
       replyDate: formatHoldDate(hold.replyWindowStart),
       windowStart: formatHoldTime(hold.replyWindowStart),
       holdTime,

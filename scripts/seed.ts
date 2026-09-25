@@ -1,13 +1,13 @@
 import { db } from "@/lib/db";
 import { holdUntilForNewRecord, holdsRoom } from "@/lib/roomHold";
-import { normalizeContact } from "@/lib/guests";
+import { parseGuestPhone, phoneKey } from "@/lib/phone";
 import { createBooking } from "@/lib/db/bookings";
 import { logGuestEmail } from "@/lib/db/guestEmails";
 import { hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } from "@/lib/dates";
 import { listActiveServices } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
-import type { BookingSource, BookingStatus, ContactType, GuestEmailKind } from "@/types";
+import type { BookingSource, BookingStatus, GuestEmailKind } from "@/types";
 
 /**
  * Демо-брони для показа админки. Даты считаются от сегодняшнего дня отеля, поэтому перед
@@ -30,7 +30,6 @@ interface SeedBooking {
   /** Позиции среди действующих услуг */
   services: number[];
   guestName: string;
-  contactType: ContactType;
   contact: string;
   status: BookingStatus;
   source?: BookingSource;
@@ -62,37 +61,37 @@ const HISTORY_FOR_STATUS: Partial<Record<BookingStatus, GuestEmailKind[]>> = {
 // Повторные гости (Смирнова, Лебедев, Волков) — одинаковый контакт в нескольких бронях.
 const SEED_BOOKINGS: SeedBooking[] = [
   // Прошлые проживания — доход за 7 и 30 дней
-  { room: 1, from: -25, to: -22, guests: 2, services: [3], guestName: "Максим Лебедев", contactType: "phone", contact: "+7 900 000-00-09", status: "checked_out" },
-  { room: 2, from: -18, to: -14, guests: 3, services: [3, 0], guestName: "Алексей Григорьев", contactType: "phone", contact: "+7 900 000-00-14", status: "checked_out" },
-  { room: 0, from: -12, to: -9, guests: 2, services: [3], guestName: "Анна Смирнова", contactType: "phone", contact: "+7 900 000-00-01", status: "checked_out" },
-  { room: 2, from: -6, to: -3, guests: 2, services: [3], guestName: "Марина Зайцева", contactType: "phone", contact: "+7 900 000-00-15", status: "checked_out", source: "admin" },
+  { room: 1, from: -25, to: -22, guests: 2, services: [3], guestName: "Максим Лебедев", contact: "+7 900 000 00 09", status: "checked_out" },
+  { room: 2, from: -18, to: -14, guests: 3, services: [3, 0], guestName: "Алексей Григорьев", contact: "+7 900 000 00 14", status: "checked_out" },
+  { room: 0, from: -12, to: -9, guests: 2, services: [3], guestName: "Анна Смирнова", contact: "+7 900 000 00 01", status: "checked_out" },
+  { room: 2, from: -6, to: -3, guests: 2, services: [3], guestName: "Марина Зайцева", contact: "+7 900 000 00 15", status: "checked_out", source: "admin" },
 
   // Выезды сегодня: один гость ещё в номере, другой уже уехал
-  { room: 0, from: -2, to: 0, guests: 2, services: [3], guestName: "Елена Васильева", contactType: "phone", contact: "+7 900 000-00-03", status: "checked_in", note: "Просила вызвать такси к 12:00" },
-  { room: 1, from: -4, to: 0, guests: 1, services: [], guestName: "Артём Соколов", contactType: "phone", contact: "+7 900 000-00-12", status: "checked_out" },
+  { room: 0, from: -2, to: 0, guests: 2, services: [3], guestName: "Елена Васильева", contact: "+7 900 000 00 03", status: "checked_in", note: "Просила вызвать такси к 12:00" },
+  { room: 1, from: -4, to: 0, guests: 1, services: [], guestName: "Артём Соколов", contact: "+7 900 000 00 12", status: "checked_out" },
 
   // Проживают сейчас
-  { room: 0, from: -1, to: 3, guests: 1, services: [1], guestName: "Сергей Никитин", contactType: "phone", contact: "+7 900 000-00-04", status: "checked_in" },
-  { room: 1, from: -3, to: 1, guests: 2, services: [], guestName: "Наталья Фролова", contactType: "telegram", contact: "@demo_frolova", status: "checked_in" },
-  { room: 2, from: -2, to: 2, guests: 3, services: [3], guestName: "Кирилл Волков", contactType: "telegram", contact: "@demo_volkov", status: "checked_in", note: "Поздний выезд до 14:00 согласован" },
+  { room: 0, from: -1, to: 3, guests: 1, services: [1], guestName: "Сергей Никитин", contact: "+7 900 000 00 04", status: "checked_in" },
+  { room: 1, from: -3, to: 1, guests: 2, services: [], guestName: "Наталья Фролова", contact: "+7 900 000 00 02", status: "checked_in" },
+  { room: 2, from: -2, to: 2, guests: 3, services: [3], guestName: "Кирилл Волков", contact: "+7 900 000 00 06", status: "checked_in", note: "Поздний выезд до 14:00 согласован" },
 
   // Не приехал вчера
-  { room: 0, from: -1, to: 1, guests: 1, services: [], guestName: "Роман Ефимов", contactType: "phone", contact: "+7 900 000-00-19", status: "no_show", note: "Телефон недоступен, дозвониться не удалось" },
+  { room: 0, from: -1, to: 1, guests: 1, services: [], guestName: "Роман Ефимов", contact: "+7 900 000 00 19", status: "no_show", note: "Телефон недоступен, дозвониться не удалось" },
 
   // Заезды сегодня: один уже заселён, один ожидается, одна заявка ещё не подтверждена
-  { room: 1, from: 0, to: 3, guests: 2, services: [3, 1], guestName: "Максим Лебедев", contactType: "phone", contact: "+7 900 000-00-09", status: "checked_in", source: "admin", note: "Постоянный гость. Встретить трансфером в 13:00" },
-  { room: 0, from: 0, to: 2, guests: 1, services: [], guestName: "Дмитрий Орлов", contactType: "telegram", contact: "@demo_orlov", status: "confirmed", contactEmail: "dmitry.orlov@example.com" },
-  { room: 0, from: 0, to: 4, guests: 2, services: [], guestName: "Ольга Белова", contactType: "phone", contact: "+7 900 000-00-05", status: "pending", note: "Просит номер на высоком этаже", contactEmail: "olga.belova@example.com" },
+  { room: 1, from: 0, to: 3, guests: 2, services: [3, 1], guestName: "Максим Лебедев", contact: "+7 900 000 00 09", status: "checked_in", source: "admin", note: "Постоянный гость. Встретить трансфером в 13:00" },
+  { room: 0, from: 0, to: 2, guests: 1, services: [], guestName: "Дмитрий Орлов", contact: "+7 900 000 00 07", status: "confirmed", contactEmail: "dmitry.orlov@example.com" },
+  { room: 0, from: 0, to: 4, guests: 2, services: [], guestName: "Ольга Белова", contact: "+7 900 000 00 05", status: "pending", note: "Просит номер на высоком этаже", contactEmail: "olga.belova@example.com" },
 
   // Будущие
-  { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contactType: "telegram", contact: "@demo_morozov", status: "pending", requestedDaysAgo: 2 },
-  { room: 1, from: 6, to: 9, guests: 2, services: [0], guestName: "Виктория Павлова", contactType: "phone", contact: "+7 900 000-00-13", status: "pending" },
-  { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contactType: "phone", contact: "+7 900 000-00-01", status: "confirmed", source: "admin" },
-  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contactType: "telegram", contact: "@demo_volkov", status: "pending", requestedDaysAgo: 2, contactEmail: "kirill.volkov@example.net" },
+  { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contact: "+7 900 000 00 10", status: "pending", requestedDaysAgo: 2 },
+  { room: 1, from: 6, to: 9, guests: 2, services: [0], guestName: "Виктория Павлова", contact: "+7 900 000 00 13", status: "pending" },
+  { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contact: "+7 900 000 00 01", status: "confirmed", source: "admin" },
+  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contact: "+7 900 000 00 06", status: "pending", requestedDaysAgo: 2, contactEmail: "kirill.volkov@example.net" },
 
   // Отменённые
-  { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contactType: "phone", contact: "+7 900 000-00-08", status: "cancelled", contactEmail: "irina.kovaleva@example.org" },
-  { room: 2, from: 2, to: 5, guests: 2, services: [], guestName: "Татьяна Медведева", contactType: "phone", contact: "+7 900 000-00-18", status: "cancelled" },
+  { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contact: "+7 900 000 00 08", status: "cancelled", contactEmail: "irina.kovaleva@example.org" },
+  { room: 2, from: 2, to: 5, guests: 2, services: [], guestName: "Татьяна Медведева", contact: "+7 900 000 00 18", status: "cancelled" },
 ];
 
 /** Календарная дата через `days` дней от сегодняшнего дня отеля */
@@ -112,6 +111,16 @@ function momentAt(days: number, hour: number): Date {
 function notInFuture(date: Date): Date {
   const latest = Date.now() - 10 * 60_000;
   return date.getTime() > latest ? new Date(latest) : date;
+}
+
+/**
+ * Демо-номер в том же виде, в каком его сохранит форма. Непройденная проверка — ошибка
+ * в этом файле, а не в данных клиента, поэтому падаем громко, а не пишем как есть.
+ */
+function demoPhone(contact: string): string {
+  const phone = parseGuestPhone(contact);
+  if (!phone) throw new Error(`Демо-номер не проходит проверку: ${contact} (scripts/seed.ts)`);
+  return phone.display;
 }
 
 function main() {
@@ -185,8 +194,10 @@ function main() {
         guests,
         upsellIds: selectedServices.map((s) => s.id),
         guestName: seed.guestName,
-        contactType: seed.contactType,
-        contact: seed.contact,
+        // Через то же правило, что и заявка с сайта: демо-данные должны лежать в базе
+        // ровно в том виде, в каком туда попадает настоящий номер, — иначе вид в админке
+        // зависит от того, как номер записали руками в этом файле.
+        contact: demoPhone(seed.contact),
         contactEmail: seed.contactEmail,
         totalPrice: calculateTotal({
           pricePerNight: room.pricePerNight,
@@ -239,9 +250,9 @@ function main() {
     }
 
     // Заметка о постоянном госте — видна в его карточке и напоминает, зачем она нужна
-    db.prepare("UPDATE guests SET notes = ? WHERE contact_type = 'phone' AND contact_key = ?").run(
+    db.prepare("UPDATE guests SET notes = ? WHERE contact_key = ?").run(
       "Постоянный гость, приезжает по работе. Предпочитает панорамный номер и поздний завтрак.",
-      normalizeContact("phone", "+7 900 000-00-09")
+      phoneKey("+7 900 000 00 09")
     );
   });
 

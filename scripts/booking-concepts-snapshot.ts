@@ -128,9 +128,9 @@ function applyFixture(): { id: number; roomId: string; status: BookingStatus; ch
 
   const insert = db.prepare(
     `INSERT INTO bookings (id, room_id, check_in, check_out, guests, upsell_ids, guest_name,
-       contact_type, contact, total_price, status, source, internal_note, guest_id, created_at, hold_until)
+       contact, total_price, status, source, internal_note, guest_id, created_at, hold_until)
      VALUES (@id, @roomId, @checkIn, @checkOut, 1, '[]', @guestName,
-       'phone', '+7 900 000-90-01', 10000, @status, 'admin', 'фикстура снимка', NULL, '2000-01-01 00:00:00',
+       '+7 900 000-90-01', 10000, @status, 'admin', 'фикстура снимка', NULL, '2000-01-01 00:00:00',
        CASE WHEN @status = 'pending' THEN '2099-01-01 00:00:00' END)`
   );
 

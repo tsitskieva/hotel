@@ -26,7 +26,7 @@ export function GuestsFilterBar({ values }: { values: { q: string; repeat: boole
           name="q"
           type="search"
           defaultValue={values.q}
-          placeholder="Имя, телефон или Telegram"
+          placeholder="Имя или телефон"
           className={fieldClass}
         />
       </div>

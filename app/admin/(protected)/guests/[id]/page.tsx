@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { formatDate, formatPrice } from "@/components/booking/formatting";
 import { BookingsTable } from "@/components/admin/BookingsTable";
-import { CONTACT_TYPE_LABELS, contactHref, formatTimestampDate } from "@/components/admin/bookings/bookingFormat";
+import { contactHref, formatTimestampDate } from "@/components/admin/bookings/bookingFormat";
 import { GuestNotes } from "@/components/admin/guests/GuestNotes";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { requireSession } from "@/lib/auth/requireSession";
@@ -35,7 +35,7 @@ export default async function AdminGuestPage({ params }: { params: Promise<{ id:
   }
 
   const bookings = findBookingsByGuest(guest.id);
-  const href = contactHref(guest.contactType, guest.contact);
+  const href = contactHref(guest.contact);
   // Один контакт, разные имена: бронировал родственник или имя написали иначе — видно сразу
   const otherNames = [...new Set(bookings.map((b) => b.guestName))].filter((name) => name !== guest.fullName);
 
@@ -58,12 +58,10 @@ export default async function AdminGuestPage({ params }: { params: Promise<{ id:
           </Link>
         </div>
         <p className="mt-2 text-sm break-words">
-          {CONTACT_TYPE_LABELS[guest.contactType]}:{" "}
+          Телефон:{" "}
           {href ? (
             <a
               href={href}
-              target={guest.contactType === "telegram" ? "_blank" : undefined}
-              rel={guest.contactType === "telegram" ? "noopener noreferrer" : undefined}
               className="text-accent underline underline-offset-2"
             >
               {guest.contact}

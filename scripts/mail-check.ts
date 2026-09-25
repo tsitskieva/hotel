@@ -71,7 +71,6 @@ async function main() {
       guests: 2,
       upsellIds: [],
       guestName: "Проверка писем",
-      contactType: "phone",
       contact: "+7 900 000-00-99",
       contactEmail: "guest@example.com",
       totalPrice: calculateTotal({

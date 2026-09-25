@@ -6,7 +6,6 @@ import { formatPrice, guestsWord } from "@/components/booking/formatting";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import {
-  CONTACT_TYPE_LABELS,
   holdLabel,
   roomName,
   stayLabel,
@@ -95,7 +94,7 @@ export function BookingsTable({
                       {booking.guestName}
                     </Link>
                     <p className="text-xs opacity-60">
-                      {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
+                      Телефон: {booking.contact}
                     </p>
                   </td>
                 )}
@@ -127,7 +126,7 @@ export function BookingsTable({
                   </p>
                   {showGuest && (
                     <p className="text-xs opacity-60 break-words">
-                      {CONTACT_TYPE_LABELS[booking.contactType]}: {booking.contact}
+                      Телефон: {booking.contact}
                     </p>
                   )}
                 </div>

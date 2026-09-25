@@ -15,6 +15,7 @@ import { PriceSummary } from "@/components/booking/PriceSummary";
 import { RoomOptionList } from "@/components/booking/RoomOptionList";
 import { UpsellList } from "@/components/booking/UpsellList";
 import { validateSearch } from "@/components/booking/searchValidation";
+import { fieldErrors } from "@/lib/apiErrors";
 import { guestsGenitive } from "@/components/booking/formatting";
 
 function LockIcon() {
@@ -64,7 +65,6 @@ export function BookingWidget({
     lockRoom,
     upsellIds,
     guestName,
-    contactType,
     contact,
     contactEmail,
     availability,
@@ -114,7 +114,12 @@ export function BookingWidget({
     setStep("contacts");
   }
 
-  async function handleSubmit() {
+  /**
+   * Отправка заявки. Возвращает ошибки полей, если сервер их вернул, — показывает их у
+   * полей сама форма контактов. Общая строка остаётся для того, что к полю не привязано:
+   * занятые даты, обрыв связи, неизвестный отказ.
+   */
+  async function handleSubmit(): Promise<Record<string, string> | undefined> {
     if (!room || !checkIn || !checkOut) return;
     setSubmitting(true);
     setError(null);
@@ -130,7 +135,6 @@ export function BookingWidget({
           guests,
           upsellIds,
           guestName,
-          contactType,
           contact,
           contactEmail,
         }),
@@ -139,6 +143,8 @@ export function BookingWidget({
       const data = await res.json();
 
       if (!res.ok) {
+        const fields = fieldErrors(data);
+        if (Object.keys(fields).length > 0) return fields as Record<string, string>;
         setError(
           data.error === "unavailable"
             ? "Эти даты уже заняты — выберите другие."

@@ -3,13 +3,12 @@ import { db } from "@/lib/db";
 import { REVENUE_STATUSES, STAY_STATUSES } from "@/lib/bookingLifecycle";
 import { hotelToday } from "@/lib/dates";
 import { escapeLike, placeholders } from "@/lib/db/sql";
-import { normalizeContact } from "@/lib/guests";
-import type { BookingStatus, ContactType, GuestWithStats } from "@/types";
+import { phoneKey, phoneSearchKey } from "@/lib/phone";
+import type { BookingStatus, GuestWithStats } from "@/types";
 
 interface GuestStatsRow {
   id: number;
   full_name: string;
-  contact_type: ContactType;
   contact: string;
   notes: string;
   created_at: string;
@@ -25,7 +24,6 @@ function rowToGuest(row: GuestStatsRow): GuestWithStats {
   return {
     id: row.id,
     fullName: row.full_name,
-    contactType: row.contact_type,
     contact: row.contact,
     notes: row.notes,
     createdAt: row.created_at,
@@ -47,19 +45,19 @@ function rowToGuest(row: GuestStatsRow): GuestWithStats {
  */
 export function upsertGuest(
   database: Database.Database,
-  guest: { fullName: string; contactType: ContactType; contact: string }
+  guest: { fullName: string; contact: string }
 ): number {
   const row = database
     .prepare(
-      `INSERT INTO guests (full_name, contact_type, contact, contact_key)
-       VALUES (@fullName, @contactType, @contact, @contactKey)
-       ON CONFLICT (contact_type, contact_key) DO UPDATE SET
+      `INSERT INTO guests (full_name, contact, contact_key)
+       VALUES (@fullName, @contact, @contactKey)
+       ON CONFLICT (contact_key) DO UPDATE SET
          full_name = excluded.full_name,
          contact = excluded.contact,
          updated_at = datetime('now')
        RETURNING id`
     )
-    .get({ ...guest, contactKey: normalizeContact(guest.contactType, guest.contact) }) as { id: number };
+    .get({ ...guest, contactKey: phoneKey(guest.contact) }) as { id: number };
   return row.id;
 }
 
@@ -92,7 +90,7 @@ const statsParams = (today: string) => [
 ];
 
 export interface GuestFilters {
-  /** Имя, телефон или Telegram */
+  /** Имя или телефон — в любом написании */
   query?: string;
   /** Только гости, обращавшиеся больше одного раза */
   repeatOnly?: boolean;
@@ -113,8 +111,8 @@ export function findGuests(
     params.push(text, text);
     // Телефон в любом написании: ключ хранится цифрами, как и нормализованный запрос
     if (query.replace(/\D/g, "").length >= 3) {
-      matches.push("(g.contact_type = 'phone' AND g.contact_key LIKE ?)");
-      params.push(`%${normalizeContact("phone", query)}%`);
+      matches.push("g.contact_key LIKE ?");
+      params.push(`%${phoneSearchKey(query)}%`);
     }
     conditions.push(`(${matches.join(" OR ")})`);
   }

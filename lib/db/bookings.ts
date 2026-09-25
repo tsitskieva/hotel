@@ -20,7 +20,6 @@ interface BookingRow {
   guests: number;
   upsell_ids: string;
   guest_name: string;
-  contact_type: "phone" | "telegram";
   contact: string;
   contact_email: string | null;
   total_price: number;
@@ -47,7 +46,6 @@ function rowToRecord(row: BookingRow): BookingRecord {
     guests: row.guests,
     upsellIds: JSON.parse(row.upsell_ids) as string[],
     guestName: row.guest_name,
-    contactType: row.contact_type,
     contact: row.contact,
     contactEmail: row.contact_email,
     totalPrice: row.total_price,
@@ -84,20 +82,16 @@ export function createBooking(
   // Гость создаётся или находится здесь, а не в роутах: бронь с сайта, ручная и из сида
   // одинаково попадают в карточку гостя
   const insert = db.transaction(() => {
-    const guestId = upsertGuest(db, {
-      fullName: input.guestName,
-      contactType: input.contactType,
-      contact: input.contact,
-    });
+    const guestId = upsertGuest(db, { fullName: input.guestName, contact: input.contact });
 
     return db
       .prepare(
         `INSERT INTO bookings
-           (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact_type, contact,
+           (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact,
             contact_email, total_price, status, source, internal_note, guest_id, guest_token,
             hold_until, checked_in_at)
          VALUES
-           (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contactType, @contact,
+           (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contact,
             @contactEmail, @totalPrice, @status, @source, @internalNote, @guestId, @guestToken,
             @holdUntil, CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
       )
@@ -108,7 +102,6 @@ export function createBooking(
         guests: input.guests,
         upsellIds: JSON.stringify(input.upsellIds),
         guestName: input.guestName,
-        contactType: input.contactType,
         contact: input.contact,
         // Пустая строка и отсутствие поля — одно и то же: почты нет
         contactEmail: input.contactEmail || null,
@@ -281,15 +274,11 @@ export function updateBookingDetails(
 ): BookingRecord | undefined {
   db.transaction(() => {
     // Контакт в брони исправили — бронь переходит к гостю с этим контактом
-    const guestId = upsertGuest(db, {
-      fullName: details.guestName,
-      contactType: details.contactType,
-      contact: details.contact,
-    });
+    const guestId = upsertGuest(db, { fullName: details.guestName, contact: details.contact });
     db.prepare(
       `UPDATE bookings SET
          room_id = @roomId, check_in = @checkIn, check_out = @checkOut, guests = @guests,
-         upsell_ids = @upsellIds, guest_name = @guestName, contact_type = @contactType,
+         upsell_ids = @upsellIds, guest_name = @guestName,
          contact = @contact, contact_email = @contactEmail, total_price = @totalPrice,
          guest_id = @guestId, updated_at = datetime('now')
        WHERE id = @id`

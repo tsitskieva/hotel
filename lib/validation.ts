@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { siteConfig } from "@/config/site.config";
+import { parseGuestPhone } from "@/lib/phone";
+import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 
 /** ГГГГ-ММ-ДД и существующая календарная дата: «2026-02-30» не пройдёт */
@@ -34,8 +36,24 @@ export const bookingInputSchema = z.object({
     .default([])
     .transform((ids) => [...new Set(ids)]),
   guestName: z.string().trim().min(1, "Укажите имя").max(200),
-  contactType: z.enum(["phone", "telegram"]),
-  contact: z.string().trim().min(1, "Укажите телефон или Telegram").max(200),
+  /**
+   * Телефон гостя. Сервер не просто проверяет — он приводит номер к единому виду
+   * (lib/phone.ts) и дальше по коду идёт уже приведённый: браузер мог не проверить ничего,
+   * если метаданные не загрузились, и верить его написанию нельзя.
+   */
+  contact: z
+    .string()
+    .trim()
+    .min(1, PHONE_EMPTY_ERROR)
+    .max(200, PHONE_ERROR)
+    .transform((value, ctx) => {
+      const phone = parseGuestPhone(value);
+      if (!phone) {
+        ctx.addIssue({ code: "custom", message: PHONE_ERROR });
+        return z.NEVER;
+      }
+      return phone.display;
+    }),
   contactEmail,
 });
 

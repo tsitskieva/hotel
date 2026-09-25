@@ -6,11 +6,6 @@ import { formatHoldDate, formatHoldTime } from "@/lib/roomHold";
 import { getRoomById } from "@/lib/rooms";
 import type { BookingRecord } from "@/types";
 
-const contactTypeLabel: Record<BookingRecord["contactType"], string> = {
-  phone: "Телефон",
-  telegram: "Telegram",
-};
-
 export function formatBookingMessage(booking: BookingRecord): string {
   const room = getRoomById(booking.roomId);
   const services = booking.upsellIds.map((id) => getServiceById(id)?.name).filter(Boolean);
@@ -18,7 +13,7 @@ export function formatBookingMessage(booking: BookingRecord): string {
   const lines = [
     `Новая ${recordNoun(booking.status).toLowerCase()} — ${siteConfig.business.name}`,
     `Гость: ${booking.guestName}`,
-    `${contactTypeLabel[booking.contactType]}: ${booking.contact}`,
+    `Телефон: ${booking.contact}`,
     `Номер: ${room?.name ?? booking.roomId}`,
     `Даты: ${booking.checkIn} — ${booking.checkOut}`,
     `Гостей: ${booking.guests}`,

@@ -15,7 +15,6 @@ import { useSearchParams } from "next/navigation";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useRoomAvailability, type AvailabilityState } from "@/components/booking/useRoomAvailability";
 import { nightsBetween } from "@/lib/pricing";
-import type { ContactType } from "@/types";
 
 export type BookingStep = "search" | "rooms" | "contacts" | "success";
 
@@ -67,8 +66,6 @@ interface BookingContextValue {
 
   guestName: string;
   setGuestName: (value: string) => void;
-  contactType: ContactType;
-  setContactType: (value: ContactType) => void;
   contact: string;
   setContact: (value: string) => void;
   contactEmail: string;
@@ -171,7 +168,6 @@ export function BookingProvider({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(initialRoomId);
   const [upsellIds, setUpsellIds] = useState<string[]>([]);
   const [guestName, setGuestName] = useState("");
-  const [contactType, setContactType] = useState<ContactType>("phone");
   const [contact, setContact] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [consent, setConsent] = useState(false);
@@ -247,8 +243,6 @@ export function BookingProvider({
       toggleUpsell,
       guestName,
       setGuestName,
-      contactType,
-      setContactType,
       contact,
       setContact,
       contactEmail,
@@ -279,7 +273,6 @@ export function BookingProvider({
       upsellIds,
       toggleUpsell,
       guestName,
-      contactType,
       contact,
       contactEmail,
       consent,

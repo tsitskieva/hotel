@@ -3,28 +3,23 @@ import type { Catalog } from "@/components/catalog/CatalogProvider";
 import { HOTEL_TIME_ZONE, hotelToday } from "@/lib/dates";
 import { requestHoldExpired } from "@/lib/roomHold";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
-import type { BookingRecord, ContactType, GuestEmailKind, GuestEmailOutcome } from "@/types";
+import type { BookingRecord, GuestEmailKind, GuestEmailOutcome } from "@/types";
 
 /** Подписи и ссылки для броней в админке. Цены и даты — из components/booking/formatting.ts. */
-
-export const CONTACT_TYPE_LABELS: Record<ContactType, string> = {
-  phone: "Телефон",
-  telegram: "Telegram",
-};
 
 export const SOURCE_LABELS: Record<BookingRecord["source"], string> = {
   guest: "С сайта",
   admin: "Создана администратором",
 };
 
-/** Ссылка, по которой администратор сразу звонит или пишет гостю */
-export function contactHref(contactType: ContactType, contact: string): string | null {
-  if (contactType === "phone") {
-    const digits = contact.replace(/[^\d+]/g, "");
-    return digits.length >= 5 ? `tel:${digits}` : null;
-  }
-  const username = contact.trim().replace(/^@/, "");
-  return /^[A-Za-z0-9_]{4,}$/.test(username) ? `https://t.me/${username}` : null;
+/**
+ * Ссылка, по которой администратор сразу звонит гостю. Телефон хранится в едином виде
+ * («+7 900 000 00 01»), но записи, сделанные до этого правила, могли остаться с другим
+ * написанием — поэтому не разбор, а отбрасывание всего, кроме цифр и «+».
+ */
+export function contactHref(contact: string): string | null {
+  const digits = contact.replace(/[^\d+]/g, "");
+  return digits.length >= 5 ? `tel:${digits}` : null;
 }
 
 export function roomName(catalog: Catalog, roomId: string): string {

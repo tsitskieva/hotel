@@ -1,10 +1,5 @@
 import { siteConfig } from "@/config/site.config";
-import type { BookingRecord, ContactType } from "@/types";
-
-const CONTACT_LABELS: Record<ContactType, string> = {
-  phone: "Телефон",
-  telegram: "Telegram",
-};
+import type { BookingRecord } from "@/types";
 
 /**
  * Контакты, которые гость оставил в заявке, — одна из главных задач страницы.
@@ -27,7 +22,7 @@ export function GuestContacts({ booking }: { booking: BookingRecord }) {
           <dd className="font-medium text-right">{booking.guestName}</dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="opacity-65">{CONTACT_LABELS[booking.contactType]}</dt>
+          <dt className="opacity-65">Телефон</dt>
           <dd className="font-medium text-right break-all">{booking.contact}</dd>
         </div>
         {booking.contactEmail && (

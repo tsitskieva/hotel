@@ -6,9 +6,13 @@ import { useEffect, useMemo, useState } from "react";
 import { formatPrice, formatServicePrice, guestsWord, nightsWord } from "@/components/booking/formatting";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { apiErrorMessage } from "@/components/admin/bookings/bookingFormat";
+import { fieldErrors } from "@/lib/apiErrors";
 import { ADMIN_CREATE_STATUSES, STATUS_LABELS } from "@/lib/bookingLifecycle";
+import { usePhoneParser } from "@/lib/phoneClient";
+import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
-import type { BookingRecord, ContactType } from "@/types";
+import { siteConfig } from "@/config/site.config";
+import type { BookingRecord } from "@/types";
 
 const fieldClass =
   "w-full rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent disabled:opacity-60";
@@ -21,11 +25,14 @@ function Field({
   id,
   label,
   hint,
+  error,
   children,
 }: {
   id: string;
   label: string;
   hint?: React.ReactNode;
+  /** Ошибка именно этого поля — своя или пришедшая с сервера */
+  error?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -34,6 +41,11 @@ function Field({
         {label}
       </label>
       {children}
+      {error && (
+        <p id={`${id}-error`} className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
       {hint && <p className="text-xs opacity-60">{hint}</p>}
     </div>
   );
@@ -58,7 +70,7 @@ type Props =
       mode: "create";
       today: string;
       /** Бронь для уже известного гостя — из его карточки */
-      initialGuest?: Pick<BookingRecord, "guestName" | "contactType" | "contact">;
+      initialGuest?: Pick<BookingRecord, "guestName" | "contact">;
     }
   | {
       mode: "edit";
@@ -83,10 +95,10 @@ export function BookingForm(props: Props) {
   const [guests, setGuests] = useState(initial?.guests ?? 1);
   const [upsellIds, setUpsellIds] = useState<string[]>(initial?.upsellIds ?? []);
   const [guestName, setGuestName] = useState(initial?.guestName ?? knownGuest?.guestName ?? "");
-  const [contactType, setContactType] = useState<ContactType>(
-    initial?.contactType ?? knownGuest?.contactType ?? "phone"
-  );
   const [contact, setContact] = useState(initial?.contact ?? knownGuest?.contact ?? "");
+  const [contactError, setContactError] = useState<string | null>(null);
+  // Проверка номера в браузере необязательна: не загрузилась — проверит сервер (lib/phoneClient.ts)
+  const parsePhone = usePhoneParser();
   // Карточка гостя почту не хранит: контакты в ней — из последней брони, и адреса там нет.
   // Поэтому при создании брони для известного гостя поле пустое, а не подставленное.
   const [contactEmail, setContactEmail] = useState(initial?.contactEmail ?? "");
@@ -161,8 +173,22 @@ export function BookingForm(props: Props) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+
+    // Проверяем здесь же, а не только на сервере: администратор должен увидеть ошибку
+    // сразу. Правило то же самое — одна функция на форму и на zod.
+    if (parsePhone) {
+      const trimmed = contact.trim();
+      const phoneError = !trimmed ? PHONE_EMPTY_ERROR : parsePhone(trimmed) ? null : PHONE_ERROR;
+      if (phoneError) {
+        setContactError(phoneError);
+        document.getElementById("booking-contact")?.focus();
+        return;
+      }
+    }
+
     setSubmitting(true);
     setError(null);
+    setContactError(null);
 
     const stay = {
       roomId,
@@ -171,7 +197,6 @@ export function BookingForm(props: Props) {
       guests,
       upsellIds,
       guestName,
-      contactType,
       contact,
       contactEmail,
     };
@@ -196,6 +221,14 @@ export function BookingForm(props: Props) {
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        // Ошибку поля показываем у поля, а не общей строкой: «проверьте данные» не говорит,
+        // что именно исправить. Общая строка остаётся для всего остального.
+        const fields = fieldErrors(data);
+        if (fields.contact) {
+          setContactError(fields.contact);
+          document.getElementById("booking-contact")?.focus();
+          return;
+        }
         setError(apiErrorMessage(data.error));
         return;
       }
@@ -337,30 +370,27 @@ export function BookingForm(props: Props) {
               />
             </Field>
           </div>
-          <Field id="booking-contact-type" label="Способ связи">
-            <select
-              id="booking-contact-type"
-              value={contactType}
-              onChange={(e) => setContactType(e.target.value as ContactType)}
-              className={fieldClass}
-            >
-              <option value="phone">Телефон</option>
-              <option value="telegram">Telegram</option>
-            </select>
-          </Field>
-          <Field id="booking-contact" label={contactType === "phone" ? "Телефон" : "Telegram"}>
-            <input
-              id="booking-contact"
-              required
-              maxLength={200}
-              autoComplete="off"
-              type={contactType === "phone" ? "tel" : "text"}
-              placeholder={contactType === "phone" ? "+7 900 000-00-00" : "@username"}
-              value={contact}
-              onChange={(e) => setContact(e.target.value)}
-              className={fieldClass}
-            />
-          </Field>
+          <div className="sm:col-span-2">
+            <Field id="booking-contact" label="Телефон" error={contactError ?? undefined}>
+              <input
+                id="booking-contact"
+                required
+                maxLength={200}
+                autoComplete="off"
+                type="tel"
+                inputMode="tel"
+                placeholder={siteConfig.business.guestPhone.example}
+                value={contact}
+                onChange={(e) => {
+                  setContact(e.target.value);
+                  setContactError(null);
+                }}
+                aria-invalid={Boolean(contactError)}
+                aria-describedby={contactError ? "booking-contact-error" : undefined}
+                className={fieldClass}
+              />
+            </Field>
+          </div>
           {/* Почта необязательна и здесь, и в форме на сайте — но по другой причине:
               администратор записывает то, что гость назвал по телефону, и требовать
               у него адрес нечем. Правило обязательности из конфига сюда не переносится. */}

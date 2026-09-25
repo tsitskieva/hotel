@@ -42,7 +42,7 @@ export default async function AdminNewBookingPage({
       <BookingForm
         mode="create"
         today={today}
-        initialGuest={guest ? { guestName: guest.fullName, contactType: guest.contactType, contact: guest.contact } : undefined}
+        initialGuest={guest ? { guestName: guest.fullName, contact: guest.contact } : undefined}
       />
     </div>
   );

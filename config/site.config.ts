@@ -19,6 +19,10 @@ export const siteConfig: SiteConfig = {
     // Всё, что считается «от сегодня», считается по этому поясу, а не по поясу сервера.
     // При реskin меняется здесь и только здесь.
     timezone: "Europe/Moscow",
+    // Телефон гостя. Номер без кода страны понимается как номер этой страны, и по её
+    // правилам проверяется длина. example показывается подсказкой в поле и в тексте
+    // ошибки. При реskin меняются вместе — у отеля в другой стране обе строки другие.
+    guestPhone: { country: "RU", example: "+7 900 000 00 00" },
   },
 
   theme: {
@@ -476,7 +480,9 @@ export const siteConfig: SiteConfig = {
   },
 
   contact: {
-    phone: "+7 900 000-00-00",
+    // Тот же вид, что у номера гостя (lib/phone.ts): на странице заявки телефон отеля
+    // и телефон гостя стоят рядом, и разное написание выглядело бы как разные правила.
+    phone: "+7 900 000 00 00",
     telegram: "@panorama_hotel",
     email: "info@panorama-hotel.ru",
   },
@@ -866,11 +872,6 @@ export const siteConfig: SiteConfig = {
       changeGuests: "Изменить гостей",
       proceed: "Перейти к заявке",
     },
-    // Набор каналов у каждого отеля свой: где-то WhatsApp вместо Telegram.
-    contactChannels: {
-      phone: "по телефону",
-      telegram: "в Telegram",
-    },
     /**
      * Почта гостя. В демо поле необязательное: обязательная почта в заявке на проживание —
      * лишний барьер, значительная часть гостей бронирует с телефона. Отель, которому почта
@@ -894,12 +895,12 @@ export const siteConfig: SiteConfig = {
       // Номер заявки — в заголовке экрана успеха (ConfirmationMessage.tsx), не здесь:
       // «Заявка №N отправлена» в заголовке и тот же текст первой строкой сообщения
       // повторяли друг друга.
-      request: ({ channelLabel, responseLabel, holdLabel }) =>
-        `Администратор проверит наличие и свяжется с вами ${channelLabel} ` +
+      request: ({ responseLabel, holdLabel }) =>
+        "Администратор проверит наличие и свяжется с вами по телефону " +
         `в течение ${responseLabel}. Номер придержан за вами до ${holdLabel}. ` +
         `Бронирование считается подтверждённым после ответа администратора.`,
-      requestDeferred: ({ channelLabel, replyDate, windowStart, holdTime, holdDate }) =>
-        `Администратор проверит наличие и свяжется с вами ${channelLabel} ` +
+      requestDeferred: ({ replyDate, windowStart, holdTime, holdDate }) =>
+        "Администратор проверит наличие и свяжется с вами по телефону " +
         `${replyDate} после ${windowStart}. Номер придержан за вами до ${holdTime}, ${holdDate}. ` +
         `Бронирование считается подтверждённым после ответа администратора.`,
       emailSent: (address) =>
@@ -920,16 +921,16 @@ export const siteConfig: SiteConfig = {
         body: "Если у вас есть вопросы по поездке, свяжитесь с отелем.",
       },
       status: {
-        pendingHeld: ({ channelLabel, holdTime, holdDate }) => ({
+        pendingHeld: ({ holdTime, holdDate }) => ({
           heading: "Заявка на рассмотрении",
           body:
-            `Администратор проверит наличие и свяжется с вами ${channelLabel}. ` +
+            "Администратор проверит наличие и свяжется с вами по телефону. " +
             `Номер придержан за вами до ${holdTime}, ${holdDate}.`,
         }),
-        pendingDeferred: ({ channelLabel, replyDate, windowStart, holdTime, holdDate }) => ({
+        pendingDeferred: ({ replyDate, windowStart, holdTime, holdDate }) => ({
           heading: "Заявка на рассмотрении",
           body:
-            `Администратор проверит наличие и свяжется с вами ${channelLabel} ${replyDate} ` +
+            `Администратор проверит наличие и свяжется с вами по телефону ${replyDate} ` +
             `после ${windowStart}. Номер придержан за вами до ${holdTime}, ${holdDate}.`,
         }),
         pendingExpired: ({ hotelPhone }) => ({

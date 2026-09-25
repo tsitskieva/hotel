@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { formatDate, formatPrice } from "@/components/booking/formatting";
-import { CONTACT_TYPE_LABELS, formatTimestampDate } from "@/components/admin/bookings/bookingFormat";
+import { formatTimestampDate } from "@/components/admin/bookings/bookingFormat";
 import { GuestsFilterBar } from "@/components/admin/guests/GuestsFilterBar";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { requireSession } from "@/lib/auth/requireSession";
@@ -99,7 +99,7 @@ export default async function AdminGuestsPage({
                         {guest.bookingsCount > 1 && <RepeatGuestBadge count={guest.bookingsCount} />}
                       </div>
                       <p className="text-xs opacity-60">
-                        {CONTACT_TYPE_LABELS[guest.contactType]}: {guest.contact}
+                        Телефон: {guest.contact}
                       </p>
                     </td>
                     <td className="px-4 py-3 tabular-nums">{guest.bookingsCount}</td>
@@ -125,7 +125,7 @@ export default async function AdminGuestsPage({
                     {guest.bookingsCount > 1 && <RepeatGuestBadge count={guest.bookingsCount} />}
                   </div>
                   <p className="text-xs opacity-60 break-words">
-                    {CONTACT_TYPE_LABELS[guest.contactType]}: {guest.contact}
+                    Телефон: {guest.contact}
                   </p>
                   <p className="mt-3 text-sm">
                     Обращений: {guest.bookingsCount} · Проживаний: {guest.staysCount}

@@ -12,7 +12,8 @@ import {
   guestsLabel,
   nightsWord,
 } from "@/components/booking/formatting";
-import type { ContactType } from "@/types";
+import { usePhoneParser } from "@/lib/phoneClient";
+import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 
 type ContactField = "guestName" | "contact" | "contactEmail" | "consent";
 type ContactErrors = Partial<Record<ContactField, string>>;
@@ -47,7 +48,13 @@ function ConsentLabel() {
 }
 
 interface Props {
-  onSubmit: () => void;
+  /**
+   * Отправка. Возвращает ошибки полей, если их вернул сервер, — они встают у своих полей.
+   * Это нужно потому, что проверка в браузере могла не случиться: метаданные телефона
+   * грузятся отдельным куском и могут не прийти. Тогда серверная проверка — единственная,
+   * и гость обязан понять, что исправить, а не читать «проверьте данные».
+   */
+  onSubmit: () => Promise<Record<string, string> | undefined>;
   submitting: boolean;
   error: string | null;
   /**
@@ -58,6 +65,9 @@ interface Props {
   wide?: boolean;
 }
 
+/** Порядок обхода полей: в нём же ищется первое ошибочное, чтобы перевести на него фокус */
+const FIELD_ORDER: ContactField[] = ["guestName", "contact", "contactEmail", "consent"];
+
 export function ContactFields({ onSubmit, submitting, error, wide = false }: Props) {
   const {
     checkIn,
@@ -67,8 +77,6 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
     children,
     guestName,
     setGuestName,
-    contactType,
-    setContactType,
     contact,
     setContact,
     contactEmail,
@@ -89,6 +97,8 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
     consent: null,
   });
   const idPrefix = useId();
+  // Может вернуть null: см. lib/phoneClient.ts — форма от этого не блокируется
+  const parsePhone = usePhoneParser();
 
   // Шаг сменился — сообщаем об этом скринридеру, переводя фокус на заголовок.
   useEffect(() => {
@@ -98,12 +108,22 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
   const errorId = (field: ContactField) => `${idPrefix}-${field}`;
   const emailHintId = `${idPrefix}-contactEmail-hint`;
 
-  function handleConfirm() {
+  function showErrors(nextErrors: ContactErrors): boolean {
+    setErrors(nextErrors);
+    const firstInvalid = FIELD_ORDER.find((field) => nextErrors[field]);
+    if (!firstInvalid) return false;
+    fieldRefs.current[firstInvalid]?.focus();
+    return true;
+  }
+
+  async function handleConfirm() {
     const nextErrors: ContactErrors = {};
     if (!guestName.trim()) nextErrors.guestName = "Укажите имя";
-    if (!contact.trim()) {
-      nextErrors.contact = contactType === "phone" ? "Укажите телефон" : "Укажите Telegram";
-    }
+    // Номер проверяем, только если библиотека разбора доехала. Не доехала — отправляем как
+    // есть, проверит сервер: ждать загрузку и держать гостя у запертой формы нельзя.
+    const phone = contact.trim();
+    if (!phone) nextErrors.contact = PHONE_EMPTY_ERROR;
+    else if (parsePhone && !parsePhone(phone)) nextErrors.contact = PHONE_ERROR;
     // Почта необязательна, пока отель не решил иначе. Но заполненный с ошибкой адрес —
     // это хуже пустого поля: гость будет ждать письмо, которое никуда не уйдёт.
     const email = contactEmail.trim();
@@ -114,17 +134,10 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
     }
     if (!consent) nextErrors.consent = "Подтвердите согласие на обработку персональных данных";
 
-    setErrors(nextErrors);
+    if (showErrors(nextErrors)) return;
 
-    const firstInvalid = (["guestName", "contact", "contactEmail", "consent"] as ContactField[]).find(
-      (field) => nextErrors[field]
-    );
-    if (firstInvalid) {
-      fieldRefs.current[firstInvalid]?.focus();
-      return;
-    }
-
-    onSubmit();
+    const serverErrors = await onSubmit();
+    if (serverErrors) showErrors(serverErrors as ContactErrors);
   }
 
   const inputClassName = (field: ContactField) =>
@@ -198,37 +211,22 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
               )}
             </label>
 
-            <div className="flex rounded-xl border border-black/10 overflow-hidden w-fit">
-              {(["phone", "telegram"] as ContactType[]).map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setContactType(type)}
-                  aria-pressed={contactType === type}
-                  className={`px-4 py-2 text-sm transition ${
-                    contactType === type ? "bg-accent text-white" : "bg-card hover:bg-accent-soft/40"
-                  }`}
-                >
-                  {type === "phone" ? "Телефон" : "Telegram"}
-                </button>
-              ))}
-            </div>
-
             <label className="block">
-              <span className="block text-sm font-medium mb-1.5">
-                {contactType === "phone" ? "Телефон" : "Telegram"}
-              </span>
+              <span className="block text-sm font-medium mb-1.5">Телефон</span>
               <input
                 ref={(node) => {
                   fieldRefs.current.contact = node;
                 }}
-                type={contactType === "phone" ? "tel" : "text"}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                maxLength={200}
                 value={contact}
                 onChange={(e) => {
                   setContact(e.target.value);
                   setErrors((current) => ({ ...current, contact: undefined }));
                 }}
-                placeholder={contactType === "phone" ? "+7 900 000-00-00" : "@username"}
+                placeholder={siteConfig.business.guestPhone.example}
                 aria-invalid={Boolean(errors.contact)}
                 aria-describedby={errors.contact ? errorId("contact") : undefined}
                 className={inputClassName("contact")}

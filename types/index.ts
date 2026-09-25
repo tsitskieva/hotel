@@ -1,3 +1,5 @@
+import type { CountryCode } from "libphonenumber-js";
+
 export type RoomAmenityIcon = "comfort" | "bathroom" | "tech" | "service";
 
 export interface RoomAmenityCategory {
@@ -549,6 +551,14 @@ export interface SiteConfig {
      * показ меток времени. Пояс сервера ни на что не влияет (lib/dates.ts).
      */
     timezone: string;
+    /**
+     * Телефон гостя. `country` — страна по умолчанию: номер, записанный без кода страны,
+     * считается номером этой страны и по её правилам проверяется на возможную длину
+     * (lib/phone.ts). Номер с кодом страны распознаётся по коду, поэтому иностранный
+     * гость заявку оставить может. `example` показывается подсказкой в поле и в тексте
+     * ошибки — при смене страны меняется вместе с ней.
+     */
+    guestPhone: { country: CountryCode; example: string };
   };
   theme: {
     accentColor: string;
@@ -651,8 +661,6 @@ export interface SiteConfig {
       /** Переход от выбора варианта к контактам */
       proceed: string;
     };
-    /** Как назван канал связи в тексте после отправки: «свяжется с вами {...}» */
-    contactChannels: Record<ContactType, string>;
     /** Почта гостя: поле формы и письма по заявке — раздел 9 файла состояния */
     guestEmail: GuestEmailSettings;
     messages: {
@@ -667,7 +675,6 @@ export interface SiteConfig {
        */
       request: (parts: {
         id: number;
-        channelLabel: string;
         responseLabel: string;
         holdLabel: string;
       }) => string;
@@ -677,7 +684,6 @@ export interface SiteConfig {
        */
       requestDeferred: (parts: {
         id: number;
-        channelLabel: string;
         replyDate: string;
         windowStart: string;
         holdTime: string;
@@ -748,7 +754,6 @@ export interface GuestRequestPage {
   status: {
     /** Новая заявка, номер придержан, ответ ожидается в течение срока ответа */
     pendingHeld: (parts: {
-      channelLabel: string;
       holdTime: string;
       holdDate: string;
     }) => GuestStatusText;
@@ -757,7 +762,6 @@ export interface GuestRequestPage {
      * та же развилка, что на экране после отправки (booking.messages.requestDeferred).
      */
     pendingDeferred: (parts: {
-      channelLabel: string;
       replyDate: string;
       windowStart: string;
       holdTime: string;
@@ -797,7 +801,6 @@ export type BookingStatus =
   | "checked_out"
   | "cancelled"
   | "no_show";
-export type ContactType = "phone" | "telegram";
 /** Откуда пришла бронь: форма на сайте или ручное создание администратором */
 export type BookingSource = "guest" | "admin";
 
@@ -809,7 +812,7 @@ export interface BookingRecord {
   guests: number;
   upsellIds: string[];
   guestName: string;
-  contactType: ContactType;
+  /** Телефон гостя в едином виде (lib/phone.ts): «+7 900 000 00 01» */
   contact: string;
   /**
    * Почта гостя — необязательная (раздел 9). Пусто, если гость её не оставил: тогда писем
@@ -852,7 +855,7 @@ export interface BookingInput {
   guests: number;
   upsellIds: string[];
   guestName: string;
-  contactType: ContactType;
+  /** Телефон гостя в едином виде (lib/phone.ts): «+7 900 000 00 01» */
   contact: string;
   /** Необязательная почта гостя; отсутствует или пусто — писем по заявке не будет */
   contactEmail?: string | null;
@@ -890,7 +893,7 @@ export interface GuestRecord {
   id: number;
   /** Имя из последней записанной брони */
   fullName: string;
-  contactType: ContactType;
+  /** Телефон из последней записанной брони, в едином виде */
   contact: string;
   /** Заметка о госте, видна только персоналу */
   notes: string;
