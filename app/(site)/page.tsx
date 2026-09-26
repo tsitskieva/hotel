@@ -10,6 +10,7 @@ import { ReviewsTransition } from "@/components/landing/ReviewsTransition";
 import { Rooms } from "@/components/landing/Rooms";
 import { BookingProvider } from "@/components/booking/BookingProvider";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
+import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
 import { getActiveRooms } from "@/lib/rooms";
 import { hasReviews } from "@/lib/reviews";
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
 export default function Home() {
   return (
     <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
-      <BookingProvider>
+      <BookingProvider bookingMode={getBookingMode()}>
       <Hero />
       <Rooms />
       <About />

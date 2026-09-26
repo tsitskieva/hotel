@@ -7,35 +7,14 @@ import {
   formatDateRange,
   formatPrice,
   guestsLabel,
-  guestsWord,
+  lineLabel,
   nightsWord,
 } from "@/components/booking/formatting";
-import type { PricingLine } from "@/lib/pricing";
 
 export function PriceSummary() {
   const { services } = useCatalog();
   const { checkIn, checkOut, nights, guests, adults, children } = useBooking();
   const { room, lines, total } = useBookingTotals();
-
-  function lineLabel(line: PricingLine): string {
-    if (line.kind === "room") {
-      return `${room?.name ?? "Номер"} × ${line.quantity} ${nightsWord(line.quantity)}`;
-    }
-
-    const service = services.find((s) => s.id === line.serviceId);
-    if (!service) return "Услуга";
-
-    switch (service.unit) {
-      case "per_night":
-        return `${service.name} × ${nights} ${nightsWord(nights)}`;
-      case "per_person":
-        return `${service.name} × ${guests} ${guestsWord(guests)}`;
-      case "per_person_per_night":
-        return `${service.name} × ${guests} ${guestsWord(guests)} × ${nights} ${nightsWord(nights)}`;
-      default:
-        return service.name;
-    }
-  }
 
   if (!room || nights <= 0) {
     return (
@@ -61,7 +40,7 @@ export function PriceSummary() {
             key={line.serviceId ?? "room"}
             className="flex items-baseline justify-between gap-3 text-sm"
           >
-            <dt className="opacity-70 min-w-0">{lineLabel(line)}</dt>
+            <dt className="opacity-70 min-w-0">{lineLabel(line, { room, services, nights, guests })}</dt>
             <dd className="shrink-0 tabular-nums opacity-80">{formatPrice(line.amount)}</dd>
           </div>
         ))}

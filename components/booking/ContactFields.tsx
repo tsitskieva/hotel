@@ -4,14 +4,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { resolveLinkHref } from "@/lib/links";
 import { Button } from "@/components/ui/Button";
+import { BookingSummaryCard } from "@/components/booking/BookingSummaryCard";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { useBookingTotals } from "@/components/booking/useBookingTotals";
-import {
-  formatDateRange,
-  formatPrice,
-  guestsLabel,
-  nightsWord,
-} from "@/components/booking/formatting";
 import { usePhoneParser } from "@/lib/phoneClient";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 
@@ -70,11 +64,6 @@ const FIELD_ORDER: ContactField[] = ["guestName", "contact", "contactEmail", "co
 
 export function ContactFields({ onSubmit, submitting, error, wide = false }: Props) {
   const {
-    checkIn,
-    checkOut,
-    nights,
-    adults,
-    children,
     guestName,
     setGuestName,
     contact,
@@ -86,7 +75,6 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
     setStep,
   } = useBooking();
   const emailSettings = siteConfig.booking.guestEmail;
-  const { room, total } = useBookingTotals();
 
   const [errors, setErrors] = useState<ContactErrors>({});
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -155,37 +143,29 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
         ← Вернуться к выбору номера
       </button>
 
-      <h3
-        ref={headingRef}
-        tabIndex={-1}
-        className="mt-3 text-xl md:text-2xl font-semibold focus:outline-none"
-      >
-        Остался последний шаг
-      </h3>
-      <p className="mt-1.5 text-sm opacity-70">
-        Оставьте контакты — администратор свяжется с вами и подтвердит наличие.
-      </p>
-
-      {/* На широком варианте (только главная) — поля слева, карточка справа; на узком
-          и на мобильном — одна колонка, карточка над полями, как и раньше: она идёт первой
-          в DOM, и на lg: получает order-2, а не меняет исходный порядок. */}
+      {/* Явные col-start/row-start, а не order: один DOM-порядок должен давать две разные
+          раскладки. На lg (только главная, wide=true) — поля сверху слева, карточка «Ваша
+          заявка» справа, во всю высоту колонки, кнопка под полями. Без wide и до lg — обычный
+          поток: поля → карточка (с разбивкой цены и «Что будет дальше») → кнопка. Карточка
+          стоит прямо перед кнопкой, а не перед именем — гость видит, что отправляет и сколько
+          это стоит, до «Отправить заявку», а не после длинной ленты в начале формы.
+          Без items-start (стандартное stretch): карточка, растянутая на обе строки правой
+          колонки, заполняет их суммарную высоту при любой длине полей слева. */}
       <div
-        className={wide ? "lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-x-8 lg:items-start" : undefined}
+        className={wide ? "mt-3 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-x-10" : "mt-3"}
       >
-        {room && nights > 0 && (
-          <div
-            className={`mt-4 rounded-xl bg-accent-soft/40 px-4 py-3 text-sm ${wide ? "lg:order-2 lg:mt-0" : ""}`}
+        <div className={wide ? "lg:col-start-1 lg:row-start-1 lg:max-w-xl" : undefined}>
+          <h3
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-xl md:text-2xl font-semibold focus:outline-none"
           >
-            <p className="font-medium">{room.name}</p>
-            <p className="mt-0.5 opacity-70">
-              {checkIn && checkOut ? formatDateRange(checkIn, checkOut) : ""} · {nights}{" "}
-              {nightsWord(nights)} · {guestsLabel(adults, children)}
-            </p>
-            <p className="mt-1.5 font-semibold">{formatPrice(total)}</p>
-          </div>
-        )}
+            Остался последний шаг
+          </h3>
+          <p className="mt-1.5 text-sm opacity-70">
+            Оставьте контакты — администратор свяжется с вами и подтвердит наличие.
+          </p>
 
-        <div className={wide ? "lg:order-1 lg:max-w-xl" : undefined}>
           <div className="mt-5 space-y-4">
             <label className="block">
               <span className="block text-sm font-medium mb-1.5">Имя</span>
@@ -301,7 +281,19 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
               )}
             </div>
           </div>
+        </div>
 
+        <div className={wide ? "mt-6 lg:mt-0 lg:col-start-2 lg:row-start-1 lg:row-span-2" : "mt-6"}>
+          <BookingSummaryCard variant="contacts" wide={wide} />
+        </div>
+
+        <div
+          className={
+            wide
+              ? "lg:col-start-1 lg:row-start-2 lg:max-w-xl lg:flex lg:flex-col lg:justify-end"
+              : undefined
+          }
+        >
           <div aria-live="polite">
             {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
           </div>

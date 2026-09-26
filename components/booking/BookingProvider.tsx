@@ -15,6 +15,7 @@ import { useSearchParams } from "next/navigation";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useRoomAvailability, type AvailabilityState } from "@/components/booking/useRoomAvailability";
 import { nightsBetween } from "@/lib/pricing";
+import type { BookingMode } from "@/lib/bookingMode";
 
 export type BookingStep = "search" | "rooms" | "contacts" | "success";
 
@@ -86,6 +87,15 @@ interface BookingContextValue {
   dateFocus: { target: DateFocusTarget; nonce: number } | null;
   requestDateFocus: (target: DateFocusTarget) => void;
   goToBooking: () => void;
+
+  /**
+   * `BOOKING_MODE` — dev/ops-переключатель из .env (lib/bookingMode.ts), не `NEXT_PUBLIC_*`,
+   * поэтому клиентский код сам его прочитать не может. Серверная страница вызывает
+   * `getBookingMode()` и передаёт значение сюда пропом — единственный способ, которым карточка
+   * «Ваша заявка» узнаёт режим ещё до отправки формы (чтобы не обещать звонок администратора
+   * там, где режим `instant` подтверждает бронь сразу).
+   */
+  bookingMode: BookingMode;
 }
 
 const BookingContext = createContext<BookingContextValue | null>(null);
@@ -155,11 +165,13 @@ export function BookingProvider({
   initialRoomId = null,
   initialStep = "search",
   lockRoom = false,
+  bookingMode = "pending",
 }: {
   children: ReactNode;
   initialRoomId?: string | null;
   initialStep?: BookingStep;
   lockRoom?: boolean;
+  bookingMode?: BookingMode;
 }) {
   const [checkIn, setCheckIn] = useState<string | null>(null);
   const [checkOut, setCheckOut] = useState<string | null>(null);
@@ -259,6 +271,7 @@ export function BookingProvider({
       dateFocus,
       requestDateFocus,
       goToBooking,
+      bookingMode,
     }),
     [
       checkIn,
@@ -284,6 +297,7 @@ export function BookingProvider({
       dateFocus,
       requestDateFocus,
       goToBooking,
+      bookingMode,
     ]
   );
 

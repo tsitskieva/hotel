@@ -6,6 +6,7 @@ import { BookingUrlWriter } from "@/components/booking/BookingUrlWriter";
 import { HeaderCtaFocusBridge } from "@/components/booking/HeaderCtaFocusBridge";
 import { RoomsCatalog } from "@/components/rooms-catalog/RoomsCatalog";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
+import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
 import { getActiveRooms } from "@/lib/rooms";
 
@@ -29,7 +30,7 @@ export default function RoomsPage() {
   return (
     <>
       <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
-        <BookingProvider>
+        <BookingProvider bookingMode={getBookingMode()}>
           <HeaderCtaFocusBridge target="rooms" />
           <BookingUrlWriter />
           <RoomsCatalog />

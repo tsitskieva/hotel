@@ -2,6 +2,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { siteConfig } from "@/config/site.config";
 import { getBookingMode } from "@/lib/bookingMode";
 import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
+import { responseTimeLabel } from "@/components/booking/formatting";
 import { createBooking } from "@/lib/db/bookings";
 import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
 import {
@@ -44,8 +45,8 @@ function requestMessage(hold: RequestHold, id: number, now: Date): string {
   if (hold.withinResponseTime) {
     return messages.request({
       id,
-      // Без точки: «ч» — сокращение единицы измерения, точку в конце ставит сам текст
-      responseLabel: `${RESPONSE_HOURS} ч`,
+      // Та же подпись, что на шаге контактов (BookingSummaryCard) — «2 часа», не «2 ч»
+      responseLabel: responseTimeLabel(RESPONSE_HOURS),
       holdLabel: formatHoldMoment(hold.until, now),
     });
   }

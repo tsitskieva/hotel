@@ -1,6 +1,10 @@
-import type { Service, ServiceUnit } from "@/types";
+import type { PricingLine } from "@/lib/pricing";
+import type { Room, Service, ServiceUnit } from "@/types";
 
 /** Русские склонения и форматы дат, общие для полосы дат, списка номеров и итога. */
+
+/** Число и слово держатся вместе на переносе строки: «2 часа», не «2» в конце строки и «часа» на новой */
+export const NBSP = " ";
 
 function plural(n: number, one: string, few: string, many: string): string {
   const mod10 = n % 10;
@@ -16,6 +20,30 @@ export const childrenWord = (n: number) => plural(n, "ребёнок", "ребё
 export const guestsWord = (n: number) => plural(n, "гость", "гостя", "гостей");
 /** «1 категория номеров», «2 категории номеров», «5 категорий номеров» */
 export const categoriesWord = (n: number) => plural(n, "категория", "категории", "категорий");
+
+/**
+ * «часа»/«часов» — не обычное счётное склонение (plural выше): фраза всегда стоит после
+ * «в течение», а этот предлог требует родительного падежа у самого числительного, а не у
+ * существительного при нём. Отсюда другая пара форм: «в течение двух часов» (родительный
+ * множественного — числительное само в косвенном падеже), но «в течение одного часа»
+ * (родительный единственного — «один» согласуется с «часа» как обычно). Раздельно не
+ * запишешь: единственное число здесь только там, где число оканчивается на 1 (и не на 11).
+ */
+function responseHoursGenitive(n: number): "часа" | "часов" {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  return mod10 === 1 && mod100 !== 11 ? "часа" : "часов";
+}
+
+/**
+ * Срок ответа словами для фразы «в течение …» — «в течение 2 часов», «в течение 1 часа».
+ * Не то же самое, что несклоняемое «2 ч» в app/api/bookings/route.ts, но оба места обязаны
+ * называть один и тот же срок одинаково, поэтому подпись здесь одна, а не собирается на
+ * месте в каждом файле по-своему.
+ */
+export function responseTimeLabel(hours: number): string {
+  return `${hours}${NBSP}${responseHoursGenitive(hours)}`;
+}
 
 /** Родительный падеж — после «до» и «для»: «до 2 гостей», «для 3 гостей», «для 1 гостя». */
 export const guestsGenitive = (n: number) => (n === 1 ? "гостя" : "гостей");
@@ -98,4 +126,38 @@ const SHORT_MONTHS = [
 export function formatDateShort(value: string): string {
   const date = toDate(value);
   return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
+/**
+ * Подпись строки расчёта — единственное место, где строки берут название номера/услуги
+ * и единицу измерения. Общая для итоговой зоны виджета (PriceSummary) и карточки «Ваша
+ * заявка» (BookingSummaryCard): вторая копия этой функции разошлась бы с первой при первой же
+ * правке склонений.
+ */
+export function lineLabel(
+  line: PricingLine,
+  {
+    room,
+    services,
+    nights,
+    guests,
+  }: { room: Pick<Room, "name"> | null; services: Service[]; nights: number; guests: number }
+): string {
+  if (line.kind === "room") {
+    return `${room?.name ?? "Номер"} × ${line.quantity} ${nightsWord(line.quantity)}`;
+  }
+
+  const service = services.find((s) => s.id === line.serviceId);
+  if (!service) return "Услуга";
+
+  switch (service.unit) {
+    case "per_night":
+      return `${service.name} × ${nights} ${nightsWord(nights)}`;
+    case "per_person":
+      return `${service.name} × ${guests} ${guestsWord(guests)}`;
+    case "per_person_per_night":
+      return `${service.name} × ${guests} ${guestsWord(guests)} × ${nights} ${nightsWord(nights)}`;
+    default:
+      return service.name;
+  }
 }

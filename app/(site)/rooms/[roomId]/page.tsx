@@ -12,6 +12,7 @@ import { RoomFeature } from "@/components/rooms/RoomFeature";
 import { RoomConditions } from "@/components/rooms/RoomConditions";
 import { OtherRooms } from "@/components/rooms/OtherRooms";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
+import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
 import { getActiveRooms } from "@/lib/rooms";
 
@@ -52,7 +53,7 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
           (кнопка "Проверить даты", breadcrumb "Главная", sticky-виджет). Amenities/Feature/
           Conditions/OtherRooms статичны и в контексте бронирования не нуждаются. */}
       <CatalogProvider rooms={rooms} services={listActiveServices()}>
-      <RoomPageProvider roomId={room.id}>
+      <RoomPageProvider roomId={room.id} bookingMode={getBookingMode()}>
         <div className="px-6 md:px-12 pt-10 md:pt-14">
           <div className="max-w-[var(--container-width)] mx-auto">
             <div className="mb-6 md:mb-8">
