@@ -229,10 +229,7 @@ export interface BookingConsent {
   linkLabel: string;
   /** Пустая строка — документа клиента ещё нет; куда вести на демо, решает stub */
   linkHref: string;
-  /**
-   * Тот же документ стоит в юридических ссылках футера, и вести они обязаны одинаково:
-   * один документ не может открываться по-разному в двух местах сайта.
-   */
+  /** Согласие живёт в форме, в подвале его нет: в группе «Документы» подвала стоят только документы-описания. */
   stub?: string;
 }
 
@@ -463,7 +460,35 @@ export interface FooterSection {
     placeholder: string;
     successMessage: string;
   };
-  legalLinks: FooterLink[];
+  /**
+   * Группа «Документы»: состав и подписи — данные отеля (раздел 12 файла состояния).
+   * Ссылка без адреса и без доступной заглушки не выводится; нет ни одной ссылки — нет и группы.
+   * Пункт, ведущий на LEGAL_DETAILS_PATH, выводится только при заполненном разделе `legal`.
+   */
+  documents: {
+    heading: string;
+    links: FooterLink[];
+  };
+  /** Строка студии в самом низу подвала — см. FooterStudio */
+  studio: FooterStudio;
+}
+
+/**
+ * Строка «сделано студией». Ссылка и тексты — данные; какой из двух текстов показан, решает
+ * рубильник demoStubs.enabled: демо приглашает отель заказать такой же, сайт клиента
+ * называет студию автором.
+ */
+export interface FooterStudio {
+  /** false — строки нет вовсе, независимо от демо-режима */
+  enabled: boolean;
+  /** Название студии — текст ссылки, обычным шрифтом рядом со знаком */
+  name: string;
+  href: string;
+  /** Демо: «{demoLead} [знак] {name} — {demoCta} →»; тире и стрелку ставит вёрстка, в текст их не кладут */
+  demoLead: string;
+  demoCta: string;
+  /** Сайт клиента: «{clientLead} [знак] {name}» */
+  clientLead: string;
 }
 
 export type LocationDistanceIcon = "walk" | "briefcase" | "train" | "plane";

@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
 import { hotelToday } from "@/lib/dates";
-import { resolveLinkHref } from "@/lib/links";
-import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
+import { footerDocumentLinks, legalFooterLine } from "@/lib/legal";
 import { REVIEWS_ANCHOR, hasReviews } from "@/lib/reviews";
 import { NewsletterForm } from "@/components/landing/NewsletterForm";
 import { SocialLinks } from "@/components/landing/SocialLinks";
@@ -18,19 +17,37 @@ const hoverClass = "hover:text-background hover:underline underline-offset-4 tra
 const focusClass =
   "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 const linkClass = `text-background/80 ${hoverClass} ${focusClass}`;
-/** Нижняя полоса: текст мельче и приглушённее, ховер тот же. */
-const mutedLinkClass = `${hoverClass} ${focusClass}`;
+
+/**
+ * Колонки широкой сетки. Их число зависит от двух необязательных колонок — «Документов» и
+ * подписки, — поэтому четыре сочетания записаны целиком: Tailwind собирает классы по
+ * буквальным строкам, склеенные на лету он не увидит.
+ */
+function gridColumnsClass(hasDocuments: boolean, hasNewsletter: boolean): string {
+  if (hasDocuments) {
+    return hasNewsletter
+      ? "lg:grid-cols-[1.3fr_0.9fr_1.3fr_1.1fr_0.9fr_1.3fr]"
+      : "lg:grid-cols-[1.4fr_0.9fr_1.5fr_1.2fr_0.9fr]";
+  }
+  return hasNewsletter
+    ? "lg:grid-cols-[1.5fr_1fr_1.2fr_1fr_1.5fr]"
+    : "lg:grid-cols-[1.6fr_1fr_1.3fr_1fr]";
+}
 
 export function Footer() {
-  const { footer, business, contact, location, legal } = siteConfig;
+  const { footer, business, contact, location, legal, demoStubs } = siteConfig;
   // Год отеля: у гостя за линией смены даты Новый год наступает в другой момент
   const year = hotelToday().slice(0, 4);
   const telHref = `tel:${contact.phone.replace(/[^+\d]/g, "")}`;
   // Ссылка без собственного href и без доступной заглушки не выводится вовсе:
-  // мёртвый пункт в подвале хуже отсутствующего.
-  const legalLinks = footer.legalLinks
-    .map((link) => ({ ...link, resolved: resolveLinkHref(link.href, link.stub) }))
-    .filter((link) => link.resolved !== null);
+  // мёртвый пункт в подвале хуже отсутствующего. Ни одной ссылки — нет и группы.
+  const documentLinks = footerDocumentLinks();
+  const { studio } = footer;
+  // Последнее слово начала фразы («от», «в») уходит в один неразрывный кусок со знаком и названием.
+  const lead = demoStubs.enabled ? studio.demoLead : studio.clientLead;
+  const leadCut = lead.lastIndexOf(" ") + 1;
+  const leadHead = lead.slice(0, leadCut);
+  const leadTail = lead.slice(leadCut);
   // По той же причине: отзывов нет — секции нет, и якорь на неё ведёт в пустоту.
   const navLinks = footer.navLinks.filter((link) => link.href !== REVIEWS_ANCHOR || hasReviews());
 
@@ -38,11 +55,10 @@ export function Footer() {
     <footer id="contacts" className="bg-surface-dark text-background px-6 md:px-12 pt-14 md:pt-16 pb-8">
       <div className="max-w-[var(--container-width)] mx-auto">
         <div
-          className={`grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-10 ${
-            footer.newsletterEnabled
-              ? "lg:grid-cols-[1.5fr_1fr_1.2fr_1fr_1.5fr]"
-              : "lg:grid-cols-[1.6fr_1fr_1.3fr_1fr]"
-          }`}
+          className={`grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-10 ${gridColumnsClass(
+            documentLinks.length > 0,
+            footer.newsletterEnabled,
+          )}`}
         >
           <div>
             <Link href="/" className="inline-flex flex-col leading-none">
@@ -68,6 +84,21 @@ export function Footer() {
               ))}
             </ul>
           </nav>
+
+          {documentLinks.length > 0 && (
+            <nav aria-label={footer.documents.heading}>
+              <p className={columnHeadingClass}>{footer.documents.heading}</p>
+              <ul className="space-y-2.5 text-sm">
+                {documentLinks.map((link) => (
+                  <li key={link.href}>
+                    <Link href={link.href} className={linkClass}>
+                      {link.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
 
           <div>
             <p className={columnHeadingClass}>{footer.contactsHeading}</p>
@@ -116,38 +147,63 @@ export function Footer() {
 
         <div className="h-px bg-background/15 mt-12 md:mt-14" aria-hidden />
 
-        <div className="mt-6 flex flex-col gap-4 text-xs text-background/55 md:flex-row md:items-center md:justify-between">
-          {/* Реквизиты стоят под копирайтом, а не в списке документов справа: это сведения
-              об исполнителе, которые принято держать на виду на каждой странице, а ссылка
-              рядом ведёт на их полный состав. Нет раздела legal в конфиге — нет и строки. */}
-          <div className="space-y-2">
-            <p>
-              © {year} {business.name}. Все права защищены.
-            </p>
-            {legal && (
-              /* На узком экране ссылка встаёт отдельной строкой без разделителя: иначе строка
-                 реквизитов переносится, и точка повисает в начале строки перед ссылкой. */
-              <p className="flex flex-col gap-1 md:flex-row md:flex-wrap md:items-center md:gap-x-2">
-                <span>{legalFooterLine(legal)}</span>
-                <span aria-hidden className="hidden md:inline">·</span>
-                <Link href={LEGAL_DETAILS_PATH} className={mutedLinkClass}>
-                  Реквизиты
-                </Link>
-              </p>
-            )}
-          </div>
-          {legalLinks.length > 0 && (
-            <ul className="flex flex-col gap-2 md:flex-row md:items-center md:gap-6">
-              {legalLinks.map((link) => (
-                <li key={link.label}>
-                  <Link href={link.resolved!} className={mutedLinkClass}>
-                    {link.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="mt-6 space-y-2 text-xs text-background/55">
+          <p>
+            © {year} {business.name}. Все права защищены.
+          </p>
+          {/* Сведения об исполнителе принято держать на виду на каждой странице; ссылка на их
+              полный состав стоит в группе «Документы». Нет раздела legal в конфиге — нет и строки. */}
+          {legal && <p>{legalFooterLine(legal)}</p>}
         </div>
+
+        {studio.enabled && (
+          <>
+            <div className="h-px bg-background/15 mt-6" aria-hidden />
+            <p className="mt-5 text-sm">
+              {/* Ссылка на студию с сайтов клиентов — «сделано студией», а не рекомендация
+                  клиента: nofollow, чтобы одинаковая ссылка с десятков сайтов не читалась
+                  поисковиками как накрутка. Referer не скрываем (нет noreferrer): по нему
+                  студия видит, с какого сайта пришёл посетитель. Новая вкладка — гость не
+                  теряет сайт отеля; предупреждение о ней только для скринридера, а не в
+                  aria-label, который заместил бы видимое название.
+
+                  Вся фраза — одна ссылка, а не «текст + ссылка на название»: тогда призыв
+                  «хотите такой же?» можно унести на вторую строку целиком, не плодя
+                  соседних ссылок на один адрес. Строка переносится только между двумя
+                  кусками: начало фразы (внутри него слова переносятся, но «знак + название»
+                  не разрываются и держатся за последнее слово начала) и призыв со стрелкой.
+                  Тире перед призывом рисует CSS (.studio-line) и прячет, если призыв ушёл
+                  на новую строку. */}
+              <a
+                href={studio.href}
+                target="_blank"
+                rel="nofollow noopener"
+                className={`group inline-block max-w-full text-background/70 ${hoverClass} ${focusClass}`}
+              >
+                <span className="studio-line">
+                  <span className="studio-line__row">
+                    <span className="studio-line__part">
+                      {leadHead}
+                      <span className="whitespace-nowrap">
+                        {leadTail} <span className="studio-mark" aria-hidden />{" "}
+                        <span className="text-background/90 group-hover:text-background">
+                          {studio.name}
+                        </span>
+                      </span>
+                      <span className="sr-only"> (откроется в новой вкладке)</span>
+                    </span>
+                    {demoStubs.enabled && (
+                      <span className="studio-line__part studio-line__cta whitespace-nowrap text-background/90 group-hover:text-background">
+                        {studio.demoCta}
+                        <span aria-hidden> →</span>
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </a>
+            </p>
+          </>
+        )}
       </div>
     </footer>
   );

@@ -1,8 +1,25 @@
 import { siteConfig } from "@/config/site.config";
+import { resolveLinkHref } from "@/lib/links";
 import type { LegalDetails, PostalAddress } from "@/types";
 
 /** Адрес страницы реквизитов. Ссылка в подвале и сама страница берут его отсюда. */
 export const LEGAL_DETAILS_PATH = "/legal/details";
+
+/**
+ * Ссылки группы «Документы» подвала с готовыми адресами.
+ *
+ * Мёртвый пункт хуже отсутствующего, поэтому выпадают: ссылка без собственного адреса и без
+ * доступной заглушки (рубильник demoStubs.enabled выключен) и «Реквизиты» при отсутствии
+ * раздела `legal` — страница реквизитов без данных отдаёт 404. Пустой список — нет группы.
+ */
+export function footerDocumentLinks(): { label: string; href: string }[] {
+  const { footer, legal } = siteConfig;
+  return footer.documents.links.flatMap((link) => {
+    const href = resolveLinkHref(link.href, link.stub);
+    if (!href || (href === LEGAL_DETAILS_PATH && !legal)) return [];
+    return [{ label: link.label, href }];
+  });
+}
 
 /**
  * Полный почтовый вид адреса здания: «000000, Город, ул. Центральная, 18».
