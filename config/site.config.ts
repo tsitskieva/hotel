@@ -767,6 +767,18 @@ export const siteConfig: SiteConfig = {
     ],
   },
 
+  header: {
+    // "Номера" и "Услуги" — отдельные страницы (path), остальные — секции главной (id).
+    // Список общий для шапки и мобильного меню.
+    navItems: [
+      { label: "Номера", path: "/rooms" },
+      { label: "Услуги", path: "/services" },
+      { label: "Расположение", id: "location" },
+      { label: "Контакты", id: "contacts" },
+    ],
+    menuContactsHeading: "Связаться с отелем",
+  },
+
   footer: {
     description: "Спокойный городской отель для поездок, работы и отдыха.",
     navHeading: "НАВИГАЦИЯ",

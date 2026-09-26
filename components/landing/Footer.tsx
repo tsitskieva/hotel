@@ -5,7 +5,7 @@ import { resolveLinkHref } from "@/lib/links";
 import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
 import { REVIEWS_ANCHOR, hasReviews } from "@/lib/reviews";
 import { NewsletterForm } from "@/components/landing/NewsletterForm";
-import { socialIcons } from "@/components/landing/SocialIcons";
+import { SocialLinks } from "@/components/landing/SocialLinks";
 
 const columnHeadingClass = "uppercase tracking-wide text-xs text-background/55 mb-4";
 
@@ -100,31 +100,7 @@ export function Footer() {
 
           <div>
             <p className={columnHeadingClass}>{footer.socialsHeading}</p>
-            <ul className="flex items-center gap-3">
-              {footer.socials.map((social) => {
-                const Icon = socialIcons[social.label];
-                return (
-                  <li key={social.label}>
-                    <a
-                      href={social.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`${social.label} — ${business.name} (откроется в новой вкладке)`}
-                      className="w-10 h-10 rounded-full border border-background/20 text-background/80
-                        flex items-center justify-center transition-colors
-                        hover:border-background/60 hover:text-background
-                        focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                      {Icon ? (
-                        <Icon className="w-[18px] h-[18px]" />
-                      ) : (
-                        <span className="text-xs">{social.label.slice(0, 2)}</span>
-                      )}
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
+            <SocialLinks tone="onDark" />
           </div>
 
           {footer.newsletterEnabled && (

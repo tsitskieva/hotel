@@ -423,6 +423,24 @@ export interface FooterLink {
   stub?: string;
 }
 
+/**
+ * Пункт навигации шапки. Ровно одно из двух: `path` — отдельная страница (у неё бывает активное
+ * состояние, в том числе на вложенных адресах), `id` — секция главной (якорь, с других страниц
+ * ведёт на главную к секции).
+ */
+export interface HeaderNavItem {
+  label: string;
+  path?: string;
+  id?: string;
+}
+
+export interface HeaderSection {
+  /** Тот же список питает пункты в шапке и в мобильном меню: больше или меньше пунктов — просто правка данных */
+  navItems: HeaderNavItem[];
+  /** Заголовок блока контактов в мобильном меню (телефон, почта, адрес, соцсети — те же данные, что в подвале) */
+  menuContactsHeading: string;
+}
+
 export interface FooterSocialLink {
   /** Совпадает с ключом в socialIcons; неизвестная сеть отрисуется текстом */
   label: string;
@@ -612,6 +630,7 @@ export interface SiteConfig {
   /** Страница услуг /services; нет ключа — страница показывает только крошки и футер */
   servicesPage?: ServicesPageSection;
   faq: FaqSection;
+  header: HeaderSection;
   footer: FooterSection;
   /**
    * Сведения об исполнителе. Нет раздела — нет строки реквизитов в подвале и нет
