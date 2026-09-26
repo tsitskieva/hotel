@@ -50,7 +50,8 @@ interface Props {
    */
   onSubmit: () => Promise<Record<string, string> | undefined>;
   submitting: boolean;
-  error: string | null;
+  /** Общий отказ, не привязанный к полю. Может содержать ссылку на телефон отеля */
+  error: React.ReactNode;
   /**
    * Раскладка в две колонки на lg: (поля слева, карточка номера/дат/цены справа) — только
    * на главной, где секция занимает всю ширину и одна узкая колонка оставляла пустую

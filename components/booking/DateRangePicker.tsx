@@ -1,11 +1,13 @@
 "use client";
 
 import { ru } from "date-fns/locale";
-import { useEffect, useState } from "react";
-import { DayPicker, type DateRange as PickerRange, type Matcher } from "react-day-picker";
+import { useEffect, useMemo, useState } from "react";
+import { DayPicker, type DateRange as PickerRange } from "react-day-picker";
 import "react-day-picker/style.css";
+import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
-import { fullyBookedNights } from "@/lib/availability";
+import { formatDateLong, formatNightLabel } from "@/components/booking/formatting";
+import { fullyBookedNights, nightsOf } from "@/lib/availability";
 import { hotelToday } from "@/lib/dates";
 import type { DateRange } from "@/types";
 
@@ -38,28 +40,88 @@ interface Props {
   onChange: (checkIn: string | null, checkOut: string | null) => void;
 }
 
+/**
+ * Выбор диапазона — своими правилами, а не встроенными правилами DayPicker: у отеля день и
+ * ночь — разные вещи. Занятая ночь 6→7 декабря запрещает ЗАЕЗД 6-го, но не ВЫЕЗД 6-го:
+ * гость, выезжающий 6-го, эту ночь не занимает. Встроенный список недоступных дней одинаков
+ * для заезда и выезда, поэтому недоступность считается здесь и зависит от того, что гость
+ * сейчас выбирает:
+ *
+ *  — выбирает заезд: недоступны прошлое и дни, с которых начинается занятая ночь;
+ *  — заезд выбран, выбирает выезд: день первой занятой ночи после заезда доступен как
+ *    выезд, все дни после него — нет. Под календарём подсказка, до какой даты можно выехать.
+ *
+ * Клик раньше заезда или по уже выбранному диапазону начинает выбор заново: так диапазон не
+ * может перешагнуть занятую ночь «назад», чего встроенное правило DayPicker не исключало.
+ */
 export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) {
   const { rooms } = useCatalog();
-  const [bookedRanges, setBookedRanges] = useState<DateRange[]>([]);
+  const [loaded, setLoaded] = useState<{ roomId: string; ranges: DateRange[] } | null>(null);
 
   useEffect(() => {
     if (!roomId) return;
+    let active = true;
     fetch(`/api/availability?roomId=${encodeURIComponent(roomId)}`)
-      .then((res) => res.json())
-      .then((data) => setBookedRanges(data.bookedRanges ?? []))
-      .catch(() => setBookedRanges([]));
+      .then((res) => (res.ok ? res.json() : { bookedRanges: [] }))
+      .then((data: { bookedRanges?: DateRange[] }) => {
+        if (active) setLoaded({ roomId, ranges: data.bookedRanges ?? [] });
+      })
+      .catch(() => {
+        if (active) setLoaded({ roomId, ranges: [] });
+      });
+    return () => {
+      active = false;
+    };
   }, [roomId]);
 
-  // roomId может стать null уже после того, как ranges для прежнего номера подгрузились —
-  // здесь, а не в эффекте, отсекаем их, чтобы не блокировать чужие занятые даты.
+  // Занятость прежнего номера к новому не относится — берём ответ только для текущего.
   // Блокируются только ночи, когда заняты ВСЕ номера типа: одна чужая бронь при нескольких
   // номерах дату не закрывает (то же правило, что на сервере, — lib/availability.ts).
   const unitsCount = rooms.find((r) => r.id === roomId)?.unitsCount ?? 0;
-  const disabledMatchers: Matcher[] = [
-    // Прошедшее — по времени отеля: у гостя в другом поясе своё «сегодня» может отличаться
-    { before: toDate(hotelToday()) },
-    ...(roomId && unitsCount > 0 ? fullyBookedNights(bookedRanges, unitsCount).map(toDate) : []),
-  ];
+  const fullNights = useMemo(() => {
+    if (!roomId || unitsCount === 0 || loaded?.roomId !== roomId) return [];
+    return fullyBookedNights(loaded.ranges, unitsCount).sort();
+  }, [roomId, unitsCount, loaded]);
+
+  // Прошедшее — по времени отеля: у гостя в другом поясе своё «сегодня» может отличаться
+  const today = hotelToday();
+  const choosingCheckOut = Boolean(checkIn && !checkOut);
+  const firstBlockedAfterCheckIn =
+    choosingCheckOut && checkIn ? (fullNights.find((night) => night >= checkIn) ?? null) : null;
+  const blockedInRange =
+    checkIn && checkOut ? (nightsOf(checkIn, checkOut).find((night) => fullNights.includes(night)) ?? null) : null;
+
+  function isDisabled(date: Date): boolean {
+    const day = toISODate(date);
+    if (day < today) return true;
+    if (choosingCheckOut && checkIn && day > checkIn) {
+      return firstBlockedAfterCheckIn !== null && day > firstBlockedAfterCheckIn;
+    }
+    return fullNights.includes(day);
+  }
+
+  function handleSelect(_range: PickerRange | undefined, trigger: Date) {
+    const day = toISODate(trigger);
+    if (!choosingCheckOut || !checkIn || day <= checkIn) {
+      // Первый клик, клик по готовому диапазону или раньше заезда — новый заезд. Клик по самому
+      // заезду оставляет его выбранным: выезда в тот же день не бывает.
+      onChange(day, null);
+      return;
+    }
+    // Дни за первой занятой ночью недоступны, но проверяем и здесь — тем же правилом, что сервер
+    if (nightsOf(checkIn, day).some((night) => fullNights.includes(night))) return;
+    onChange(checkIn, day);
+  }
+
+  const texts = siteConfig.booking.unavailable.calendar;
+  const hint = firstBlockedAfterCheckIn
+    ? texts.checkOutLimit({
+        nightLabel: formatNightLabel(firstBlockedAfterCheckIn),
+        dateLabel: formatDateLong(firstBlockedAfterCheckIn),
+      })
+    : blockedInRange
+      ? texts.rangeBlocked({ nightLabel: formatNightLabel(blockedInRange) })
+      : null;
 
   const selected: PickerRange | undefined =
     checkIn || checkOut
@@ -70,22 +132,24 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
       : undefined;
 
   return (
-    <DayPicker
-      mode="range"
-      locale={ru}
-      selected={selected}
-      onSelect={(range) => {
-        // На первый клик DayPicker в режиме range уже отдаёт {from, to} с одной и той же
-        // датой (диапазон в один день) — не подставляем её в «выезд», иначе поле заполняется
-        // тем, что гость ещё не выбирал. «Выезд» появляется только вторым, более поздним кликом.
-        const from = range?.from ?? null;
-        const to = range?.to && range.to.getTime() !== range.from?.getTime() ? range.to : null;
-        onChange(from ? toISODate(from) : null, to ? toISODate(to) : null);
-      }}
-      disabled={disabledMatchers}
-      excludeDisabled
-      numberOfMonths={1}
-      className="rounded-2xl bg-card p-4 shadow-sm"
-    />
+    <div className="w-min">
+      <DayPicker
+        mode="range"
+        locale={ru}
+        selected={selected}
+        onSelect={handleSelect}
+        disabled={isDisabled}
+        // Открывается на месяце выбранных дат, а не на текущем: по ссылке с датами через
+        // два месяца гость иначе видел бы пустой сегодняшний месяц. Календарь монтируется
+        // при каждом открытии, поэтому начальный месяц пересчитывается каждый раз.
+        defaultMonth={toDate(checkIn ?? checkOut ?? today)}
+        numberOfMonths={1}
+        className="rounded-2xl bg-card p-4 shadow-sm"
+      />
+      {/* Область объявлений есть всегда — скринридер зачитывает подсказку, когда она появляется */}
+      <p role="status" className={hint ? "px-4 pb-3 pt-1 text-sm leading-snug text-foreground/80" : "sr-only"}>
+        {hint}
+      </p>
+    </div>
   );
 }

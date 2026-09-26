@@ -12,7 +12,16 @@ import { RoomsStickyBar } from "@/components/rooms-catalog/RoomsStickyBar";
 import { RoomsToolbar } from "@/components/rooms-catalog/RoomsToolbar";
 import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
 import { ContactCta } from "@/components/layout/ContactCta";
-import { AllBusyNotice, AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
+import { AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
+import { AllBusyNotice, NoneForGuestsNotice } from "@/components/booking/SearchNotices";
+import { GroupStayNotice } from "@/components/booking/GroupStayNotice";
+import {
+  freeSmallCapacity,
+  maxRoomCapacity,
+  outcomeHeading,
+  roomsOnSale,
+  searchOutcome,
+} from "@/components/booking/roomReasons";
 import {
   EMPTY_FILTERS,
   applyFilters,
@@ -84,26 +93,31 @@ export function RoomsCatalog() {
     [rooms, availability, hasDates, guests]
   );
 
+  // Снятые с продажи уходят в конец вместе с занятыми: выбрать их всё равно нельзя
+  const unselectableIds = useMemo(
+    () => [...availability.unavailableRoomIds, ...availability.withdrawnRoomIds],
+    [availability.unavailableRoomIds, availability.withdrawnRoomIds]
+  );
   const visibleRooms = useMemo(
-    () => sortRooms(applyFilters(rooms, filters), sort, availability.unavailableRoomIds),
-    [rooms, filters, sort, availability.unavailableRoomIds]
+    () => sortRooms(applyFilters(rooms, filters), sort, unselectableIds),
+    [rooms, filters, sort, unselectableIds]
   );
 
-  const availableCount =
-    hasDates && availability.status === "ready"
-      ? visibleRooms.filter((room) => statuses.get(room.id) === "available").length
-      : null;
-
-  const allBusy =
-    hasDates &&
-    availability.status === "ready" &&
-    availability.unavailableRoomIds.length === rooms.length;
+  // Итог поиска — по всем категориям, а не по отфильтрованным: заголовок называет причину,
+  // а пустой результат фильтров объясняет отдельное сообщение ниже
+  const outcome = searchOutcome(rooms, { availability, guests, hasDates });
+  const heading =
+    outcome === "checking" ? "Проверяем доступность" : (outcomeHeading(outcome, guests) ?? "Все номера");
 
   const stay = { checkIn, checkOut, adults, children };
 
   const focusSearch = useCallback(() => {
     // Полоса дат сама прокручивается к себе и ставит курсор в «Заезд».
     requestDateFocus("rooms");
+  }, [requestDateFocus]);
+
+  const focusGuests = useCallback(() => {
+    requestDateFocus("rooms", "guests");
   }, [requestDateFocus]);
 
   const scrollToResults = useCallback(() => {
@@ -158,7 +172,7 @@ export function RoomsCatalog() {
               sort={sort}
               onSortChange={setSort}
               shownCount={visibleRooms.length}
-              availableCount={availableCount}
+              heading={heading}
             />
 
             {hasDates && availability.status === "error" && (
@@ -167,9 +181,33 @@ export function RoomsCatalog() {
               </div>
             )}
 
-            {allBusy && (
+            {outcome === "group" && (
               <div className="mt-6">
-                <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditSearch={focusSearch} />
+                <GroupStayNotice
+                  guests={guests}
+                  capacity={maxRoomCapacity(roomsOnSale(rooms, availability))}
+                  showHeading={false}
+                  onChangeGuests={focusGuests}
+                />
+              </div>
+            )}
+
+            {outcome === "allBusy" && (
+              <div className="mt-6">
+                <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={focusSearch} />
+              </div>
+            )}
+
+            {outcome === "noneForGuests" && checkIn && checkOut && (
+              <div className="mt-6">
+                <NoneForGuestsNotice
+                  checkIn={checkIn}
+                  checkOut={checkOut}
+                  guests={guests}
+                  smallCapacity={freeSmallCapacity(rooms, availability, guests)}
+                  onEditDates={focusSearch}
+                  onEditGuests={focusGuests}
+                />
               </div>
             )}
 
@@ -188,7 +226,8 @@ export function RoomsCatalog() {
                     checkIn={checkIn}
                     checkOut={checkOut}
                     onSelect={() => handleSelect(room.id)}
-                    onEditSearch={focusSearch}
+                    onEditDates={focusSearch}
+                    onEditGuests={focusGuests}
                   />
                 ))}
               </div>

@@ -1,4 +1,4 @@
-import { freeUnitsForStay } from "@/lib/availability";
+import { MAX_STAY_NIGHTS, freeUnitsForStay } from "@/lib/availability";
 import { getBookedRanges } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
@@ -30,11 +30,8 @@ export interface StayRequest {
 
 export type StayQuote = { ok: true; room: ResolvedRoom; totalPrice: number } | { ok: false; error: StayError };
 
-/**
- * Верхняя граница срока: проверка свободных номеров перебирает ночи, и запрос с выездом
- * «через сто лет» не должен заставлять сервер считать миллионы дат.
- */
-export const MAX_STAY_NIGHTS = 180;
+// Предел срока живёт в lib/availability.ts (модуль без базы): его называет и форма гостю.
+export { MAX_STAY_NIGHTS };
 
 /**
  * Серверная проверка и расчёт проживания — одна для формы на сайте, ручного создания и

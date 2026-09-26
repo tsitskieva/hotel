@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
-
-const CARRIED_PARAMS = ["checkIn", "checkOut", "adults", "children"];
+import { currentStayQuery } from "@/components/booking/stayParams";
 
 /* Логотип обычно ведёт на "/". Если в адресе текущей страницы уже есть даты/гости (например,
    их туда пишет RoomUrlSync на странице номера), несём их с собой на главную — так же, как это
@@ -18,15 +17,10 @@ export function HeaderLogoLink() {
   const router = useRouter();
 
   function handleClick(e: React.MouseEvent<HTMLAnchorElement>) {
-    const current = new URLSearchParams(window.location.search);
-    const carried = new URLSearchParams();
-    for (const key of CARRIED_PARAMS) {
-      const value = current.get(key);
-      if (value) carried.set(key, value);
-    }
-    if (carried.size === 0) return;
+    const carried = currentStayQuery();
+    if (!carried) return;
     e.preventDefault();
-    router.push(`/?${carried.toString()}`);
+    router.push(`/?${carried}`);
   }
 
   return (

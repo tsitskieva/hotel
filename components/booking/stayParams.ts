@@ -1,3 +1,20 @@
+/** Параметры поиска в адресе — их несут ссылки между главной, каталогом и страницами номеров */
+export const STAY_PARAM_KEYS = ["checkIn", "checkOut", "adults", "children"] as const;
+
+/**
+ * Поиск из адреса текущей страницы — в момент клика, а не при отрисовке: адрес дописывает
+ * BookingUrlWriter через history.replaceState, и читать его нужно свежим. Пусто — поиска нет.
+ */
+export function currentStayQuery(): string {
+  const current = new URLSearchParams(window.location.search);
+  const carried = new URLSearchParams();
+  for (const key of STAY_PARAM_KEYS) {
+    const value = current.get(key);
+    if (value) carried.set(key, value);
+  }
+  return carried.toString();
+}
+
 export interface StayParams {
   checkIn: string | null;
   checkOut: string | null;

@@ -4,11 +4,25 @@ import Image from "next/image";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { siteConfig } from "@/config/site.config";
-import { Button } from "@/components/ui/Button";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { formatDateRange, formatPrice, guestsLabel } from "@/components/booking/formatting";
+import {
+  formatDateRange,
+  formatPrice,
+  guestsGenitiveLabel,
+  guestsLabel,
+} from "@/components/booking/formatting";
 import { withStay } from "@/components/booking/stayParams";
+import { GroupStayNotice } from "@/components/booking/GroupStayNotice";
+import { AllBusyNotice, NoneForGuestsNotice } from "@/components/booking/SearchNotices";
+import {
+  freeSmallCapacity,
+  maxRoomCapacity,
+  outcomeHeading,
+  roomBlockReason,
+  roomsOnSale,
+  searchOutcome,
+} from "@/components/booking/roomReasons";
 
 function ChevronRightIcon() {
   return (
@@ -37,14 +51,17 @@ export function RoomOptionList() {
     selectedRoomId,
     setSelectedRoomId,
     availability,
+    guests,
   } = useBooking();
 
   const [showAll, setShowAll] = useState(false);
   const groupName = useId();
   const headingId = useId();
 
-  const { status, unavailableRoomIds } = availability;
-  const allBusy = status === "ready" && unavailableRoomIds.length === rooms.length;
+  const { status } = availability;
+  const outcome = searchOutcome(rooms, { availability, guests, hasDates: Boolean(checkIn && checkOut) });
+  const allBusy = outcome === "allBusy";
+  const statusTexts = siteConfig.booking.unavailable.roomStatus;
 
   const subtitle = [
     checkIn && checkOut ? formatDateRange(checkIn, checkOut) : null,
@@ -56,7 +73,7 @@ export function RoomOptionList() {
   return (
     <div>
       <h3 id={headingId} className="font-sans! text-base font-semibold">
-        Подходящие варианты
+        {outcomeHeading(outcome, guests) ?? siteConfig.booking.unavailable.list.available}
       </h3>
       <p className="mt-1 text-sm opacity-65">{subtitle}</p>
 
@@ -73,7 +90,17 @@ export function RoomOptionList() {
         >
           {rooms.map((room, index) => {
             const selected = room.id === selectedRoomId;
-            const unavailable = unavailableRoomIds.includes(room.id);
+            // Та же причина, что в каталоге: занят, мал для гостей или снят с продажи
+            const reason = roomBlockReason(room, { availability, guests });
+            const unavailable = reason !== null;
+            const reasonText =
+              reason === "busy"
+                ? statusTexts.busy
+                : reason === "capacity"
+                  ? statusTexts.capacity({ guestsLabel: guestsGenitiveLabel(room.capacity) })
+                  : reason === "withdrawn"
+                    ? statusTexts.withdrawn
+                    : null;
             /* На мобильном по умолчанию видна одна карточка — выбранная, а пока
                выбора нет (даты ещё проверяются) — первая в списке. */
             const visibleOnMobile = showAll || selected || (!selectedRoomId && index === 0);
@@ -133,15 +160,12 @@ export function RoomOptionList() {
                   <span className="flex-1 min-w-0 md:flex md:items-center md:gap-3">
                     <span className="block md:flex-1 md:min-w-0">
                       <span className="block font-semibold leading-tight md:truncate">{room.name}</span>
-                      {/* Вместимость сюда не выносим: на 1024 строка обрезалась,
-                          а о нехватке мест гость всё равно узнаёт из предупреждения
-                          под счётчиком гостей. */}
                       <span className="block mt-0.5 text-xs opacity-65 md:truncate">
                         {room.area} м² · {room.layoutDetail}
                       </span>
-                      <span className="block mt-0.5 text-xs opacity-65">
-                        {unavailable ? "Предварительно занят на эти даты" : room.highlight}
-                      </span>
+                      {/* Причина встаёт на место описания — так же, как в каталоге: номер, куда
+                          гости не помещаются, не выбирается, и строка говорит почему */}
+                      <span className="block mt-0.5 text-xs opacity-65">{reasonText ?? room.highlight}</span>
                     </span>
 
                     <span className="block mt-1 md:mt-0 md:shrink-0 md:text-right">
@@ -188,13 +212,26 @@ export function RoomOptionList() {
   );
 }
 
-/** Состояния проверки занятости: идёт / не удалось / всё занято. */
+/** Над списком: проверка идёт / не удалась / настоящая причина, почему выбрать нечего. */
 function AvailabilityNotice() {
   const { rooms } = useCatalog();
-  const { availability, retryAvailability, setStep } = useBooking();
-  const allBusy =
-    availability.status === "ready" &&
-    availability.unavailableRoomIds.length === rooms.length;
+  const { availability, retryAvailability, checkIn, checkOut, guests, requestDateFocus } = useBooking();
+  const outcome = searchOutcome(rooms, { availability, guests, hasDates: Boolean(checkIn && checkOut) });
+  const editDates = () => requestDateFocus("section", "dates");
+  const editGuests = () => requestDateFocus("section", "guests");
+
+  if (outcome === "group") {
+    return (
+      <div className="mt-4">
+        <GroupStayNotice
+          guests={guests}
+          capacity={maxRoomCapacity(roomsOnSale(rooms, availability))}
+          showHeading={false}
+          onChangeGuests={editGuests}
+        />
+      </div>
+    );
+  }
 
   if (availability.status === "loading") {
     return (
@@ -216,24 +253,25 @@ function AvailabilityNotice() {
     );
   }
 
-  if (allBusy) {
+  if (outcome === "allBusy") {
     return (
-      <div className="mt-4 rounded-xl border border-black/10 bg-accent-soft/40 px-4 py-4" role="status">
-        <p className="font-medium">На эти даты свободных номеров нет</p>
-        <p className="mt-1 text-sm opacity-70">
-          Попробуйте сдвинуть даты или напишите нам — подскажем ближайшие свободные.
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-4">
-          <Button size="sm" onClick={() => setStep("search")}>
-            Изменить даты
-          </Button>
-          <a
-            href={`tel:${siteConfig.contact.phone.replace(/[^+\d]/g, "")}`}
-            className="text-sm text-accent font-medium hover:brightness-110 transition"
-          >
-            {siteConfig.contact.phone}
-          </a>
-        </div>
+      <div className="mt-4">
+        <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={editDates} />
+      </div>
+    );
+  }
+
+  if (outcome === "noneForGuests" && checkIn && checkOut) {
+    return (
+      <div className="mt-4">
+        <NoneForGuestsNotice
+          checkIn={checkIn}
+          checkOut={checkOut}
+          guests={guests}
+          smallCapacity={freeSmallCapacity(rooms, availability, guests)}
+          onEditDates={editDates}
+          onEditGuests={editGuests}
+        />
       </div>
     );
   }

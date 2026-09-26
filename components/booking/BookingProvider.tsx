@@ -26,6 +26,9 @@ export type BookingStep = "search" | "rooms" | "contacts" | "success";
  */
 export type DateFocusTarget = "hero" | "section" | "rooms";
 
+/** Что открыть в полосе: календарь или выбор гостей («Изменить гостей» ведёт к гостям) */
+export type SearchFocusField = "dates" | "guests";
+
 export interface BookingResult {
   id: number;
   /**
@@ -82,10 +85,20 @@ interface BookingContextValue {
 
   availability: AvailabilityState;
   retryAvailability: () => void;
+  /** Сервер ответил при отправке, что категорию сняли с продажи — дальше она не выбирается */
+  markRoomWithdrawn: (roomId: string) => void;
+
+  /**
+   * Почему форма вернулась с шага контактов на выбор номера: сервер отклонил заявку (даты
+   * заняли, категорию сняли). Показывается у выбора номера и уходит, как только гость
+   * поменял даты или номер.
+   */
+  submitNotice: string | null;
+  setSubmitNotice: (message: string | null) => void;
 
   /** Счётчик запросов фокуса; полоса дат реагирует на его изменение */
-  dateFocus: { target: DateFocusTarget; nonce: number } | null;
-  requestDateFocus: (target: DateFocusTarget) => void;
+  dateFocus: { target: DateFocusTarget; field: SearchFocusField; nonce: number } | null;
+  requestDateFocus: (target: DateFocusTarget, field?: SearchFocusField) => void;
   goToBooking: () => void;
 
   /**
@@ -185,13 +198,29 @@ export function BookingProvider({
   const [consent, setConsent] = useState(false);
   const [step, setStep] = useState<BookingStep>(initialStep);
   const [result, setResult] = useState<BookingResult | null>(null);
-  const [dateFocus, setDateFocus] = useState<{ target: DateFocusTarget; nonce: number } | null>(null);
+  const [dateFocus, setDateFocus] = useState<{
+    target: DateFocusTarget;
+    field: SearchFocusField;
+    nonce: number;
+  } | null>(null);
+  const [withdrawnRoomIds, setWithdrawnRoomIds] = useState<string[]>([]);
+  const [submitNotice, setSubmitNotice] = useState<string | null>(null);
 
-  const { availability, retryAvailability } = useRoomAvailability(checkIn, checkOut);
+  const { availability, retryAvailability } = useRoomAvailability(checkIn, checkOut, withdrawnRoomIds);
 
   const setDates = useCallback((nextCheckIn: string | null, nextCheckOut: string | null) => {
     setCheckIn(nextCheckIn);
     setCheckOut(nextCheckOut);
+    setSubmitNotice(null);
+  }, []);
+
+  const selectRoom = useCallback((roomId: string) => {
+    setSelectedRoomId(roomId);
+    setSubmitNotice(null);
+  }, []);
+
+  const markRoomWithdrawn = useCallback((roomId: string) => {
+    setWithdrawnRoomIds((current) => (current.includes(roomId) ? current : [...current, roomId]));
   }, []);
 
   const toggleUpsell = useCallback((serviceId: string) => {
@@ -202,8 +231,8 @@ export function BookingProvider({
     );
   }, []);
 
-  const requestDateFocus = useCallback((target: DateFocusTarget) => {
-    setDateFocus((current) => ({ target, nonce: (current?.nonce ?? 0) + 1 }));
+  const requestDateFocus = useCallback((target: DateFocusTarget, field: SearchFocusField = "dates") => {
+    setDateFocus((current) => ({ target, field, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
 
   const goToBooking = useCallback(() => {
@@ -231,6 +260,7 @@ export function BookingProvider({
     setContact("");
     setContactEmail("");
     setConsent(false);
+    setSubmitNotice(null);
     setStep(initialStep);
   }, [initialStep, setDates]);
 
@@ -249,7 +279,7 @@ export function BookingProvider({
       setChildren: setChildrenCount,
       guests,
       selectedRoomId,
-      setSelectedRoomId,
+      setSelectedRoomId: selectRoom,
       lockRoom,
       upsellIds,
       toggleUpsell,
@@ -268,6 +298,9 @@ export function BookingProvider({
       resetBooking,
       availability,
       retryAvailability,
+      markRoomWithdrawn,
+      submitNotice,
+      setSubmitNotice,
       dateFocus,
       requestDateFocus,
       goToBooking,
@@ -282,6 +315,7 @@ export function BookingProvider({
       childrenCount,
       guests,
       selectedRoomId,
+      selectRoom,
       lockRoom,
       upsellIds,
       toggleUpsell,
@@ -294,6 +328,8 @@ export function BookingProvider({
       resetBooking,
       availability,
       retryAvailability,
+      markRoomWithdrawn,
+      submitNotice,
       dateFocus,
       requestDateFocus,
       goToBooking,

@@ -8,6 +8,7 @@ import {
   formatDateRange,
   formatPrice,
   guestsGenitive,
+  guestsGenitiveLabel,
   nightsWord,
 } from "@/components/booking/formatting";
 import { AreaIcon, BedIcon, CapacityIcon, SignatureIcon } from "@/components/rooms/RoomIcons";
@@ -28,8 +29,10 @@ interface Props {
   checkIn: string | null;
   checkOut: string | null;
   onSelect: () => void;
-  /** Возврат к поисковой панели: и «Проверить даты», и «Изменить даты», и «Изменить гостей» */
-  onEditSearch: () => void;
+  /** Возврат к поисковой панели с открытым календарём: «Проверить даты», «Изменить даты» */
+  onEditDates: () => void;
+  /** «Изменить гостей» — к поисковой панели с открытым выбором гостей, не к календарю */
+  onEditGuests: () => void;
   /** Первая карточка списка — LCP страницы */
   priority?: boolean;
 }
@@ -70,9 +73,11 @@ export function RoomCatalogCard({
   checkIn,
   checkOut,
   onSelect,
-  onEditSearch,
+  onEditDates,
+  onEditGuests,
   priority = false,
 }: Props) {
+  const statusTexts = siteConfig.booking.unavailable.roomStatus;
   const images = [room.photo, ...room.gallery];
   const iconClassName = "w-[18px] h-[18px]";
 
@@ -96,7 +101,7 @@ export function RoomCatalogCard({
             images={images}
             roomName={room.name}
             href={href}
-            dimmed={status === "busy"}
+            dimmed={status === "busy" || status === "withdrawn"}
             priority={priority}
           />
         </div>
@@ -177,10 +182,12 @@ export function RoomCatalogCard({
                       </p>
                     )}
                   </>
+                ) : status === "withdrawn" ? (
+                  <p className="text-base font-semibold opacity-70">{statusTexts.withdrawn}</p>
                 ) : status === "capacity" ? (
                   <>
                     <p className="text-base font-semibold opacity-70">
-                      Вмещает до {room.capacity} {guestsGenitive(room.capacity)}
+                      {statusTexts.capacity({ guestsLabel: guestsGenitiveLabel(room.capacity) })}
                     </p>
                     <p className="mt-0.5 text-xs opacity-55">
                       от {formatPrice(room.pricePerNight)} / ночь
@@ -222,9 +229,9 @@ export function RoomCatalogCard({
                 <Button onClick={onSelect} className="w-full sm:w-auto shrink-0">
                   Выбрать номер
                 </Button>
-              ) : (
+              ) : status === "withdrawn" ? null : (
                 <Button
-                  onClick={onEditSearch}
+                  onClick={status === "capacity" ? onEditGuests : onEditDates}
                   variant={status === "idle" ? "accent" : "outline"}
                   className="w-full sm:w-auto shrink-0"
                 >

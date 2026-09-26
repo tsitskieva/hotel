@@ -627,6 +627,8 @@ export interface SiteConfig {
   directBooking: DirectBookingSection;
   /** Тексты страницы каталога /rooms */
   roomsPage: RoomsPageSection;
+  /** Страницы 404 */
+  notFound: NotFoundTexts;
   /** Страница услуг /services; нет ключа — страница показывает только крошки и футер */
   servicesPage?: ServicesPageSection;
   faq: FaqSection;
@@ -743,7 +745,121 @@ export interface SiteConfig {
      * не склоняется — оно приходит из данных клиента в любом падеже и без окончаний.
      */
     shareRequest: (parts: { id: number; hotelName: string }) => { title: string; text: string };
+    /** Номер занят, мал для гостей или снят с продажи — причина и следующий шаг для гостя */
+    unavailable: UnavailableTexts;
   };
+}
+
+/**
+ * Тексты для случаев, когда номер нельзя выбрать: занят на даты, не вмещает гостей, снят с
+ * продажи, или гостей больше, чем помещается в любой номер. Правило: сайт не говорит «нельзя»
+ * без причины и без следующего шага.
+ *
+ * Функции получают уже готовые подписи — числа со склонениями, даты словами, цену с валютой.
+ * Склоняет и форматирует компонент (components/booking/formatting.ts), здесь только фраза:
+ * иначе у каждого текста было бы своё склонение, и они разошлись бы.
+ *
+ * Метки `{phone}` и `{email}` подставляет компонент: контакт отеля должен остаться ссылкой
+ * (`tel:`, `mailto:`), а не текстом внутри строки — тот же приём, что у `messages.contactHint`.
+ *
+ * Подписи параметров:
+ *  guestsLabel   — «3 гостей», «1 гостя» (родительный падеж: «для 3 гостей», «до 3 гостей»)
+ *  datesLabel    — «10–13 ноября»
+ *  nightLabel    — «с 6 на 7 декабря»
+ *  dateLabel     — «6 декабря»
+ *  nightsLabel   — «3 ночи»
+ *  priceLabel    — «26 700 ₽»
+ */
+export interface UnavailableTexts {
+  /** Под календарём — только там, где календарь знает категорию */
+  calendar: {
+    /** Заезд выбран, впереди занятая ночь: до какой даты можно выехать */
+    checkOutLimit: (parts: { nightLabel: string; dateLabel: string }) => string;
+    /** Готовый диапазон (из ссылки или с другой формы) задевает занятую ночь */
+    rangeBlocked: (parts: { nightLabel: string }) => string;
+  };
+  /** Заголовки и общие сообщения над списком категорий (главная, каталог) */
+  list: {
+    /** Есть что выбрать */
+    available: string;
+    /** Заняты все категории */
+    allBusyHeading: string;
+    allBusyTitle: (parts: { datesLabel: string }) => string;
+    allBusyText: string;
+    /** Подходящие по вместимости заняты, остальные малы */
+    noneForGuestsHeading: (parts: { guestsLabel: string }) => string;
+    noneForGuestsText: (parts: { guestsLabel: string; datesLabel: string; smallCapacityLabel: string }) => string;
+    /** Кнопка звонка у общих сообщений */
+    contactAction: string;
+    /** Под кнопкой перехода к заявке, пока номер не выбран */
+    chooseRoomHint: string;
+    /** Под той же кнопкой, пока не выбраны даты */
+    chooseDatesHint: string;
+  };
+  /** Короткая причина у отдельной категории — строка списка на главной, карточка каталога */
+  roomStatus: {
+    busy: string;
+    capacity: (parts: { guestsLabel: string }) => string;
+    withdrawn: string;
+  };
+  /** Выбранный номер нельзя взять — страница номера, выдвижная панель, форма на главной */
+  room: {
+    busyHeading: string;
+    busyText: (parts: { datesLabel: string; roomName: string }) => string;
+    capacityHeading: (parts: { guestsLabel: string }) => string;
+    withdrawnHeading: string;
+    withdrawnText: string;
+    /** Заголовок списка свободных категорий */
+    freeOnDates: string;
+    freeForGuests: (parts: { guestsLabel: string }) => string;
+    /** Строка списка: «от 26 700 ₽ за 3 ночи» */
+    optionPrice: (parts: { priceLabel: string; nightsLabel: string }) => string;
+    /** Кнопка строки там, где категория меняется без перехода (панель, главная) */
+    optionChoose: string;
+    /** Свободных больше, чем показано */
+    allFreeLink: string;
+    noneFree: string;
+    noneForGuests: (parts: { guestsLabel: string }) => string;
+  };
+  /**
+   * Гостей больше, чем помещается в любой номер. Несколько номеров одной заявкой сайт пока
+   * не принимает (задача 11), поэтому действие — связаться с отелем. После задачи 11 меняются
+   * только `byPhone` / `byEmail` и само действие в компоненте, остальное остаётся.
+   */
+  group: {
+    heading: (parts: { guestsLabel: string }) => string;
+    capacity: (parts: { guestsLabel: string }) => string;
+    byPhone: string;
+    byEmail: string;
+    /** Подписи действия; `{phone}` / `{email}` — ссылка */
+    callAction: string;
+    writeAction: string;
+    /** Нейтральная подсказка в выборе гостей — не ошибка */
+    guestsHint: (parts: { guestsLabel: string }) => string;
+  };
+  /** Сервер отклонил заявку при отправке */
+  submit: {
+    unavailable: (parts: { roomName: string }) => string;
+    roomInactive: (parts: { roomName: string }) => string;
+    tooManyGuests: (parts: { guestsLabel: string }) => string;
+    pastDate: string;
+    invalidDates: (parts: { nightsLabel: string }) => string;
+    serviceInactive: string;
+    /** Сервер не принял поле, которого нет в форме контактов (даты, гости, номер) */
+    stayRejected: string;
+    /** Ответ сервера не разобран — сбой на его стороне; `{phone}` — ссылка */
+    serverDown: string;
+    /** Запрос не дошёл */
+    offline: string;
+    /** Любой другой отказ */
+    generic: string;
+  };
+}
+
+/** Страницы «не найдено» — общая и для снятого или несуществующего номера */
+export interface NotFoundTexts {
+  page: { title: string; heading: string; body: string; homeAction: string; roomsAction: string };
+  room: { title: string; heading: string; body: string; roomsAction: string };
 }
 
 /**

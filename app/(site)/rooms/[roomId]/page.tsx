@@ -31,8 +31,14 @@ export async function generateMetadata({
   params: Promise<{ roomId: string }>;
 }): Promise<Metadata> {
   const { roomId } = await params;
-  const room = siteConfig.rooms.find((r) => r.id === roomId);
-  return { title: room ? `${room.name} — ${siteConfig.business.name}` : siteConfig.business.name };
+  // Снятый с продажи номер отдаёт страницу «не найдено» — и заголовок вкладки ей под стать,
+  // а не название номера, которого для гостя нет
+  const room = getActiveRooms().find((r) => r.id === roomId);
+  return {
+    title: room
+      ? `${room.name} — ${siteConfig.business.name}`
+      : `${siteConfig.notFound.room.title} — ${siteConfig.business.name}`,
+  };
 }
 
 export default async function RoomPage({ params }: { params: Promise<{ roomId: string }> }) {

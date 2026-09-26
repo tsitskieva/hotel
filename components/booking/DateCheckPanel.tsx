@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { siteConfig } from "@/config/site.config";
+import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
 import { DateRangePicker } from "@/components/booking/DateRangePicker";
 import { Button } from "@/components/ui/Button";
-import { formatDateShort, guestsLabelFull } from "@/components/booking/formatting";
+import { formatDateShort, guestsGenitiveLabel, guestsLabelFull } from "@/components/booking/formatting";
+import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
 import {
   firstInvalidField,
   validateSearch,
@@ -114,6 +117,13 @@ export function DateCheckPanel({
     availability,
     dateFocus,
   } = useBooking();
+  const { rooms } = useCatalog();
+  const onSaleCapacity = maxRoomCapacity(roomsOnSale(rooms, availability));
+  // Не ошибка: поиск идёт, а о размещении группы говорит блок на месте результатов
+  const guestsHint =
+    onSaleCapacity > 0 && adults + children > onSaleCapacity
+      ? siteConfig.booking.unavailable.group.guestsHint({ guestsLabel: guestsGenitiveLabel(onSaleCapacity) })
+      : null;
 
   const [errors, setErrors] = useState<SearchErrors>({});
   const [guestsOpen, setGuestsOpen] = useState(false);
@@ -162,19 +172,27 @@ export function DateCheckPanel({
      подпись возвращается сама — сбрасывать флаг отдельно не нужно. */
   const checking = pending && availability.status === "loading";
 
-  // Запрос фокуса извне: переход по «Проверить даты» в шапке или из карточки номера.
+  // Запрос фокуса извне: переход по «Проверить даты» в шапке, из карточки номера или
+  // «Изменить гостей» — тогда фокус и раскрытие достаются выбору гостей, а не календарю.
   useEffect(() => {
     if (!dateFocus || dateFocus.target !== target) return;
     rootRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    fieldRefs.current.checkIn?.focus({ preventScroll: true });
+    const field = dateFocus.field === "guests" ? fieldRefs.current.guests : fieldRefs.current.checkIn;
+    field?.focus({ preventScroll: true });
   }, [dateFocus, target]);
 
-  // Открытие календаря на тот же запрос — состояние, подстроенное под изменение пропа,
-  // а не побочный эффект: без этого паттерна setState в эффекте выше открывал бы календарь
-  // заново на каждый ре-рендер, а не один раз на конкретный запрос фокуса.
+  // Раскрытие на тот же запрос — состояние, подстроенное под изменение пропа, а не побочный
+  // эффект: без этого паттерна setState в эффекте выше раскрывал бы панель заново на каждый
+  // ре-рендер, а не один раз на конкретный запрос фокуса.
   if (dateFocus && dateFocus.target === target && dateFocus.nonce !== handledFocusNonce) {
     setHandledFocusNonce(dateFocus.nonce);
-    setDatesOpen(true);
+    if (dateFocus.field === "guests") {
+      setGuestsOpen(true);
+      setDatesOpen(false);
+    } else {
+      setDatesOpen(true);
+      setGuestsOpen(false);
+    }
   }
 
   function focusField(field: SearchField) {
@@ -342,6 +360,7 @@ export function DateCheckPanel({
                 clearError("guests");
               }}
             />
+            {guestsHint && <p className="text-sm leading-snug text-foreground/75">{guestsHint}</p>}
           </div>
         )}
       </div>

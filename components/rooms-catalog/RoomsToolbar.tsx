@@ -24,8 +24,8 @@ interface Props {
   onSortChange: (sort: CatalogSort) => void;
   /** Сколько категорий показано после фильтров */
   shownCount: number;
-  /** Сколько из них свободно; null — доступность ещё не известна */
-  availableCount: number | null;
+  /** Заголовок по итогу поиска — называет настоящую причину (roomReasons.outcomeHeading) */
+  heading: string;
 }
 
 function toggleValue(list: string[], value: string): string[] {
@@ -70,9 +70,9 @@ export function RoomsToolbar({
   sort,
   onSortChange,
   shownCount,
-  availableCount,
+  heading,
 }: Props) {
-  const { checkIn, checkOut, adults, children, availability } = useBooking();
+  const { checkIn, checkOut, adults, children } = useBooking();
   const [panelOpen, setPanelOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -86,13 +86,6 @@ export function RoomsToolbar({
     document.addEventListener("mousedown", onClickOutside);
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, [panelOpen]);
-
-  let heading = "Все номера";
-  if (hasDates && availability.status === "loading") {
-    heading = "Проверяем доступность";
-  } else if (hasDates && availableCount !== null) {
-    heading = availableCount > 0 ? "Подходящие варианты" : "На эти даты всё занято";
-  }
 
   const showFeatureRow = controls.enabled && !controls.useFilterPanel && controls.features.length > 0;
   const showFilterButton =

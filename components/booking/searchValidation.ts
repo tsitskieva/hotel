@@ -1,9 +1,4 @@
-import { siteConfig } from "@/config/site.config";
 import { hotelToday } from "@/lib/dates";
-
-/** Сколько гостей вообще можно разместить в одном номере — бронь на несколько
- *  номеров система не поддерживает, поэтому это жёсткий предел формы. */
-export const MAX_ROOM_CAPACITY = Math.max(...siteConfig.rooms.map((room) => room.capacity));
 
 export interface SearchValues {
   checkIn: string | null;
@@ -17,7 +12,7 @@ export type SearchField = "checkIn" | "checkOut" | "guests";
 
 export type SearchErrors = Partial<Record<SearchField, string>>;
 
-export function validateSearch({ checkIn, checkOut, adults, children }: SearchValues): SearchErrors {
+export function validateSearch({ checkIn, checkOut, adults }: SearchValues): SearchErrors {
   const errors: SearchErrors = {};
 
   // Прошедшая дата — относительно «сегодня» ОТЕЛЯ, а не часов браузера гостя: гость из
@@ -35,10 +30,10 @@ export function validateSearch({ checkIn, checkOut, adults, children }: SearchVa
     errors.checkOut = "Дата выезда должна быть позже даты заезда";
   }
 
+  // Гостей больше, чем помещается в один номер, — не ошибка поиска: гость видит номера и
+  // блок о размещении группы (GroupStayNotice), а не тупик у поля.
   if (adults < 1) {
     errors.guests = "Нужен хотя бы один взрослый";
-  } else if (adults + children > MAX_ROOM_CAPACITY) {
-    errors.guests = `В одном номере размещаем до ${MAX_ROOM_CAPACITY} гостей — напишите нам, подберём несколько номеров`;
   }
 
   return errors;

@@ -45,8 +45,21 @@ export function responseTimeLabel(hours: number): string {
   return `${hours}${NBSP}${responseHoursGenitive(hours)}`;
 }
 
-/** Родительный падеж — после «до» и «для»: «до 2 гостей», «для 3 гостей», «для 1 гостя». */
-export const guestsGenitive = (n: number) => (n === 1 ? "гостя" : "гостей");
+/**
+ * Родительный падеж — после «до» и «для»: «до 2 гостей», «для 3 гостей», «для 1 гостя»,
+ * «для 21 гостя». Единственное число — у чисел на 1, кроме 11 (как «в течение 21 часа»).
+ */
+export const guestsGenitive = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "гостя" : "гостей");
+
+/** Число гостей для фраз «для …» и «до …»: «3 гостей», «1 гостя». Число и слово не разрываются. */
+export function guestsGenitiveLabel(n: number): string {
+  return `${n}${NBSP}${guestsGenitive(n)}`;
+}
+
+/** «3 ночи», «1 ночь», «7 ночей» */
+export function nightsLabel(n: number): string {
+  return `${n}${NBSP}${nightsWord(n)}`;
+}
 
 /** Для подписей и резюме: нулевых детей не показываем, строка короче. */
 export function guestsLabel(adults: number, children: number): string {
@@ -110,6 +123,19 @@ export function formatDateRange(checkIn: string, checkOut: string): string {
 /** Одна дата словами: «12 июня». Для фраз, где цифры через точку читались бы хуже. */
 export function formatDateLong(value: string): string {
   return toDate(value).toLocaleDateString("ru-RU", { ...UTC, day: "numeric", month: "long" });
+}
+
+/**
+ * Ночь проживания словами — «с 6 на 7 декабря», на стыке месяцев «с 31 декабря на 1 января».
+ * Ночь называется датой, в которую она начинается (как в lib/availability.ts).
+ */
+export function formatNightLabel(night: string): string {
+  const from = toDate(night);
+  const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
+  const toLabel = to.toLocaleDateString("ru-RU", { ...UTC, day: "numeric", month: "long" });
+  if (from.getUTCMonth() === to.getUTCMonth()) return `с ${from.getUTCDate()} на ${toLabel}`;
+  const fromLabel = from.toLocaleDateString("ru-RU", { ...UTC, day: "numeric", month: "long" });
+  return `с ${fromLabel} на ${toLabel}`;
 }
 
 /** Дата в том же виде, в каком её показывает поле ввода: 12.06.2026 */

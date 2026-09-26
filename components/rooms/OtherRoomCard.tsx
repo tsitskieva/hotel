@@ -1,12 +1,13 @@
 import Image from "next/image";
-import Link from "next/link";
+import { StayCarryLink } from "@/components/booking/StayCarryLink";
 import type { Room } from "@/types";
 
 /* Проще RoomCollectionCard с главной: фото/название/факты/цена/ссылка, без кнопки бронирования —
    смена номера со страницы номера идёт только через переход на другую страницу номера. */
 export function OtherRoomCard({ room }: { room: Room }) {
   return (
-    <Link
+    // Даты и гости, выбранные на этой странице, переходят на соседний номер
+    <StayCarryLink
       href={`/rooms/${room.id}`}
       className="group flex gap-4 rounded-2xl border border-black/8 p-3 hover:border-accent/40 transition"
     >
@@ -31,6 +32,6 @@ export function OtherRoomCard({ room }: { room: Room }) {
           <span className="text-sm text-accent font-medium">Смотреть номер →</span>
         </div>
       </div>
-    </Link>
+    </StayCarryLink>
   );
 }

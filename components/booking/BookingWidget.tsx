@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
@@ -15,8 +15,21 @@ import { PriceSummary } from "@/components/booking/PriceSummary";
 import { RoomOptionList } from "@/components/booking/RoomOptionList";
 import { UpsellList } from "@/components/booking/UpsellList";
 import { validateSearch } from "@/components/booking/searchValidation";
+import { GroupStayNotice } from "@/components/booking/GroupStayNotice";
+import { RoomUnavailablePanel } from "@/components/booking/RoomUnavailablePanel";
+import { HotelContactText } from "@/components/booking/HotelContactText";
+import {
+  maxRoomCapacity,
+  roomBlockReason,
+  roomsOnSale,
+  searchOutcome,
+} from "@/components/booking/roomReasons";
 import { fieldErrors } from "@/lib/apiErrors";
-import { guestsGenitive } from "@/components/booking/formatting";
+import { MAX_STAY_NIGHTS } from "@/lib/availability";
+import { guestsGenitiveLabel, nightsLabel } from "@/components/booking/formatting";
+
+/** Поля формы контактов: ошибку сервера по ним показывает само поле */
+const CONTACT_FIELDS = ["guestName", "contact", "contactEmail"];
 
 function LockIcon() {
   return (
@@ -68,6 +81,11 @@ export function BookingWidget({
     contact,
     contactEmail,
     availability,
+    retryAvailability,
+    markRoomWithdrawn,
+    submitNotice,
+    setSubmitNotice,
+    requestDateFocus,
     setResult,
   } = useBooking();
   const { room } = useBookingTotals();
@@ -75,8 +93,7 @@ export function BookingWidget({
 
   const { rooms } = useCatalog();
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [gateMessage, setGateMessage] = useState<string | null>(null);
+  const [error, setError] = useState<ReactNode>(null);
 
   // Единственное место, где виджет занимает всю ширину секции: только на главной
   // (variant="full" surface="card" — DirectBookingForm.tsx). В панели каталога и на
@@ -85,33 +102,46 @@ export function BookingWidget({
 
   const expanded = step !== "search";
   const showRoomList = variant === "full" && !lockRoom;
-  const unavailableIds = availability.unavailableRoomIds;
+  const texts = siteConfig.booking.unavailable;
 
   // Номер не выбирается автоматически — ни по умолчанию, ни при смене доступности:
   // гость выбирает его сам в списке (или уже пришёл с карточки конкретного номера).
 
   const searchErrors = validateSearch({ checkIn, checkOut, adults, children });
   const datesValid = Object.keys(searchErrors).length === 0 && nights > 0;
-  const roomUnavailable = room ? unavailableIds.includes(room.id) : false;
-  const capacityExceeded = room ? guests > room.capacity : false;
-  const canProceed = Boolean(room) && datesValid && !roomUnavailable && !capacityExceeded;
 
-  const roomThatFits = rooms.find(
-    (r) => r.capacity >= guests && !unavailableIds.includes(r.id)
-  );
+  // Гостей больше, чем помещается в любой номер в продаже, — блок для групп, а не причина
+  // у отдельного номера: другой номер тут не поможет
+  const onSaleCapacity = maxRoomCapacity(roomsOnSale(rooms, availability));
+  const groupStay = onSaleCapacity > 0 && guests > onSaleCapacity;
+  const reason = room && !groupStay ? roomBlockReason(room, { availability, guests }) : null;
+  const canProceed = Boolean(room) && datesValid && !groupStay && reason === null;
+
+  // Главная: выбирать в списке нечего (всё занято или не помещаются гости) — причину и выход
+  // уже назвало сообщение над списком, кнопка «Перейти к заявке» с подсказкой «выберите номер»
+  // только спорила бы с ним
+  const outcome = searchOutcome(rooms, { availability, guests, hasDates: nights > 0 });
+  const nothingToChoose = showRoomList && (outcome === "allBusy" || outcome === "noneForGuests");
+
+  // Кнопка без слов не бывает серой: пока идти дальше нельзя, под ней сказано почему
+  const proceedHint = !datesValid ? texts.list.chooseDatesHint : !room ? texts.list.chooseRoomHint : null;
+  const proceedHintId = useId();
+
+  const editDates = () => requestDateFocus("section", "dates");
+  const editGuests = () => requestDateFocus("section", "guests");
 
   function handleProceed() {
-    if (!canProceed) {
-      setGateMessage(
-        !datesValid
-          ? "Проверьте даты и количество гостей в строке выше."
-          : "Выберите подходящий вариант, который вмещает всех гостей."
-      );
-      return;
-    }
-    setGateMessage(null);
+    if (!canProceed) return;
     setError(null);
+    setSubmitNotice(null);
     setStep("contacts");
+  }
+
+  /** Отказ, из-за которого выбирать нужно заново: форма возвращается к выбору номера */
+  function backToRooms(message: string) {
+    setError(null);
+    setSubmitNotice(message);
+    setStep("rooms");
   }
 
   /**
@@ -140,17 +170,55 @@ export function BookingWidget({
         }),
       });
 
-      const data = await res.json();
+      // Ответ без JSON — сбой на стороне сервера, а не обрыв связи: гостю так и говорим
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        setError(<HotelContactText text={texts.submit.serverDown} />);
+        return;
+      }
 
       if (!res.ok) {
         const fields = fieldErrors(data);
-        if (Object.keys(fields).length > 0) return fields as Record<string, string>;
-        setError(
-          data.error === "unavailable"
-            ? "Эти даты уже заняты — выберите другие."
-            : "Не удалось отправить заявку. Проверьте данные и попробуйте ещё раз."
+        const contactErrors = Object.fromEntries(
+          Object.entries(fields).filter(([field]) => CONTACT_FIELDS.includes(field))
         );
-        return;
+        if (Object.keys(contactErrors).length > 0) return contactErrors as Record<string, string>;
+        // Сервер не принял то, чего в форме контактов нет (даты, гости, номер), — раньше
+        // такой отказ не показывался вовсе
+        if (Object.keys(fields).length > 0) {
+          setError(texts.submit.stayRejected);
+          return;
+        }
+
+        switch (data.error) {
+          case "unavailable":
+            // Пока гость заполнял форму, даты заняли: занятость проверяется заново, и у выбора
+            // номера видна причина — а для номера, который выбрать уже нельзя, варианты
+            retryAvailability();
+            backToRooms(texts.submit.unavailable({ roomName: room.name }));
+            return;
+          case "room_inactive":
+          case "unknown_room":
+            markRoomWithdrawn(room.id);
+            backToRooms(texts.submit.roomInactive({ roomName: room.name }));
+            return;
+          case "too_many_guests":
+            setError(texts.submit.tooManyGuests({ guestsLabel: guestsGenitiveLabel(room.capacity) }));
+            return;
+          case "past_date":
+            setError(texts.submit.pastDate);
+            return;
+          case "invalid_dates":
+            setError(texts.submit.invalidDates({ nightsLabel: nightsLabel(MAX_STAY_NIGHTS) }));
+            return;
+          case "service_inactive":
+          case "unknown_service":
+            setError(texts.submit.serviceInactive);
+            return;
+          default:
+            setError(texts.submit.generic);
+            return;
+        }
       }
 
       setResult({
@@ -163,7 +231,7 @@ export function BookingWidget({
       });
       setStep("success");
     } catch {
-      setError("Не удалось отправить заявку. Проверьте соединение и попробуйте ещё раз.");
+      setError(texts.submit.offline);
     } finally {
       setSubmitting(false);
     }
@@ -210,6 +278,15 @@ export function BookingWidget({
                   exit={{ opacity: 0 }}
                   transition={stepTransition}
                 >
+                  {step === "rooms" && submitNotice && (
+                    <p
+                      role="alert"
+                      className="mb-5 rounded-xl border border-black/10 bg-accent-soft/50 px-4 py-3 text-sm"
+                    >
+                      {submitNotice}
+                    </p>
+                  )}
+
                   {step === "rooms" && (
                     <div
                       className={
@@ -233,39 +310,52 @@ export function BookingWidget({
                       >
                         <GuestCounter />
 
-                        {capacityExceeded && room && (
-                          <p className="rounded-lg bg-accent-soft/60 px-3 py-2 text-sm" role="status">
-                            «{room.name}» вмещает до {room.capacity} {guestsGenitive(room.capacity)}.{" "}
-                            {roomThatFits
-                              ? `Для ${guests} ${guestsGenitive(guests)} подойдёт «${roomThatFits.name}».`
-                              : "Напишите нам — подберём размещение."}
-                          </p>
+                        {nothingToChoose ? null : groupStay ? (
+                          /* На главной блок для групп уже стоит над списком номеров */
+                          !showRoomList && (
+                            <GroupStayNotice
+                              guests={guests}
+                              capacity={onSaleCapacity}
+                              onChangeGuests={editGuests}
+                            />
+                          )
+                        ) : room && reason ? (
+                          <RoomUnavailablePanel
+                            room={room}
+                            reason={reason}
+                            mode={lockRoom ? "link" : "switch"}
+                            onChangeDates={editDates}
+                            onChangeGuests={editGuests}
+                          />
+                        ) : (
+                          <>
+                            <UpsellList />
+                            <PriceSummary />
+
+                            <div>
+                              <Button
+                                emphasis="strong"
+                                onClick={handleProceed}
+                                className="w-full"
+                                disabled={!canProceed}
+                                aria-describedby={proceedHint ? proceedHintId : undefined}
+                              >
+                                {proceedLabel}
+                              </Button>
+
+                              {proceedHint && (
+                                <p id={proceedHintId} className="mt-2 text-center text-sm text-foreground/75">
+                                  {proceedHint}
+                                </p>
+                              )}
+
+                              <p className="mt-3 flex items-center justify-center gap-1.5 text-xs opacity-60">
+                                <LockIcon />
+                                {siteConfig.directBooking.assuranceNote}
+                              </p>
+                            </div>
+                          </>
                         )}
-
-                        <UpsellList />
-                        <PriceSummary />
-
-                        <div>
-                          <Button
-                            emphasis="strong"
-                            onClick={handleProceed}
-                            className="w-full"
-                            disabled={!canProceed}
-                          >
-                            {proceedLabel}
-                          </Button>
-
-                          <div aria-live="polite">
-                            {gateMessage && !canProceed && (
-                              <p className="mt-2 text-sm text-red-600">{gateMessage}</p>
-                            )}
-                          </div>
-
-                          <p className="mt-3 flex items-center justify-center gap-1.5 text-xs opacity-60">
-                            <LockIcon />
-                            {siteConfig.directBooking.assuranceNote}
-                          </p>
-                        </div>
                       </div>
                     </div>
                   )}

@@ -1,45 +1,7 @@
 "use client";
 
-import { siteConfig } from "@/config/site.config";
-import { formatDateRange } from "@/components/booking/formatting";
-import { Button } from "@/components/ui/Button";
-
-const telHref = `tel:${siteConfig.contact.phone.replace(/[^+\d]/g, "")}`;
-
-/**
- * На выбранные даты не свободно ничего. Не пустая страница: ниже всё равно показываются все
- * категории в состоянии «занято» — иначе кажется, что таких номеров у отеля вообще нет.
- */
-export function AllBusyNotice({
-  checkIn,
-  checkOut,
-  onEditSearch,
-}: {
-  checkIn: string | null;
-  checkOut: string | null;
-  onEditSearch: () => void;
-}) {
-  return (
-    <div className="rounded-2xl border border-black/10 bg-accent-soft/40 px-5 py-5 md:px-7 md:py-6" role="status">
-      <h3 className="text-xl font-semibold">
-        На {checkIn && checkOut ? formatDateRange(checkIn, checkOut) : "эти даты"} свободных номеров
-        нет
-      </h3>
-      <p className="mt-2 text-sm opacity-75 max-w-[560px]">
-        Попробуйте сдвинуть даты на день-два или напишите нам — подскажем ближайшие свободные
-        и поможем с размещением.
-      </p>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button size="sm" onClick={onEditSearch}>
-          Изменить даты
-        </Button>
-        <Button href={telHref} size="sm" variant="outline">
-          Связаться с отелем
-        </Button>
-      </div>
-    </div>
-  );
-}
+/* Сообщения «всё занято», «нет номеров для N гостей» и блок для групп — общие с главной,
+   в components/booking/SearchNotices.tsx и GroupStayNotice.tsx. */
 
 /**
  * Проверить занятость не удалось. Тон тот же, что в виджете на главной: это не тупик —
