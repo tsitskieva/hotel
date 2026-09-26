@@ -4,13 +4,7 @@ import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
-import {
-  formatDateRange,
-  formatPrice,
-  guestsLabel,
-  lineLabel,
-  nightsWord,
-} from "@/components/booking/formatting";
+import { formatPrice, lineLabel } from "@/components/booking/formatting";
 
 /**
  * `hintId` — у подсказки «чего не хватает»: кнопка «Перейти к заявке» ссылается на неё, пока
@@ -18,7 +12,7 @@ import {
  */
 export function PriceSummary({ hintId }: { hintId?: string }) {
   const { services } = useCatalog();
-  const { checkIn, checkOut, nights, guests, adults, children } = useBooking();
+  const { nights, guests } = useBooking();
   const { room, lines, total } = useBookingTotals();
 
   if (!room || nights <= 0) {
@@ -36,15 +30,7 @@ export function PriceSummary({ hintId }: { hintId?: string }) {
 
   return (
     <div className="border-t border-black/10 pt-3.5">
-      <h3 className="font-sans! text-base font-semibold">
-        Предварительная стоимость за {nights} {nightsWord(nights)}
-      </h3>
-      <p className="mt-0.5 text-xs opacity-60">
-        {checkIn && checkOut ? `${formatDateRange(checkIn, checkOut)} · ` : ""}
-        {guestsLabel(adults, children)}
-      </p>
-
-      <dl className="mt-3 space-y-1.5">
+      <dl className="space-y-1.5">
         {lines.map((line) => (
           <div
             key={line.serviceId ?? "room"}

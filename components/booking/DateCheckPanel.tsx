@@ -5,6 +5,7 @@ import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
 import { DateRangePicker } from "@/components/booking/DateRangePicker";
+import { StaySummary } from "@/components/booking/StaySummary";
 import { Button } from "@/components/ui/Button";
 import { formatDateShort, guestsGenitiveLabel, guestsLabelFull } from "@/components/booking/formatting";
 import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
@@ -50,7 +51,9 @@ function Stepper({
         <button
           type="button"
           onClick={() => onChange(Math.max(min, value - 1))}
-          className="w-8 h-8 rounded-full bg-accent-soft text-accent font-semibold hover:brightness-95"
+          disabled={value <= min}
+          className="w-8 h-8 rounded-full bg-accent-soft text-accent font-semibold hover:brightness-95
+            disabled:opacity-40 disabled:cursor-not-allowed"
           aria-label={`Уменьшить количество: ${label}`}
         >
           −
@@ -101,6 +104,21 @@ interface Props {
    * переносили «Выберите дату» на две строки.
    */
   narrow?: boolean;
+  /**
+   * Полоса умеет сворачиваться в компактную строку «даты · ночи · гости · Изменить», когда обе
+   * даты уже выбраны и гость сейчас с ней не работает (задача 15): "phone" — только уже 768px
+   * (главная, страница номера — там же полная полоса нужна на широком экране), "always" — на
+   * любой ширине (узкая выдвижная панель, 420px, где полная полоса и на компьютере тесная).
+   * Без пропа — прежнее поведение, полоса не сворачивается (карточка поиска, каталог).
+   */
+  collapse?: "phone" | "always";
+  /**
+   * Меняется на каждый шаг, после которого полосу нужно принудительно свернуть заново (переход
+   * к контактам, возврат к номеру по своей воле) — даже если гость перед этим её раскрывал.
+   * Автовозврат с контактов из-за отказа сервера или ставшего негодным номера ключ не меняет:
+   * гость только что редактировал полосу, и она должна остаться раскрытой.
+   */
+  collapseKey?: number;
 }
 
 export function DateCheckPanel({
@@ -111,6 +129,8 @@ export function DateCheckPanel({
   onCollapse,
   dense = false,
   narrow = false,
+  collapse,
+  collapseKey,
 }: Props) {
   // Столбиком — везде, где форма узкая независимо от ширины окна: панель и колонка номера
   const stacked = dense || narrow;
@@ -118,6 +138,7 @@ export function DateCheckPanel({
     checkIn,
     checkOut,
     setDates,
+    nights,
     adults,
     children,
     setAdults,
@@ -142,10 +163,17 @@ export function DateCheckPanel({
   // Какой nonce запроса фокуса уже обработан — без него открытие календаря на внешний
   // dateFocus повторялось бы на каждом ре-рендере, а не один раз на сам запрос.
   const [handledFocusNonce, setHandledFocusNonce] = useState<number | null>(null);
+  // Гость сам раскрыл свёрнутую строку («Изменить» или запрос фокуса извне) — полоса не должна
+  // схлопнуться обратно, пока он с ней работает (см. `compact` ниже).
+  const [manualExpand, setManualExpand] = useState(false);
+  // Свой счётчик «уже обработанного» collapseKey — тем же приёмом, что handledFocusNonce:
+  // без него смена пропа схлопывала бы полосу на каждом ре-рендере, а не один раз на переход.
+  const [handledCollapseKey, setHandledCollapseKey] = useState(collapseKey);
 
   const guestsRef = useRef<HTMLDivElement>(null);
   const datesRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
   const fieldRefs = useRef<Record<SearchField, HTMLElement | null>>({
     checkIn: null,
     checkOut: null,
@@ -196,6 +224,9 @@ export function DateCheckPanel({
   // ре-рендер, а не один раз на конкретный запрос фокуса.
   if (dateFocus && dateFocus.target === target && dateFocus.nonce !== handledFocusNonce) {
     setHandledFocusNonce(dateFocus.nonce);
+    // Запрос пришёл на свёрнутую строку — без этого дропдауны открывались бы у полей,
+    // которых в компактной строке нет вовсе.
+    setManualExpand(true);
     if (dateFocus.field === "guests") {
       setGuestsOpen(true);
       setDatesOpen(false);
@@ -203,6 +234,32 @@ export function DateCheckPanel({
       setDatesOpen(true);
       setGuestsOpen(false);
     }
+  }
+
+  // Смена collapseKey — принудительно свернуть заново (см. описание пропа в Props):
+  // тот же паттерн «состояние, подстроенное под проп», что и выше.
+  if (collapseKey !== undefined && collapseKey !== handledCollapseKey) {
+    setHandledCollapseKey(collapseKey);
+    setManualExpand(false);
+  }
+
+  // Компактная строка вместо полной полосы: обе даты выбраны, гость сейчас с полосой не
+  // работает. Без checkIn/checkOut схлопывать нечего — показывать «Изменить» не над чем.
+  // Только для variant="bar" — card это раскрытая карточка поиска, к моменту, когда обе даты
+  // готовы, форма уже перешла на шаг с вариантом bar (см. описание пропа `collapse`).
+  const compact = isBar && Boolean(collapse) && Boolean(checkIn && checkOut) && !manualExpand;
+  // Видимость компактной строки: "always" — на любой ширине, "phone" — только уже 768px
+  // (на md+ полная полоса показана всегда, независимо от compact — см. её className ниже).
+  const collapseWidthClassName = collapse === "always" ? "" : "md:hidden";
+
+  function expandBar() {
+    setManualExpand(true);
+    requestAnimationFrame(() => fieldRefs.current.checkIn?.focus());
+  }
+
+  function collapseBar() {
+    setManualExpand(false);
+    requestAnimationFrame(() => editButtonRef.current?.focus());
   }
 
   function focusField(field: SearchField) {
@@ -236,17 +293,45 @@ export function DateCheckPanel({
   const errorId = (field: SearchField) => `${errorIdPrefix}-${field}`;
 
   return (
-    <div
-      ref={rootRef}
-      aria-live="polite"
-      className={
-        isBar
-          ? `flex flex-col gap-4 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6 ${
-              dense ? "md:px-5 md:pt-5" : stacked ? "" : "lg:flex-row lg:items-end lg:gap-8"
-            }`
-          : "rounded-xl bg-card shadow-lg p-5 md:p-8 lg:px-12 lg:py-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:gap-10"
-      }
-    >
+    <div ref={rootRef} aria-live="polite">
+      {/* Компактная строка вместо полной полосы (задача 15): обе даты выбраны, гость сейчас
+          не редактирует. Полная полоса ниже остаётся в DOM и переключается чисто CSS-классами
+          (см. collapseWidthClassName и её обратную пару в className полосы) — без JS-медиазапроса,
+          и работает уже при первой отрисовке, до гидрации. */}
+      {compact && (
+        <div
+          className={`flex items-center justify-between gap-4 px-5 py-5 md:px-8 ${collapseWidthClassName}`}
+        >
+          <StaySummary
+            checkIn={checkIn as string}
+            checkOut={checkOut as string}
+            nights={nights}
+            adults={adults}
+            childrenCount={children}
+            className="min-w-0 truncate text-sm"
+          />
+          <button
+            ref={editButtonRef}
+            type="button"
+            onClick={expandBar}
+            aria-expanded={false}
+            className="shrink-0 rounded-xl border border-accent/40 text-accent px-4 py-2 text-sm font-medium
+              hover:bg-accent-soft/60 transition"
+          >
+            {siteConfig.booking.cta.editSearch}
+          </button>
+        </div>
+      )}
+
+      <div
+        className={
+          isBar
+            ? `flex flex-col gap-4 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6 ${
+                dense ? "md:px-5 md:pt-5" : stacked ? "" : "lg:flex-row lg:items-end lg:gap-8"
+              } ${compact ? (collapse === "always" ? "hidden" : "max-md:hidden") : ""}`
+            : "rounded-xl bg-card shadow-lg p-5 md:p-8 lg:px-12 lg:py-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:gap-10"
+        }
+      >
       {/* Горизонтальная раскладка включается с lg, а не с md: на планшете
           (768–1023) три поля + кнопка в строку не помещаются.
           Заезд/Выезд визуально — два поля, технически — один диапазонный выбор:
@@ -398,17 +483,31 @@ export function DateCheckPanel({
         </Button>
       )}
 
+      {/* На телефоне при collapse="phone" её заменяет «Готово» ниже — сворачивает полосу в
+          компактную строку на месте, а не всю форму обратно к карточке поиска */}
       {isBar && onCollapse && (
         <button
           type="button"
           onClick={onCollapse}
-          className="shrink-0 self-start lg:self-end inline-flex items-center gap-1.5 pb-2 text-sm
+          className="hidden md:inline-flex shrink-0 self-start lg:self-end items-center gap-1.5 pb-2 text-sm
             text-accent font-medium hover:brightness-110 transition"
         >
           Изменить даты
           <ChevronDownIcon className="w-4 h-4 rotate-180" />
         </button>
       )}
+
+      {isBar && collapse && checkIn && checkOut && manualExpand && (
+        <button
+          type="button"
+          onClick={collapseBar}
+          className={`shrink-0 self-start lg:self-end inline-flex items-center gap-1.5 pb-2 text-sm
+            text-accent font-medium hover:brightness-110 transition ${collapseWidthClassName}`}
+        >
+          {siteConfig.booking.cta.doneEditing}
+        </button>
+      )}
+      </div>
     </div>
   );
 }

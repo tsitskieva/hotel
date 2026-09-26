@@ -46,3 +46,25 @@ export function withStay(path: string, stay: StayParams): string {
   const query = stayQuery(stay);
   return query ? `${path}?${query}` : path;
 }
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Есть ли в адресе (произвольном источнике параметров — текущий URL или ссылка на переход)
+ * полная пара дат заезда/выезда. Общая проверка для BookingUrlSync (подставляет даты в
+ * состояние формы) и DirectBookingForm (решает, открывать ли календарь по `#booking`
+ * автоматически, — см. задачу 15): обе стороны обязаны видеть «есть ли даты» одинаково,
+ * иначе форма на миг считает даты пустыми, хотя они уже есть в адресе, и раскрывает календарь
+ * поверх списка вариантов, который появится мгновением позже.
+ */
+export function hasStayDatesInSearch(params: Pick<URLSearchParams, "get">): boolean {
+  const checkIn = params.get("checkIn");
+  const checkOut = params.get("checkOut");
+  return (
+    checkIn !== null &&
+    checkOut !== null &&
+    ISO_DATE.test(checkIn) &&
+    ISO_DATE.test(checkOut) &&
+    checkIn < checkOut
+  );
+}

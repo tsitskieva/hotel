@@ -17,6 +17,7 @@ import { useRoomAvailability, type AvailabilityState } from "@/components/bookin
 import { useNearestStays, type NearestState } from "@/components/booking/useNearestStays";
 import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
 import { formatDateRange } from "@/components/booking/formatting";
+import { hasStayDatesInSearch } from "@/components/booking/stayParams";
 import { siteConfig } from "@/config/site.config";
 import { nightsBetween } from "@/lib/pricing";
 import type { BookingMode } from "@/lib/bookingMode";
@@ -129,8 +130,6 @@ interface BookingContextValue {
 
 const BookingContext = createContext<BookingContextValue | null>(null);
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 function parseCount(value: string | null, fallback: number, min: number): number {
   if (value === null) return fallback;
   const parsed = Number(value);
@@ -159,6 +158,7 @@ function BookingUrlSync() {
     const checkIn = searchParams.get("checkIn");
     const checkOut = searchParams.get("checkOut");
     const room = searchParams.get("room");
+    const datesValid = hasStayDatesInSearch(searchParams);
 
     // На странице номера номер зафиксирован путём (roomId), а не query — ?room= в URL
     // не должен тихо переопределять lockRoom.
@@ -173,14 +173,7 @@ function BookingUrlSync() {
     setAdults(adults);
     setChildren(children);
 
-    const datesValid =
-      checkIn !== null &&
-      checkOut !== null &&
-      ISO_DATE.test(checkIn) &&
-      ISO_DATE.test(checkOut) &&
-      checkIn < checkOut;
-
-    if (datesValid) {
+    if (datesValid && checkIn && checkOut) {
       setDates(checkIn, checkOut);
       setStep("rooms");
     }

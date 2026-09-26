@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { formatDateRange, guestsLabel, nightsWord } from "@/components/booking/formatting";
+import { StaySummary } from "@/components/booking/StaySummary";
 
 /**
  * Компактная закреплённая строка: появляется, когда полноразмерная форма поиска ушла из вида,
@@ -29,15 +29,14 @@ export function RoomsStickyBar({ visible, onEdit }: { visible: boolean; onEdit: 
         >
           <div className="px-6 md:px-12">
             <div className="max-w-[var(--container-width)] mx-auto h-14 flex items-center justify-between gap-4">
-              <p className="min-w-0 truncate text-sm">
-                <span className="font-medium">{formatDateRange(checkIn, checkOut)}</span>
-                <span className="opacity-65">
-                  {" · "}
-                  {nights} {nightsWord(nights)}
-                  {" · "}
-                  {guestsLabel(adults, children)}
-                </span>
-              </p>
+              <StaySummary
+                checkIn={checkIn}
+                checkOut={checkOut}
+                nights={nights}
+                adults={adults}
+                childrenCount={children}
+                className="min-w-0 truncate text-sm"
+              />
 
               <button
                 type="button"

@@ -10,7 +10,6 @@ import { useBookingTotals } from "@/components/booking/useBookingTotals";
 import { ConfirmationMessage } from "@/components/booking/ConfirmationMessage";
 import { ContactFields } from "@/components/booking/ContactFields";
 import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
-import { GuestCounter } from "@/components/booking/GuestCounter";
 import { PriceSummary } from "@/components/booking/PriceSummary";
 import { RoomOptionList } from "@/components/booking/RoomOptionList";
 import { UpsellList } from "@/components/booking/UpsellList";
@@ -150,11 +149,26 @@ export function BookingWidget({
     setFocusProceedNonce((n) => n + 1);
   };
 
+  // Полоса дат схлопывается в компактную строку заново на каждый обычный переход между шагами
+  // (см. `collapseKey` в DateCheckPanel), но НЕ на автовозврат ниже: там гость только что
+  // редактировал полосу, и она должна остаться раскрытой.
+  const [barCollapseKey, setBarCollapseKey] = useState(0);
+  const bumpBarCollapse = () => setBarCollapseKey((k) => k + 1);
+
   function handleProceed() {
     if (!canProceed) return;
     setError(null);
     setSubmitNotice(null);
+    bumpBarCollapse();
     setStep("contacts");
+  }
+
+  /** «← Вернуться к выбору номера» по своей воле — возврат по-другому: полоса сворачивается заново */
+  function handleBack() {
+    setError(null);
+    setSubmitNotice(null);
+    bumpBarCollapse();
+    setStep("rooms");
   }
 
   /** Отказ, из-за которого выбирать нужно заново: форма возвращается к выбору номера */
@@ -165,12 +179,47 @@ export function BookingWidget({
   }
 
   /**
+   * Шаг контактов: гость поправил даты или гостей в полосе (она видна и здесь), и выбранный
+   * номер перестал подходить — не дожидаемся отказа сервера при отправке, возвращаем к выбору
+   * номера с настоящей причиной сразу. Полосу при этом не сворачиваем: гость только что её
+   * редактировал (см. коллбэк ниже — без bumpBarCollapse, в отличие от handleProceed/handleBack).
+   *
+   * setState здесь — не побочный эффект внешней системы, а прямое следствие смены зависимостей
+   * (`groupStay`/`reason` посчитаны из контекста бронирования): тот же случай, что в Header.tsx.
+   */
+  useEffect(() => {
+    if (step !== "contacts") return;
+    const message = groupStay
+      ? siteConfig.booking.unavailable.contacts.returnedGroup
+      : room && reason
+        ? siteConfig.booking.unavailable.contacts.returnedRoom({ roomName: room.name })
+        : null;
+    if (message === null) return;
+    /* eslint-disable react-hooks/set-state-in-effect -- возврат к выбору номера должен
+       случиться сразу, как только правка в полосе сделала номер негодным, а не после
+       следующего действия гостя; событие-обработчик, который мог бы это вызвать, — сама
+       правка полосы дат несколькими шагами выше по дереву (DateCheckPanel), не этот компонент. */
+    setError(null);
+    setSubmitNotice(message);
+    setStep("rooms");
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [step, groupStay, room, reason, setError, setSubmitNotice, setStep]);
+
+  /**
    * Отправка заявки. Возвращает ошибки полей, если сервер их вернул, — показывает их у
    * полей сама форма контактов. Общая строка остаётся для того, что к полю не привязано:
    * занятые даты, обрыв связи, неизвестный отказ.
    */
   async function handleSubmit(): Promise<Record<string, string> | undefined> {
-    if (!room || !checkIn || !checkOut) return;
+    // Полоса дат теперь видна и редактируется на шаге контактов (задача 15) — гость мог начать
+    // менять даты, не закончить выбор и нажать «Отправить заявку». Раньше кнопка в этом случае
+    // молчала; теперь называет, чего не хватает, и переводит фокус в полосу.
+    if (!checkIn || !checkOut) {
+      setError(texts.submit.missingDates);
+      requestDateFocus("section", "dates");
+      return;
+    }
+    if (!room) return;
     setSubmitting(true);
     setError(null);
 
@@ -273,6 +322,10 @@ export function BookingWidget({
           onCollapse={variant === "full" ? () => setStep("search") : undefined}
           dense={surface === "panel"}
           narrow={variant === "narrow"}
+          // Панель (420px) тесная для полной полосы на любой ширине окна — сворачивается всегда;
+          // главная и страница номера сворачивают её только на телефоне (задача 15).
+          collapse={surface === "panel" ? "always" : "phone"}
+          collapseKey={barCollapseKey}
         />
       )}
 
@@ -331,8 +384,6 @@ export function BookingWidget({
                             : ""
                         }`}
                       >
-                        <GuestCounter />
-
                         {nothingToChoose ? null : groupStay ? (
                           /* На главной блок для групп уже стоит над списком номеров */
                           !showRoomList && (
@@ -386,6 +437,7 @@ export function BookingWidget({
                       submitting={submitting}
                       error={error}
                       wide={wide}
+                      onBack={handleBack}
                     />
                   )}
 

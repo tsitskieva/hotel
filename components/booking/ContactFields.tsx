@@ -53,6 +53,12 @@ interface Props {
   /** Общий отказ, не привязанный к полю. Может содержать ссылку на телефон отеля */
   error: React.ReactNode;
   /**
+   * «← Вернуться к выбору номера» — по своей воле, а не автовозврат из-за отказа сервера или
+   * ставшего негодным номера: тот возврат ведёт вызывающая сторона отдельно (BookingWidget) и
+   * заново сворачивает полосу дат (см. `collapseKey` в DateCheckPanel).
+   */
+  onBack: () => void;
+  /**
    * Раскладка в две колонки на lg: (поля слева, карточка номера/дат/цены справа) — только
    * на главной, где секция занимает всю ширину и одна узкая колонка оставляла пустую
    * половину. В панели каталога и на странице номера виджет и так в узкой колонке.
@@ -63,7 +69,7 @@ interface Props {
 /** Порядок обхода полей: в нём же ищется первое ошибочное, чтобы перевести на него фокус */
 const FIELD_ORDER: ContactField[] = ["guestName", "contact", "contactEmail", "consent"];
 
-export function ContactFields({ onSubmit, submitting, error, wide = false }: Props) {
+export function ContactFields({ onSubmit, submitting, error, wide = false, onBack }: Props) {
   const {
     guestName,
     setGuestName,
@@ -73,7 +79,6 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
     setContactEmail,
     consent,
     setConsent,
-    setStep,
   } = useBooking();
   const emailSettings = siteConfig.booking.guestEmail;
 
@@ -138,7 +143,7 @@ export function ContactFields({ onSubmit, submitting, error, wide = false }: Pro
     <div className={wide ? "" : "max-w-xl"}>
       <button
         type="button"
-        onClick={() => setStep("rooms")}
+        onClick={onBack}
         className="text-sm text-accent font-medium hover:brightness-110 transition"
       >
         ← Вернуться к выбору номера
