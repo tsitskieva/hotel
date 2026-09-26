@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
@@ -15,6 +15,7 @@ import {
 import { withStay } from "@/components/booking/stayParams";
 import { GroupStayNotice } from "@/components/booking/GroupStayNotice";
 import { AllBusyNotice, NoneForGuestsNotice } from "@/components/booking/SearchNotices";
+import { AnyNearestDates, RoomNearestDates } from "@/components/booking/NearestDates";
 import {
   freeSmallCapacity,
   maxRoomCapacity,
@@ -57,10 +58,15 @@ export function RoomOptionList() {
   const [showAll, setShowAll] = useState(false);
   const groupName = useId();
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // Выбраны предложенные даты: кнопка исчезла вместе с причиной — фокус на заголовок списка
+  const focusList = useCallback(() => {
+    requestAnimationFrame(() => headingRef.current?.focus());
+  }, []);
 
   const { status } = availability;
   const outcome = searchOutcome(rooms, { availability, guests, hasDates: Boolean(checkIn && checkOut) });
-  const allBusy = outcome === "allBusy";
   const statusTexts = siteConfig.booking.unavailable.roomStatus;
 
   const subtitle = [
@@ -72,47 +78,47 @@ export function RoomOptionList() {
 
   return (
     <div>
-      <h3 id={headingId} className="font-sans! text-base font-semibold">
+      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="font-sans! text-base font-semibold focus:outline-none">
         {outcomeHeading(outcome, guests) ?? siteConfig.booking.unavailable.list.available}
       </h3>
       <p className="mt-1 text-sm opacity-65">{subtitle}</p>
 
-      <AvailabilityNotice />
+      <AvailabilityNotice onDatesPicked={focusList} />
 
-      {!allBusy && (
-        <div
-          role="radiogroup"
-          aria-labelledby={headingId}
-          aria-busy={status === "loading"}
-          className={`mt-4 flex flex-col gap-2 transition-opacity ${
-            status === "loading" ? "opacity-60" : ""
-          }`}
-        >
-          {rooms.map((room, index) => {
-            const selected = room.id === selectedRoomId;
-            // Та же причина, что в каталоге: занят, мал для гостей или снят с продажи
-            const reason = roomBlockReason(room, { availability, guests });
-            const unavailable = reason !== null;
-            const reasonText =
-              reason === "busy"
-                ? statusTexts.busy
-                : reason === "capacity"
-                  ? statusTexts.capacity({ guestsLabel: guestsGenitiveLabel(room.capacity) })
-                  : reason === "withdrawn"
-                    ? statusTexts.withdrawn
-                    : null;
-            /* На мобильном по умолчанию видна одна карточка — выбранная, а пока
-               выбора нет (даты ещё проверяются) — первая в списке. */
-            const visibleOnMobile = showAll || selected || (!selectedRoomId && index === 0);
+      {/* Список остаётся и когда занято всё: иначе кажется, что таких номеров у отеля нет,
+          а у занятой категории видны её ближайшие свободные даты */}
+      <div
+        role="radiogroup"
+        aria-labelledby={headingId}
+        aria-busy={status === "loading"}
+        className={`mt-4 flex flex-col gap-2 transition-opacity ${
+          status === "loading" ? "opacity-60" : ""
+        }`}
+      >
+        {rooms.map((room, index) => {
+          const selected = room.id === selectedRoomId;
+          // Та же причина, что в каталоге: занят, мал для гостей или снят с продажи
+          const reason = roomBlockReason(room, { availability, guests });
+          const unavailable = reason !== null;
+          const reasonText =
+            reason === "busy"
+              ? statusTexts.busy
+              : reason === "capacity"
+                ? statusTexts.capacity({ guestsLabel: guestsGenitiveLabel(room.capacity) })
+                : reason === "withdrawn"
+                  ? statusTexts.withdrawn
+                  : null;
+          /* На мобильном по умолчанию видна одна карточка — выбранная, а пока
+             выбора нет (даты ещё проверяются) — первая в списке. */
+          const visibleOnMobile = showAll || selected || (!selectedRoomId && index === 0);
 
-            return (
+          return (
+            <div key={room.id} className={visibleOnMobile ? "" : "hidden lg:block"}>
               <div
-                key={room.id}
-                className={`group relative items-center gap-3 rounded-xl border p-2.5 md:p-3 transition-colors
+                className={`group relative flex items-center gap-3 rounded-xl border p-2.5 md:p-3 transition-colors
                   has-[input:checked]:border-accent/60 has-[input:checked]:bg-accent-soft/35
                   has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-accent/50
-                  ${unavailable ? "border-black/8 opacity-55" : "border-black/10 hover:border-accent/35"}
-                  ${visibleOnMobile ? "flex" : "hidden lg:flex"}`}
+                  ${unavailable ? "border-black/8 opacity-55" : "border-black/10 hover:border-accent/35"}`}
               >
                 <label
                   className={`flex flex-1 min-w-0 items-center gap-3 ${
@@ -185,20 +191,32 @@ export function RoomOptionList() {
                   <ChevronRightIcon />
                 </Link>
               </div>
-            );
-          })}
-        </div>
-      )}
+              {/* Вне приглушённой строки: даты — действие, а не часть недоступного варианта */}
+              {/* Занято всё — общий блок над списком уже предлагает даты; под каждой строкой
+                  повторилась бы та же лента. Выбор даты у строки выбирает и этот номер. */}
+              {reason === "busy" && outcome !== "allBusy" && (
+                <RoomNearestDates
+                  roomId={room.id}
+                  onPicked={() => {
+                    setSelectedRoomId(room.id);
+                    focusList();
+                  }}
+                  showNote={outcome !== "noneForGuests"}
+                  className="mt-2 mb-1 px-1"
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
 
-      {!allBusy && (
-        <button
-          type="button"
-          onClick={() => setShowAll((v) => !v)}
-          className="lg:hidden mt-3 text-sm text-accent font-medium"
-        >
-          {showAll ? "Свернуть список ↑" : "Показать другие номера ↓"}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => setShowAll((v) => !v)}
+        className="lg:hidden mt-3 text-sm text-accent font-medium"
+      >
+        {showAll ? "Свернуть список ↑" : "Показать другие номера ↓"}
+      </button>
 
       {/* Каталог сравнивает категории построчно — даты и гостей несём с собой в query. */}
       <Link
@@ -213,7 +231,7 @@ export function RoomOptionList() {
 }
 
 /** Над списком: проверка идёт / не удалась / настоящая причина, почему выбрать нечего. */
-function AvailabilityNotice() {
+function AvailabilityNotice({ onDatesPicked }: { onDatesPicked: () => void }) {
   const { rooms } = useCatalog();
   const { availability, retryAvailability, checkIn, checkOut, guests, requestDateFocus } = useBooking();
   const outcome = searchOutcome(rooms, { availability, guests, hasDates: Boolean(checkIn && checkOut) });
@@ -256,7 +274,9 @@ function AvailabilityNotice() {
   if (outcome === "allBusy") {
     return (
       <div className="mt-4">
-        <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={editDates} />
+        <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={editDates}>
+          <AnyNearestDates onPicked={onDatesPicked} />
+        </AllBusyNotice>
       </div>
     );
   }
@@ -271,7 +291,9 @@ function AvailabilityNotice() {
           smallCapacity={freeSmallCapacity(rooms, availability, guests)}
           onEditDates={editDates}
           onEditGuests={editGuests}
-        />
+        >
+          <AnyNearestDates onPicked={onDatesPicked} />
+        </NoneForGuestsNotice>
       </div>
     );
   }

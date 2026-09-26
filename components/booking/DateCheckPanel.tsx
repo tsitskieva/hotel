@@ -95,6 +95,12 @@ interface Props {
    * независимо от размера окна.
    */
   dense?: boolean;
+  /**
+   * Та же раскладка столбиком (даты в две колонки, гости под ними), но с обычными отступами —
+   * узкая колонка на странице номера. На широком экране колонка около 550 px, и три поля в ряд
+   * переносили «Выберите дату» на две строки.
+   */
+  narrow?: boolean;
 }
 
 export function DateCheckPanel({
@@ -104,7 +110,10 @@ export function DateCheckPanel({
   onSubmitSuccess,
   onCollapse,
   dense = false,
+  narrow = false,
 }: Props) {
+  // Столбиком — везде, где форма узкая независимо от ширины окна: панель и колонка номера
+  const stacked = dense || narrow;
   const {
     checkIn,
     checkOut,
@@ -116,6 +125,7 @@ export function DateCheckPanel({
     selectedRoomId,
     availability,
     dateFocus,
+    pickDates,
   } = useBooking();
   const { rooms } = useCatalog();
   const onSaleCapacity = maxRoomCapacity(roomsOnSale(rooms, availability));
@@ -218,8 +228,10 @@ export function DateCheckPanel({
     setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
   }
 
-  const labelClassName = `block mb-1 ${isBar ? "text-xs" : "text-xs md:text-sm"} text-foreground/65`;
-  const dateValueClassName = `block font-medium ${isBar ? "text-base" : "text-base md:text-lg"}`;
+  // Подпись и значение поля не переносятся: «Выберите дату» в две строки ломает ряд полей.
+  // truncate — страховка для экранов уже 375 px, а не способ спрятать текст
+  const labelClassName = `block mb-1 truncate ${isBar ? "text-xs" : "text-xs md:text-sm"} text-foreground/65`;
+  const dateValueClassName = `block truncate font-medium ${isBar ? "text-base" : "text-base md:text-lg"}`;
 
   const errorId = (field: SearchField) => `${errorIdPrefix}-${field}`;
 
@@ -230,7 +242,7 @@ export function DateCheckPanel({
       className={
         isBar
           ? `flex flex-col gap-4 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6 ${
-              dense ? "md:px-5 md:pt-5" : "lg:flex-row lg:items-end lg:gap-8"
+              dense ? "md:px-5 md:pt-5" : stacked ? "" : "lg:flex-row lg:items-end lg:gap-8"
             }`
           : "rounded-xl bg-card shadow-lg p-5 md:p-8 lg:px-12 lg:py-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:gap-10"
       }
@@ -242,7 +254,7 @@ export function DateCheckPanel({
       <div
         ref={datesRef}
         className={`relative grid grid-cols-2 gap-4 ${
-          dense ? "" : "lg:flex lg:gap-6 lg:flex-[2] lg:min-w-0"
+          stacked ? "" : "lg:flex lg:gap-6 lg:flex-[2] lg:min-w-0"
         }`}
       >
         <div className="min-w-0 lg:flex-1">
@@ -301,12 +313,22 @@ export function DateCheckPanel({
                 // Календарь не закрывается сам после выбора диапазона — гость закрывает его
                 // кликом снаружи (см. click-outside эффект выше для datesRef).
               }}
+              onSuggestedPick={(nextCheckIn, nextCheckOut) => {
+                // Предложенные даты — выбор готового диапазона: календарь закрывается, фокус
+                // возвращается в поле, откуда он открывался
+                pickDates(nextCheckIn, nextCheckOut);
+                clearError("checkIn");
+                clearError("checkOut");
+                setDatesOpen(false);
+                fieldRefs.current.checkIn?.focus();
+              }}
             />
           </div>
         )}
       </div>
 
-      <div ref={guestsRef} className={`relative ${dense ? "" : "lg:flex-1 lg:min-w-[210px]"}`}>
+      {/* 230 px — чтобы «2 взрослых, 1 ребёнок» в ряду на 1024 px помещалось целиком */}
+      <div ref={guestsRef} className={`relative ${stacked ? "" : "lg:flex-1 lg:min-w-[230px]"}`}>
         <button
           ref={(node) => {
             fieldRefs.current.guests = node;
@@ -321,10 +343,10 @@ export function DateCheckPanel({
             focus:outline-none focus:border-accent transition-colors
             ${errors.guests ? "border-red-500" : "border-black/15"}`}
         >
-          <span className="block">
+          <span className="block min-w-0">
             <span className={labelClassName}>Гости</span>
             <span
-              className={`block font-medium md:whitespace-nowrap ${isBar ? "text-base" : "text-base md:text-lg"}`}
+              className={`block truncate font-medium ${isBar ? "text-base" : "text-base md:text-lg"}`}
             >
               {guestsLabelFull(adults, children)}
             </span>

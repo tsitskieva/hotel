@@ -15,6 +15,7 @@ import { AreaIcon, BedIcon, CapacityIcon, SignatureIcon } from "@/components/roo
 import { bedValueForDisplay } from "@/components/rooms/formatting";
 import { CheckIcon } from "@/components/rooms-catalog/CatalogIcons";
 import { RoomCardPhotos } from "@/components/rooms-catalog/RoomCardPhotos";
+import { RoomNearestDates } from "@/components/booking/NearestDates";
 import { isSelectable, type RoomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
 import type { Room } from "@/types";
 
@@ -33,6 +34,10 @@ interface Props {
   onEditDates: () => void;
   /** «Изменить гостей» — к поисковой панели с открытым выбором гостей, не к календарю */
   onEditGuests: () => void;
+  /** Выбраны предложенные даты этой категории: даты уже сменены, дальше — выбрать и её */
+  onDatesPicked: () => void;
+  /** Оговорка «даты предварительные» уже стоит в общем сообщении над списком */
+  nearestNoteShown?: boolean;
   /** Первая карточка списка — LCP страницы */
   priority?: boolean;
 }
@@ -75,6 +80,8 @@ export function RoomCatalogCard({
   onSelect,
   onEditDates,
   onEditGuests,
+  onDatesPicked,
+  nearestNoteShown = false,
   priority = false,
 }: Props) {
   const statusTexts = siteConfig.booking.unavailable.roomStatus;
@@ -95,7 +102,11 @@ export function RoomCatalogCard({
         selected ? "border-accent shadow-sm" : "border-black/8"
       }`}
     >
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,44fr)_minmax(0,56fr)] lg:h-[360px]">
+      {/* Минимальная, а не фиксированная высота: на 1024 px текстовая колонка не помещалась в
+          360 px, и цена с кнопкой «Выбрать номер» обрезались; у занятой категории на месте чипов
+          особенностей — ближайшие свободные даты, они выше. Карточки не ниже 360 px, но ничего
+          не срезается. */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,44fr)_minmax(0,56fr)] lg:min-h-[360px]">
         <div className="relative aspect-[4/3] lg:aspect-auto lg:h-full">
           <RoomCardPhotos
             images={images}
@@ -151,17 +162,28 @@ export function RoomCatalogCard({
             />
           </div>
 
-          <ul className="mt-4 flex flex-wrap gap-2">
-            {room.keyFeatures.map((feature) => (
-              <li
-                key={feature}
-                className="inline-flex items-center gap-1.5 rounded-full border border-black/10 px-3 py-1 text-xs"
-              >
-                <CheckIcon className="w-3 h-3 text-accent shrink-0" />
-                {feature}
-              </li>
-            ))}
-          </ul>
+          {/* Занятой категории важнее ближайшие свободные даты, чем её особенности: они встают
+              на место чипов, и высота карточки остаётся прежней */}
+          {status === "busy" ? (
+            <RoomNearestDates
+              roomId={room.id}
+              onPicked={onDatesPicked}
+              showNote={!nearestNoteShown}
+              className="mt-4"
+            />
+          ) : (
+            <ul className="mt-4 flex flex-wrap gap-2">
+              {room.keyFeatures.map((feature) => (
+                <li
+                  key={feature}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-black/10 px-3 py-1 text-xs"
+                >
+                  <CheckIcon className="w-3 h-3 text-accent shrink-0" />
+                  {feature}
+                </li>
+              ))}
+            </ul>
+          )}
 
           <div className="mt-auto pt-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
             <Link

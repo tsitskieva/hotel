@@ -14,6 +14,10 @@ import {
 import { useSearchParams } from "next/navigation";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useRoomAvailability, type AvailabilityState } from "@/components/booking/useRoomAvailability";
+import { useNearestStays, type NearestState } from "@/components/booking/useNearestStays";
+import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
+import { formatDateRange } from "@/components/booking/formatting";
+import { siteConfig } from "@/config/site.config";
 import { nightsBetween } from "@/lib/pricing";
 import type { BookingMode } from "@/lib/bookingMode";
 
@@ -87,6 +91,18 @@ interface BookingContextValue {
   retryAvailability: () => void;
   /** Сервер ответил при отправке, что категорию сняли с продажи — дальше она не выбирается */
   markRoomWithdrawn: (roomId: string) => void;
+
+  /** Ближайшие свободные даты той же длины — ищутся, когда что-то занято на выбранные даты */
+  nearest: NearestState;
+  /**
+   * «Выбрать эти даты» из предложенных: меняет даты во всей форме (и заново проверяет все
+   * категории — занятость следует за датами) и объявляет смену скринридеру.
+   */
+  pickDates: (checkIn: string, checkOut: string) => void;
+  /** Короткое объявление для скринридера — то, что изменилось на месте без перехода */
+  announce: (message: string) => void;
+  /** Текущее объявление — его выводит BookingAnnouncer */
+  announcement: string;
 
   /**
    * Почему форма вернулась с шага контактов на выбор номера: сервер отклонил заявку (даты
@@ -206,7 +222,24 @@ export function BookingProvider({
   const [withdrawnRoomIds, setWithdrawnRoomIds] = useState<string[]>([]);
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
 
+  const [announcement, setAnnouncement] = useState("");
+
+  const { rooms } = useCatalog();
   const { availability, retryAvailability } = useRoomAvailability(checkIn, checkOut, withdrawnRoomIds);
+
+  // Другие даты имеют смысл, когда что-то занято по датам; группе больше вместимости любого
+  // номера они не помогут — у неё свой блок
+  const onSaleCapacity = maxRoomCapacity(roomsOnSale(rooms, availability));
+  const nearest = useNearestStays({
+    checkIn,
+    checkOut,
+    guests: adults + childrenCount,
+    needed:
+      availability.status === "ready" &&
+      availability.unavailableRoomIds.length > 0 &&
+      adults + childrenCount <= onSaleCapacity,
+    busyKey: availability.unavailableRoomIds.join(","),
+  });
 
   const setDates = useCallback((nextCheckIn: string | null, nextCheckOut: string | null) => {
     setCheckIn(nextCheckIn);
@@ -218,6 +251,24 @@ export function BookingProvider({
     setSelectedRoomId(roomId);
     setSubmitNotice(null);
   }, []);
+
+  const announce = useCallback((message: string) => {
+    // Тот же текст подряд скринридер не зачитал бы — сначала очищаем область
+    setAnnouncement("");
+    requestAnimationFrame(() => setAnnouncement(message));
+  }, []);
+
+  const pickDates = useCallback(
+    (nextCheckIn: string, nextCheckOut: string) => {
+      setDates(nextCheckIn, nextCheckOut);
+      announce(
+        siteConfig.booking.unavailable.nearest.datesChanged({
+          datesLabel: formatDateRange(nextCheckIn, nextCheckOut),
+        })
+      );
+    },
+    [setDates, announce]
+  );
 
   const markRoomWithdrawn = useCallback((roomId: string) => {
     setWithdrawnRoomIds((current) => (current.includes(roomId) ? current : [...current, roomId]));
@@ -299,6 +350,10 @@ export function BookingProvider({
       availability,
       retryAvailability,
       markRoomWithdrawn,
+      nearest,
+      pickDates,
+      announce,
+      announcement,
       submitNotice,
       setSubmitNotice,
       dateFocus,
@@ -329,6 +384,10 @@ export function BookingProvider({
       availability,
       retryAvailability,
       markRoomWithdrawn,
+      nearest,
+      pickDates,
+      announce,
+      announcement,
       submitNotice,
       dateFocus,
       requestDateFocus,
@@ -343,7 +402,22 @@ export function BookingProvider({
         <BookingUrlSync />
       </Suspense>
       {children}
+      <BookingAnnouncer />
     </BookingContext.Provider>
+  );
+}
+
+/**
+ * Область объявлений для скринридера: что изменилось на месте без перехода — даты выбраны из
+ * предложенных, категория сменена. Одна стоит в провайдере; вторая — внутри выдвижной панели:
+ * панель модальная (aria-modal), и объявление за её пределами скринридер может не зачитать.
+ */
+export function BookingAnnouncer() {
+  const { announcement } = useBooking();
+  return (
+    <p className="sr-only" role="status">
+      {announcement}
+    </p>
   );
 }
 

@@ -98,3 +98,26 @@ h4 {
   --rdp-day-height: 2.5rem !important;
   --rdp-day-width: 2.5rem !important;
 }
+
+/* Занятые дни в календаре с известной категорией (задача 16): гость ещё до выбора заезда
+   должен видеть, что день занят, а не прошёл. Прошедшие дни приглушены прозрачностью
+   библиотеки (--rdp-disabled-opacity); занятые — без приглушения, зачёркнуты, текст
+   основного цвета на 72% (контраст выше 4,5:1 на белом — раздел 13). Зачёркивание, а не
+   только цвет: отличие видно и без различения цветов. Образец в пометке под календарём —
+   тот же вид. */
+.rdp-root .rdp-booked:not(.rdp-selected) {
+  opacity: 1;
+}
+
+.rdp-root .rdp-booked:not(.rdp-selected) .rdp-day_button,
+.booked-legend-sample {
+  color: color-mix(in oklab, var(--foreground) 72%, var(--card));
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.booked-legend-sample {
+  display: inline-block;
+  min-width: 1.5rem;
+  text-align: center;
+}

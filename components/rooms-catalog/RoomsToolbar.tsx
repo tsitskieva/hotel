@@ -26,6 +26,8 @@ interface Props {
   shownCount: number;
   /** Заголовок по итогу поиска — называет настоящую причину (roomReasons.outcomeHeading) */
   heading: string;
+  /** Сюда переводится фокус после выбора предложенных дат: кнопка исчезает вместе с причиной */
+  headingRef?: React.Ref<HTMLHeadingElement>;
 }
 
 function toggleValue(list: string[], value: string): string[] {
@@ -71,6 +73,7 @@ export function RoomsToolbar({
   onSortChange,
   shownCount,
   heading,
+  headingRef,
 }: Props) {
   const { checkIn, checkOut, adults, children } = useBooking();
   const [panelOpen, setPanelOpen] = useState(false);
@@ -99,7 +102,9 @@ export function RoomsToolbar({
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <div className="min-w-0">
           <div className="flex items-center gap-3">
-            <h2 className="text-2xl md:text-3xl font-semibold">{heading}</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="text-2xl md:text-3xl font-semibold focus:outline-none">
+              {heading}
+            </h2>
             <span className="shrink-0 rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent">
               {shownCount} {categoriesWord(shownCount)} номеров
             </span>

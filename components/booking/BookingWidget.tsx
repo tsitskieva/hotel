@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
@@ -86,6 +86,7 @@ export function BookingWidget({
     submitNotice,
     setSubmitNotice,
     requestDateFocus,
+    announce,
     setResult,
   } = useBooking();
   const { room } = useBookingTotals();
@@ -123,12 +124,31 @@ export function BookingWidget({
   const outcome = searchOutcome(rooms, { availability, guests, hasDates: nights > 0 });
   const nothingToChoose = showRoomList && (outcome === "allBusy" || outcome === "noneForGuests");
 
-  // Кнопка без слов не бывает серой: пока идти дальше нельзя, под ней сказано почему
-  const proceedHint = !datesValid ? texts.list.chooseDatesHint : !room ? texts.list.chooseRoomHint : null;
+  // Кнопка без слов не бывает серой: пока идти дальше нельзя, прямо над ней — чего не хватает
+  // (подсказка на месте стоимости, PriceSummary), и кнопка на неё ссылается
   const proceedHintId = useId();
 
   const editDates = () => requestDateFocus("section", "dates");
   const editGuests = () => requestDateFocus("section", "guests");
+
+  /* Кнопки «выбрать эти даты» и «Выбрать» исчезают вместе с блоком причины — фокус ушёл бы в
+     начало страницы. Даты: фокус на колонку шага (её содержимое пересчитается под новые даты).
+     Категория: на «Перейти к заявке», которая появляется для новой категории. */
+  const stepBodyRef = useRef<HTMLDivElement>(null);
+  const proceedRef = useRef<HTMLButtonElement>(null);
+  const [focusProceedNonce, setFocusProceedNonce] = useState(0);
+
+  useEffect(() => {
+    if (focusProceedNonce === 0) return;
+    const frame = requestAnimationFrame(() => (proceedRef.current ?? stepBodyRef.current)?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [focusProceedNonce]);
+
+  const focusStepBody = () => requestAnimationFrame(() => stepBodyRef.current?.focus());
+  const handleSwitched = (next: { name: string }) => {
+    announce(texts.room.switched({ roomName: next.name }));
+    setFocusProceedNonce((n) => n + 1);
+  };
 
   function handleProceed() {
     if (!canProceed) return;
@@ -252,6 +272,7 @@ export function BookingWidget({
           onSubmitSuccess={() => setStep("rooms")}
           onCollapse={variant === "full" ? () => setStep("search") : undefined}
           dense={surface === "panel"}
+          narrow={variant === "narrow"}
         />
       )}
 
@@ -302,7 +323,9 @@ export function BookingWidget({
                       )}
 
                       <div
-                        className={`space-y-3 ${
+                        ref={stepBodyRef}
+                        tabIndex={-1}
+                        className={`space-y-3 focus:outline-none ${
                           showRoomList
                             ? "border-t lg:border-t-0 lg:border-l border-black/10 pt-6 lg:pt-0 lg:pl-8 xl:pl-10"
                             : ""
@@ -326,28 +349,25 @@ export function BookingWidget({
                             mode={lockRoom ? "link" : "switch"}
                             onChangeDates={editDates}
                             onChangeGuests={editGuests}
+                            onDatesPicked={focusStepBody}
+                            onSwitched={handleSwitched}
                           />
                         ) : (
                           <>
                             <UpsellList />
-                            <PriceSummary />
+                            <PriceSummary hintId={proceedHintId} />
 
                             <div>
                               <Button
+                                ref={proceedRef}
                                 emphasis="strong"
                                 onClick={handleProceed}
                                 className="w-full"
                                 disabled={!canProceed}
-                                aria-describedby={proceedHint ? proceedHintId : undefined}
+                                aria-describedby={canProceed ? undefined : proceedHintId}
                               >
                                 {proceedLabel}
                               </Button>
-
-                              {proceedHint && (
-                                <p id={proceedHintId} className="mt-2 text-center text-sm text-foreground/75">
-                                  {proceedHint}
-                                </p>
-                              )}
 
                               <p className="mt-3 flex items-center justify-center gap-1.5 text-xs opacity-60">
                                 <LockIcon />

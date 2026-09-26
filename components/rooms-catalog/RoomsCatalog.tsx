@@ -15,6 +15,7 @@ import { ContactCta } from "@/components/layout/ContactCta";
 import { AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
 import { AllBusyNotice, NoneForGuestsNotice } from "@/components/booking/SearchNotices";
 import { GroupStayNotice } from "@/components/booking/GroupStayNotice";
+import { AnyNearestDates } from "@/components/booking/NearestDates";
 import {
   freeSmallCapacity,
   maxRoomCapacity,
@@ -65,6 +66,13 @@ export function RoomsCatalog() {
 
   const searchRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // Выбраны предложенные даты: кнопка исчезла вместе с причиной — фокус на заголовок результатов,
+  // который сразу скажет, что теперь свободно
+  const focusResults = useCallback(() => {
+    requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: false }));
+  }, []);
 
   /* Компактная строка появляется ровно тогда, когда полноразмерная форма ушла из зоны
      видимости под шапкой — отсюда отрицательный отступ сверху у наблюдателя. */
@@ -173,6 +181,7 @@ export function RoomsCatalog() {
               onSortChange={setSort}
               shownCount={visibleRooms.length}
               heading={heading}
+              headingRef={headingRef}
             />
 
             {hasDates && availability.status === "error" && (
@@ -194,7 +203,9 @@ export function RoomsCatalog() {
 
             {outcome === "allBusy" && (
               <div className="mt-6">
-                <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={focusSearch} />
+                <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={focusSearch}>
+                  <AnyNearestDates onPicked={focusResults} />
+                </AllBusyNotice>
               </div>
             )}
 
@@ -207,7 +218,9 @@ export function RoomsCatalog() {
                   smallCapacity={freeSmallCapacity(rooms, availability, guests)}
                   onEditDates={focusSearch}
                   onEditGuests={focusGuests}
-                />
+                >
+                  <AnyNearestDates onPicked={focusResults} />
+                </NoneForGuestsNotice>
               </div>
             )}
 
@@ -228,6 +241,9 @@ export function RoomsCatalog() {
                     onSelect={() => handleSelect(room.id)}
                     onEditDates={focusSearch}
                     onEditGuests={focusGuests}
+                    // Даты у карточки выбирают и этот номер: панель заявки открывается с новыми датами
+                    onDatesPicked={() => handleSelect(room.id)}
+                    nearestNoteShown={outcome === "allBusy" || outcome === "noneForGuests"}
                   />
                 ))}
               </div>

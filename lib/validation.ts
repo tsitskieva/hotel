@@ -118,3 +118,17 @@ export const loginSchema = z.object({
   email: z.string().trim().min(1).max(200),
   password: z.string().min(1).max(200),
 });
+
+/**
+ * Запрос ближайших свободных дат (GET /api/availability/nearest). Браузер присылает только
+ * даты, число гостей и, если нужно, категорию — всё остальное считает сервер. Предел гостей тот
+ * же, что у заявки; срок проверяет ручка тем же MAX_STAY_NIGHTS, что и quoteStay.
+ */
+export const nearestStaysQuerySchema = z
+  .object({
+    checkIn: dateString,
+    checkOut: dateString,
+    guests: z.coerce.number().int().min(1).max(50),
+    roomId: z.string().min(1).max(64).optional(),
+  })
+  .refine((query) => query.checkIn < query.checkOut, { message: "Выезд должен быть позже заезда", path: ["checkOut"] });

@@ -1012,6 +1012,13 @@ export const siteConfig: SiteConfig = {
       title: `Заявка №${id} · ${hotelName}`,
       text: `Заявка №${id} · ${hotelName}`,
     }),
+    // Окно поиска ближайших свободных дат: 30 дней в каждую сторону — у небольшого отеля
+    // с полной загрузкой на выходные двух недель часто не хватает; три варианта помещаются в
+    // карточку на телефоне. Поиск — на сервере, той же проверкой, что заявка при отправке.
+    nearestDates: {
+      searchDays: 30,
+      maxOptions: 3,
+    },
     // Номер нельзя выбрать — причина и следующий шаг. Подписи с числами и датами приходят
     // уже просклонёнными (см. UnavailableTexts в types/index.ts). Наличие до подтверждения
     // предварительное — поэтому «предварительно занят», а не «занят».
@@ -1021,6 +1028,8 @@ export const siteConfig: SiteConfig = {
           `Номер занят в ночь ${nightLabel} — выезд не позже ${dateLabel}`,
         rangeBlocked: ({ nightLabel }) =>
           `Номер занят в ночь ${nightLabel} — на эти даты его не выбрать. Выберите другие даты`,
+        bookedLegend: "Занято",
+        bookedDayLabel: ({ dayLabel }) => `${dayLabel}, занято`,
       },
       list: {
         available: "Подходящие варианты",
@@ -1034,8 +1043,11 @@ export const siteConfig: SiteConfig = {
           `Номера, где размещаем ${guestsLabel}, на ${datesLabel} заняты. ` +
           `Остальные категории вмещают до ${smallCapacityLabel}.`,
         contactAction: "Связаться с отелем",
-        chooseRoomHint: "Выберите номер в списке, чтобы продолжить.",
-        chooseDatesHint: "Выберите даты заезда и выезда, чтобы продолжить.",
+        missing: {
+          dates: "Выберите даты — покажем предварительную стоимость.",
+          room: "Выберите номер — покажем предварительную стоимость.",
+          datesAndRoom: "Выберите даты и номер — покажем предварительную стоимость.",
+        },
       },
       roomStatus: {
         busy: "Предварительно занят на эти даты",
@@ -1052,6 +1064,7 @@ export const siteConfig: SiteConfig = {
         freeForGuests: ({ guestsLabel }) => `Для ${guestsLabel} на эти даты свободны:`,
         optionPrice: ({ priceLabel, nightsLabel }) => `от ${priceLabel} за ${nightsLabel}`,
         optionChoose: "Выбрать",
+        switched: ({ roomName }) => `Выбран номер «${roomName}».`,
         allFreeLink: "Все свободные номера на эти даты",
         noneFree: "В других категориях на эти даты тоже всё занято.",
         noneForGuests: ({ guestsLabel }) => `Номера для ${guestsLabel} на эти даты заняты.`,
@@ -1070,6 +1083,21 @@ export const siteConfig: SiteConfig = {
         callAction: "Позвонить: {phone}",
         writeAction: "Написать: {email}",
         guestsHint: ({ guestsLabel }) => `В одном номере — до ${guestsLabel}`,
+      },
+      nearest: {
+        roomTitle: ({ nightsLabel }) => `Ближайшие свободные даты на ${nightsLabel}:`,
+        anyTitle: ({ nightsLabel }) => `Ближайшие даты, когда есть свободные номера на ${nightsLabel}:`,
+        calendarTitle: ({ nightsLabel }) => `Свободно на ${nightsLabel}:`,
+        anyOption: ({ datesLabel, priceLabel, nightsLabel }) =>
+          `${datesLabel} · от ${priceLabel} за ${nightsLabel}`,
+        pickLabel: ({ datesLabel }) => `Выбрать даты ${datesLabel}`,
+        preliminary: "Даты свободны предварительно — наличие подтвердит администратор.",
+        searching: "Ищем ближайшие свободные даты…",
+        noneInWindow: ({ daysLabel, nightsLabel }) =>
+          `За ${daysLabel} до и после этих дат свободных дат на ${nightsLabel} нет.`,
+        contactPhone: "Позвоните нам — поможем подобрать даты: {phone}",
+        contactEmail: "Напишите нам — поможем подобрать даты: {email}",
+        datesChanged: ({ datesLabel }) => `Даты изменены: ${datesLabel}. Проверяем, что свободно.`,
       },
       submit: {
         unavailable: ({ roomName }) =>

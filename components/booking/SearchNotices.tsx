@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { formatDateRange, guestsGenitiveLabel } from "@/components/booking/formatting";
@@ -18,10 +19,13 @@ export function AllBusyNotice({
   checkIn,
   checkOut,
   onEditDates,
+  children,
 }: {
   checkIn: string | null;
   checkOut: string | null;
   onEditDates: () => void;
+  /** Ближайшие даты, когда есть свободные номера (AnyNearestDates) */
+  children?: ReactNode;
 }) {
   const texts = siteConfig.booking.unavailable.list;
   const contact = hotelContact();
@@ -31,6 +35,7 @@ export function AllBusyNotice({
         {checkIn && checkOut ? texts.allBusyTitle({ datesLabel: formatDateRange(checkIn, checkOut) }) : texts.allBusyHeading}
       </p>
       <p className="mt-2 text-sm text-foreground/80 max-w-[560px]">{texts.allBusyText}</p>
+      {children && <div className="mt-4">{children}</div>}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button size="sm" onClick={onEditDates}>
           {siteConfig.booking.cta.changeDates}
@@ -56,6 +61,7 @@ export function NoneForGuestsNotice({
   smallCapacity,
   onEditDates,
   onEditGuests,
+  children,
 }: {
   checkIn: string;
   checkOut: string;
@@ -64,6 +70,8 @@ export function NoneForGuestsNotice({
   smallCapacity: number;
   onEditDates: () => void;
   onEditGuests: () => void;
+  /** Ближайшие даты, когда свободна категория, вмещающая всех (AnyNearestDates) */
+  children?: ReactNode;
 }) {
   const texts = siteConfig.booking.unavailable.list;
   return (
@@ -75,6 +83,7 @@ export function NoneForGuestsNotice({
           smallCapacityLabel: guestsGenitiveLabel(smallCapacity),
         })}
       </p>
+      {children && <div className="mt-4">{children}</div>}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button size="sm" onClick={onEditDates}>
           {siteConfig.booking.cta.changeDates}

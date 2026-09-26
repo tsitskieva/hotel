@@ -2,11 +2,12 @@
 
 import { ru } from "date-fns/locale";
 import { useEffect, useMemo, useState } from "react";
-import { DayPicker, type DateRange as PickerRange } from "react-day-picker";
+import { DayPicker, labelDayButton, type DateRange as PickerRange } from "react-day-picker";
 import "react-day-picker/style.css";
 import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { formatDateLong, formatNightLabel } from "@/components/booking/formatting";
+import { RoomNearestDates } from "@/components/booking/NearestDates";
 import { fullyBookedNights, nightsOf } from "@/lib/availability";
 import { hotelToday } from "@/lib/dates";
 import type { DateRange } from "@/types";
@@ -38,6 +39,11 @@ interface Props {
   checkIn: string | null;
   checkOut: string | null;
   onChange: (checkIn: string | null, checkOut: string | null) => void;
+  /**
+   * Гость выбрал предложенные свободные даты (диапазон задевал занятую ночь). Полоса дат
+   * меняет даты во всей форме, закрывает календарь и возвращает фокус в поле.
+   */
+  onSuggestedPick?: (checkIn: string, checkOut: string) => void;
 }
 
 /**
@@ -54,9 +60,13 @@ interface Props {
  * Клик раньше заезда или по уже выбранному диапазону начинает выбор заново: так диапазон не
  * может перешагнуть занятую ночь «назад», чего встроенное правило DayPicker не исключало.
  */
-export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) {
+export function DateRangePicker({ roomId, checkIn, checkOut, onChange, onSuggestedPick }: Props) {
   const { rooms } = useCatalog();
   const [loaded, setLoaded] = useState<{ roomId: string; ranges: DateRange[] } | null>(null);
+  // Показанный месяц — чтобы пометка «Занято» появлялась, только когда в нём есть занятые дни.
+  // Открывается на месяце выбранных дат, а не на текущем: по ссылке с датами через два месяца
+  // гость иначе видел бы пустой сегодняшний месяц. Календарь монтируется при каждом открытии.
+  const [month, setMonth] = useState(() => toDate(checkIn ?? checkOut ?? hotelToday()));
 
   useEffect(() => {
     if (!roomId) return;
@@ -113,6 +123,14 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
     onChange(checkIn, day);
   }
 
+  /* Занятые дни отличаются от прошедших: зачёркнуты и не приглушены (стиль .rdp-booked в
+     globals.css). Иначе до выбора заезда гость не понял бы, почему дату нельзя выбрать.
+     Когда выбран заезд, день первой занятой ночи — законный выезд, и зачёркнутым он не
+     показывается. */
+  const bookedDays = fullNights.filter((night) => night !== firstBlockedAfterCheckIn);
+  const monthKey = toISODate(month).slice(0, 7);
+  const bookedInMonth = bookedDays.some((night) => night.startsWith(monthKey));
+
   const texts = siteConfig.booking.unavailable.calendar;
   const hint = firstBlockedAfterCheckIn
     ? texts.checkOutLimit({
@@ -139,17 +157,37 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange }: Props) 
         selected={selected}
         onSelect={handleSelect}
         disabled={isDisabled}
-        // Открывается на месяце выбранных дат, а не на текущем: по ссылке с датами через
-        // два месяца гость иначе видел бы пустой сегодняшний месяц. Календарь монтируется
-        // при каждом открытии, поэтому начальный месяц пересчитывается каждый раз.
-        defaultMonth={toDate(checkIn ?? checkOut ?? today)}
+        month={month}
+        onMonthChange={setMonth}
+        modifiers={{ booked: bookedDays.map(toDate) }}
+        modifiersClassNames={{ booked: "rdp-booked" }}
+        labels={{
+          labelDayButton: (date, modifiers, options, dateLib) => {
+            const dayLabel = labelDayButton(date, modifiers, options, dateLib);
+            return modifiers.booked ? texts.bookedDayLabel({ dayLabel }) : dayLabel;
+          },
+        }}
         numberOfMonths={1}
         className="rounded-2xl bg-card p-4 shadow-sm"
       />
+      {bookedInMonth && (
+        <p className="flex items-center gap-2 px-4 pb-2 text-sm text-foreground/80">
+          {/* Образец зачёркнутого дня — тот же вид, что в сетке */}
+          <span aria-hidden className="booked-legend-sample">
+            12
+          </span>
+          {texts.bookedLegend}
+        </p>
+      )}
       {/* Область объявлений есть всегда — скринридер зачитывает подсказку, когда она появляется */}
       <p role="status" className={hint ? "px-4 pb-3 pt-1 text-sm leading-snug text-foreground/80" : "sr-only"}>
         {hint}
       </p>
+      {/* Выбранный диапазон задевает занятую ночь — свободные даты той же длины для этой же
+          категории (сценарий В). Пока гость выбирает выезд, длины ещё нет — вариантов тоже */}
+      {blockedInRange && roomId && onSuggestedPick && (
+        <RoomNearestDates roomId={roomId} title="calendar" onPick={onSuggestedPick} className="px-4 pb-4" />
+      )}
     </div>
   );
 }

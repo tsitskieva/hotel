@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { BookingWidget } from "@/components/booking/BookingWidget";
+import { BookingAnnouncer } from "@/components/booking/BookingProvider";
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -148,6 +149,7 @@ export function BookingDrawer({ open, onClose, roomName }: Props) {
             <div className="min-h-0 flex-1 overflow-y-auto">
               <BookingWidget variant="narrow" surface="panel" />
             </div>
+            <BookingAnnouncer />
           </motion.div>
         </div>
       )}

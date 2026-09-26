@@ -18,6 +18,12 @@ export const nightsWord = (n: number) => plural(n, "ночь", "ночи", "но
 export const adultsWord = (n: number) => plural(n, "взрослый", "взрослых", "взрослых");
 export const childrenWord = (n: number) => plural(n, "ребёнок", "ребёнка", "детей");
 export const guestsWord = (n: number) => plural(n, "гость", "гостя", "гостей");
+export const daysWord = (n: number) => plural(n, "день", "дня", "дней");
+
+/** «30 дней», «1 день» */
+export function daysLabel(n: number): string {
+  return `${n}${NBSP}${daysWord(n)}`;
+}
 /** «1 категория номеров», «2 категории номеров», «5 категорий номеров» */
 export const categoriesWord = (n: number) => plural(n, "категория", "категории", "категорий");
 

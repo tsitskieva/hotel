@@ -747,6 +747,17 @@ export interface SiteConfig {
     shareRequest: (parts: { id: number; hotelName: string }) => { title: string; text: string };
     /** Номер занят, мал для гостей или снят с продажи — причина и следующий шаг для гостя */
     unavailable: UnavailableTexts;
+    /**
+     * Поиск ближайших свободных дат, когда категория или весь отель заняты на выбранные даты.
+     * Даты той же длины ищутся по обе стороны от запрошенного заезда, но не раньше «сегодня»
+     * отеля; из найденных показываются ближайшие по сдвигу, по порядку дат.
+     */
+    nearestDates: {
+      /** Сколько дней искать в каждую сторону от заезда */
+      searchDays: number;
+      /** Сколько вариантов показывать */
+      maxOptions: number;
+    };
   };
 }
 
@@ -777,6 +788,10 @@ export interface UnavailableTexts {
     checkOutLimit: (parts: { nightLabel: string; dateLabel: string }) => string;
     /** Готовый диапазон (из ссылки или с другой формы) задевает занятую ночь */
     rangeBlocked: (parts: { nightLabel: string }) => string;
+    /** Пометка под календарём рядом с образцом зачёркнутого дня — только если в месяце есть занятые */
+    bookedLegend: string;
+    /** Подпись занятого дня для скринридера: к дате из календаря добавляется причина */
+    bookedDayLabel: (parts: { dayLabel: string }) => string;
   };
   /** Заголовки и общие сообщения над списком категорий (главная, каталог) */
   list: {
@@ -791,10 +806,11 @@ export interface UnavailableTexts {
     noneForGuestsText: (parts: { guestsLabel: string; datesLabel: string; smallCapacityLabel: string }) => string;
     /** Кнопка звонка у общих сообщений */
     contactAction: string;
-    /** Под кнопкой перехода к заявке, пока номер не выбран */
-    chooseRoomHint: string;
-    /** Под той же кнопкой, пока не выбраны даты */
-    chooseDatesHint: string;
+    /**
+     * Над неактивной кнопкой «Перейти к заявке», на месте стоимости: называет только то, чего
+     * не хватает
+     */
+    missing: { dates: string; room: string; datesAndRoom: string };
   };
   /** Короткая причина у отдельной категории — строка списка на главной, карточка каталога */
   roomStatus: {
@@ -816,6 +832,8 @@ export interface UnavailableTexts {
     optionPrice: (parts: { priceLabel: string; nightsLabel: string }) => string;
     /** Кнопка строки там, где категория меняется без перехода (панель, главная) */
     optionChoose: string;
+    /** Объявление для скринридера после «Выбрать»: категория сменилась на месте */
+    switched: (parts: { roomName: string }) => string;
     /** Свободных больше, чем показано */
     allFreeLink: string;
     noneFree: string;
@@ -836,6 +854,31 @@ export interface UnavailableTexts {
     writeAction: string;
     /** Нейтральная подсказка в выборе гостей — не ошибка */
     guestsHint: (parts: { guestsLabel: string }) => string;
+  };
+  /**
+   * Ближайшие свободные даты той же длины — у занятой категории, у сообщения «всё занято» и
+   * под календарём. Предварительные, как любое наличие до подтверждения администратором.
+   */
+  nearest: {
+    /** У занятой категории */
+    roomTitle: (parts: { nightsLabel: string }) => string;
+    /** У сообщения «всё занято»: даты, когда свободна хотя бы одна подходящая категория */
+    anyTitle: (parts: { nightsLabel: string }) => string;
+    /** Под календарём, когда выбранный диапазон задевает занятую ночь */
+    calendarTitle: (parts: { nightsLabel: string }) => string;
+    /** Строка общего списка: «14–17 ноября · от 26 700 ₽ за 3 ночи» */
+    anyOption: (parts: { datesLabel: string; priceLabel: string; nightsLabel: string }) => string;
+    /** Подпись кнопки для скринридера */
+    pickLabel: (parts: { datesLabel: string }) => string;
+    preliminary: string;
+    searching: string;
+    /** В окне поиска ничего нет */
+    noneInWindow: (parts: { daysLabel: string; nightsLabel: string }) => string;
+    /** Продолжение после «ничего нет»: `{phone}` / `{email}` — ссылка */
+    contactPhone: string;
+    contactEmail: string;
+    /** Объявление для скринридера после выбора дат */
+    datesChanged: (parts: { datesLabel: string }) => string;
   };
   /** Сервер отклонил заявку при отправке */
   submit: {

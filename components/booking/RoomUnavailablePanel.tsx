@@ -13,6 +13,7 @@ import {
   nightsLabel,
 } from "@/components/booking/formatting";
 import { freeAlternatives, type RoomBlockReason } from "@/components/booking/roomReasons";
+import { RoomNearestDates } from "@/components/booking/NearestDates";
 import type { Room } from "@/types";
 
 /** Сколько свободных категорий показывать списком; остальные — ссылкой в каталог */
@@ -32,12 +33,18 @@ export function RoomUnavailablePanel({
   mode,
   onChangeDates,
   onChangeGuests,
+  onDatesPicked,
+  onSwitched,
 }: {
   room: Room;
   reason: RoomBlockReason;
   mode: "link" | "switch";
   onChangeDates: () => void;
   onChangeGuests: () => void;
+  /** Выбраны предложенные даты — блок исчезнет, фокус переводит вызывающая сторона */
+  onDatesPicked?: () => void;
+  /** В режиме switch категория сменилась на месте — то же самое */
+  onSwitched?: (room: Room) => void;
 }) {
   const { rooms } = useCatalog();
   const { checkIn, checkOut, nights, guests, adults, children, availability, setSelectedRoomId } = useBooking();
@@ -75,6 +82,9 @@ export function RoomUnavailablePanel({
       <p className="font-semibold leading-snug">{heading}</p>
       {lead && <p className="mt-1 text-sm text-foreground/80">{lead}</p>}
 
+      {/* Сначала — этот же номер в другие даты: гость выбирал именно его */}
+      {reason === "busy" && <RoomNearestDates roomId={room.id} onPicked={onDatesPicked} className="mt-3" />}
+
       {listReady && (
         <div className="mt-3">
           {shown.length > 0 ? (
@@ -110,7 +120,10 @@ export function RoomUnavailablePanel({
                             size="sm"
                             variant="outline"
                             className="shrink-0"
-                            onClick={() => setSelectedRoomId(option.id)}
+                            onClick={() => {
+                              setSelectedRoomId(option.id);
+                              onSwitched?.(option);
+                            }}
                             aria-label={`${texts.optionChoose}: ${option.name}`}
                           >
                             {texts.optionChoose}

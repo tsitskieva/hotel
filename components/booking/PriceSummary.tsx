@@ -1,5 +1,6 @@
 "use client";
 
+import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
@@ -11,15 +12,24 @@ import {
   nightsWord,
 } from "@/components/booking/formatting";
 
-export function PriceSummary() {
+/**
+ * `hintId` — у подсказки «чего не хватает»: кнопка «Перейти к заявке» ссылается на неё, пока
+ * неактивна, — так причина неактивной кнопки звучит и для скринридера.
+ */
+export function PriceSummary({ hintId }: { hintId?: string }) {
   const { services } = useCatalog();
   const { checkIn, checkOut, nights, guests, adults, children } = useBooking();
   const { room, lines, total } = useBookingTotals();
 
   if (!room || nights <= 0) {
+    // Называем только то, чего не хватает: даты уже выбраны — просить их снова незачем
+    const missing = siteConfig.booking.unavailable.list.missing;
+    const hint = nights <= 0 && !room ? missing.datesAndRoom : nights <= 0 ? missing.dates : missing.room;
     return (
       <div className="border-t border-black/10 pt-4">
-        <p className="text-sm opacity-60">Выберите даты и номер — покажем предварительную стоимость.</p>
+        <p id={hintId} className="text-sm text-foreground/75">
+          {hint}
+        </p>
       </div>
     );
   }
