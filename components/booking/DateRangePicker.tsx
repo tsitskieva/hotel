@@ -32,6 +32,19 @@ function toISODate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Первый и последний день сетки показанного месяца (включительно), «ГГГГ-ММ-ДД». Сетка всегда
+ * шесть недель (`fixedWeeks`), поэтому это ровно 42 дня: дни соседних месяцев в неё входят.
+ */
+function visibleRange(month: Date): { first: string; last: string } {
+  const weekStartsOn = ru.options?.weekStartsOn ?? 1;
+  const monthStart = new Date(month.getFullYear(), month.getMonth(), 1);
+  const lead = (monthStart.getDay() - weekStartsOn + 7) % 7;
+  const first = new Date(monthStart.getFullYear(), monthStart.getMonth(), 1 - lead);
+  const last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 41);
+  return { first: toISODate(first), last: toISODate(last) };
+}
+
 interface Props {
   /** Известен — календарь заодно блокирует занятые даты этого номера. Не известен (ещё
    *  не выбран или поиск идёт по всему отелю) — блокируются только прошедшие даты. */
@@ -63,7 +76,7 @@ interface Props {
 export function DateRangePicker({ roomId, checkIn, checkOut, onChange, onSuggestedPick }: Props) {
   const { rooms } = useCatalog();
   const [loaded, setLoaded] = useState<{ roomId: string; ranges: DateRange[] } | null>(null);
-  // Показанный месяц — чтобы пометка «Занято» появлялась, только когда в нём есть занятые дни.
+  // Показанный месяц — чтобы пометка «Занято» появлялась, только когда среди видимых дней есть занятые.
   // Открывается на месяце выбранных дат, а не на текущем: по ссылке с датами через два месяца
   // гость иначе видел бы пустой сегодняшний месяц. Календарь монтируется при каждом открытии.
   const [month, setMonth] = useState(() => toDate(checkIn ?? checkOut ?? hotelToday()));
@@ -128,8 +141,9 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange, onSuggest
      Когда выбран заезд, день первой занятой ночи — законный выезд, и зачёркнутым он не
      показывается. */
   const bookedDays = fullNights.filter((night) => night !== firstBlockedAfterCheckIn);
-  const monthKey = toISODate(month).slice(0, 7);
-  const bookedInMonth = bookedDays.some((night) => night.startsWith(monthKey));
+  // Видимы и дни соседних месяцев: занятый день там зачёркнут так же, значит, и пометка нужна
+  const visible = visibleRange(month);
+  const bookedOnScreen = bookedDays.some((night) => night >= visible.first && night <= visible.last);
 
   const texts = siteConfig.booking.unavailable.calendar;
   const hint = firstBlockedAfterCheckIn
@@ -151,34 +165,40 @@ export function DateRangePicker({ roomId, checkIn, checkOut, onChange, onSuggest
 
   return (
     <div className="w-min">
-      <DayPicker
-        mode="range"
-        locale={ru}
-        selected={selected}
-        onSelect={handleSelect}
-        disabled={isDisabled}
-        month={month}
-        onMonthChange={setMonth}
-        modifiers={{ booked: bookedDays.map(toDate) }}
-        modifiersClassNames={{ booked: "rdp-booked" }}
-        labels={{
-          labelDayButton: (date, modifiers, options, dateLib) => {
-            const dayLabel = labelDayButton(date, modifiers, options, dateLib);
-            return modifiers.booked ? texts.bookedDayLabel({ dayLabel }) : dayLabel;
-          },
-        }}
-        numberOfMonths={1}
-        className="rounded-2xl bg-card p-4 shadow-sm"
-      />
-      {bookedInMonth && (
-        <p className="flex items-center gap-2 px-4 pb-2 text-sm text-foreground/80">
-          {/* Образец зачёркнутого дня — тот же вид, что в сетке */}
-          <span aria-hidden className="booked-legend-sample">
-            12
-          </span>
-          {texts.bookedLegend}
-        </p>
-      )}
+      {/* Карточка — сетка и пометка «Занято» вместе: пометка внутри, по левому краю сетки */}
+      <div className="rounded-2xl bg-card p-4 shadow-sm">
+        <DayPicker
+          mode="range"
+          locale={ru}
+          selected={selected}
+          onSelect={handleSelect}
+          disabled={isDisabled}
+          month={month}
+          onMonthChange={setMonth}
+          modifiers={{ booked: bookedDays.map(toDate) }}
+          modifiersClassNames={{ booked: "rdp-booked" }}
+          labels={{
+            labelDayButton: (date, modifiers, options, dateLib) => {
+              const dayLabel = labelDayButton(date, modifiers, options, dateLib);
+              return modifiers.booked ? texts.bookedDayLabel({ dayLabel }) : dayLabel;
+            },
+          }}
+          numberOfMonths={1}
+          // Соседние месяцы заполняют пустые клетки и выбираются как обычные дни; шесть строк
+          // всегда — высота не меняется от месяца к месяцу. Выбор дня не листает месяц.
+          showOutsideDays
+          fixedWeeks
+        />
+        {/* Если у категории есть занятые дни вообще, место под пометку занято всегда — в месяце
+            без них она скрыта, но карточка не меняет высоту при перелистывании. `invisible`
+            убирает пометку и из дерева доступности. */}
+        {bookedDays.length > 0 && (
+          <p className={`mt-3 flex items-center gap-2 text-sm text-foreground/80 ${bookedOnScreen ? "" : "invisible"}`}>
+            <span aria-hidden className="booked-legend-sample" />
+            {texts.bookedLegend}
+          </p>
+        )}
+      </div>
       {/* Область объявлений есть всегда — скринридер зачитывает подсказку, когда она появляется */}
       <p role="status" className={hint ? "px-4 pb-3 pt-1 text-sm leading-snug text-foreground/80" : "sr-only"}>
         {hint}

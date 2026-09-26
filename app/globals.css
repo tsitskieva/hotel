@@ -93,10 +93,26 @@ h4 {
    переменными на .rdp-root и порядок бандлинга не гарантирует, что этот
    блок окажется позже в каскаде. */
 .rdp-root {
+  /* Размер клетки. Раньше клетка была 40 px, а кнопка дня в ней 42 px и растягивала таблицу
+     сама; теперь оба размера одной переменной. Всплывающий календарь занимает 7 клеток + 50 px
+     (внутренние отступы, рамка). В окне уже 346 px он вместе с полями 8 px не помещается, поэтому
+     клетка сужается по ширине окна — иначе на телефоне появляется прокрутка вбок. */
+  --ns-cal-cell: 42px;
   --rdp-accent-color: var(--accent) !important;
   --rdp-accent-background-color: var(--accent-soft) !important;
-  --rdp-day-height: 2.5rem !important;
-  --rdp-day-width: 2.5rem !important;
+  --rdp-day-height: var(--ns-cal-cell) !important;
+  --rdp-day-width: var(--ns-cal-cell) !important;
+  --rdp-day_button-height: var(--ns-cal-cell) !important;
+  --rdp-day_button-width: var(--ns-cal-cell) !important;
+  /* Прошедшие дни заметно бледнее дней соседнего месяца (у тех цвет 64% основного, без
+     прозрачности): иначе они сливаются. Недоступному контраст по WCAG не нужен. */
+  --rdp-disabled-opacity: 0.35 !important;
+}
+
+@media (max-width: 345px) {
+  .rdp-root {
+    --ns-cal-cell: calc((100vw - 66px) / 7);
+  }
 }
 
 /* Занятые дни в календаре с известной категорией (задача 16): гость ещё до выбора заезда
@@ -109,15 +125,55 @@ h4 {
   opacity: 1;
 }
 
-.rdp-root .rdp-booked:not(.rdp-selected) .rdp-day_button,
-.booked-legend-sample {
+.rdp-root .rdp-booked:not(.rdp-selected) .rdp-day_button {
   color: color-mix(in oklab, var(--foreground) 72%, var(--card));
   text-decoration: line-through;
   text-decoration-thickness: 1.5px;
 }
 
+/* Образец отметки в пометке под сеткой: сама линия зачёркивания, без цифры — цифра выглядела
+   бы случайной датой. Цвет и толщина те же, что у зачёркнутого дня. */
 .booked-legend-sample {
   display: inline-block;
-  min-width: 1.5rem;
-  text-align: center;
+  width: 1.25rem;
+  border-top: 1.5px solid color-mix(in oklab, var(--foreground) 72%, var(--card));
+}
+
+/* Дни соседних месяцев (задача 8). Иерархия от заметного к тихому:
+     — доступный день этого месяца: основной цвет, без фона;
+     — доступный день соседнего месяца: вторичный серый (64% основного, контраст выше 4,5:1),
+       без подложки и обводки — тише текущего, но читается;
+     — прошедший или недоступный: заметно бледнее (прозрачность 0,35), тоже без подложки;
+     — занятый: тонкое зачёркивание (стиль выше), и в соседнем месяце тоже.
+   Выбранный день соседнего месяца выглядит как выбранный день текущего: круг на конце и светлая
+   полоса между концами — от общих стилей выбора, отдельных правил для него нет.
+   Прозрачность .rdp-outside у библиотеки отключена для доступных и выбранных дней: приглушение
+   прозрачностью роняет контраст ниже 4,5:1 и не отличает соседний день от прошедшего. */
+.rdp-root .rdp-outside:not(.rdp-disabled),
+.rdp-root .rdp-outside.rdp-selected {
+  opacity: 1;
+}
+
+.rdp-root .rdp-outside:not(.rdp-disabled):not(.rdp-selected) .rdp-day_button {
+  color: color-mix(in oklab, var(--foreground) 64%, var(--card));
+}
+
+/* Выбранный диапазон: круги на концах, светлая полоса между ними. Библиотека делает все
+   выбранные дни жирными и крупными — в полосе это шумит; оставляем полужирный только концам,
+   а в местах переноса полосы на новую строку закругляем её край, как в образце стиля. */
+.rdp-root .rdp-selected {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.rdp-root .rdp-range_middle {
+  font-weight: inherit;
+}
+
+.rdp-root .rdp-range_middle:first-child {
+  border-radius: 999px 0 0 999px;
+}
+
+.rdp-root .rdp-range_middle:last-child {
+  border-radius: 0 999px 999px 0;
 }

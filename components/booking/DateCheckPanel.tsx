@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
@@ -172,6 +172,7 @@ export function DateCheckPanel({
 
   const guestsRef = useRef<HTMLDivElement>(null);
   const datesRef = useRef<HTMLDivElement>(null);
+  const datesPopupRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const fieldRefs = useRef<Record<SearchField, HTMLElement | null>>({
@@ -203,6 +204,29 @@ export function DateCheckPanel({
     }
     document.addEventListener("mousedown", onClickOutside);
     return () => document.removeEventListener("mousedown", onClickOutside);
+  }, [datesOpen]);
+
+  // Календарь привязан к левому краю поля «Заезд», а поле стоит в разных местах разных форм
+  // (панель каталога, форма заявки, шапка). На узком окне он выходил за правый край и давал
+  // прокрутку вбок — сдвигаем влево ровно настолько, чтобы остаться в окне. Ширину календаря
+  // ограничивает размер клетки (globals.css), поэтому при любой ширине окна он помещается.
+  useLayoutEffect(() => {
+    const popup = datesPopupRef.current;
+    if (!datesOpen || !popup) return;
+    const margin = 8;
+    const fit = () => {
+      popup.style.left = "0px";
+      const overflow = popup.getBoundingClientRect().right - (document.documentElement.clientWidth - margin);
+      if (overflow > 0) popup.style.left = `${-overflow}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(popup);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+    };
   }, [datesOpen]);
 
   /* Кнопка держит состояние загрузки ровно столько, сколько реально идёт проверка
@@ -384,6 +408,7 @@ export function DateCheckPanel({
 
         {datesOpen && (
           <div
+            ref={datesPopupRef}
             className={`absolute z-30 left-0 rounded-2xl bg-card shadow-xl border border-black/5 p-2
               ${isBar ? "top-full mt-2" : "bottom-full mb-2"}`}
           >
