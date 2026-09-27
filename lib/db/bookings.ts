@@ -1,6 +1,8 @@
 import { db } from "@/lib/db";
 import { REVENUE_STATUSES } from "@/lib/bookingLifecycle";
+import { hotelToday } from "@/lib/dates";
 import { createGuestToken, isGuestToken } from "@/lib/guestLink";
+import { getActiveRooms } from "@/lib/rooms";
 import { roomHoldCondition } from "@/lib/roomHold";
 import { upsertGuest } from "@/lib/db/guests";
 import { escapeLike, placeholders } from "@/lib/db/sql";
@@ -389,4 +391,60 @@ export function getDashboardCounts(date: string, now?: Date): DashboardCounts {
     newRequests: count("SELECT COUNT(*) AS n FROM bookings WHERE status = 'pending'"),
     occupiedByRoom: Object.fromEntries(occupiedRows.map((r) => [r.room_id, r.n])),
   };
+}
+
+export interface DashboardStats {
+  arrivals: number;
+  departures: number;
+  newRequests: number;
+  freeUnits: number;
+  totalUnits: number;
+}
+
+/**
+ * Плитки дашборда одним вызовом: занятость (getDashboardCounts) + активные номера. Раньше
+ * «Свободно номеров» считалось инлайном на странице дашборда — вынесено сюда, чтобы у той же
+ * страницы и у опроса задачи 7 (app/api/admin/live) была одна версия расчёта, а не две.
+ */
+export function getDashboardStats(now: Date = new Date()): DashboardStats {
+  const rooms = getActiveRooms();
+  const totalUnits = rooms.reduce((sum, r) => sum + r.unitsCount, 0);
+  const counts = getDashboardCounts(hotelToday(now), now);
+  // Нижняя граница 0 на случай перебронирования сверх unitsCount в старых данных
+  const freeUnits = rooms.reduce(
+    (sum, room) => sum + Math.max(0, room.unitsCount - (counts.occupiedByRoom[room.id] ?? 0)),
+    0
+  );
+  return {
+    arrivals: counts.arrivals,
+    departures: counts.departures,
+    newRequests: counts.newRequests,
+    freeUnits,
+    totalUnits,
+  };
+}
+
+/** Последние заявки, ждущие ответа, — для тоста и полосы обновления (задача 7). id по убыванию. */
+export function recentPendingSummaries(
+  limit: number
+): Pick<BookingRecord, "id" | "guestName" | "checkIn" | "checkOut">[] {
+  const rows = db
+    .prepare(
+      `SELECT id, guest_name, check_in, check_out FROM bookings
+       WHERE status = 'pending' ORDER BY id DESC LIMIT ?`
+    )
+    .all(limit) as { id: number; guest_name: string; check_in: string; check_out: string }[];
+  return rows.map((r) => ({ id: r.id, guestName: r.guest_name, checkIn: r.check_in, checkOut: r.check_out }));
+}
+
+/**
+ * Максимальный id среди заявок, ждущих ответа, — курсор «докуда всё уже учли» (задача 7). Не
+ * зависит от смены статуса: если заявку подтвердили, из подсчёта она уходит, но её id уже был
+ * учтён раньше — это осознанно, см. PANORAMA-FEEDBACK-PLAN.md, задача 7.
+ */
+export function latestPendingId(): number {
+  const row = db.prepare("SELECT MAX(id) AS id FROM bookings WHERE status = 'pending'").get() as {
+    id: number | null;
+  };
+  return row.id ?? 0;
 }

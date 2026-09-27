@@ -3,6 +3,8 @@
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
+import { siteConfig } from "@/config/site.config";
+import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
 interface NavItem {
   label: string;
@@ -24,6 +26,8 @@ export function AdminNav() {
   const pathname = usePathname();
   const router = useRouter();
   const activeItem = useRef<HTMLLIElement>(null);
+  const { data } = useAdminLive();
+  const newRequests = data?.newRequests ?? 0;
 
   // На телефоне меню прокручивается вбок: подтягиваем активный раздел в видимую часть,
   // иначе непонятно, в каком разделе находишься
@@ -40,12 +44,14 @@ export function AdminNav() {
   return (
     <nav className="md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-black/10 bg-card md:flex md:flex-col md:h-screen md:sticky md:top-0">
       <div className="px-6 py-6 md:py-8">
-        <p className="font-heading text-lg font-semibold text-accent">Панорама · Админ</p>
+        <p className="font-heading text-lg font-semibold text-accent">{siteConfig.business.name} · Админ</p>
       </div>
       <ul className="px-3 pb-4 md:pb-8 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible">
         {NAV_ITEMS.map((item) => {
           // Раздел подсвечен и на вложенных страницах: карточка заявки — это тоже «Заявки и брони»
           const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
+          // Заявки, ждущие ответа (задача 7) — только у пункта «Заявки и брони»
+          const badge = item.href === "/admin/bookings" && newRequests > 0 ? newRequests : null;
           if (item.comingSoon) {
             return (
               <li key={item.href} className="shrink-0">
@@ -60,11 +66,17 @@ export function AdminNav() {
               <Link
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`block rounded-xl px-3 py-2 text-sm transition whitespace-nowrap ${
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm transition whitespace-nowrap ${
                   active ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60"
                 }`}
               >
                 {item.label}
+                {/* Число само меняется каждый опрос — не aria-live, звучал бы на каждый безрезультатный опрос */}
+                {badge !== null && (
+                  <span className="rounded-full bg-accent text-white text-xs font-medium min-w-5 h-5 px-1.5 flex items-center justify-center">
+                    {badge}
+                  </span>
+                )}
               </Link>
             </li>
           );

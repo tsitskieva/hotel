@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
@@ -6,6 +7,7 @@ import { hotelToday } from "@/lib/dates";
 import { getGuestById } from "@/lib/db/guests";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Новая бронь" };
 
 export default async function AdminNewBookingPage({
   searchParams,

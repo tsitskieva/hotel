@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { RoomOverrideForm } from "@/components/admin/rooms/RoomOverrideForm";
@@ -5,6 +6,7 @@ import { requireSession } from "@/lib/auth/requireSession";
 import { getRooms } from "@/lib/rooms";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Номера и цены" };
 
 export default async function AdminRoomsPage() {
   const session = await requireSession();

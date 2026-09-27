@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { formatDate, formatPrice } from "@/components/booking/formatting";
@@ -11,6 +12,7 @@ import { findBookingsByGuest } from "@/lib/db/bookings";
 import { getGuestById } from "@/lib/db/guests";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Гость" };
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (

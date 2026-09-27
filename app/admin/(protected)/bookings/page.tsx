@@ -1,12 +1,15 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookingsTable } from "@/components/admin/BookingsTable";
 import { BookingsFilterBar } from "@/components/admin/bookings/BookingsFilterBar";
+import { NewBookingsBar } from "@/components/admin/live/NewBookingsBar";
 import { requireSession } from "@/lib/auth/requireSession";
 import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
-import { findBookings } from "@/lib/db/bookings";
+import { findBookings, latestPendingId } from "@/lib/db/bookings";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Заявки и брони" };
 
 export default async function AdminBookingsPage({
   searchParams,
@@ -27,6 +30,9 @@ export default async function AdminBookingsPage({
     limit: BOOKINGS_PAGE_SIZE,
     offset: (page - 1) * BOOKINGS_PAGE_SIZE,
   });
+  // Отправная точка для полосы «Появились новые заявки» (задача 7) — из данных, с которыми
+  // отрисовалась именно эта страница, а не из первого опроса.
+  const baselineId = latestPendingId();
 
   const hasFilters = Boolean(values.status || values.from || values.to || values.q);
   const firstShown = total === 0 ? 0 : (page - 1) * BOOKINGS_PAGE_SIZE + 1;
@@ -58,6 +64,7 @@ export default async function AdminBookingsPage({
       </div>
 
       <BookingsFilterBar values={values} />
+      <NewBookingsBar baselineId={baselineId} />
 
       {total === 0 ? (
         <div className="bg-card rounded-2xl shadow-sm p-8 text-center">

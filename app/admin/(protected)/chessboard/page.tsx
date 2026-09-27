@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ChessboardGrid, EXPIRED_HOLD_STYLE } from "@/components/admin/chessboard/ChessboardGrid";
@@ -7,16 +8,18 @@ import {
   type ChessboardPeriod,
   type ChessboardQuery,
 } from "@/components/admin/chessboard/ChessboardToolbar";
+import { NewBookingsBar } from "@/components/admin/live/NewBookingsBar";
 import { STATUS_STYLES } from "@/components/admin/StatusBadge";
 import { requireSession } from "@/lib/auth/requireSession";
 import { addDay } from "@/lib/availability";
 import { STATUS_LABELS } from "@/lib/bookingLifecycle";
 import { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } from "@/lib/chessboard";
 import { hotelToday, shiftDays } from "@/lib/dates";
-import { findBookingsInPeriod } from "@/lib/db/bookings";
+import { findBookingsInPeriod, latestPendingId } from "@/lib/db/bookings";
 import { getRooms } from "@/lib/rooms";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Шахматка" };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -58,6 +61,9 @@ export default async function ChessboardPage({
   const types = buildChessboard(rooms, bookings, days, now);
   const step = query.days === 30 ? 14 : 7;
   const hasOverflow = types.some((t) => t.overflow.length > 0);
+  // Отправная точка для полосы «Появились новые заявки» (задача 7) — из данных, с которыми
+  // отрисовалась именно эта страница.
+  const baselineId = latestPendingId();
 
   return (
     <div className="flex flex-col gap-6">
@@ -86,6 +92,8 @@ export default async function ChessboardPage({
           тип номера или другие даты.
         </p>
       )}
+
+      <NewBookingsBar baselineId={baselineId} />
 
       <ChessboardGrid types={types} days={days} today={today} />
 

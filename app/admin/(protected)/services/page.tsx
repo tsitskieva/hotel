@@ -1,9 +1,11 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ServiceForm } from "@/components/admin/services/ServiceForm";
 import { requireSession } from "@/lib/auth/requireSession";
 import { listServices } from "@/lib/db/services";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Услуги" };
 
 export default async function AdminServicesPage() {
   const session = await requireSession();

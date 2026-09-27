@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { formatDate, formatPrice } from "@/components/booking/formatting";
@@ -9,6 +10,7 @@ import { hotelToday } from "@/lib/dates";
 import { findGuests } from "@/lib/db/guests";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Гости" };
 
 const PAGE_SIZE = 50;
 

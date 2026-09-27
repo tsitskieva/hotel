@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { BookingCard } from "@/components/admin/bookings/BookingCard";
 import { requireSession } from "@/lib/auth/requireSession";
@@ -7,6 +8,9 @@ import { getGuestById } from "@/lib/db/guests";
 import { hotelToday } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
+// Без номера/статуса записи в заголовке вкладки: они уже есть в <h1> карточки, а тянуть сюда
+// отдельное чтение записи только ради <title> — лишний расход (задача 7).
+export const metadata: Metadata = { title: "Заявка" };
 
 export default async function AdminBookingPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
