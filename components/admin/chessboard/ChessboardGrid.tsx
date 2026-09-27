@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { formatDate, formatDateRange } from "@/components/booking/formatting";
+import { formatDate, formatDateRange, formatPeriod } from "@/components/booking/formatting";
 import { STATUS_STYLES } from "@/components/admin/StatusBadge";
 import { formatTimestamp } from "@/components/admin/bookings/bookingFormat";
 import { addDay } from "@/lib/availability";
@@ -7,7 +7,8 @@ import { STATUS_LABELS } from "@/lib/bookingLifecycle";
 import type { ChessboardBar, ChessboardRoomType } from "@/lib/chessboard";
 
 const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
-const MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+const MONTHS_SHORT = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 
 /** Первая колонка: на телефоне уже, чтобы в экран помещалось больше дней */
 const FIRST_COLUMN_MOBILE_REM = 6;
@@ -20,7 +21,6 @@ function dayInfo(isoDate: string) {
   return {
     day: date.getUTCDate(),
     weekday: WEEKDAYS[weekday],
-    month: MONTHS[date.getUTCMonth()],
     weekend: weekday === 0 || weekday === 6,
   };
 }
@@ -29,6 +29,58 @@ function dayInfo(isoDate: string) {
 function columnTone(isoDate: string, today: string): string {
   if (isoDate === today) return "bg-accent-soft/50";
   return dayInfo(isoDate).weekend ? "bg-black/[0.025]" : "";
+}
+
+/**
+ * Граница между месяцами — по всей высоте сетки, слева от первого дня месяца. Чуть темнее
+ * сетки дней: видна на стыке, но не спорит с полосами броней.
+ */
+const MONTH_EDGE = "border-l border-black/15";
+
+function monthEdge(isoDate: string, days: string[]): string {
+  return isoDate !== days[0] && isoDate.endsWith("-01") ? MONTH_EDGE : "";
+}
+
+/** Пустая клетка дорожки: обычная линия сетки или граница месяца */
+function laneCellBorder(isoDate: string, days: string[]): string {
+  return monthEdge(isoDate, days) || "border-l border-black/5";
+}
+
+interface MonthSegment {
+  /** ГГГГ-ММ — ключ и признак месяца */
+  key: string;
+  /** Сколько видимых дней периода приходится на месяц */
+  length: number;
+  /** Подпись в строке месяцев и полное название для скринридера */
+  label: string;
+  fullLabel: string;
+}
+
+/**
+ * Месяцы видимого периода подряд — для строки над числами. Год пишется, только когда без него
+ * легко ошибиться: период переходит через Новый год или весь лежит не в текущем году.
+ * Месяцу в один день достаётся короткое «дек» — полное название в колонку 44 px не влезает.
+ */
+function monthSegments(days: string[], today: string): MonthSegment[] {
+  const showYear = days[0].slice(0, 4) !== days[days.length - 1].slice(0, 4) || days[0].slice(0, 4) !== today.slice(0, 4);
+  const segments: MonthSegment[] = [];
+  for (const day of days) {
+    const key = day.slice(0, 7);
+    const last = segments[segments.length - 1];
+    if (last?.key === key) {
+      last.length += 1;
+    } else {
+      segments.push({ key, length: 1, label: "", fullLabel: "" });
+    }
+  }
+  for (const segment of segments) {
+    const year = segment.key.slice(0, 4);
+    const month = Number(segment.key.slice(5, 7)) - 1;
+    segment.fullLabel = `${MONTHS[month]} ${year}`;
+    segment.label =
+      segment.length === 1 ? MONTHS_SHORT[month] : showYear && segment.length >= 3 ? segment.fullLabel : MONTHS[month];
+  }
+  return segments;
 }
 
 /** Первая колонка закреплена при прокрутке вбок; фон задаёт каждая строка — он должен быть непрозрачным */
@@ -83,7 +135,7 @@ function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: st
           : "rounded-lg";
 
   return (
-    <td colSpan={span.end - span.start} className={`p-0.5 ${columnTone(days[span.start], today)}`}>
+    <td colSpan={span.end - span.start} className={`p-0.5 ${monthEdge(days[span.start], days)} ${columnTone(days[span.start], today)}`}>
       <Link
         href={`/admin/bookings/${booking.id}`}
         title={`${booking.guestName} · ${formatDateRange(booking.checkIn, booking.checkOut)} · ${STATUS_LABELS[booking.status]}${holdNote}`}
@@ -129,13 +181,13 @@ function LaneRow({
   for (const bar of bars) {
     const span = barSpan(bar, days, afterLast);
     for (; cursor < span.start; cursor++) {
-      cells.push(<td key={days[cursor]} className={`h-10 border-l border-black/5 ${columnTone(days[cursor], today)}`} />);
+      cells.push(<td key={days[cursor]} className={`h-10 ${laneCellBorder(days[cursor], days)} ${columnTone(days[cursor], today)}`} />);
     }
     cells.push(<BarCell key={`b${bar.booking.id}`} bar={bar} days={days} afterLast={afterLast} today={today} />);
     cursor = span.end;
   }
   for (; cursor < days.length; cursor++) {
-    cells.push(<td key={days[cursor]} className={`h-10 border-l border-black/5 ${columnTone(days[cursor], today)}`} />);
+    cells.push(<td key={days[cursor]} className={`h-10 ${laneCellBorder(days[cursor], days)} ${columnTone(days[cursor], today)}`} />);
   }
 
   return (
@@ -171,7 +223,7 @@ export function ChessboardGrid({
         style={{ minWidth: `calc(${FIRST_COLUMN_MOBILE_REM}rem + ${days.length * MIN_DAY_PX}px)` }}
       >
         <caption className="sr-only">
-          Занятость номеров с {formatDate(days[0])} по {formatDate(days[days.length - 1])}
+          Занятость номеров: {formatPeriod(days[0], days[days.length - 1])}
         </caption>
         <colgroup>
           <col className="w-24 md:w-38" />
@@ -180,26 +232,43 @@ export function ChessboardGrid({
           ))}
         </colgroup>
         <thead>
+          {/* Строка месяцев: название на всю ширину месяца. При прокрутке вбок название
+              прилипает к правому краю первой колонки (sticky внутри своей ячейки) и уходит
+              вместе с последним днём месяца — видно, какой месяц сейчас на экране */}
           <tr>
-            <th scope="col" className={`${stickyCell} bg-card px-3 py-2 text-xs font-medium opacity-60`}>
-              Номер
+            <th scope="col" rowSpan={2} className={`${stickyCell} bg-card px-3 py-2 text-xs font-medium`}>
+              <span className="opacity-60">Номер</span>
             </th>
-            {days.map((day, index) => {
+            {monthSegments(days, today).map((segment, index) => (
+              <th
+                key={segment.key}
+                scope="col"
+                colSpan={segment.length}
+                className={`px-2 pt-2 pb-0.5 text-left text-xs font-medium whitespace-nowrap ${index > 0 ? MONTH_EDGE : ""}`}
+              >
+                {/* left = ширина первой колонки (w-24 / md:w-38) + отступ ячейки px-2 */}
+                <span aria-hidden="true" className="sticky left-26 md:left-40 inline-block opacity-70">
+                  {segment.label}
+                </span>
+                <span className="sr-only">{segment.fullLabel}</span>
+              </th>
+            ))}
+          </tr>
+          <tr>
+            {days.map((day) => {
               const info = dayInfo(day);
               const isToday = day === today;
-              const showMonth = index === 0 || info.day === 1;
               return (
                 <th
                   key={day}
                   scope="col"
                   aria-current={isToday ? "date" : undefined}
-                  className={`px-0.5 py-2 text-center text-xs font-normal leading-tight ${columnTone(day, today)}`}
+                  className={`px-0.5 pt-1 pb-2 text-center text-xs font-normal leading-tight ${monthEdge(day, days)} ${columnTone(day, today)}`}
                 >
                   <span className={`block ${isToday ? "text-accent font-semibold" : "opacity-60"}`}>
                     {isToday ? "сегодня" : info.weekday}
                   </span>
                   <span className={`block text-sm ${isToday ? "text-accent font-semibold" : ""}`}>{info.day}</span>
-                  <span className={`block text-[10px] opacity-50 ${showMonth ? "" : "invisible"}`}>{info.month}</span>
                 </th>
               );
             })}
@@ -216,7 +285,7 @@ export function ChessboardGrid({
               {days.map((day, index) => {
                 const free = Math.max(0, room.unitsCount - occupied[index]);
                 return (
-                  <td key={day} className={`text-center text-xs tabular-nums ${columnTone(day, today)}`}>
+                  <td key={day} className={`text-center text-xs tabular-nums ${monthEdge(day, days)} ${columnTone(day, today)}`}>
                     <span className={free === 0 ? "font-semibold text-red-700" : "opacity-70"}>{free}</span>
                     <span className="sr-only"> из {room.unitsCount} свободно</span>
                   </td>

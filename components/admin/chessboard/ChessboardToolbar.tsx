@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { formatDate } from "@/components/booking/formatting";
+import { formatPeriod } from "@/components/booking/formatting";
 import type { ResolvedRoom } from "@/types";
 
 export const CHESSBOARD_PERIODS = [7, 14, 30] as const;
@@ -45,13 +45,15 @@ export function ChessboardToolbar({
   lastDay: string;
 }) {
   const href = (patch: Partial<ChessboardQuery>) => chessboardHref({ ...query, ...patch }, defaults);
-  const step = query.days === 30 ? 14 : 7;
+  // Стрелки листают ровно на выбранный период: следующая страница начинается на день позже
+  // последнего видимого, без перекрытия и без пропусков
+  const step = query.days;
 
   return (
     <div className="bg-card rounded-2xl shadow-sm p-4 md:p-5 flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm font-medium" aria-live="polite">
-          {formatDate(query.from)} — {formatDate(lastDay)}
+          {formatPeriod(query.from, lastDay)}
         </p>
         <nav aria-label="Период шахматки" className="flex flex-wrap items-center gap-2">
           <Link href={href({ from: shiftedBack })} className={navButton}>

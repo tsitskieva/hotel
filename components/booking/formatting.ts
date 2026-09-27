@@ -134,6 +134,24 @@ export function formatDateLong(value: string): string {
 }
 
 /**
+ * Период с годом — для шапки шахматки: «26 сентября — 25 октября 2026», внутри одного месяца
+ * «1–7 октября 2026», через Новый год год у обеих дат: «28 декабря 2026 — 10 января 2027».
+ */
+export function formatPeriod(from: string, to: string): string {
+  const start = toDate(from);
+  const end = toDate(to);
+  const startYear = start.getUTCFullYear();
+  const endYear = end.getUTCFullYear();
+  if (startYear !== endYear) {
+    return `${formatDateLong(from)}${NBSP}${startYear} — ${formatDateLong(to)}${NBSP}${endYear}`;
+  }
+  if (start.getUTCMonth() === end.getUTCMonth()) {
+    return `${start.getUTCDate()}–${formatDateLong(to)}${NBSP}${endYear}`;
+  }
+  return `${formatDateLong(from)} — ${formatDateLong(to)}${NBSP}${endYear}`;
+}
+
+/**
  * Ночь проживания словами — «с 6 на 7 декабря», на стыке месяцев «с 31 декабря на 1 января».
  * Ночь называется датой, в которую она начинается (как в lib/availability.ts).
  */

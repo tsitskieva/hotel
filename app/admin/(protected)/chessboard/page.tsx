@@ -59,7 +59,7 @@ export default async function ChessboardPage({
   const rooms = query.room ? allRooms.filter((r) => r.id === query.room) : allRooms;
   const bookings = findBookingsInPeriod(query.from, addDay(lastDay), CHESSBOARD_STATUSES);
   const types = buildChessboard(rooms, bookings, days, now);
-  const step = query.days === 30 ? 14 : 7;
+  const step = query.days;
   const hasOverflow = types.some((t) => t.overflow.length > 0);
   // Отправная точка для полосы «Появились новые заявки» (задача 7) — из данных, с которыми
   // отрисовалась именно эта страница.
