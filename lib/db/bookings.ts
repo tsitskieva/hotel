@@ -10,6 +10,7 @@ import type {
   BookingSource,
   BookingStatus,
   DateRange,
+  HoldExtension,
 } from "@/types";
 
 interface BookingRow {
@@ -32,6 +33,7 @@ interface BookingRow {
   guest_token: string;
   created_at: string;
   hold_until: string | null;
+  hold_extensions: string;
   updated_at: string | null;
   checked_in_at: string | null;
   checked_out_at: string | null;
@@ -58,6 +60,7 @@ function rowToRecord(row: BookingRow): BookingRecord {
     guestToken: row.guest_token,
     createdAt: row.created_at,
     holdUntil: row.hold_until,
+    holdExtensions: JSON.parse(row.hold_extensions) as HoldExtension[],
     updatedAt: row.updated_at,
     checkedInAt: row.checked_in_at,
     checkedOutAt: row.checked_out_at,
@@ -256,6 +259,30 @@ export function transitionBookingStatus(
        WHERE id = @id AND status = @from`
     )
     .run({ id, from, to });
+
+  return result.changes > 0 ? getBookingById(id) : undefined;
+}
+
+/**
+ * Записать продлённый срок удержания и строку истории — только если заявка всё ещё новая и
+ * срок тот же, что видел администратор (`expected`). Иначе undefined: заявку за это время
+ * подтвердили, отклонили или продлили в другой вкладке. Проверка занятости — у вызывающего
+ * (lib/holdExtension.ts), в той же транзакции.
+ */
+export function setRequestHold(
+  id: number,
+  expected: string | null,
+  extension: HoldExtension
+): BookingRecord | undefined {
+  const result = db
+    .prepare(
+      `UPDATE bookings SET
+         hold_until = @to,
+         hold_extensions = json_insert(hold_extensions, '$[#]', json(@entry)),
+         updated_at = datetime('now')
+       WHERE id = @id AND status = 'pending' AND hold_until IS @expected`
+    )
+    .run({ id, expected, to: extension.to, entry: JSON.stringify(extension) });
 
   return result.changes > 0 ? getBookingById(id) : undefined;
 }

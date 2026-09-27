@@ -9,10 +9,22 @@ import {
   updateBookingNote,
 } from "@/lib/db/bookings";
 import { hotelToday } from "@/lib/dates";
+import { extendRequestHold, holdMomentFromInput, type HoldExtensionError } from "@/lib/holdExtension";
 import { notifyGuestEmail, withinGuestBudget } from "@/lib/notifications";
 import { resolveSiteUrl } from "@/lib/siteUrl";
 import { bookingPatchSchema } from "@/lib/validation";
 import type { BookingRecord } from "@/types";
+
+/** Неверный срок — ошибка запроса; заявку или номер изменили другие — конфликт */
+const HOLD_EXTENSION_ERROR_STATUS: Record<HoldExtensionError, 400 | 404 | 409> = {
+  not_found: 404,
+  hold_in_past: 400,
+  hold_not_later: 400,
+  hold_after_check_in: 400,
+  status_changed: 409,
+  hold_changed: 409,
+  room_taken: 409,
+};
 
 function sameStay(booking: BookingRecord, next: Pick<BookingRecord, "roomId" | "checkIn" | "checkOut" | "guests" | "upsellIds">) {
   const services = (ids: string[]) => [...ids].sort().join(",");
@@ -41,14 +53,19 @@ export async function PATCH(
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
 
-  const booking = getBookingById(bookingId);
-  if (!booking) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
-
   const parsed = bookingPatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  // Запись читается ПОСЛЕ последнего await, до записи в базу — одним синхронным куском с
+  // проверкой занятости и самой записью. Прочитанная до чтения тела копия устаревает: пока
+  // тело идёт по сети, другой запрос успевает перенести бронь, а третий — занять освободившийся
+  // номер, и проверка по старым датам пропускает перебронирование (воспроизведено в задаче 6).
+  // Ниже по ветке «status» и «details» до записи await нет — и добавлять его туда нельзя.
+  const booking = getBookingById(bookingId);
+  if (!booking) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
   const action = parsed.data;
@@ -84,6 +101,19 @@ export async function PATCH(
     await withinGuestBudget(sending);
 
     return NextResponse.json({ booking: updated });
+  }
+
+  if (action.type === "extend_hold") {
+    const until = holdMomentFromInput(action.date, action.time);
+    if (!until) {
+      return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    }
+    // Чтение, проверки, занятость и запись — внутри extendRequestHold одним куском
+    const result = extendRequestHold(bookingId, { expectedHoldUntil: action.expectedHoldUntil, until });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: HOLD_EXTENSION_ERROR_STATUS[result.error] });
+    }
+    return NextResponse.json({ booking: result.booking });
   }
 
   if (action.type === "note") {

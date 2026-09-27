@@ -12,6 +12,7 @@
     "check:hold": "tsx scripts/request-hold-check.ts",
     "check:guest-page": "tsx --env-file-if-exists=.env scripts/guest-page-check.ts",
     "check:mail": "tsx --env-file-if-exists=.env scripts/mail-check.ts",
+    "check:race": "tsx scripts/race-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",

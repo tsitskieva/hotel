@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { formatDate, formatDateRange } from "@/components/booking/formatting";
 import { STATUS_STYLES } from "@/components/admin/StatusBadge";
+import { formatTimestamp } from "@/components/admin/bookings/bookingFormat";
 import { addDay } from "@/lib/availability";
 import { STATUS_LABELS } from "@/lib/bookingLifecycle";
 import type { ChessboardBar, ChessboardRoomType } from "@/lib/chessboard";
@@ -64,7 +65,13 @@ function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: st
   // Заявка с истёкшим сроком удержания номер уже не держит, но из сетки не исчезает.
   // Отличается не цветом (статус тот же), а пунктиром и значком: цвет не может быть
   // единственным носителем смысла, а пунктир читается как «место не закреплено».
-  const holdNote = bar.holdExpired ? ", срок удержания истёк, номер не держит" : "";
+  // У действующей заявки — до какого момента она держит номер: продлённый срок (задача 6)
+  // виден здесь сразу, без захода в карточку
+  const holdNote = bar.holdExpired
+    ? ", срок удержания истёк, номер не держит"
+    : booking.status === "pending" && booking.holdUntil
+      ? `, держит номер до ${formatTimestamp(booking.holdUntil)}`
+      : "";
   // Бронь, уходящая за край периода, не скругляется с этой стороны
   const radius =
     span.continuesLeft && span.continuesRight

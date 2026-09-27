@@ -1001,6 +1001,12 @@ export const siteConfig: SiteConfig = {
             `Администратор проверит наличие и свяжется с вами по телефону ${replyDate} ` +
             `после ${windowStart}. Номер придержан за вами до ${holdTime}, ${holdDate}.`,
         }),
+        pendingExtended: ({ holdTime, holdDate, hotelPhone }) => ({
+          heading: "Заявка на рассмотрении",
+          body:
+            `Номер придержан за вами до ${holdTime}, ${holdDate}. ` +
+            `Если решите раньше или появятся вопросы — позвоните нам: ${hotelPhone}.`,
+        }),
         pendingExpired: ({ hotelPhone }) => ({
           heading: "Заявка ещё на рассмотрении",
           body:

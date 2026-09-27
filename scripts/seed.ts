@@ -1,13 +1,13 @@
 import { db } from "@/lib/db";
-import { holdUntilForNewRecord, holdsRoom } from "@/lib/roomHold";
+import { computeRequestHold, holdExtensionBlocker, holdUntilForNewRecord, holdsRoom } from "@/lib/roomHold";
 import { parseGuestPhone, phoneKey } from "@/lib/phone";
 import { createBooking } from "@/lib/db/bookings";
 import { logGuestEmail } from "@/lib/db/guestEmails";
-import { hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } from "@/lib/dates";
+import { hotelDayStart, hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } from "@/lib/dates";
 import { listActiveServices } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
-import type { BookingSource, BookingStatus, GuestEmailKind } from "@/types";
+import type { BookingSource, BookingStatus, GuestEmailKind, HoldExtension } from "@/types";
 
 /**
  * Демо-брони для показа админки. Даты считаются от сегодняшнего дня отеля, поэтому перед
@@ -40,6 +40,12 @@ interface SeedBooking {
    * оба состояния: иначе на встрече не видно, что правило вообще работает.
    */
   requestedDaysAgo?: number;
+  /**
+   * Администратор продлил удержание (задача 6) столько дней назад, в 12:00, — до конца
+   * завтрашнего окна обработки заявок. Демо показывает продление в карточке, списке,
+   * шахматке и на странице гостя; без него функцию на встрече не видно.
+   */
+  holdExtendedDaysAgo?: number;
   /**
    * Только зарезервированные для документации домены (example.com/.org/.net, RFC 2606) —
    * у демо-заявок нет реальной почты, и она никогда не должна на неё попасть. Заданный
@@ -87,7 +93,7 @@ const SEED_BOOKINGS: SeedBooking[] = [
   { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contact: "+7 900 000 00 10", status: "pending", requestedDaysAgo: 2 },
   { room: 1, from: 6, to: 9, guests: 2, services: [0], guestName: "Виктория Павлова", contact: "+7 900 000 00 13", status: "pending" },
   { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contact: "+7 900 000 00 01", status: "confirmed", source: "admin" },
-  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contact: "+7 900 000 00 06", status: "pending", requestedDaysAgo: 2, contactEmail: "kirill.volkov@example.net" },
+  { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contact: "+7 900 000 00 06", status: "pending", requestedDaysAgo: 2, holdExtendedDaysAgo: 1, contactEmail: "kirill.volkov@example.net", note: "Дозвонились, гость уточняет даты отпуска — удержание продлено" },
 
   // Отменённые
   { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contact: "+7 900 000 00 08", status: "cancelled", contactEmail: "irina.kovaleva@example.org" },
@@ -148,6 +154,8 @@ function main() {
     "UPDATE bookings SET created_at = @createdAt, checked_in_at = @checkedInAt, checked_out_at = @checkedOutAt WHERE id = @id"
   );
 
+  const setHoldExtensions = db.prepare("UPDATE bookings SET hold_extensions = ? WHERE id = ?");
+
   const run = db.transaction(() => {
     if (reset) {
       // guest_emails первой: FOREIGN KEY на bookings(id) не даёт удалить брони, пока на них
@@ -174,7 +182,19 @@ function main() {
         seed.requestedDaysAgo !== undefined
           ? momentAt(-seed.requestedDaysAgo, 10)
           : new Date(Date.now() - (created + 1) * 17 * 60_000);
-      const holdUntil = holdUntilForNewRecord(seed.status, requestedAt);
+      let holdUntil = holdUntilForNewRecord(seed.status, requestedAt);
+
+      // Продление — по тем же правилам, что в админке: отказ правила (например, заезд раньше
+      // нового срока) оставляет заявку с исходным сроком, а не записывает невозможное
+      let extension: HoldExtension | null = null;
+      if (seed.holdExtendedDaysAgo !== undefined && holdUntil) {
+        const extendedAt = momentAt(-seed.holdExtendedDaysAgo, 12);
+        const to = computeRequestHold(hotelDayStart(dayOffset(1))).until;
+        if (holdExtensionBlocker({ holdUntil, checkIn }, to, extendedAt) === null) {
+          extension = { at: toSqliteTimestamp(extendedAt), from: holdUntil, to: toSqliteTimestamp(to) };
+          holdUntil = extension.to;
+        }
+      }
 
       const blocksRoom = holdsRoom({ status: seed.status, holdUntil });
       if (blocksRoom && nights.some((night) => (nightLoad.get(night) ?? 0) >= room.unitsCount)) {
@@ -210,6 +230,10 @@ function main() {
         internalNote: seed.note ?? "",
         holdUntil,
       });
+
+      if (extension) {
+        setHoldExtensions.run(JSON.stringify([extension]), booking.id);
+      }
 
       const wasCheckedIn = seed.status === "checked_in" || seed.status === "checked_out";
       // Заявки пришли тогда, когда посчитан их срок удержания; остальные брони — за неделю

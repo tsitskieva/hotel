@@ -26,6 +26,14 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // Необязательная почта гостя (раздел 9). Старые заявки остаются без неё: писем по ним
   // не было и задним числом не появится.
   { table: "bookings", column: "contact_email", ddl: "ALTER TABLE bookings ADD COLUMN contact_email TEXT" },
+  // История продлений удержания администратором (задача 6). У старых строк — пустой список:
+  // до задачи 6 продлить срок было нечем. Колонка, а не отдельная таблица, ради отката:
+  // старые db:clear и db:seed -- --reset о новой таблице не знают (подробности — schema.sql).
+  {
+    table: "bookings",
+    column: "hold_extensions",
+    ddl: "ALTER TABLE bookings ADD COLUMN hold_extensions TEXT NOT NULL DEFAULT '[]'",
+  },
 ];
 
 /**
@@ -230,6 +238,9 @@ const BOOKINGS_WITHOUT_CONTACT_TYPE = [
   "created_at",
   "guest_token",
   "hold_until",
+  // Добавляется в COLUMN_MIGRATIONS раньше этой пересборки (см. rebuildTables), поэтому
+  // к моменту переливки уже есть — и терять её молча нельзя
+  "hold_extensions",
   "updated_at",
   "checked_in_at",
   "checked_out_at",

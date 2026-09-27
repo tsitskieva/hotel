@@ -1014,6 +1014,11 @@ export interface GuestRequestPage {
       holdTime: string;
       holdDate: string;
     }) => GuestStatusText;
+    /**
+     * Администратор продлил удержание (задача 6) и срок ещё не вышел. Обещание «свяжемся»
+     * здесь не повторяется: продлевают обычно после разговора с гостем, и оно бы устарело.
+     */
+    pendingExtended: (parts: { holdTime: string; holdDate: string; hotelPhone: string }) => GuestStatusText;
     /** Заявка всё ещё новая, но срок удержания истёк — номер могут занять другие */
     pendingExpired: (parts: { hotelPhone: string }) => GuestStatusText;
     confirmed: (parts: { checkInDate: string; checkInPolicy: string }) => GuestStatusText;
@@ -1090,9 +1095,24 @@ export interface BookingRecord {
    * Пусто у заявки означает «не держит», а не «держит вечно».
    */
   holdUntil: string | null;
+  /**
+   * Продления удержания администратором (задача 6), по порядку. Пусто — срок тот, что
+   * назначен при приёме. Первое продление хранит и исходный срок (`from`).
+   */
+  holdExtensions: HoldExtension[];
   updatedAt: string | null;
   checkedInAt: string | null;
   checkedOutAt: string | null;
+}
+
+/** Одно продление удержания. Моменты — UTC «ГГГГ-ММ-ДД ЧЧ:ММ:СС», как `holdUntil` */
+export interface HoldExtension {
+  /** Когда продлили */
+  at: string;
+  /** Срок до продления; null — срока не было (заявка его не держала) */
+  from: string | null;
+  /** Новый срок */
+  to: string;
 }
 
 export interface BookingInput {

@@ -82,6 +82,15 @@ export const bookingPatchSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("status"), status: z.enum(BOOKING_STATUSES) }),
   z.object({ type: z.literal("note"), internalNote }),
   bookingInputSchema.extend({ type: z.literal("details") }),
+  // Продление удержания (задача 6). Дата и время — настенные часы отеля из полей формы:
+  // момент из них собирает сервер (lib/holdExtension.ts), часы браузера не участвуют.
+  // expectedHoldUntil — срок, который видел администратор: вторая вкладка не перезапишет первую.
+  z.object({
+    type: z.literal("extend_hold"),
+    date: dateString,
+    time: z.string().regex(/^\d{2}:\d{2}$/, "Ожидается время в формате ЧЧ:ММ"),
+    expectedHoldUntil: z.string().nullable(),
+  }),
 ]);
 
 /** Заметка о госте — единственное, что меняется в карточке гостя: контакты берутся из броней */

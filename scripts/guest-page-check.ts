@@ -28,11 +28,15 @@ interface Case {
   from: number;
   /** Срок удержания: «активен», «истёк» или «нет» (у остальных статусов его не бывает) */
   hold: "active" | "expired" | "none";
+  /** Администратор продлил удержание (задача 6): срок из `hold` записан уже продлением */
+  extended?: boolean;
 }
 
 const CASES: Case[] = [
   { what: "новая заявка, номер придержан", status: "pending", from: 14, hold: "active" },
   { what: "новая заявка, срок удержания истёк", status: "pending", from: 14, hold: "expired" },
+  { what: "новая заявка, удержание продлено", status: "pending", from: 14, hold: "active", extended: true },
+  { what: "новая заявка, продлённый срок истёк", status: "pending", from: 14, hold: "expired", extended: true },
   { what: "подтверждена", status: "confirmed", from: 14, hold: "none" },
   { what: "гость заселился", status: "checked_in", from: 0, hold: "none" },
   { what: "гость выехал", status: "checked_out", from: -5, hold: "none" },
@@ -54,7 +58,7 @@ async function main() {
   // Модули базы читают DATABASE_PATH при загрузке, поэтому импорт только теперь —
   // статический импорт наверху файла открыл бы демо-базу до подмены пути
   process.env.DATABASE_PATH = COPY;
-  const { createBooking } = await import("@/lib/db/bookings");
+  const { createBooking, setRequestHold } = await import("@/lib/db/bookings");
   const { hotelToday, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { holdUntilForNewRecord } = await import("@/lib/roomHold");
   const { guestRequestPath } = await import("@/lib/guestLink");
@@ -101,6 +105,13 @@ async function main() {
       holdUntil,
     });
 
+    if (item.extended && holdUntil) {
+      // Строка истории как у настоящего продления: срок в колонке — уже продлённый, а исходный
+      // (на сутки раньше) — в истории. Проверка занятости здесь не нужна: заявка проверочная.
+      const earlier = toSqliteTimestamp(new Date(now.getTime() - 86_400_000));
+      setRequestHold(booking.id, holdUntil, { at: earlier, from: earlier, to: holdUntil });
+    }
+
     console.log(`№${booking.id}  ${item.what}`);
     console.log(`   http://localhost:3000${guestRequestPath(booking.guestToken)}\n`);
   }
@@ -137,7 +148,14 @@ async function printStatusTexts() {
     checkIn: shiftDays(today, 14),
     createdAt: toSqliteTimestamp(createdAt),
     holdUntil: toSqliteTimestamp(computeRequestHold(createdAt).until),
+    holdExtensions: [] as { at: string; from: string | null; to: string }[],
   });
+  /** Та же заявка в 10:00, а администратор продлил её до 21:00 следующих суток */
+  const extended = (createdAt: Date) => {
+    const base = pending(createdAt);
+    const to = toSqliteTimestamp(hotelInstant(shiftDays(today, 1), 21, 0));
+    return { ...base, holdUntil: to, holdExtensions: [{ at: toSqliteTimestamp(hotelInstant(today, 11, 0)), from: base.holdUntil, to }] };
+  };
 
   const cases = [
     { what: "заявка в 10:00, смотрим в 11:00", booking: pending(morning), now: hotelInstant(today, 11, 0) },
@@ -146,6 +164,16 @@ async function printStatusTexts() {
       what: "заявка в 10:00, смотрим на следующий день",
       booking: pending(morning),
       now: hotelInstant(shiftDays(today, 1), 12, 0),
+    },
+    {
+      what: "заявка в 10:00 продлена до 21:00 завтра, смотрим завтра в 12:00",
+      booking: extended(morning),
+      now: hotelInstant(shiftDays(today, 1), 12, 0),
+    },
+    {
+      what: "та же, смотрим завтра в 21:30 — продлённый срок истёк",
+      booking: extended(morning),
+      now: hotelInstant(shiftDays(today, 1), 21, 30),
     },
   ];
 

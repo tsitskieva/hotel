@@ -1,6 +1,7 @@
 import { siteConfig } from "@/config/site.config";
 import {
   HOTEL_TIME_ZONE,
+  fromSqliteTimestamp,
   hotelDateOf,
   hotelDayStart,
   hotelInstant,
@@ -253,6 +254,64 @@ export function requestHoldExpired(
   now: Date = new Date()
 ): boolean {
   return TIMED_HOLD_STATUSES.includes(booking.status) && !holdsRoom(booking, now);
+}
+
+// ── Продление удержания администратором ───────────────────────────────────────
+//
+// Правило 9.1 не меняется: администратор может только сдвинуть срок вперёд, не дальше
+// конца дня заезда. Сократить срок нельзя — это частичная отмена удержания, её не делаем.
+// Свободен ли номер, решает не здесь, а lib/holdExtension.ts — той же проверкой, что
+// подтверждение.
+
+export type HoldExtensionBlocker = "hold_in_past" | "hold_not_later" | "hold_after_check_in";
+
+/** Предел продления — конец дня заезда (24:00 по времени отеля) */
+export function holdExtensionLimit(checkIn: string): Date {
+  return hotelDayStart(shiftDays(checkIn, 1));
+}
+
+/** Не раньше чего должен быть новый срок: позже «сейчас» и позже текущего срока */
+function extensionFloor(holdUntil: string | null, now: Date): Date {
+  const current = holdUntil ? fromSqliteTimestamp(holdUntil) : null;
+  return current && current > now ? current : now;
+}
+
+/**
+ * Можно ли продлить до `until` (null — можно). Все моменты абсолютные; секунды не важны:
+ * срок выбирается с точностью до минуты, и сравнение идёт в той же строковой форме, что в базе.
+ */
+export function holdExtensionBlocker(
+  booking: { holdUntil: string | null; checkIn: string },
+  until: Date,
+  now: Date = new Date()
+): HoldExtensionBlocker | null {
+  const target = toSqliteTimestamp(until);
+  if (target <= toSqliteTimestamp(now)) return "hold_in_past";
+  if (booking.holdUntil && target <= booking.holdUntil) return "hold_not_later";
+  if (target > toSqliteTimestamp(holdExtensionLimit(booking.checkIn))) return "hold_after_check_in";
+  return null;
+}
+
+/**
+ * Какой срок предложить в форме: тот, что правило 9.1 дало бы заявке, пришедшей в момент
+ * «позже из сейчас и текущего срока». От 10:00 — до конца сегодняшнего окна; от текущего
+ * срока 21:00 (конец окна) — до 21:00 следующих суток. null — продлевать некуда: предел не
+ * позже текущего срока или «сейчас».
+ *
+ * Упёрлись в предел — предлагается последняя минута дня заезда (23:59), а не сам предел:
+ * администратор выбирает срок полями «дата» и «время», и 24:00 этого дня в них не записать
+ * (время — до 23:59, а следующая дата уже за пределом).
+ */
+export function suggestedHoldExtension(
+  booking: { holdUntil: string | null; checkIn: string },
+  now: Date = new Date(),
+  schedule: ProcessingSchedule = HOTEL_SCHEDULE
+): Date | null {
+  const floor = extensionFloor(booking.holdUntil, now);
+  const lastMinute = new Date(holdExtensionLimit(booking.checkIn).getTime() - 60_000);
+  const byRule = computeRequestHold(floor, schedule).until;
+  const suggestion = byRule < lastMinute ? byRule : lastMinute;
+  return holdExtensionBlocker(booking, suggestion, now) === null ? suggestion : null;
 }
 
 // ── Подписи для гостя ─────────────────────────────────────────────────────────

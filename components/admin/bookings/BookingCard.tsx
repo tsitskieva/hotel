@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { formatDate, formatDateRange, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { NoteEditor } from "@/components/admin/NoteEditor";
@@ -10,6 +10,7 @@ import { CopyLinkButton } from "@/components/booking/CopyLinkButton";
 import { RepeatGuestBadge } from "@/components/admin/guests/RepeatGuestBadge";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
+import { HoldExtensionForm } from "@/components/admin/bookings/HoldExtensionForm";
 import {
   GUEST_EMAIL_KIND_LABELS,
   GUEST_EMAIL_OUTCOME_LABELS,
@@ -31,7 +32,9 @@ import {
   transitionBlocker,
   transitionLabel,
 } from "@/lib/bookingLifecycle";
+import { fromSqliteTimestamp } from "@/lib/dates";
 import { guestLinkValid, guestRequestPath } from "@/lib/guestLink";
+import { formatHoldDate, formatHoldTime, suggestedHoldExtension } from "@/lib/roomHold";
 import { calculateBreakdown, nightsBetween } from "@/lib/pricing";
 import type { BookingRecord, BookingStatus, GuestEmailLog } from "@/types";
 
@@ -82,6 +85,16 @@ export function BookingCard({
   const [confirming, setConfirming] = useState<Transition | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [extending, setExtending] = useState(false);
+  const [extendError, setExtendError] = useState<string | null>(null);
+  /** «Удержание продлено до …» — подтверждение после сохранения, для глаз и скринридера */
+  const [extendNotice, setExtendNotice] = useState<string | null>(null);
+  /**
+   * Форма продления закрылась — фокус возвращается на её кнопку, а если продлевать больше
+   * некуда и кнопка стала неактивной — на сообщение о продлении: неактивный элемент фокус не
+   * принимает, и без этого он ушёл бы в начало страницы.
+   */
+  const returnFocusToExtend = useRef(false);
 
   const catalog = useCatalog();
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
@@ -98,6 +111,10 @@ export function BookingCard({
   const hold = holdLabel(booking, new Date(nowIso));
   const roomLabel = roomName(catalog, booking.roomId);
   const stayDates = formatDateRange(booking.checkIn, booking.checkOut);
+  // Продлевать можно только новую заявку и только если есть куда: срок не дальше конца дня
+  // заезда (раздел 9.1, задача 6). Считается на момент с сервера, как и подпись срока.
+  const extensionSuggestion =
+    booking.status === "pending" ? suggestedHoldExtension(booking, new Date(nowIso)) : null;
 
   /**
    * Почему подтвердить не вышло — словами, а не кодом ошибки. Просроченная заявка номер
@@ -137,6 +154,47 @@ export function BookingCard({
     }
   }
 
+  /** Отказ в продлении словами. Занятость — с той же развилкой, что у подтверждения. */
+  function extendErrorMessage(code: unknown): string {
+    if (code !== "room_taken") return apiErrorMessage(code);
+    if (hold?.expired) {
+      return (
+        `За время, пока заявка не держала номер, свободных номеров категории «${roomLabel}» ` +
+        `на ${stayDates} не осталось. Продлить удержание нельзя: предложите гостю другие даты ` +
+        `или другую категорию, либо отклоните заявку.`
+      );
+    }
+    return (
+      `Свободных номеров категории «${roomLabel}» на ${stayDates} не осталось, хотя заявка ещё держит номер. ` +
+      `Это перебронирование — разберитесь в шахматке, прежде чем продлевать.`
+    );
+  }
+
+  async function runExtension(date: string, time: string) {
+    setBusy(true);
+    setExtendError(null);
+    try {
+      const result = await patchBooking(booking.id, {
+        type: "extend_hold",
+        date,
+        time,
+        expectedHoldUntil: booking.holdUntil,
+      });
+      if (result.status === 401) return router.push("/admin/login");
+      if (!result.booking) return setExtendError(extendErrorMessage(result.error));
+      setBooking(result.booking);
+      returnFocusToExtend.current = true;
+      setExtending(false);
+      const until = fromSqliteTimestamp(result.booking.holdUntil!);
+      setExtendNotice(`Удержание продлено до ${formatHoldTime(until)}, ${formatHoldDate(until)}.`);
+      router.refresh();
+    } catch {
+      setExtendError("Нет связи с сервером. Попробуйте ещё раз.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveNote(draft: string): Promise<string | null> {
     const result = await patchBooking(booking.id, { type: "note", internalNote: draft });
     if (result.status === 401) {
@@ -169,13 +227,29 @@ export function BookingCard({
         <p role="status" className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-900">
           <span aria-hidden="true" className="mr-1">⌛</span>
           {hold.moment ? `Срок удержания истёк ${hold.moment}.` : "Срок удержания не задан."} Номер снова
-          доступен другим гостям. Заявку нужно разобрать: подтвердить, если номер свободен, или отклонить.
+          доступен другим гостям. Заявку нужно разобрать: подтвердить или продлить удержание, если номер
+          свободен, либо отклонить.
         </p>
       )}
 
       {transitions.length > 0 && (
         <section aria-label={`Действия с ${recordNoun(booking.status, "ins")} №${booking.id}`} className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
-          {confirming ? (
+          {extending && extensionSuggestion ? (
+            <HoldExtensionForm
+              suggestion={extensionSuggestion}
+              today={today}
+              checkIn={booking.checkIn}
+              current={hold?.short ?? ""}
+              busy={busy}
+              error={extendError}
+              onSubmit={runExtension}
+              onCancel={() => {
+                returnFocusToExtend.current = true;
+                setExtending(false);
+                setExtendError(null);
+              }}
+            />
+          ) : confirming ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm font-medium">
                 {confirming === "cancelled"
@@ -227,7 +301,53 @@ export function BookingCard({
                   </button>
                 );
               })}
+              {booking.status === "pending" && (
+                <button
+                  type="button"
+                  // После формы фокус возвращается сюда, а не в начало страницы. Неактивной
+                  // кнопке он не достаётся — его берёт сообщение о продлении ниже
+                  ref={(el) => {
+                    if (el && !el.disabled && returnFocusToExtend.current) {
+                      returnFocusToExtend.current = false;
+                      el.focus();
+                    }
+                  }}
+                  disabled={busy || !extensionSuggestion}
+                  aria-describedby={extensionSuggestion ? undefined : "hold-extension-unavailable"}
+                  onClick={() => {
+                    setExtendNotice(null);
+                    setActionError(null);
+                    setExtending(true);
+                  }}
+                  className={secondaryButton}
+                >
+                  Продлить удержание
+                </button>
+              )}
             </div>
+          )}
+          {!confirming && !extending && booking.status === "pending" && !extensionSuggestion && (
+            <p id="hold-extension-unavailable" className="text-xs opacity-60">
+              Продлить удержание некуда: срок не может быть позже конца дня заезда — {formatDate(booking.checkIn)}.
+            </p>
+          )}
+          {extendNotice && !extending && (
+            <p
+              role="status"
+              // Фокус сюда ставится только программно, когда кнопка продления стала неактивной;
+              // Tab отсюда ведёт дальше по карточке. Пояснение «некуда» читается вместе с сообщением.
+              tabIndex={-1}
+              ref={(el) => {
+                if (el && returnFocusToExtend.current) {
+                  returnFocusToExtend.current = false;
+                  el.focus();
+                }
+              }}
+              aria-describedby={extensionSuggestion ? undefined : "hold-extension-unavailable"}
+              className="text-sm rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              {extendNotice}
+            </p>
           )}
           {!confirming && transitions.some((to) => transitionBlocker(booking, to, today) === "before_check_in") && (
             <p className="text-xs opacity-60">
@@ -393,6 +513,15 @@ export function BookingCard({
                     </dd>
                   </>
                 )}
+                {booking.holdExtensions.map((extension, index) => (
+                  <Fragment key={index}>
+                    <dt className="opacity-60">Удержание продлено</dt>
+                    <dd>
+                      до {formatTimestamp(extension.to)}
+                      <span className="block text-xs opacity-60">продлено {formatTimestamp(extension.at)}</span>
+                    </dd>
+                  </Fragment>
+                ))}
                 {booking.checkedInAt && (
                   <>
                     <dt className="opacity-60">Заезд отмечен</dt>

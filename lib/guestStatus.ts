@@ -58,6 +58,16 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
   const until = fromSqliteTimestamp(booking.holdUntil!);
   const holdTime = formatHoldTime(until);
   const holdDate = formatHoldDate(until);
+
+  // Срок продлил администратор — значит, с гостем уже говорили, и обещание «свяжемся»,
+  // выведенное из момента приёма, устарело. Остаётся срок и телефон (задача 6).
+  if (booking.holdExtensions.length > 0) {
+    return {
+      ...guestPage.status.pendingExtended({ holdTime, holdDate, hotelPhone: siteConfig.contact.phone }),
+      submitted,
+    };
+  }
+
   const hold = computeRequestHold(created);
 
   if (hold.withinResponseTime) {
