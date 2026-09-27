@@ -1,20 +1,34 @@
+"use client";
+
 import Link from "next/link";
+import { useLiveFilters } from "@/components/admin/useLiveFilters";
 
 const fieldClass =
   "w-full min-w-0 rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent";
 
-/** GET-форма, как у списка броней: фильтр живёт в URL и работает без JavaScript */
-export function GuestsFilterBar({ values }: { values: { q: string; repeat: boolean } }) {
+type FilterKey = "q" | "repeat";
+
+/**
+ * Живой GET-фильтр (задача 9): «Только повторные» применяется сразу, поиск по гостю — после
+ * паузы в наборе. Форма и `action` остаются запасным путём без JavaScript.
+ */
+export function GuestsFilterBar({ values: initialValues }: { values: { q: string; repeat: boolean } }) {
+  const { values, setValue, flush, registerField } = useLiveFilters<FilterKey>(
+    { q: initialValues.q, repeat: initialValues.repeat ? "1" : "" },
+    ["q"]
+  );
   const hasFilters = Boolean(values.q || values.repeat);
 
   return (
     <form
-      // Поля неуправляемые — без key после «Сбросить» в них остались бы прежние значения
-      key={`${values.q}|${values.repeat}`}
       method="get"
       action="/admin/guests"
       role="search"
       aria-label="Поиск гостей"
+      onSubmit={(e) => {
+        e.preventDefault();
+        flush();
+      }}
       className="bg-card rounded-2xl shadow-sm p-4 md:p-5 flex flex-col gap-3 md:flex-row md:items-end"
     >
       <div className="flex flex-col gap-1.5 md:flex-1">
@@ -25,13 +39,23 @@ export function GuestsFilterBar({ values }: { values: { q: string; repeat: boole
           id="guests-q"
           name="q"
           type="search"
-          defaultValue={values.q}
+          ref={registerField("q")}
+          value={values.q}
+          onChange={(e) => setValue("q", e.target.value)}
           placeholder="Имя или телефон"
           className={fieldClass}
         />
       </div>
       <label className="flex items-center gap-2 text-sm cursor-pointer md:pb-2.5">
-        <input type="checkbox" name="repeat" value="1" defaultChecked={values.repeat} className="accent-accent size-4" />
+        <input
+          type="checkbox"
+          name="repeat"
+          value="1"
+          ref={registerField("repeat")}
+          checked={values.repeat === "1"}
+          onChange={(e) => setValue("repeat", e.target.checked ? "1" : "")}
+          className="accent-accent size-4"
+        />
         Только повторные
       </label>
       <div className="flex gap-2">
