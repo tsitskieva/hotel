@@ -7,6 +7,7 @@ import {
   formatHoldTime,
   requestHoldExpired,
 } from "@/lib/roomHold";
+import { getRoomById } from "@/lib/rooms";
 import type { BookingRecord, BookingStatus, GuestStatusText } from "@/types";
 
 /**
@@ -23,6 +24,8 @@ import type { BookingRecord, BookingStatus, GuestStatusText } from "@/types";
 export interface GuestStatusView extends GuestStatusText {
   /** «Заявка отправлена 21 сентября в 13:40.» — пока заявку не разобрали */
   submitted: string | null;
+  /** Что гостю сделать дальше — кнопка под текстом. Только у отклонённой заявки */
+  action: { label: string; href: string } | null;
 }
 
 /** Заявка ещё в работе: напоминание в браузере имеет смысл, ссылка нужна гостю */
@@ -51,6 +54,7 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
     return {
       ...guestPage.status.pendingExpired({ hotelPhone: siteConfig.contact.phone }),
       submitted,
+      action: null,
     };
   }
 
@@ -65,13 +69,14 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
     return {
       ...guestPage.status.pendingExtended({ holdTime, holdDate, hotelPhone: siteConfig.contact.phone }),
       submitted,
+      action: null,
     };
   }
 
   const hold = computeRequestHold(created);
 
   if (hold.withinResponseTime) {
-    return { ...guestPage.status.pendingHeld({ holdTime, holdDate }), submitted };
+    return { ...guestPage.status.pendingHeld({ holdTime, holdDate }), submitted, action: null };
   }
 
   return {
@@ -82,6 +87,7 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
       holdDate,
     }),
     submitted,
+    action: null,
   };
 }
 
@@ -99,16 +105,33 @@ export function guestStatusView(booking: BookingRecord, now: Date = new Date()):
           checkInPolicy: siteConfig.stayPolicy.checkIn,
         }),
         submitted: null,
+        action: null,
       };
     case "checked_in":
-      return { ...status.checkedIn({ hotelPhone }), submitted: null };
+      return { ...status.checkedIn({ hotelPhone }), submitted: null, action: null };
     case "checked_out":
-      return { ...status.checkedOut({ hotelName: siteConfig.business.name }), submitted: null };
+      return { ...status.checkedOut({ hotelName: siteConfig.business.name }), submitted: null, action: null };
     case "no_show":
-      return { ...status.noShow({ hotelPhone }), submitted: null };
+      return { ...status.noShow({ hotelPhone }), submitted: null, action: null };
     case "cancelled":
-      // Отказ по заявке и отмена подтверждённой брони дают один статус, и по данным записи
-      // их не различить — поэтому текст нейтральный. Раздел 9 файла состояния.
-      return { ...status.closed({ hotelPhone }), submitted: null };
+      // Так закрываются отменённая бронь и заявка, от которой отказался сам гость, а до
+      // задачи 10 — и отказ отеля. Текст нейтральный: другие даты предлагаются только отказу.
+      return { ...status.closed({ hotelPhone }), submitted: null, action: null };
+    case "declined":
+      return {
+        ...status.declined({ hotelPhone }),
+        submitted: null,
+        action: { label: siteConfig.booking.guestPage.declinedAction, href: newRequestHref(booking.roomId) },
+      };
   }
+}
+
+/**
+ * Куда вести гостя после отказа: на форму заявки на главной, с той же категорией, если она
+ * ещё в продаже. Даты и гостей не переносим — гость указывает их заново. Снятую с продажи
+ * категорию форма выбрать не даст, поэтому тогда — просто на форму.
+ */
+function newRequestHref(roomId: string): string {
+  const room = getRoomById(roomId);
+  return room?.isActive ? `/?room=${encodeURIComponent(room.id)}#booking` : "/#booking";
 }

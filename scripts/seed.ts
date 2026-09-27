@@ -61,7 +61,29 @@ interface SeedBooking {
 const HISTORY_FOR_STATUS: Partial<Record<BookingStatus, GuestEmailKind[]>> = {
   pending: ["received"],
   confirmed: ["received", "confirmed"],
-  cancelled: ["received", "closed"],
+  // Отменённая в сиде — бронь, её сперва подтвердили; отказ отеля пишется видом closed
+  cancelled: ["received", "confirmed", "closed"],
+  declined: ["received", "closed"],
+};
+
+/** Через сколько после создания записи администратор подтвердил её и закрыл — так же ложатся письма */
+const CONFIRMED_AFTER_MS = 3 * 60 * 60_000;
+const CLOSED_AFTER_MS: Partial<Record<BookingStatus, number>> = {
+  declined: 3 * 60 * 60_000,
+  cancelled: 6 * 60 * 60_000,
+};
+
+/** Какие демо-записи прошли подтверждение — у них есть момент confirmed_at */
+const WAS_CONFIRMED: readonly BookingStatus[] = ["confirmed", "checked_in", "checked_out", "no_show", "cancelled"];
+
+/**
+ * Из какого статуса закрыта демо-запись: отказ — из заявки, отменённая в сиде и неявка — из
+ * подтверждённой брони. Как записал бы transitionBookingStatus при настоящем закрытии.
+ */
+const CLOSED_FROM: Partial<Record<BookingStatus, BookingStatus>> = {
+  declined: "pending",
+  cancelled: "confirmed",
+  no_show: "confirmed",
 };
 
 // Повторные гости (Смирнова, Лебедев, Волков) — одинаковый контакт в нескольких бронях.
@@ -95,9 +117,9 @@ const SEED_BOOKINGS: SeedBooking[] = [
   { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contact: "+7 900 000 00 01", status: "confirmed", source: "admin" },
   { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contact: "+7 900 000 00 06", status: "pending", requestedDaysAgo: 2, holdExtendedDaysAgo: 1, contactEmail: "kirill.volkov@example.net", note: "Дозвонились, гость уточняет даты отпуска — удержание продлено" },
 
-  // Отменённые
-  { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contact: "+7 900 000 00 08", status: "cancelled", contactEmail: "irina.kovaleva@example.org" },
-  { room: 2, from: 2, to: 5, guests: 2, services: [], guestName: "Татьяна Медведева", contact: "+7 900 000 00 18", status: "cancelled" },
+  // Закрытые: отказ отеля по заявке и отменённая бронь (задача 10)
+  { room: 0, from: 1, to: 4, guests: 2, services: [2], guestName: "Ирина Ковалёва", contact: "+7 900 000 00 08", status: "declined", contactEmail: "irina.kovaleva@example.org", note: "На эти даты все стандартные номера заняты группой" },
+  { room: 2, from: 2, to: 5, guests: 2, services: [], guestName: "Татьяна Медведева", contact: "+7 900 000 00 18", status: "cancelled", note: "Отменена по звонку гостя: поездка перенесена" },
 ];
 
 /** Календарная дата через `days` дней от сегодняшнего дня отеля */
@@ -151,7 +173,8 @@ function main() {
   let created = 0;
 
   const setTimestamps = db.prepare(
-    "UPDATE bookings SET created_at = @createdAt, checked_in_at = @checkedInAt, checked_out_at = @checkedOutAt WHERE id = @id"
+    `UPDATE bookings SET created_at = @createdAt, confirmed_at = @confirmedAt, checked_in_at = @checkedInAt,
+       checked_out_at = @checkedOutAt, closed_at = @closedAt, closed_from = @closedFrom WHERE id = @id`
   );
 
   const setHoldExtensions = db.prepare("UPDATE bookings SET hold_extensions = ? WHERE id = ?");
@@ -240,11 +263,22 @@ function main() {
       // до заезда (но не позже вчера)
       const bookingCreatedAt =
         seed.status === "pending" ? requestedAt : momentAt(Math.min(seed.from - 7, -1), 10);
+      const closedAfter = CLOSED_AFTER_MS[seed.status];
       setTimestamps.run({
         id: booking.id,
         createdAt: toSqliteTimestamp(bookingCreatedAt),
+        confirmedAt: WAS_CONFIRMED.includes(seed.status)
+          ? toSqliteTimestamp(new Date(bookingCreatedAt.getTime() + CONFIRMED_AFTER_MS))
+          : null,
         checkedInAt: wasCheckedIn ? toSqliteTimestamp(notInFuture(momentAt(seed.from, 15))) : null,
         checkedOutAt: seed.status === "checked_out" ? toSqliteTimestamp(notInFuture(momentAt(seed.to, 11))) : null,
+        closedAt:
+          seed.status === "no_show"
+            ? toSqliteTimestamp(notInFuture(momentAt(seed.from, 23)))
+            : closedAfter !== undefined
+              ? toSqliteTimestamp(new Date(bookingCreatedAt.getTime() + closedAfter))
+              : null,
+        closedFrom: CLOSED_FROM[seed.status] ?? null,
       });
 
       // История писем гостю (раздел 9) — только у заявок с почтой, и только зарезервированные
@@ -258,10 +292,11 @@ function main() {
             kind,
             outcome: "demo",
             address: seed.contactEmail!,
-            // Первое письмо — вскоре после приёма заявки, следующее (смена статуса) —
-            // позже: часы, а не минуты, иначе выглядит так, будто администратор ответил мгновенно
+            // Первое письмо — вскоре после приёма заявки, следующие (смена статуса) — через
+            // часы, а не минуты, иначе выглядит так, будто администратор ответил мгновенно.
+            // Шаг — 3 часа: совпадает с моментами подтверждения и закрытия выше.
             createdAt: toSqliteTimestamp(
-              new Date(bookingCreatedAt.getTime() + (index === 0 ? 4 : 3 * 60) * 60_000)
+              new Date(bookingCreatedAt.getTime() + (index === 0 ? 4 : index * 3 * 60) * 60_000)
             ),
           });
         });

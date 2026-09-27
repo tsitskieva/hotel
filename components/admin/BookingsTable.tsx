@@ -122,7 +122,7 @@ export function BookingsTable({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-medium">
-                    {showGuest ? booking.guestName : `${recordNoun(booking.status)} №${booking.id}`}
+                    {showGuest ? booking.guestName : `${recordNoun(booking)} №${booking.id}`}
                   </p>
                   {showGuest && (
                     <p className="text-xs opacity-60 break-words">

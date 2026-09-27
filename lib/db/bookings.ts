@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { REVENUE_STATUSES } from "@/lib/bookingLifecycle";
+import { CLOSING_STATUSES, CONFIRMED_ON_CREATE, REVENUE_STATUSES } from "@/lib/bookingLifecycle";
 import { hotelToday } from "@/lib/dates";
 import { createGuestToken, isGuestToken } from "@/lib/guestLink";
 import { getActiveRooms } from "@/lib/rooms";
@@ -37,8 +37,11 @@ interface BookingRow {
   hold_until: string | null;
   hold_extensions: string;
   updated_at: string | null;
+  confirmed_at: string | null;
   checked_in_at: string | null;
   checked_out_at: string | null;
+  closed_at: string | null;
+  closed_from: BookingStatus | null;
 }
 
 function rowToRecord(row: BookingRow): BookingRecord {
@@ -64,8 +67,11 @@ function rowToRecord(row: BookingRow): BookingRecord {
     holdUntil: row.hold_until,
     holdExtensions: JSON.parse(row.hold_extensions) as HoldExtension[],
     updatedAt: row.updated_at,
+    confirmedAt: row.confirmed_at,
     checkedInAt: row.checked_in_at,
     checkedOutAt: row.checked_out_at,
+    closedAt: row.closed_at,
+    closedFrom: row.closed_from,
   };
 }
 
@@ -94,11 +100,13 @@ export function createBooking(
         `INSERT INTO bookings
            (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact,
             contact_email, total_price, status, source, internal_note, guest_id, guest_token,
-            hold_until, checked_in_at)
+            hold_until, confirmed_at, checked_in_at)
          VALUES
            (@roomId, @checkIn, @checkOut, @guests, @upsellIds, @guestName, @contact,
             @contactEmail, @totalPrice, @status, @source, @internalNote, @guestId, @guestToken,
-            @holdUntil, CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
+            @holdUntil,
+            CASE WHEN @confirmed THEN datetime('now') END,
+            CASE WHEN @status = 'checked_in' THEN datetime('now') END)`
       )
       .run({
         roomId: input.roomId,
@@ -119,6 +127,7 @@ export function createBooking(
         // и забыть его при создании брони из админки или из сида быть не должно.
         guestToken: createGuestToken(),
         holdUntil: input.holdUntil,
+        confirmed: CONFIRMED_ON_CREATE.includes(input.status) ? 1 : 0,
       });
   });
 
@@ -245,6 +254,8 @@ export function getBookedRanges(
  * Меняет статус, только если бронь всё ещё в статусе `from`: два администратора, нажавшие
  * разные кнопки одновременно, не перезапишут друг друга. undefined — статус уже изменился.
  * Разрешён ли переход, проверяет вызывающий через lib/bookingLifecycle.ts.
+ * Попутно ставит момент перехода: подтверждения, заезда, выезда или закрытия, а при закрытии —
+ * и статус, из которого закрыли.
  */
 export function transitionBookingStatus(
   id: number,
@@ -256,11 +267,14 @@ export function transitionBookingStatus(
       `UPDATE bookings SET
          status = @to,
          updated_at = datetime('now'),
+         confirmed_at = CASE WHEN @to = 'confirmed' THEN datetime('now') ELSE confirmed_at END,
          checked_in_at = CASE WHEN @to = 'checked_in' THEN datetime('now') ELSE checked_in_at END,
-         checked_out_at = CASE WHEN @to = 'checked_out' THEN datetime('now') ELSE checked_out_at END
+         checked_out_at = CASE WHEN @to = 'checked_out' THEN datetime('now') ELSE checked_out_at END,
+         closed_at = CASE WHEN @closing THEN datetime('now') ELSE closed_at END,
+         closed_from = CASE WHEN @closing THEN @from ELSE closed_from END
        WHERE id = @id AND status = @from`
     )
-    .run({ id, from, to });
+    .run({ id, from, to, closing: CLOSING_STATUSES.includes(to) ? 1 : 0 });
 
   return result.changes > 0 ? getBookingById(id) : undefined;
 }

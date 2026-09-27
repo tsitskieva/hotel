@@ -323,6 +323,71 @@ async function stalledDetails(): Promise<void> {
 }
 
 /**
+ * Отказ по заявке (задача 10), пока тело идёт по сети, заявку подтверждают. Отказ обязан
+ * получить понятный отказ по статусу, а не закрыть уже подтверждённую бронь.
+ */
+async function stalledDecline(): Promise<void> {
+  const name = "Отклонение с задержанным телом";
+  const w = nextWindow();
+  await fillAllButOne(w);
+  const x = await createRecord("pending", w, "X");
+
+  const a = delayedRequest("PATCH", `/api/admin/bookings/${x}`, { type: "status", status: "declined" });
+  await sleep(700);
+  expectStatus(name, "подтверждение X", await request("PATCH", `/api/admin/bookings/${x}`, { type: "status", status: "confirmed" }), 200);
+  const result = await a.send();
+  const status = recordStatus(x);
+  let ok = checkWindow(name, w);
+  if (result.status !== 409 || status !== "confirmed") {
+    ok = false;
+    failures.push(`${name}: отказ ответил ${result.status}, запись в статусе ${status} — ожидались 409 и confirmed`);
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: ответ ${result.status}${result.json.error ? ` ${result.json.error}` : ""}`);
+}
+
+/**
+ * Отклонение ∥ подтверждение одной заявки, держащей последний номер, ROUNDS раз (задача 10).
+ * Выигрывает ровно один; победил отказ — номер правда свободен и ручная бронь на него проходит,
+ * победило подтверждение — не проходит.
+ */
+async function declineVsConfirm(): Promise<void> {
+  const name = "Отклонение ∥ подтверждение";
+  let ok = true;
+  const wins = { declined: 0, confirmed: 0 };
+  for (let i = 0; i < ROUNDS; i++) {
+    const w = nextWindow();
+    await fillAllButOne(w);
+    const x = await createRecord("pending", w, "X");
+    const calls = [
+      () => request("PATCH", `/api/admin/bookings/${x}`, { type: "status", status: "declined" }),
+      () => request("PATCH", `/api/admin/bookings/${x}`, { type: "status", status: "confirmed" }),
+    ];
+    if (i % 2) calls.reverse();
+    const replies = await Promise.all(calls.map((call) => call()));
+    const won = replies.filter((r) => r.status < 300).length;
+    const status = recordStatus(x);
+    if (won !== 1 || (status !== "declined" && status !== "confirmed")) {
+      ok = false;
+      failures.push(`${name}: прошло запросов ${won}, запись в статусе ${status} — ожидался ровно один`);
+      continue;
+    }
+    wins[status]++;
+    const manual = await request("POST", "/api/admin/bookings", { ...stay(w, "после разбора"), status: "confirmed" });
+    const expected = status === "declined" ? 201 : 409;
+    if (manual.status !== expected) {
+      ok = false;
+      failures.push(`${name}: после «${status}» ручная бронь на последний номер — ${manual.status}, ожидался ${expected}`);
+    }
+    if (!checkWindow(name, w)) ok = false;
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: отказ ${wins.declined}×, подтверждение ${wins.confirmed}×`);
+}
+
+function recordStatus(id: number): string | undefined {
+  return (db.prepare("SELECT status FROM bookings WHERE id = ?").get(id) as { status: string } | undefined)?.status;
+}
+
+/**
  * Параллельные запросы на последний номер, ROUNDS раз. Кроме перебронирования ловит и пустую
  * проверку: если ни разу ничего не прошло, сценарий ничего не доказал.
  */
@@ -384,6 +449,7 @@ async function main() {
   console.log("\nРазрезанные запросы:");
   await stalledConfirm();
   await stalledDetails();
+  await stalledDecline();
 
   console.log("\nПараллельные запросы на последний номер:");
   await parallel("Продление ∥ подтверждение", async (w) => {
@@ -406,6 +472,7 @@ async function main() {
     () => request("POST", "/api/bookings", guestBody(w, "гость 2")),
     () => request("POST", "/api/admin/bookings", { ...stay(w, "ручная"), status: "confirmed" }),
   ]);
+  await declineVsConfirm();
   await parallel("Правка дат ∥ продление", async (w) => {
     const a = await expiredRequest(w, "A");
     const y = await createRecord("confirmed", nextWindow(), "Y");

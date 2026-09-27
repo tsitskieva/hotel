@@ -1,4 +1,4 @@
-import type { BookingStatus } from "@/types";
+import type { BookingRecord, BookingStatus } from "@/types";
 
 /**
  * Единственный источник правил жизненного цикла брони: подписи, названия записи и какие
@@ -16,6 +16,7 @@ export const BOOKING_STATUSES = [
   "checked_in",
   "checked_out",
   "cancelled",
+  "declined",
   "no_show",
 ] as const satisfies readonly BookingStatus[];
 
@@ -25,6 +26,7 @@ export const STATUS_LABELS: Record<BookingStatus, string> = {
   checked_in: "Гость заехал",
   checked_out: "Гость выехал",
   cancelled: "Отменена",
+  declined: "Отклонена",
   no_show: "Гость не явился",
 };
 
@@ -37,6 +39,12 @@ export const STATUS_LABELS: Record<BookingStatus, string> = {
  * отпустившая номер по истечении срока удержания, из работы не уходит — её нужно увидеть
  * и закрыть, иначе она потеряется.
  */
+/*
+ * «Отклонена» — отказ отеля по заявке, которую ещё не подтвердили (задача 10). Сознательно не
+ * входит ни в один список ниже, ни в занимающие номер (lib/roomHold.ts), ни в шахматку
+ * (lib/chessboard.ts): отказ — законченная работа, номер свободен, дохода нет.
+ */
+
 export const IN_PROGRESS_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
 
 /** Брони, которые приносят доход: подтверждённые, текущие и завершённые проживания */
@@ -48,15 +56,26 @@ export const STAY_STATUSES: readonly BookingStatus[] = ["checked_in", "checked_o
 /** Данные брони ещё можно редактировать. Остальные статусы — история. */
 export const EDITABLE_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "checked_in"];
 
+/**
+ * Статусы, которые закрывают запись отказом, отменой или неявкой: переход в них ставит момент
+ * закрытия (closed_at). У выезда свой момент — checked_out_at.
+ */
+export const CLOSING_STATUSES: readonly BookingStatus[] = ["declined", "cancelled", "no_show"];
+
+/** Созданная в этих статусах запись — сразу бронь: при создании ставится confirmed_at */
+export const CONFIRMED_ON_CREATE: readonly BookingStatus[] = ["confirmed", "checked_in"];
+
 /** Статусы, в которые бронь переходит при создании администратором */
 export const ADMIN_CREATE_STATUSES = ["confirmed", "pending", "checked_in"] as const satisfies readonly BookingStatus[];
 
 const TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
-  pending: ["confirmed", "cancelled"],
+  // Отклоняет отель; отменяется заявка, от которой отказался сам гость
+  pending: ["confirmed", "declined", "cancelled"],
   confirmed: ["checked_in", "no_show", "cancelled"],
   checked_in: ["checked_out"],
   checked_out: [],
   cancelled: [],
+  declined: [],
   no_show: [],
 };
 
@@ -66,13 +85,18 @@ export const TRANSITION_LABELS: Record<Exclude<BookingStatus, "pending">, string
   checked_in: "Отметить заезд",
   checked_out: "Отметить выезд",
   cancelled: "Отменить бронь",
+  declined: "Отклонить заявку",
   no_show: "Гость не явился",
 };
 
 /**
- * Как называется запись в этом статусе. До ответа администратора гость оставил заявку,
- * бронирование появляется только после подтверждения — админка называет это теми же
- * словами, что и сайт.
+ * Как называется запись. До ответа администратора гость оставил заявку, бронирование
+ * появляется только после подтверждения — админка называет это теми же словами, что и сайт.
+ *
+ * Заявкой остаются и закрытые без подтверждения: отклонённая отелем и отменённая прямо из
+ * «Новой заявки» (гость отказался) — это видно по closedFrom, записанному при закрытии.
+ * Отменённые до задачи 10 его не знают и называются бронью, как раньше: угадывать не берёмся.
+ * По confirmedAt не решаем: у броней, подтверждённых до задачи 10, он пуст.
  */
 const RECORD_NOUNS = {
   request: { nom: "Заявка", gen: "заявки", acc: "заявку", ins: "заявкой" },
@@ -80,23 +104,28 @@ const RECORD_NOUNS = {
 } as const;
 
 export function recordNoun(
-  status: BookingStatus,
+  record: Pick<BookingRecord, "status" | "closedFrom">,
   form: keyof (typeof RECORD_NOUNS)["request"] = "nom"
 ): string {
-  return RECORD_NOUNS[status === "pending" ? "request" : "booking"][form];
+  return RECORD_NOUNS[isRequest(record) ? "request" : "booking"][form];
+}
+
+function isRequest({ status, closedFrom }: Pick<BookingRecord, "status" | "closedFrom">) {
+  if (status === "pending" || status === "declined") return true;
+  return status === "cancelled" && closedFrom === "pending";
 }
 
 /**
- * Подпись перехода с учётом того, откуда он делается: не подтверждённую заявку
- * отклоняют, подтверждённую бронь отменяют. Статус в обоих случаях один — «Отменена».
+ * Подпись перехода с учётом того, откуда он делается: подтверждённую бронь отменяют, а
+ * отмена заявки — это отказ самого гостя (отказ отеля — отдельный статус «Отклонена»).
  */
 export function transitionLabel(from: BookingStatus, to: Exclude<BookingStatus, "pending">): string {
-  if (to === "cancelled" && from === "pending") return "Отклонить заявку";
+  if (to === "cancelled" && from === "pending") return "Гость отказался";
   return TRANSITION_LABELS[to];
 }
 
 /** Необратимые действия — интерфейс переспрашивает перед ними */
-export const DESTRUCTIVE_TRANSITIONS: readonly BookingStatus[] = ["cancelled", "no_show"];
+export const DESTRUCTIVE_TRANSITIONS: readonly BookingStatus[] = ["declined", "cancelled", "no_show"];
 
 export function allowedTransitions(from: BookingStatus): readonly BookingStatus[] {
   return TRANSITIONS[from];

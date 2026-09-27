@@ -26,6 +26,7 @@ const CASES = [
   { what: "заявка принята", status: "pending" as const },
   { what: "бронирование подтверждено", status: "confirmed" as const },
   { what: "заявка закрыта", status: "cancelled" as const },
+  { what: "заявка отклонена — тема об отказе, в истории вид closed", status: "declined" as const },
   { what: "гость заехал — письма быть не должно", status: "checked_in" as const },
   { what: "гость выехал — письма быть не должно", status: "checked_out" as const },
   { what: "неявка — письма быть не должно", status: "no_show" as const },

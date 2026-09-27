@@ -30,6 +30,11 @@ interface Case {
   hold: "active" | "expired" | "none";
   /** Администратор продлил удержание (задача 6): срок из `hold` записан уже продлением */
   extended?: boolean;
+  /**
+   * Заявка на вторую категорию, которую в копии снимают с продажи (задача 10): кнопка отказа
+   * должна вести просто на форму, без категории
+   */
+  withdrawnRoom?: boolean;
 }
 
 const CASES: Case[] = [
@@ -42,6 +47,8 @@ const CASES: Case[] = [
   { what: "гость выехал", status: "checked_out", from: -5, hold: "none" },
   { what: "неявка", status: "no_show", from: -5, hold: "none" },
   { what: "отменена", status: "cancelled", from: 14, hold: "none" },
+  { what: "отклонена, категория в продаже", status: "declined", from: 14, hold: "none" },
+  { what: "отклонена, категория снята с продажи", status: "declined", from: 14, hold: "none", withdrawnRoom: true },
   // Ссылка живёт до выезда плюс запас — этот выезд заведомо за его пределами
   { what: "ссылка устарела (выезд давно прошёл)", status: "checked_out", from: -400, hold: "none" },
 ];
@@ -62,11 +69,26 @@ async function main() {
   const { hotelToday, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { holdUntilForNewRecord } = await import("@/lib/roomHold");
   const { guestRequestPath } = await import("@/lib/guestLink");
-  const { getActiveRooms } = await import("@/lib/rooms");
+  const { getActiveRooms, getRoomById } = await import("@/lib/rooms");
+  const { listRoomOverrides, saveRoomOverride } = await import("@/lib/db/rooms");
+  const { guestStatusView } = await import("@/lib/guestStatus");
   const { calculateTotal, nightsBetween } = await import("@/lib/pricing");
 
-  const room = getActiveRooms()[0];
+  const [room, withdrawnRoom] = getActiveRooms();
   if (!room) throw new Error("В конфиге нет ни одного продающегося номера.");
+  // Снять вторую категорию с продажи — только в копии; цену и описание администратора не трогаем.
+  // У отеля с одной категорией в продаже снимать нечего: иначе на сайте не останется ни одной,
+  // и случай пропускается с предупреждением, а не роняет проверку остальных.
+  if (withdrawnRoom) {
+    const override = listRoomOverrides().get(withdrawnRoom.id);
+    saveRoomOverride(withdrawnRoom.id, {
+      pricePerNight: override?.pricePerNight ?? null,
+      description: override?.description ?? null,
+      isActive: false,
+    });
+  }
+  const cases = CASES.filter((item) => !item.withdrawnRoom || withdrawnRoom);
+  const declinedHrefs: { what: string; href: string | undefined; expected: string }[] = [];
 
   const today = hotelToday();
   const now = new Date();
@@ -75,9 +97,14 @@ async function main() {
 
   console.log(`Копия базы: ${path.relative(process.cwd(), COPY)}\n`);
 
-  for (const item of CASES) {
+  if (!withdrawnRoom) {
+    console.log("ПРЕДУПРЕЖДЕНИЕ: в продаже одна категория — случай «отклонена, категория снята с продажи» пропущен.\n");
+  }
+
+  for (const item of cases) {
     const checkIn = shiftDays(today, item.from);
     const checkOut = shiftDays(checkIn, 3);
+    const stayRoom = item.withdrawnRoom && withdrawnRoom ? withdrawnRoom : room;
     const holdUntil =
       item.hold === "active"
         ? holdUntilForNewRecord("pending", now)
@@ -86,7 +113,7 @@ async function main() {
           : null;
 
     const booking = createBooking({
-      roomId: room.id,
+      roomId: stayRoom.id,
       checkIn,
       checkOut,
       guests: 2,
@@ -94,7 +121,7 @@ async function main() {
       guestName: "Проверка страницы заявки",
       contact: "+7 900 000-00-99",
       totalPrice: calculateTotal({
-        pricePerNight: room.pricePerNight,
+        pricePerNight: stayRoom.pricePerNight,
         nights: nightsBetween(checkIn, checkOut),
         guests: 2,
         services: [],
@@ -112,8 +139,31 @@ async function main() {
       setRequestHold(booking.id, holdUntil, { at: earlier, from: earlier, to: holdUntil });
     }
 
+    if (item.status === "declined") {
+      declinedHrefs.push({
+        what: item.what,
+        href: guestStatusView(booking).action?.href,
+        expected: getRoomById(stayRoom.id)?.isActive
+          ? `/?room=${encodeURIComponent(stayRoom.id)}#booking`
+          : "/#booking",
+      });
+    }
+
     console.log(`№${booking.id}  ${item.what}`);
     console.log(`   http://localhost:3000${guestRequestPath(booking.guestToken)}\n`);
+  }
+
+  if (withdrawnRoom) console.log(`Категория «${withdrawnRoom.name}» в копии снята с продажи.\n`);
+
+  // Куда ведёт кнопка под отказом (задача 10) — проверяется здесь, а не только глазами
+  const wrong = declinedHrefs.filter((item) => item.href !== item.expected);
+  for (const item of declinedHrefs) {
+    console.log(`${item.href === item.expected ? "PASS" : "FAIL"}  кнопка отказа, ${item.what}: ${item.href}`);
+  }
+  console.log();
+  const declinedCases = cases.filter((item) => item.status === "declined").length;
+  if (wrong.length > 0 || declinedHrefs.length !== declinedCases) {
+    throw new Error("Кнопка «Подобрать другие даты» ведёт не туда — см. FAIL выше.");
   }
 
   await printStatusTexts();

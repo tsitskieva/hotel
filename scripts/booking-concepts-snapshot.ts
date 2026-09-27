@@ -123,8 +123,8 @@ async function main() {
    * по created_at DESC, и фикстура должна лечь в хвост, а не перемешаться с демо-бронями.
    *
    * Состав намеренно разный: у первого типа номер занимают подтверждённые брони, у второго —
-   * только новые заявки, у третьего одна подтверждённая бронь соседствует с отменёнными,
-   * неявкой и выехавшим — они номер занимать не должны, и это обратный контроль: место
+   * только новые заявки, у третьего одна подтверждённая бронь соседствует с отменённой,
+   * отклонённой, неявкой и выехавшим — они номер занимать не должны, и это обратный контроль: место
    * обязано остаться свободным.
    *
    * Срок удержания у заявок фикстуры задан литералом и заведомо не истекает: фикстура
@@ -140,6 +140,10 @@ async function main() {
       { room: 2, status: "cancelled", from: 38, to: 40, count: 1 },
       { room: 2, status: "no_show", from: 38, to: 40, count: 1 },
       { room: 2, status: "checked_out", from: 38, to: 40, count: 1 },
+      // Задача 10: отказ по заявке номер не занимает — даже с незакончившимся сроком удержания,
+      // который остаётся в записи после отказа (срок ей задан ниже). В конце списка — чтобы id
+      // прежних строк фикстуры не сдвинулись и диф до/после показал только новую строку
+      { room: 2, status: "declined", from: 38, to: 40, count: 1 },
     ];
 
     const insert = db.prepare(
@@ -147,7 +151,7 @@ async function main() {
          contact, total_price, status, source, internal_note, guest_id, created_at, hold_until)
        VALUES (@id, @roomId, @checkIn, @checkOut, 1, '[]', @guestName,
          '+7 900 000-90-01', 10000, @status, 'admin', 'фикстура снимка', NULL, '2000-01-01 00:00:00',
-         CASE WHEN @status = 'pending' THEN '2099-01-01 00:00:00' END)`
+         @holdUntil)`
     );
 
     const added: { id: number; roomId: string; status: BookingStatus; checkIn: string }[] = [];
@@ -165,6 +169,8 @@ async function main() {
             checkOut: day(plan.to),
             guestName: `Фикстура ${plan.status} ${n + 1}`,
             status: plan.status,
+            // Срок удержания есть у заявки и остаётся у отклонённой: переход его не очищает
+            holdUntil: plan.status === "pending" || plan.status === "declined" ? "2099-01-01 00:00:00" : null,
           };
           insert.run(row);
           added.push({ id: row.id, roomId: row.roomId, status: plan.status, checkIn: row.checkIn });

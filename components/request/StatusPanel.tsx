@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/Button";
 import { requestHoldExpired } from "@/lib/roomHold";
 import type { GuestStatusView } from "@/lib/guestStatus";
 import type { BookingStatus } from "@/types";
@@ -48,6 +49,11 @@ export function StatusPanel({
       <h1 className="text-2xl md:text-3xl font-semibold leading-tight">{view.heading}</h1>
       <p className="mt-3 text-base md:text-lg leading-relaxed">{view.body}</p>
       {view.submitted && <p className="mt-4 text-sm opacity-65">{view.submitted}</p>}
+      {view.action && (
+        <Button href={view.action.href} className="mt-5 w-full sm:w-auto">
+          {view.action.label}
+        </Button>
+      )}
     </section>
   );
 }

@@ -1,9 +1,10 @@
 import { formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
 import type { Catalog } from "@/components/catalog/CatalogProvider";
 import { HOTEL_TIME_ZONE, hotelToday } from "@/lib/dates";
-import { requestHoldExpired } from "@/lib/roomHold";
+import { recordNoun, transitionLabel } from "@/lib/bookingLifecycle";
+import { holdsRoom, requestHoldExpired } from "@/lib/roomHold";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
-import type { BookingRecord, GuestEmailKind, GuestEmailOutcome } from "@/types";
+import type { BookingRecord, BookingStatus, GuestEmailKind, GuestEmailOutcome } from "@/types";
 
 /** Подписи и ссылки для броней в админке. Цены и даты — из components/booking/formatting.ts. */
 
@@ -162,6 +163,55 @@ export const GUEST_EMAIL_KIND_LABELS: Record<GuestEmailKind, string> = {
   confirmed: "Бронирование подтверждено",
   closed: "Заявка закрыта",
 };
+
+/**
+ * Подпись письма в истории. Отказ отеля пишется видом `closed` (lib/notifications/guestEmail.ts),
+ * но у отклонённой заявки администратору понятнее, что ушёл именно отказ.
+ */
+export function guestEmailKindLabel(kind: GuestEmailKind, status: BookingStatus): string {
+  return kind === "closed" && status === "declined" ? "Отказ по заявке" : GUEST_EMAIL_KIND_LABELS[kind];
+}
+
+/**
+ * Строка истории о закрытии записи (момент — closedAt). Отмена заявки — это отказ самого
+ * гостя, отмена брони — отмена; неявка отмечается отдельно.
+ */
+export function closedHistoryLabel(booking: Pick<BookingRecord, "status" | "closedFrom">): string {
+  switch (booking.status) {
+    case "declined":
+      return "Отклонена";
+    case "no_show":
+      return "Отмечена неявка";
+    default:
+      return recordNoun(booking) === "Заявка" ? "Гость отказался" : "Отменена";
+  }
+}
+
+/**
+ * Вопрос перед необратимым действием: что будет и можно ли вернуть.
+ *
+ * «Номер освободится» — только если запись сейчас правда держит номер: заявка с истёкшим
+ * сроком удержания его уже отпустила. Письмо упоминается, если у гостя есть почта, а действие
+ * закрывает заявку или бронь (о неявке писем нет); «будет отправлено», а не «уйдёт» — без
+ * настроенной почты или на демо-адрес письмо не уходит, это видно потом в истории писем.
+ */
+export function destructiveQuestion(
+  booking: Pick<BookingRecord, "id" | "status" | "closedFrom" | "contactEmail" | "holdUntil">,
+  to: Exclude<BookingStatus, "pending">,
+  now: Date
+): string {
+  const question =
+    to === "no_show"
+      ? "Отметить, что гость не явился?"
+      : booking.status === "pending" && to === "cancelled"
+        ? `Отметить, что гость отказался от заявки №${booking.id}?`
+        : `${transitionLabel(booking.status, to)} №${booking.id}?`;
+  const consequence = holdsRoom(booking, now)
+    ? `Номер освободится, вернуть ${recordNoun(booking, "acc")} будет нельзя.`
+    : `Вернуть ${recordNoun(booking, "acc")} будет нельзя.`;
+  const mail = booking.contactEmail && to !== "no_show" ? " Гостю будет отправлено письмо." : "";
+  return `${question} ${consequence}${mail}`;
+}
 
 export const GUEST_EMAIL_OUTCOME_LABELS: Record<GuestEmailOutcome, string> = {
   sent: "отправлено",

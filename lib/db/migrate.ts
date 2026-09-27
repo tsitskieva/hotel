@@ -34,6 +34,12 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     column: "hold_extensions",
     ddl: "ALTER TABLE bookings ADD COLUMN hold_extensions TEXT NOT NULL DEFAULT '[]'",
   },
+  // Моменты подтверждения и закрытия (задача 10). Старые строки остаются пустыми: когда их
+  // подтверждали и закрывали, база не знает, и выдумывать момент нельзя.
+  { table: "bookings", column: "confirmed_at", ddl: "ALTER TABLE bookings ADD COLUMN confirmed_at TEXT" },
+  { table: "bookings", column: "closed_at", ddl: "ALTER TABLE bookings ADD COLUMN closed_at TEXT" },
+  // Из какого статуса закрыли (задача 10). У старых строк пусто: откуда их закрыли, неизвестно
+  { table: "bookings", column: "closed_from", ddl: "ALTER TABLE bookings ADD COLUMN closed_from TEXT" },
 ];
 
 /**
@@ -242,8 +248,11 @@ const BOOKINGS_WITHOUT_CONTACT_TYPE = [
   // к моменту переливки уже есть — и терять её молча нельзя
   "hold_extensions",
   "updated_at",
+  "confirmed_at",
   "checked_in_at",
   "checked_out_at",
+  "closed_at",
+  "closed_from",
 ].join(", ");
 
 const GUESTS_WITHOUT_CONTACT_TYPE =

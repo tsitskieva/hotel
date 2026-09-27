@@ -11,7 +11,7 @@ export function formatBookingMessage(booking: BookingRecord): string {
   const services = booking.upsellIds.map((id) => getServiceById(id)?.name).filter(Boolean);
 
   const lines = [
-    `Новая ${recordNoun(booking.status).toLowerCase()} — ${siteConfig.business.name}`,
+    `Новая ${recordNoun(booking).toLowerCase()} — ${siteConfig.business.name}`,
     `Гость: ${booking.guestName}`,
     `Телефон: ${booking.contact}`,
     `Номер: ${room?.name ?? booking.roomId}`,

@@ -19,7 +19,8 @@ import type { BookingRecord, BookingStatus, GuestEmailKind } from "@/types";
  * Своих формулировок здесь нет намеренно: письмо и страница рассказывают гостю об одной
  * и той же заявке, и разойтись они не должны. Новое здесь только тема письма.
  *
- * Писем на заселение, выезд, неявку и истечение срока удержания нет.
+ * Писем на заселение, выезд, неявку и истечение срока удержания нет. Кнопки «Подобрать другие
+ * даты» у отказа в письме тоже нет: в письме ссылка на страницу заявки, кнопка — там.
  */
 
 export interface GuestEmailContent {
@@ -35,7 +36,11 @@ export function guestEmailKindFor(status: BookingStatus): GuestEmailKind | null 
       return "received";
     case "confirmed":
       return "confirmed";
+    // Отказ отеля пишется в историю тем же видом, что закрытие: вид — это «какое письмо
+    // ушло», а чем кончилась заявка, видно по статусу. Новый вид потребовал бы пересборки
+    // guest_emails (там CHECK) и ломал бы откат на версию до задачи 10.
     case "cancelled":
+    case "declined":
       return "closed";
     default:
       return null;
@@ -52,7 +57,9 @@ function subjectFor(kind: GuestEmailKind, booking: BookingRecord): string {
     case "confirmed":
       return subjects.confirmed({ hotelName });
     case "closed":
-      return subjects.closed({ id: booking.id, hotelName });
+      return booking.status === "declined"
+        ? subjects.declined({ id: booking.id, hotelName })
+        : subjects.closed({ id: booking.id, hotelName });
   }
 }
 

@@ -969,8 +969,10 @@ export interface GuestEmailSettings {
     received: (parts: { id: number; hotelName: string }) => string;
     /** Администратор подтвердил */
     confirmed: (parts: { hotelName: string }) => string;
-    /** Заявка отклонена или бронь отменена */
+    /** Бронь отменена или гость отказался от заявки */
     closed: (parts: { id: number; hotelName: string }) => string;
+    /** Отель отклонил заявку (задача 10). В истории писем — тот же вид `closed` */
+    declined: (parts: { id: number; hotelName: string }) => string;
   };
 }
 
@@ -1026,13 +1028,16 @@ export interface GuestRequestPage {
     checkedOut: (parts: { hotelName: string }) => GuestStatusText;
     noShow: (parts: { hotelPhone: string }) => GuestStatusText;
     /**
-     * Заявка закрыта. Текст нейтральный: отказ по заявке и отмена подтверждённой брони
-     * дают один статус `cancelled`, и по данным записи их не различить — см. раздел 9
-     * файла состояния. Обещать гостю «администратор предложит другие даты» там, где бронь
-     * просто отменили, хуже, чем сказать нейтрально.
+     * Заявка закрыта (`cancelled`). Текст нейтральный: так закрываются и отменённая бронь, и
+     * заявка, от которой отказался сам гость, а у записей до задачи 10 отменой записан и
+     * отказ отеля. Предлагать другие даты тому, кто сам передумал, хуже, чем сказать нейтрально.
      */
     closed: (parts: { hotelPhone: string }) => GuestStatusText;
+    /** Отель отклонил заявку (`declined`, задача 10). Без вины и причин — путь дальше */
+    declined: (parts: { hotelPhone: string }) => GuestStatusText;
   };
+  /** Подпись кнопки под отказом: ведёт на форму заявки */
+  declinedAction: string;
 }
 
 export interface GuestStatusText {
@@ -1052,7 +1057,8 @@ export type BookingStatus =
   | "checked_in"
   | "checked_out"
   | "cancelled"
-  | "no_show";
+  | "no_show"
+  | "declined";
 /** Откуда пришла бронь: форма на сайте или ручное создание администратором */
 export type BookingSource = "guest" | "admin";
 
@@ -1101,8 +1107,24 @@ export interface BookingRecord {
    */
   holdExtensions: HoldExtension[];
   updatedAt: string | null;
+  /**
+   * Когда запись стала бронью: подтверждение заявки либо создание сразу подтверждённой или
+   * с заселением. Только для истории в карточке: пусто у заявок и у записей, подтверждённых
+   * до задачи 10, поэтому заявку от брони по нему не отличают — для этого `closedFrom`.
+   */
+  confirmedAt: string | null;
   checkedInAt: string | null;
   checkedOutAt: string | null;
+  /**
+   * Когда запись закрыли отказом, отменой или неявкой (CLOSING_STATUSES). Пусто у открытых
+   * записей и у закрытых до задачи 10.
+   */
+  closedAt: string | null;
+  /**
+   * Из какого статуса запись закрыли (задача 10). `pending` у отменённой — от заявки отказался
+   * сам гость, это заявка, а не бронь. Пусто у открытых и у закрытых до задачи 10.
+   */
+  closedFrom: BookingStatus | null;
 }
 
 /** Одно продление удержания. Моменты — UTC «ГГГГ-ММ-ДД ЧЧ:ММ:СС», как `holdUntil` */

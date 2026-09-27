@@ -29,7 +29,7 @@ export const GUEST_EMAIL_BUDGET_MS = 5_000;
  */
 export async function notifyNewBooking(booking: BookingRecord): Promise<void> {
   try {
-    const subject = `Новая ${recordNoun(booking.status).toLowerCase()}: ${booking.guestName}`;
+    const subject = `Новая ${recordNoun(booking).toLowerCase()}: ${booking.guestName}`;
     if (await sendBookingEmail(subject, formatBookingMessage(booking))) {
       markAdminEmailNotified(booking.id);
     }

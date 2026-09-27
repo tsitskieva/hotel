@@ -12,12 +12,14 @@ import { StatusBadge } from "@/components/admin/StatusBadge";
 import { BookingForm } from "@/components/admin/bookings/BookingForm";
 import { HoldExtensionForm } from "@/components/admin/bookings/HoldExtensionForm";
 import {
-  GUEST_EMAIL_KIND_LABELS,
   GUEST_EMAIL_OUTCOME_LABELS,
   SOURCE_LABELS,
   apiErrorMessage,
+  closedHistoryLabel,
   contactHref,
+  destructiveQuestion,
   formatTimestamp,
+  guestEmailKindLabel,
   holdLabel,
   pricingLineLabel,
   roomName,
@@ -214,7 +216,7 @@ export function BookingCard({
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold">
-            {recordNoun(booking.status)} №{booking.id}
+            {recordNoun(booking)} №{booking.id}
           </h1>
           <StatusBadge status={booking.status} />
         </div>
@@ -233,7 +235,7 @@ export function BookingCard({
       )}
 
       {transitions.length > 0 && (
-        <section aria-label={`Действия с ${recordNoun(booking.status, "ins")} №${booking.id}`} className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
+        <section aria-label={`Действия с ${recordNoun(booking, "ins")} №${booking.id}`} className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
           {extending && extensionSuggestion ? (
             <HoldExtensionForm
               suggestion={extensionSuggestion}
@@ -252,10 +254,9 @@ export function BookingCard({
           ) : confirming ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm font-medium">
-                {confirming === "cancelled"
-                  ? `${transitionLabel(booking.status, "cancelled")} №${booking.id}? ` +
-                    `Номер освободится, вернуть ${recordNoun(booking.status, "acc")} будет нельзя.`
-                  : `Отметить, что гость не явился? Номер освободится, вернуть ${recordNoun(booking.status, "acc")} будет нельзя.`}
+                {/* Переспрос появляется только после нажатия, в браузере, — «сейчас» здесь
+                    настоящее, а не момент отрисовки страницы на сервере */}
+                {destructiveQuestion(booking, confirming, new Date())}
               </p>
               <div className="flex gap-2">
                 <button
@@ -433,7 +434,7 @@ export function BookingCard({
                       <dl className="mt-2 flex flex-col gap-1 text-sm">
                         {emails.map((email) => (
                           <div key={email.id} className="flex flex-wrap justify-between gap-x-4">
-                            <dt className="opacity-80">{GUEST_EMAIL_KIND_LABELS[email.kind]}</dt>
+                            <dt className="opacity-80">{guestEmailKindLabel(email.kind, booking.status)}</dt>
                             <dd
                               className={
                                 // demo — тоже спокойный исход: письмо не потерялось, его
@@ -485,13 +486,13 @@ export function BookingCard({
                   </div>
                 ))}
                 <div className="mt-2 pt-2 border-t border-black/10 flex justify-between gap-4 font-semibold">
-                  <dt>Сумма {recordNoun(booking.status, "gen")}</dt>
+                  <dt>Сумма {recordNoun(booking, "gen")}</dt>
                   <dd className="whitespace-nowrap">{formatPrice(booking.totalPrice)}</dd>
                 </div>
               </dl>
               {breakdownTotal !== booking.totalPrice && (
                 <p className="mt-2 text-xs opacity-60">
-                  Разбивка — по текущим ценам. Цены изменились позже, сумма {recordNoun(booking.status, "gen")}{" "}
+                  Разбивка — по текущим ценам. Цены изменились позже, сумма {recordNoun(booking, "gen")}{" "}
                   осталась прежней.
                 </p>
               )}
@@ -522,6 +523,12 @@ export function BookingCard({
                     </dd>
                   </Fragment>
                 ))}
+                {booking.confirmedAt && (
+                  <>
+                    <dt className="opacity-60">Подтверждена</dt>
+                    <dd>{formatTimestamp(booking.confirmedAt)}</dd>
+                  </>
+                )}
                 {booking.checkedInAt && (
                   <>
                     <dt className="opacity-60">Заезд отмечен</dt>
@@ -532,6 +539,12 @@ export function BookingCard({
                   <>
                     <dt className="opacity-60">Выезд отмечен</dt>
                     <dd>{formatTimestamp(booking.checkedOutAt)}</dd>
+                  </>
+                )}
+                {booking.closedAt && (
+                  <>
+                    <dt className="opacity-60">{closedHistoryLabel(booking)}</dt>
+                    <dd>{formatTimestamp(booking.closedAt)}</dd>
                   </>
                 )}
                 {booking.updatedAt && (
@@ -552,7 +565,7 @@ export function BookingCard({
             </div>
           ) : (
             <p className="text-sm opacity-60">
-              {recordNoun(booking.status)} в статусе «{STATUS_LABELS[booking.status]}» — данные больше не
+              {recordNoun(booking)} в статусе «{STATUS_LABELS[booking.status]}» — данные больше не
               меняются, заметку можно дополнить.
             </p>
           )}
