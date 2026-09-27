@@ -1,9 +1,8 @@
-import type Database from "better-sqlite3";
 import { db } from "@/lib/db";
 import { REVENUE_STATUSES, STAY_STATUSES } from "@/lib/bookingLifecycle";
 import { hotelToday } from "@/lib/dates";
 import { escapeLike, placeholders } from "@/lib/db/sql";
-import { phoneKey, phoneSearchKey } from "@/lib/phone";
+import { phoneSearchKey } from "@/lib/phone";
 import type { BookingStatus, GuestWithStats } from "@/types";
 
 interface GuestStatsRow {
@@ -34,31 +33,6 @@ function rowToGuest(row: GuestStatsRow): GuestWithStats {
     lastRequestAt: row.last_request_at,
     nextCheckIn: row.next_check_in,
   };
-}
-
-/**
- * Находит гостя по контакту или создаёт его; имя и написание контакта обновляются на те, что в
- * записываемой брони. Возвращает id гостя.
- *
- * Соединение передаётся параметром: функция вызывается и из миграции во время инициализации
- * самого singleton'а lib/db (как ensureAdminSeeded в lib/db/users.ts).
- */
-export function upsertGuest(
-  database: Database.Database,
-  guest: { fullName: string; contact: string }
-): number {
-  const row = database
-    .prepare(
-      `INSERT INTO guests (full_name, contact, contact_key)
-       VALUES (@fullName, @contact, @contactKey)
-       ON CONFLICT (contact_key) DO UPDATE SET
-         full_name = excluded.full_name,
-         contact = excluded.contact,
-         updated_at = datetime('now')
-       RETURNING id`
-    )
-    .get({ ...guest, contactKey: phoneKey(guest.contact) }) as { id: number };
-  return row.id;
 }
 
 /**

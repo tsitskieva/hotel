@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { fromSqliteTimestamp, toSqliteTimestamp } from "@/lib/dates";
 import { DB_PATH } from "@/lib/db/path";
-import { upsertGuest } from "@/lib/db/guests";
+import { upsertGuest } from "@/lib/db/upsertGuest";
 import { createGuestToken } from "@/lib/guestLink";
 import { computeRequestHold } from "@/lib/roomHold";
 

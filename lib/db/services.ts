@@ -1,6 +1,4 @@
-import type Database from "better-sqlite3";
 import { randomBytes } from "node:crypto";
-import { siteConfig } from "@/config/site.config";
 import { db } from "@/lib/db";
 import type { ServiceRecord, ServiceUnit } from "@/types";
 
@@ -27,29 +25,6 @@ function rowToService(row: ServiceRow): ServiceRecord {
     photo: row.photo,
     isActive: Boolean(row.is_active),
   };
-}
-
-/**
- * Первое наполнение таблицы услуг из config/site.config.ts — тем же приёмом, что и учётка
- * администратора: только если таблица пуста. Дальше конфиг в рантайме не читается, и услуги
- * меняются в админке. Для реskin под другой отель конфиг остаётся стартовой точкой на чистой базе.
- *
- * Соединение параметром: вызывается из lib/db.ts при инициализации singleton'а.
- */
-export function ensureServicesSeeded(database: Database.Database): void {
-  const { count } = database.prepare("SELECT COUNT(*) as count FROM services").get() as { count: number };
-  if (count > 0) return;
-
-  const insert = database.prepare(
-    `INSERT INTO services (id, name, description, price, unit, photo, sort_order)
-     VALUES (@id, @name, @description, @price, @unit, @photo, @sortOrder)`
-  );
-  const seed = database.transaction(() => {
-    siteConfig.services.forEach((service, index) => {
-      insert.run({ ...service, photo: service.photo ?? "", sortOrder: index });
-    });
-  });
-  seed();
 }
 
 /** Порядок стабильный: как в конфиге при наполнении, новые услуги — в конец */

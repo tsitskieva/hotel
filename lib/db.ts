@@ -3,8 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
-import { ensureServicesSeeded } from "@/lib/db/services";
-import { ensureAdminSeeded } from "@/lib/db/users";
+import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 
 declare global {
   var __hotelDb: Database.Database | undefined;
@@ -35,6 +34,12 @@ function registerSqlFunctions(database: Database.Database) {
  * Всё идемпотентно и выполняется при каждой загрузке модуля, а не только при открытии
  * соединения: соединение переживает hot-reload в dev, а новые миграции и функции из
  * изменённого кода должны примениться без перезапуска сервера.
+ *
+ * Всё, что вызывается отсюда, не должно импортировать `@/lib/db` ни прямо, ни через соседей:
+ * соединение передаётся параметром. При цикле этот модуль исполняется посреди импортов того
+ * модуля, который первым загрузил базу, и видит его зависимости неподключёнными. Упавшее
+ * исполнение Next запоминает на весь процесс: все маршруты API отдают 500 до перезапуска
+ * (задача 19, lib/db/firstRun.ts).
  */
 function prepareDatabase(database: Database.Database) {
   const schema = fs.readFileSync(path.join(process.cwd(), "lib/db/schema.sql"), "utf-8");

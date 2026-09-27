@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Сборка сервера npm run check:race (PANORAMA_CHECK_DIST_DIR, next.config.ts)
     "tmp/race-check/**",
+    // Сборка сервера npm run check:first-run
+    "tmp/first-run-check/**",
   ]),
 ]);
 

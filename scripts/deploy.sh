@@ -102,9 +102,9 @@ say "Переключаю на новый релиз"
 "${SSH[@]}" "
   set -e
   ln -sfn '$APP/releases/$REL' '$APP/current'
-  # Учётку администратора заводим обычным Node ДО старта сайта: если первым к пустой
-  # базе обратится маршрут API, сборка Next роняет инициализацию модуля на node:crypto
-  # и держит все API в 500 до перезапуска. Подробности — в scripts/ensure-admin.ts
+  # Первый запуск явным шагом: база и учётка администратора (идемпотентно, итог в журнал
+  # выкладки). Сайт и сборка с задачи 19 создают их на пустой базе и сами, без сбоев;
+  # подробности — в scripts/ensure-admin.ts и lib/db/firstRun.ts
   export PATH='$NODE_BIN:/usr/bin:/bin'
   cd '$APP/current' && npm run db:ensure-admin 2>&1 | sed 's/^/  /'
   systemctl restart panorama

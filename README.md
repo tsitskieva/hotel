@@ -9,16 +9,21 @@
 ```bash
 npm install
 cp .env.example .env      # задать ADMIN_EMAIL, ADMIN_PASSWORD, SESSION_SECRET; SMTP — по желанию
-npm run db:seed           # создаёт data/hotel.db и добавляет тестовые брони
+npm run db:ensure-admin   # создаёт базу (DATABASE_PATH, по умолчанию data/hotel.db) и администратора
+npm run db:seed           # только для демо: тестовые брони; у настоящего отеля не запускать
 npm run dev
 ```
 
 Сайт: [http://localhost:3000](http://localhost:3000)
 Админ-панель (вход по логину и паролю): [http://localhost:3000/admin](http://localhost:3000/admin)
 
-Учётная запись администратора создаётся из `ADMIN_EMAIL` / `ADMIN_PASSWORD` один раз, пока таблица
-пользователей пуста; позже смена этих значений на существующую запись не влияет. Без них и без
-`SESSION_SECRET` войти нельзя. Если запись не создалась при первом запуске — `npm run db:ensure-admin`.
+`npm run db:ensure-admin` — первый шаг у каждого нового отеля: база стартует пустой. Команда создаёт
+файл базы, схему, услуги из `config/site.config.ts` и учётную запись администратора из
+`ADMIN_EMAIL` / `ADMIN_PASSWORD` и печатает итог. Повторный запуск ничего не меняет. Учётная запись
+создаётся один раз, пока таблица пользователей пуста; позже смена этих значений на существующую
+запись не влияет (смена пароля на сервере — `scripts/set-admin-password.sh`). Без `ADMIN_EMAIL`,
+`ADMIN_PASSWORD` и `SESSION_SECRET` войти нельзя. Сайт создаёт то же самое сам при первом
+обращении к базе, если шаг пропущен, — перезапуск после этого не нужен.
 
 ## Реskin перед встречей (10–15 минут)
 
@@ -66,6 +71,7 @@ Next.js (App Router, TypeScript) · Tailwind CSS · SQLite (`better-sqlite3`) ·
 
 ```bash
 npm run dev        # запуск локально
+npm run db:ensure-admin  # первый запуск: база и администратор (идемпотентно)
 npm run db:seed    # наполнить БД тестовыми бронями (идемпотентно)
 npm run build      # прод-сборка
 npx tsc --noEmit   # проверка типов

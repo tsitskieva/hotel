@@ -30,7 +30,9 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts",
     "tmp/race-check/next/types/**/*.ts",
-    "tmp/race-check/next/dev/types/**/*.ts"
+    "tmp/race-check/next/dev/types/**/*.ts",
+    "tmp/first-run-check/next/types/**/*.ts",
+    "tmp/first-run-check/next/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

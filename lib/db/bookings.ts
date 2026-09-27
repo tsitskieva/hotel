@@ -4,8 +4,8 @@ import { hotelToday } from "@/lib/dates";
 import { createGuestToken, isGuestToken } from "@/lib/guestLink";
 import { getActiveRooms } from "@/lib/rooms";
 import { roomHoldCondition } from "@/lib/roomHold";
-import { upsertGuest } from "@/lib/db/guests";
 import { escapeLike, placeholders } from "@/lib/db/sql";
+import { upsertGuest } from "@/lib/db/upsertGuest";
 import type {
   BookingInput,
   BookingRecord,
