@@ -82,7 +82,32 @@ export function AdminNav() {
           );
         })}
       </ul>
-      <div className="px-3 pb-6 md:mt-auto">
+      <div className="px-3 pt-3 pb-6 md:mt-auto flex flex-col gap-1 border-t border-black/10">
+        <a
+          href="/"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Открыть сайт отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
+          className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-accent hover:bg-accent-soft/60 transition"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            className="w-4 h-4 shrink-0"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M11.5 3.5H16.5V8.5" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 3.5L9 11" />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M14.5 11.5V15.5C14.5 16.0523 14.0523 16.5 13.5 16.5H4.5C3.94772 16.5 3.5 16.0523 3.5 15.5V6.5C3.5 5.94772 3.94772 5.5 4.5 5.5H8.5"
+            />
+          </svg>
+          <span className="truncate">Открыть сайт</span>
+        </a>
         <button
           onClick={handleLogout}
           className="w-full text-left rounded-xl px-3 py-2 text-sm opacity-70 hover:opacity-100 hover:bg-accent-soft/60 transition"
