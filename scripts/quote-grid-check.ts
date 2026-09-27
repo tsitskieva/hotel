@@ -1,11 +1,12 @@
+import Database from "better-sqlite3";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { DB_PATH } from "@/lib/db/path";
 
 /**
  * Проверка решения `quoteStay` «принять или отказать» по сетке случаев. `quoteStay` — одна
  * проверка заявки для сайта, ручного создания и правки брони в админке (lib/bookingQuote.ts);
- * этот скрипт доказывает, что её перестройка не изменила ни одного решения.
+ * этот скрипт доказывает, что правка не изменила ни одного решения.
  *
  * Снимок занятости (booking-concepts-snapshot.ts) этого не доказывает: он спрашивает
  * `quoteStay` только на одну ночь и одного гостя — без вместимости, без снятой с продажи
@@ -17,28 +18,41 @@ import { DB_PATH } from "@/lib/db/path";
  * `ok` с суммой или код ошибки. Сумма строже, чем «принять или отказать»: она же ловит
  * расхождение расчёта цены.
  *
- * Запускать оба раза на ОДНОЙ копии базы и с ОДНИМ --now, иначе диф покажет то, чего нет.
- * Прогонов два: со всеми категориями в продаже и со снятой (снятой категории `quoteStay`
- * отказывает раньше проверки занятости, и её занятость в таком прогоне не проверяется):
+ * РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ. Источник — DATABASE_PATH или data/hotel.db; он открывается на
+ * чтение, копия снимается через `backup()` во временную папку ОС, всё остальное — на копии,
+ * которая удаляется в конце. Поэтому `npm run dev` можно не останавливать.
  *
- *   cp data/hotel.db /путь/base.db
+ * ЗАНЯТОСТЬ СЕТКА ЗАВОДИТ САМА (applyFixture): без неё проверка занятости зависит от того, что
+ * лежит в базе, а на свежей базе после сида в окне сетки нет ни одной полностью занятой ночи —
+ * сломанное правило занятости прошло бы с пустым дифом (так было до задачи 17). В копии окно
+ * +39…+60 дней от --now очищается от записей базы и у каждой категории заполняется одинаково:
+ * полностью занятые ночи, свободная ночь между занятыми, истёкшее, действующее и пустое
+ * удержание на последний номер, отменённые и закрытые записи, которые номер не держат. Всё
+ * отсчитано от --now и детерминировано: два прогона с одним --now на одной базе совпадают
+ * побайтово. Перед сеткой печатается состав фикстуры.
+ *
+ * Контрольные клетки (CONTROL): у каждой категории в продаже, по одному гостю, задан ожидаемый
+ * ответ — «можно» или «занято». Расхождение печатается и роняет скрипт (код 1) сразу, без
+ * второго прогона. Код 1 и тогда, когда в сетке нет ни одного отказа «unavailable»: проверка
+ * занятости пустая. Контрольные ответы — правило занятости из раздела 9.1 файла состояния;
+ * меняется правило намеренно — меняется и этот список.
+ *
+ * Запускать оба раза на ОДНОЙ базе и с ОДНИМ --now, иначе диф покажет то, чего нет. Прогонов
+ * два: со всеми категориями в продаже и со снятой (снятой категории `quoteStay` отказывает
+ * раньше проверки занятости, и её занятость в таком прогоне не проверяется):
+ *
  *   NOW=$(date -Iseconds)
- *   cp /путь/base.db /путь/grid.db
- *   DATABASE_PATH=/путь/grid.db npx tsx scripts/quote-grid-check.ts --now="$NOW" --out=all-before.txt
- *   cp /путь/base.db /путь/grid.db
- *   DATABASE_PATH=/путь/grid.db npx tsx scripts/quote-grid-check.ts --now="$NOW" \
- *     --withdraw=panoramic --out=withdrawn-before.txt
- *   # правка — и те же два прогона в *-after.txt, каждый на свежей копии base.db
+ *   npx tsx scripts/quote-grid-check.ts --now="$NOW" --out=all-before.txt
+ *   npx tsx scripts/quote-grid-check.ts --now="$NOW" --withdraw=panoramic --out=withdrawn-before.txt
+ *   # правка — и те же два прогона в *-after.txt
  *   diff all-before.txt all-after.txt; diff withdrawn-before.txt withdrawn-after.txt
  *
  * Рефакторинг — диф пуст. Намеренное изменение правила — каждое расхождение объясняется.
+ * Если между прогонами меняется сама база (например, работает `npm run dev` и в неё пишут),
+ * сравнивать надо на одной сохранённой копии: DATABASE_PATH=/путь/base.db у обоих прогонов.
  *
- * --withdraw=<roomId> снимает категорию с продажи в той базе, на которой запущен скрипт, —
- * чтобы сетка проверяла и отказ `room_inactive`. Цену и описание категории не трогает. Флаг
- * пишет в базу, поэтому без явного DATABASE_PATH или с путём к рабочей базе data/hotel.db
- * скрипт отказывается запускаться: рабочую базу он менять не должен. Проверка стоит до
- * открытия базы — модули базы грузятся уже после неё (import в main), потому что само открытие
- * соединения гоняет миграции.
+ * --withdraw=<roomId> снимает категорию с продажи в копии — чтобы сетка проверяла и отказ
+ * `room_inactive`. Цену и описание категории не трогает.
  */
 
 function arg(name: string): string | undefined {
@@ -58,81 +72,252 @@ if (Number.isNaN(now.getTime())) {
 }
 
 const withdraw = arg("withdraw");
-if (withdraw) {
-  const workingDb = path.resolve(process.cwd(), "data", "hotel.db");
-  if (!process.env.DATABASE_PATH || path.resolve(DB_PATH) === workingDb) {
-    console.error(
-      "--withdraw пишет в базу. Задайте DATABASE_PATH на копию базы — рабочую data/hotel.db скрипт не меняет."
-    );
-    process.exit(2);
-  }
-}
+
+// Путь считается здесь, а не берётся из lib/db/path.ts: тот читает DATABASE_PATH при загрузке,
+// а модули базы должны загрузиться уже с путём к копии
+const SOURCE = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "hotel.db");
+const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "panorama-quote-grid-"));
+const COPY = path.join(WORK_DIR, "grid.db");
 
 const NIGHTS = [1, 2, 3, 7];
 const GUESTS = [1, 2, 3, 4];
 const FIRST_OFFSET = -1;
 const LAST_OFFSET = 60;
 
+/**
+ * Окно фикстуры в днях от «сегодня»: ночи с FIXTURE_FIRST по FIXTURE_LAST включительно.
+ * Ночь 39 остаётся пустой, чтобы проверить выезд в день, с которого начинается занятая ночь.
+ * Окно лежит за демо-данными сида (они кончаются на +23), но очищается в любом случае:
+ * на базе клиента в нём могут быть настоящие брони, и «свободная ночь» оказалась бы занятой.
+ */
+const FIXTURE_FIRST = 39;
+const FIXTURE_LAST = 60;
+
+/**
+ * Статусы, которые номер держат, — литералом, а не из lib/roomHold.ts: фикстура проверяет
+ * правило, и брать состав из самого правила нельзя. Все остальные статусы жизненного цикла
+ * (сейчас отменённая, неявка, выехавший) кладутся на свободную ночь как обратный контроль:
+ * место обязано остаться. Новый статус попадает туда сам.
+ */
+const OPEN_STATUSES = ["pending", "confirmed", "checked_in"];
+
+type Hold = "expired" | "active" | "none";
+interface FixtureRecord {
+  status: string;
+  hold?: Hold;
+}
+interface FixtureBlock {
+  name: string;
+  from: number;
+  to: number;
+  records: (units: number, closedStatuses: string[]) => FixtureRecord[];
+}
+
+const confirmed = (count: number): FixtureRecord[] =>
+  Array.from({ length: Math.max(0, count) }, () => ({ status: "confirmed" }));
+
+const FIXTURE: FixtureBlock[] = [
+  {
+    name: "занято целиком",
+    from: 40,
+    to: 43,
+    records: (units) => [{ status: "checked_in" }, ...confirmed(units - 1)],
+  },
+  { name: "занятая ночь перед свободной", from: 45, to: 46, records: (units) => confirmed(units) },
+  {
+    name: "свободная ночь: последний номер свободен, закрытые записи его не держат",
+    from: 46,
+    to: 47,
+    records: (units, closed) => [...confirmed(units - 1), ...closed.map((status) => ({ status }))],
+  },
+  { name: "занятая ночь после свободной", from: 47, to: 48, records: (units) => confirmed(units) },
+  {
+    name: "истёкшее удержание на последний номер",
+    from: 50,
+    to: 52,
+    records: (units) => [...confirmed(units - 1), { status: "pending", hold: "expired" }],
+  },
+  {
+    name: "действующее удержание на последний номер",
+    from: 54,
+    to: 56,
+    records: (units) => [...confirmed(units - 1), { status: "pending", hold: "active" }],
+  },
+  {
+    name: "заявка без срока удержания на последний номер",
+    from: 58,
+    to: 60,
+    records: (units) => [...confirmed(units - 1), { status: "pending", hold: "none" }],
+  },
+];
+
+/**
+ * Контрольные клетки: заезд и выезд в днях от «сегодня», ожидаемый ответ для одного гостя.
+ * «ok» — можно, «unavailable» — отказ по занятости.
+ */
+const CONTROL: { from: number; to: number; expect: "ok" | "unavailable"; why: string }[] = [
+  { from: 39, to: 40, expect: "ok", why: "выезд в день, с которого начинается занятая ночь" },
+  { from: 39, to: 41, expect: "unavailable", why: "захватывает первую занятую ночь" },
+  { from: 42, to: 43, expect: "unavailable", why: "последняя занятая ночь" },
+  { from: 43, to: 44, expect: "ok", why: "заезд в день выезда последней занятой ночи" },
+  { from: 46, to: 47, expect: "ok", why: "свободная ночь между занятыми" },
+  { from: 45, to: 47, expect: "unavailable", why: "свободная ночь с занятой перед ней" },
+  { from: 46, to: 48, expect: "unavailable", why: "свободная ночь с занятой после неё" },
+  { from: 50, to: 52, expect: "ok", why: "истёкшее удержание номер не держит" },
+  { from: 54, to: 56, expect: "unavailable", why: "действующее удержание держит последний номер" },
+  { from: 58, to: 60, expect: "ok", why: "заявка без срока удержания номер не держит" },
+];
+
 async function main() {
+  if (!fs.existsSync(SOURCE)) {
+    console.error(`Нет базы ${SOURCE}. Запустите сначала «npm run db:seed».`);
+    process.exitCode = 2;
+    return;
+  }
+  const source = new Database(SOURCE, { readonly: true, fileMustExist: true });
+  await source.backup(COPY);
+  source.close();
+  process.env.DATABASE_PATH = COPY;
+
+  // Модули базы — только после подмены пути: при загрузке lib/db открывает соединение
   const { quoteStay } = await import("@/lib/bookingQuote");
-  const { hotelDateOf, shiftDays } = await import("@/lib/dates");
+  const { BOOKING_STATUSES } = await import("@/lib/bookingLifecycle");
+  const { hotelDateOf, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { db } = await import("@/lib/db");
   const { getRooms } = await import("@/lib/rooms");
 
-  if (withdraw) {
-    if (!getRooms().some((room) => room.id === withdraw)) {
-      console.error(`Нет категории «${withdraw}». Есть: ${getRooms().map((room) => room.id).join(", ")}`);
-      process.exit(2);
+  try {
+    if (withdraw) {
+      if (!getRooms().some((room) => room.id === withdraw)) {
+        console.error(`Нет категории «${withdraw}». Есть: ${getRooms().map((room) => room.id).join(", ")}`);
+        process.exitCode = 2;
+        return;
+      }
+      // Только флаг продажи: цена и описание, переопределённые в админке, остаются как были
+      db.prepare(
+        `INSERT INTO room_overrides (room_id, is_active) VALUES (?, 0)
+         ON CONFLICT (room_id) DO UPDATE SET is_active = 0`
+      ).run(withdraw);
     }
-    // Только флаг продажи: цена и описание, переопределённые в админке, остаются как были
-    db.prepare(
-      `INSERT INTO room_overrides (room_id, is_active) VALUES (?, 0)
-       ON CONFLICT (room_id) DO UPDATE SET is_active = 0`
-    ).run(withdraw);
-  }
 
-  const today = hotelDateOf(now);
-  const rooms = getRooms();
-  const lines: string[] = [
-    `now=${now.toISOString()} today=${today}`,
-    ...rooms.map(
-      (room) =>
-        `room ${room.id} active=${room.isActive} units=${room.unitsCount} capacity=${room.capacity} ` +
-        `price=${room.pricePerNight}`
-    ),
-  ];
+    const today = hotelDateOf(now);
+    const day = (offset: number) => shiftDays(today, offset);
+    const holdValue: Record<Hold, string | null> = {
+      expired: toSqliteTimestamp(new Date(now.getTime() - 60_000)),
+      active: toSqliteTimestamp(new Date(now.getTime() + 60_000)),
+      none: null,
+    };
+    const closedStatuses = BOOKING_STATUSES.filter((status) => !OPEN_STATUSES.includes(status));
 
-  const tally = new Map<string, number>();
+    // ── Фикстура ──────────────────────────────────────────────────────────────
+    // Сырой INSERT мимо createBooking, как в снимке занятости: там created_at и токен
+    // разные в каждом прогоне. Гость NULL — карточки гостей не нужны.
+    const fixtureLines: string[] = [];
+    const insert = db.prepare(
+      `INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact,
+         total_price, status, source, internal_note, guest_id, created_at, hold_until)
+       VALUES (?, ?, ?, 1, '[]', 'Фикстура сетки', '+7 900 000-90-02', 10000, ?, 'admin',
+         'фикстура сетки quoteStay', NULL, '2000-01-01 00:00:00', ?)`
+    );
+    let cleared = 0;
+    db.transaction(() => {
+      const windowStart = day(FIXTURE_FIRST);
+      const windowEnd = day(FIXTURE_LAST + 1);
+      db.prepare(
+        `DELETE FROM guest_emails WHERE booking_id IN
+           (SELECT id FROM bookings WHERE check_in < ? AND check_out > ?)`
+      ).run(windowEnd, windowStart);
+      cleared = db
+        .prepare("DELETE FROM bookings WHERE check_in < ? AND check_out > ?")
+        .run(windowEnd, windowStart).changes;
 
-  for (const room of rooms) {
-    for (let offset = FIRST_OFFSET; offset <= LAST_OFFSET; offset++) {
-      const checkIn = shiftDays(today, offset);
-      for (const nights of NIGHTS) {
-        const checkOut = shiftDays(checkIn, nights);
-        for (const guests of GUESTS) {
-          const quote = quoteStay(
-            { roomId: room.id, checkIn, checkOut, guests, upsellIds: [] },
-            { notBefore: today, now }
+      for (const room of getRooms()) {
+        for (const block of FIXTURE) {
+          const records = block.records(room.unitsCount, closedStatuses);
+          for (const record of records) {
+            insert.run(room.id, day(block.from), day(block.to), record.status, holdValue[record.hold ?? "none"]);
+          }
+          const statuses = records.map((r) => (r.hold ? `${r.status}(${r.hold})` : r.status)).join(" ");
+          fixtureLines.push(`fixture ${room.id} ${day(block.from)}..${day(block.to)} ${block.name}: ${statuses}`);
+        }
+      }
+    })();
+
+    const rooms = getRooms();
+    const lines: string[] = [
+      `now=${now.toISOString()} today=${today}`,
+      ...rooms.map(
+        (room) =>
+          `room ${room.id} active=${room.isActive} units=${room.unitsCount} capacity=${room.capacity} ` +
+          `price=${room.pricePerNight}`
+      ),
+      `fixture window ${day(FIXTURE_FIRST)}..${day(FIXTURE_LAST + 1)}, cleared records of the base: ${cleared}`,
+      `hold expired=${holdValue.expired} active=${holdValue.active}`,
+      ...fixtureLines,
+    ];
+
+    // ── Контрольные клетки ────────────────────────────────────────────────────
+    const controlFailures: string[] = [];
+    for (const room of rooms.filter((r) => r.isActive)) {
+      for (const control of CONTROL) {
+        const quote = quoteStay(
+          { roomId: room.id, checkIn: day(control.from), checkOut: day(control.to), guests: 1, upsellIds: [] },
+          { notBefore: today, now }
+        );
+        const got = quote.ok ? "ok" : quote.error;
+        if (got !== control.expect) {
+          controlFailures.push(
+            `${room.id} ${day(control.from)}..${day(control.to)}: ждали ${control.expect}, получили ${got} — ${control.why}`
           );
-          const kind = quote.ok ? "ok" : quote.error;
-          tally.set(kind, (tally.get(kind) ?? 0) + 1);
-          lines.push(`${room.id} ${checkIn} ${nights}n ${guests}g ${quote.ok ? `ok ${quote.totalPrice}` : kind}`);
         }
       }
     }
-  }
 
-  const text = `${lines.join("\n")}\n`;
-  const out = arg("out");
-  if (out) {
-    fs.writeFileSync(out, text);
-  } else {
-    process.stdout.write(text);
-  }
+    // ── Сетка ─────────────────────────────────────────────────────────────────
+    const tally = new Map<string, number>();
 
-  // Сводка — в stderr, чтобы не попасть в файл сравнения и сразу показать, что сетка не пустая
-  const total = [...tally.values()].reduce((sum, n) => sum + n, 0);
-  console.error(`Клеток: ${total}. ` + [...tally].sort().map(([kind, n]) => `${kind}: ${n}`).join(", "));
+    for (const room of rooms) {
+      for (let offset = FIRST_OFFSET; offset <= LAST_OFFSET; offset++) {
+        const checkIn = day(offset);
+        for (const nights of NIGHTS) {
+          const checkOut = shiftDays(checkIn, nights);
+          for (const guests of GUESTS) {
+            const quote = quoteStay(
+              { roomId: room.id, checkIn, checkOut, guests, upsellIds: [] },
+              { notBefore: today, now }
+            );
+            const kind = quote.ok ? "ok" : quote.error;
+            tally.set(kind, (tally.get(kind) ?? 0) + 1);
+            lines.push(`${room.id} ${checkIn} ${nights}n ${guests}g ${quote.ok ? `ok ${quote.totalPrice}` : kind}`);
+          }
+        }
+      }
+    }
+
+    const text = `${lines.join("\n")}\n`;
+    const out = arg("out");
+    if (out) {
+      fs.writeFileSync(out, text);
+    } else {
+      process.stdout.write(text);
+    }
+
+    // Сводка — в stderr, чтобы не попасть в файл сравнения и сразу показать, что сетка не пустая
+    const total = [...tally.values()].reduce((sum, n) => sum + n, 0);
+    console.error(`Клеток: ${total}. ` + [...tally].sort().map(([kind, n]) => `${kind}: ${n}`).join(", "));
+
+    if (controlFailures.length > 0) {
+      console.error(`Контрольные клетки не сошлись (${controlFailures.length}):`);
+      for (const failure of controlFailures) console.error(`  ${failure}`);
+      process.exitCode = 1;
+    }
+    if (rooms.some((room) => room.isActive) && !tally.has("unavailable")) {
+      console.error("В сетке нет ни одного отказа «unavailable» — проверка занятости пустая, фикстура не сработала.");
+      process.exitCode = 1;
+    }
+  } finally {
+    db.close();
+  }
 }
 
-void main();
+void main().finally(() => fs.rmSync(WORK_DIR, { recursive: true, force: true }));
