@@ -32,6 +32,12 @@ export function AdminTabTitle() {
       // Регэксп снимает уже применённый счётчик — иначе он накапливался бы в самом заголовке
       // при каждой правке, включая ту, что вызывает эта же функция.
       const base = document.title.replace(COUNT_PREFIX, "");
+      // Пустой заголовок — Next меняет страницу: старый <title> уже убран, метаданные новой
+      // приходят отдельно. Счётчик сейчас не пишем: из записанного «(3) » браузер при чтении
+      // document.title отрезает пробел, получается «(3)», регэксп снимает его целиком, и запись
+      // повторялась бы бесконечно — вкладка зависала (PANORAMA-PROJECT-STATE.md, раздел 14).
+      // Настоящий заголовок сам вызовет наблюдатель, когда появится.
+      if (!base) return;
       const next = newRequests > 0 ? `(${newRequests}) ${base}` : base;
       // Без этой проверки запись ниже сама стала бы мутацией, на которую реагирует тот же
       // наблюдатель, — бесконечный цикл записи одного и того же значения.
@@ -42,7 +48,13 @@ export function AdminTabTitle() {
     observer.observe(document.head, { childList: true, characterData: true, subtree: true });
     apply();
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      // При выходе наблюдатель успевает дописать счётчик к заголовку страницы входа раньше,
+      // чем React снимает этот компонент, — снимаем его сами. При смене числа новый эффект
+      // сразу поставит счётчик обратно.
+      document.title = document.title.replace(COUNT_PREFIX, "");
+    };
   }, [newRequests]);
 
   return null;
