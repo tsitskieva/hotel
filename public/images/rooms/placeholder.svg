@@ -1,0 +1,11 @@
+<svg width="800" height="600" viewBox="0 0 800 600" xmlns="http://www.w3.org/2000/svg">
+  <!-- Заглушка вместо фото категории, у которой своих фото ещё нет (lib/rooms.ts,
+       ROOM_PHOTO_PLACEHOLDER). Нейтральный тёплый тон без акцента — подходит любой теме отеля.
+       Значок по центру: при object-cover обрезаются края, а не он. -->
+  <rect width="800" height="600" fill="#ece6df"/>
+  <g fill="none" stroke="#c9bfb3" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="340" y="255" width="120" height="90" rx="10"/>
+    <circle cx="372" cy="284" r="9"/>
+    <path d="M348 335 L388 297 L414 320 L430 306 L452 335"/>
+  </g>
+</svg>

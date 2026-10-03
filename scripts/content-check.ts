@@ -223,7 +223,7 @@ function legacyRooms(rooms: Room[], overrides: Map<string, LegacyOverride>): Res
       pricePerNight: o?.pricePerNight ?? room.pricePerNight,
       description: o?.description ?? room.description,
       isActive: o?.isActive ?? true,
-      isCustomised: Boolean(o && (o.pricePerNight !== null || o.description !== null)),
+      hasPhotos: true,
     };
   });
 }
@@ -240,7 +240,7 @@ function roomsOf(db: Database.Database, rooms: Room[]): ResolvedRoom[] {
       pricePerNight: row?.price_per_night ?? room.pricePerNight,
       description: row?.description ?? room.description,
       isActive: row ? row.is_active === 1 : true,
-      isCustomised: false,
+      hasPhotos: true,
     };
   });
 }
@@ -283,11 +283,21 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   const fail = (m: string) => problems.push(m);
   const media = new Map(d.media.map((m) => [m.path, m]));
 
-  // Номера
-  const ids = new Set(rooms.map((r) => r.id));
-  for (const extra of d.categories.filter((c) => !ids.has(c.id))) fail(`лишняя категория ${extra.id}`);
+  // Номера. Сверяются категории из конфига — их части пишет перенос. Категория, созданная в
+  // админке (этап 6), конфигу неизвестна: перенос её не создаёт и не наполняет, поэтому
+  // частей у неё быть не должно. Категория из конфига, которой нет среди проверяемых, —
+  // лишняя, как и раньше.
+  const configIds = new Set(sources.rooms.map((r) => r.id));
+  const checked = rooms.filter((r) => configIds.has(r.id));
+  const ids = new Set(checked.map((r) => r.id));
+  for (const extra of d.categories.filter((c) => !ids.has(c.id))) {
+    if (configIds.has(extra.id)) fail(`лишняя категория ${extra.id}`);
+    else if (extra.photos.length > 0 || extra.amenities.length > 0 || extra.feature.enabled !== 0 || extra.feature.heading !== null) {
+      fail(`категория вне конфига ${extra.id} получила фото, удобства или «Главное в номере»`);
+    }
+  }
   const amenityByName = new Map(d.amenities.map((a) => [a.name, a]));
-  for (const room of rooms) {
+  for (const room of checked) {
     const c = d.categories.find((x) => x.id === room.id);
     if (!c) {
       fail(`нет категории ${room.id}`);
@@ -654,7 +664,7 @@ function otherHotels(): [string, ContentSources][] {
     }),
     variant("галерея из одного фото, «Главное» с отдельным фото и без «Главного»", (s) => {
       s.rooms[0]!.gallery = [];
-      s.rooms[0]!.feature.image = "/images/rooms/shared/room-bed-detail.png";
+      s.rooms[0]!.feature!.image = "/images/rooms/shared/room-bed-detail.png";
       if (s.rooms[1]) delete (s.rooms[1] as Partial<Room>).feature;
     }),
     variant("другой набор удобств", (s) => {
@@ -1097,7 +1107,9 @@ async function main() {
     ["пропавшее размещение", `DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements)`],
     ["дубль возможности", `INSERT INTO hotel_amenities (name) VALUES (${q(shownHa)})`],
     ["подпись фото карточки", `UPDATE media SET alt = alt || '!' WHERE alt IS NOT NULL`],
-    ["лишняя категория", `INSERT INTO room_categories (id) VALUES ('extra')`],
+    // Категория вне конфига допустима (создана в админке), но перенос её не наполняет
+    ["категория вне конфига с фото", `INSERT INTO room_categories (id) VALUES ('extra');
+      INSERT INTO room_category_media (category_id, media_id, sort_order) VALUES ('extra', (SELECT MIN(id) FROM media), 0)`],
   ];
   if (storedHa) breaks.push(["сохранённое уточнение формулировки", `UPDATE hotel_amenities SET description = NULL WHERE name = ${q(storedHa)}`]);
   if (plainSvc) breaks.push(["витрина у услуги без карточки", `UPDATE services SET display_name = 'Вдруг' WHERE id = ${q(plainSvc)}`]);

@@ -26,6 +26,7 @@ export function daysLabel(n: number): string {
 }
 /** «1 категория номеров», «2 категории номеров», «5 категорий номеров» */
 export const categoriesWord = (n: number) => plural(n, "категория", "категории", "категорий");
+export const roomsWord = (n: number) => plural(n, "номер", "номера", "номеров");
 /** «1 новая заявка», «2 новые заявки», «5 новых заявок» — уведомление в админке (задача 7) */
 export const newRequestsWord = (n: number) => plural(n, "новая заявка", "новые заявки", "новых заявок");
 

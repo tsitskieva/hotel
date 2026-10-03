@@ -315,7 +315,7 @@ function checkUpdate(before: string, updated: string): boolean {
       });
     check("у существующих услуг добавленные колонки витрины пустые", filled.length === 0, `заполнены: ${filled.join(", ")}`);
 
-    checkStoreEmpty(db, addedTables);
+    checkStoreEmpty(db, addedTables, was.switched);
     checkIntegrity(db);
   });
   return true;
@@ -325,8 +325,11 @@ function checkUpdate(before: string, updated: string): boolean {
  * Таблицы хранилища есть; те, что появились только сейчас, пусты: наполняет их только явный
  * перенос (npm run content:bootstrap), а не инициализация. Исключение — room_categories: её
  * наполняет переключение (этап 5) категориями из конфига, и база после него переключена.
+ * `switchedBefore` — источник был переключён раньше: тогда состав категорий — дело владельца
+ * (этап 6: созданные, удалённые, переставленные в админке), и с конфигом он не сверяется;
+ * что инициализация не изменила в нём ни строки, проверяет checkUpdate.
  */
-function checkStoreEmpty(db: Database.Database, created: string[]): void {
+function checkStoreEmpty(db: Database.Database, created: string[], switchedBefore = false): void {
   const present = tables(db);
   const absent = [...STORE_TABLES, ...HANDOFF_TABLES].filter((t) => !present.includes(t));
   check("все таблицы хранилища на месте", absent.length === 0, `нет: ${absent.join(", ")}`);
@@ -337,7 +340,7 @@ function checkStoreEmpty(db: Database.Database, created: string[]): void {
     filled.length === 0,
     `есть строки: ${filled.join(", ")}`
   );
-  if (present.includes("room_categories")) {
+  if (present.includes("room_categories") && !switchedBefore) {
     const ids = (db.prepare("SELECT id FROM room_categories WHERE status = 'published' ORDER BY sort_order, id").all() as { id: string }[])
       .map((r) => r.id)
       .join(",");

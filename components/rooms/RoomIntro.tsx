@@ -28,7 +28,11 @@ export function RoomIntro({ room }: { room: Room }) {
     <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-8 md:mb-10">
       <div>
         <h1 className="text-3xl md:text-4xl font-semibold mb-2">{room.name}</h1>
-        <p className="text-base md:text-lg opacity-70 mb-5 max-w-xl">{room.tagline}</p>
+        {room.tagline ? (
+          <p className="text-base md:text-lg opacity-70 mb-5 max-w-xl">{room.tagline}</p>
+        ) : (
+          <div className="mb-5" />
+        )}
 
         <div className="flex flex-wrap gap-x-8 gap-y-3">
           <SpecItem
@@ -46,11 +50,13 @@ export function RoomIntro({ room }: { room: Room }) {
             value={bedValueForDisplay(room.layoutDetail)}
             label={room.layoutLabel}
           />
-          <SpecItem
-            icon={<SignatureIcon className={iconClassName} />}
-            value={room.signature.value}
-            label={room.signature.label}
-          />
+          {room.signature.value && (
+            <SpecItem
+              icon={<SignatureIcon className={iconClassName} />}
+              value={room.signature.value}
+              label={room.signature.label}
+            />
+          )}
         </div>
       </div>
 

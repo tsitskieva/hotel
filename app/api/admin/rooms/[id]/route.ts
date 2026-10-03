@@ -1,42 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { NoRoomBaselineError, saveRoomCore } from "@/lib/db/rooms";
-import { getRoomById } from "@/lib/rooms";
-import { roomOverrideSchema } from "@/lib/validation";
+import { deleteRoomCategory, getRoomCategoryForAdmin, updateRoomCategory } from "@/lib/db/rooms";
+import { roomCategoryPatchSchema } from "@/lib/validation";
 
 /**
- * Меняются только цена, описание и продаётся ли номер — пишутся в room_categories (с зеркалом
- * для отката, lib/db/rooms.ts). Остальные поля категории в этой форме не редактируются.
- * null в цене или описании — вернуть исходное значение, зафиксированное при переключении на базу.
+ * Правка категории номера (задача 20, этап 6): только присланные поля. Тело читается до
+ * обращения к базе: проверка записей и запись идут одним синхронным куском (lib/db/rooms.ts).
  */
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const { id } = await params;
-  if (!getRoomById(id)) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
-
-  const parsed = roomOverrideSchema.safeParse(await request.json().catch(() => null));
+  const parsed = roomCategoryPatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  try {
-    if (!saveRoomCore(id, parsed.data)) {
-      return NextResponse.json({ error: "not_found" }, { status: 404 });
-    }
-  } catch (error) {
-    if (error instanceof NoRoomBaselineError) {
-      return NextResponse.json({ error: "invalid_input" }, { status: 400 });
-    }
-    throw error;
+  const result = updateRoomCategory(id, parsed.data);
+  if (!result.ok) {
+    const { error, ...details } = result;
+    const status = error === "not_found" ? 404 : error === "slug_locked" || error === "required_missing" ? 400 : 409;
+    return NextResponse.json({ error, ...details }, { status });
   }
-  return NextResponse.json({ room: getRoomById(id) });
+  return NextResponse.json({ category: getRoomCategoryForAdmin(id) });
+}
+
+/** Удаление — только без истории броней; иначе категорию снимают с продажи */
+export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const { id } = await params;
+  const result = deleteRoomCategory(id);
+  if (result === "not_found") return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (result === "has_history") return NextResponse.json({ error: "has_history" }, { status: 409 });
+  return NextResponse.json({ ok: true });
 }

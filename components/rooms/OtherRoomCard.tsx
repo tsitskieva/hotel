@@ -19,7 +19,7 @@ export function OtherRoomCard({ room }: { room: ResolvedRoom }) {
         <p className="mt-1 text-sm opacity-70">
           {room.area} м² · {room.layoutDetail}
         </p>
-        <p className="mt-1 text-sm opacity-70 truncate">{room.highlight}</p>
+        {room.highlight && <p className="mt-1 text-sm opacity-70 truncate">{room.highlight}</p>}
         {/* Цена не переносится по словам, поэтому уступать в этой строке должна подпись справа:
             со shrink-0 у обеих сторон пара не влезала в колонку на узких экранах и страница
             ехала вбок. flex-wrap уводит подпись на свою строку, а отсутствие shrink-0

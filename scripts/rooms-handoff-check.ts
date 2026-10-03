@@ -10,8 +10,9 @@ import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
 /**
- * Ядро категорий номеров в room_categories и передача правок старого кода (задача 20, этап 5):
- * lib/db/roomCategoriesHandoff.ts, lib/rooms.ts, saveRoomCore в lib/db/rooms.ts.
+ * Ядро категорий номеров в room_categories и передача правок старого кода (задача 20, этап 5),
+ * управление категориями в админке (этап 6): lib/db/roomCategoriesHandoff.ts, lib/rooms.ts,
+ * lib/db/rooms.ts.
  *
  *   npm run check:rooms                                # источник — data/hotel.db
  *   DATABASE_PATH=/путь/base.db npm run check:rooms    # другая существующая база
@@ -36,6 +37,21 @@ import type { ResolvedRoom, Room } from "@/types";
  * 8. снятая с продажи категория: нет на сайте, `quoteStay` отказывает, в админке есть;
  * 9. адрес по slug, бронь по id;
  * 10. отказ переключения не оставляет следов; перенос этапа 4 ядро не трогает.
+ *
+ * Этап 6 — полное управление категориями в админке (функции lib/db/rooms.ts, их вызывают ручки
+ * /api/admin/rooms/**):
+ * 11. черновик: создаётся по названию, сохраняется частично, нигде не виден и не бронируется;
+ *     адрес из названия, уникальный, до публикации следует за названием или правится;
+ * 12. публикация: неготовый черновик — отказ со списком полей; готовый — сразу в продаже, адрес
+ *     закреплён; без записи в конфиге — заглушка фото, без удобств и «Главного»; цена и
+ *     бронирование как у любой категории; зеркало для отката; продажа выкл/вкл;
+ * 13. число номеров: меньше самой загруженной ночи с «сегодня» — отказ со списком записей,
+ *     горизонта нет, прошлые ночи, истёкшие заявки и закрытые записи не мешают; больше — можно;
+ * 14. вместимость: меньше гостей в записи «в работе» — отказ со списком; закрытые и прошлые не мешают;
+ * 15. удаление: без записей — можно (черновик, опубликованная, категория из конфига — с зеркалом
+ *     «не в продаже»); с любой записью, даже отменённой, — нельзя;
+ * 16. два порядка независимы; устаревший состав — отказ; открытие рабочей базы новым кодом
+ *     ничего не пишет (отель не меняется сам).
  *
  * Обязательна при правке lib/db/roomCategoriesHandoff.ts, lib/rooms.ts, lib/db/rooms.ts,
  * ручки /api/admin/rooms и всего, что пишет room_overrides или legacy_handoff. Падение — код 1.
@@ -200,8 +216,8 @@ function checkFresh(): string {
   check(
     "ядро = конфиг: цена, описание, число номеров, вместимость, в продаже",
     isDeepStrictEqual(
-      rooms.map((r) => [r.id, r.pricePerNight, r.description, r.unitsCount, r.capacity, r.isActive, r.isCustomised]),
-      CONFIG.map((r) => [r.id, r.pricePerNight, r.description, r.unitsCount, r.capacity, true, false])
+      rooms.map((r) => [r.id, r.pricePerNight, r.description, r.unitsCount, r.capacity, r.isActive, r.hasPhotos]),
+      CONFIG.map((r) => [r.id, r.pricePerNight, r.description, r.unitsCount, r.capacity, true, true])
     )
   );
   check(
@@ -247,7 +263,6 @@ function checkLegacyDatabase(fresh: string): string {
   check("сайт показывает то же, что старый код (цена, описание, продажа)", isDeepStrictEqual(admin(rooms), expected), JSON.stringify(admin(rooms)));
   check("правка для категории вне конфига не создаёт категорию", !rooms.some((r) => r.id === "ghost"));
   check("исходные значения — из конфига, не из правок", handoff<Record<string, { pricePerNight: number }>>(db, "room_baseline")?.[a.id]?.pricePerNight === a.pricePerNight);
-  check("«изменено» — у категории с правкой цены", rooms.find((r) => r.id === a.id)?.isCustomised === true && rooms.find((r) => r.id === b.id)?.isCustomised === false);
 
   // Строки категорий от этапа 4 в обратном порядке и с устаревшими значениями: переключение
   // их перезаписывает, порядок берётся не из порядка строк
@@ -271,7 +286,9 @@ function checkLegacyDatabase(fresh: string): string {
     if (!unswitched) unswitch(working, true);
     const want = admin(legacyRooms(CONFIG, overridesOf(working)));
     const up = init(working);
-    check(`рабочая база (${path.basename(SOURCE)}): поднимается и показывает то же, что старый код`, up.code === 0 && isDeepStrictEqual(admin(getRooms(working)), want), up.out.slice(-300));
+    // Категорий, созданных в админке (этап 6), старый код не знал — сверяются категории конфига
+    const shown = getRooms(working).filter((r) => CONFIG.some((c) => c.id === r.id));
+    check(`рабочая база (${path.basename(SOURCE)}): поднимается и показывает то же, что старый код`, up.code === 0 && isDeepStrictEqual(admin(shown), want), up.out.slice(-300));
   }
   return db;
 }
@@ -359,11 +376,8 @@ function checkBaseline(fresh: string): void {
   const reverted = site<ResolvedRoom>(db, `
     dbRooms.saveRoomCore(${JSON.stringify(a.id)}, { pricePerNight: null, description: null, isActive: true });
     return rooms.getRoomById(${JSON.stringify(a.id)});`);
-  check("«Вернуть исходные» даёт X, а не текущий конфиг Y", reverted.pricePerNight === a.pricePerNight && reverted.description === a.description, `${reverted.pricePerNight} при X=${a.pricePerNight}, Y=${y.pricePerNight}`);
+  check("возврат к исходным (null в saveRoomCore) даёт X, а не текущий конфиг Y", reverted.pricePerNight === a.pricePerNight && reverted.description === a.description, `${reverted.pricePerNight} при X=${a.pricePerNight}, Y=${y.pricePerNight}`);
   check("и зеркалит X конкретным значением", overridesOf(db).get(a.id)?.pricePerNight === a.pricePerNight);
-  check("«изменено» считается от X", reverted.isCustomised === false);
-  const pageDefaults = site<Record<string, { pricePerNight: number }>>(db, "return dbRooms.getRoomBaseline();");
-  check("подсказка «Исходная» в админке — X", pageDefaults[a.id]?.pricePerNight === a.pricePerNight);
   oldAdminSave(db, a.id, { pricePerNight: null, description: null, isActive: true }); // откат, старая админка: NULL
   init(db);
   const forward = getRooms(db).find((r) => r.id === a.id)!;
@@ -458,6 +472,252 @@ function checkRefusalAndBootstrap(fresh: string, switched: string): void {
   check("части rooms нет — отказ", rooms.status === 2 && `${rooms.stdout}${rooms.stderr}`.includes("неизвестные части: rooms"));
 }
 
+// ── этап 6: управление категориями в админке ─────────────────────────────────
+
+/** Запись в bookings для проверок: дни от «сегодня» отеля; pending — с живым или истёкшим сроком */
+interface Fixture {
+  room: string;
+  from: number;
+  to: number;
+  status: string;
+  guests?: number;
+  hold?: "live" | "expired";
+}
+
+function addBookings(dbPath: string, fixtures: Fixture[]): number[] {
+  return site<number[]>(dbPath, `
+    const { hotelToday, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
+    const today = hotelToday();
+    const insert = db.prepare(\`INSERT INTO bookings (room_id, check_in, check_out, guests, guest_name, contact, total_price, status, hold_until)
+      VALUES (@room, @checkIn, @checkOut, @guests, 'Проверка этапа 6', '+79990000000', 1000, @status, @hold)\`);
+    return ${JSON.stringify(fixtures)}.map((f) => Number(insert.run({
+      room: f.room, checkIn: shiftDays(today, f.from), checkOut: shiftDays(today, f.to), guests: f.guests ?? 2, status: f.status,
+      hold: f.hold === undefined ? null : toSqliteTimestamp(new Date(Date.now() + (f.hold === "live" ? 1 : -1) * 3600000)),
+    }).lastInsertRowid));`);
+}
+
+type Update = { ok: boolean; error?: string; fields?: string[]; needed?: number; night?: string; records?: { id: number }[] };
+
+const call = <T>(dbPath: string, expr: string) => site<T>(dbPath, `return ${expr};`);
+const update = (dbPath: string, id: string, patch: object) =>
+  call<Update>(dbPath, `dbRooms.updateRoomCategory(${JSON.stringify(id)}, ${JSON.stringify(patch)})`);
+const adminRow = (dbPath: string, id: string) =>
+  call<{ status: string; isActive: boolean; publishedAt: string | null; sortOrder: number; fields: Record<string, unknown> } | null>(
+    dbPath,
+    `dbRooms.getRoomCategoryForAdmin(${JSON.stringify(id)}) ?? null`
+  );
+
+/** Полный набор обязательных полей для публикации */
+const READY = { pricePerNight: 9500, capacity: 4, unitsCount: 5, area: 31.5, layoutDetail: "две двуспальные кровати" };
+
+function checkStage6(fresh: string, switched: string): void {
+  console.log("\n11. Черновик:");
+  const db = copy(switched, "stage6");
+  const before = getRooms(db);
+  const created = call<{ id: string }>(db, `dbRooms.createRoomCategoryDraft("Семейный люкс")`);
+  const id = created.id;
+  const row = adminRow(db, id);
+  check("создаётся по одному названию: черновик, не в продаже, в конце списка", /^room_[0-9a-f]{8}$/.test(id) && row?.status === "draft" && row.isActive === false && row.sortOrder === before.length, JSON.stringify(row));
+  check("адрес из названия транслитерацией", row?.fields.slug === "semeynyy-lyuks", String(row?.fields.slug));
+  check("частичное сохранение", update(db, id, { capacity: 4, description: "Для семьи" }).ok && adminRow(db, id)?.fields.capacity === 4 && adminRow(db, id)?.fields.pricePerNight === null);
+  const invisible = site<{ all: boolean; active: boolean; byId: boolean; bySlug: boolean; quote: unknown }>(db, `
+    const { hotelToday, shiftDays } = await import("@/lib/dates");
+    const checkIn = shiftDays(hotelToday(), 30);
+    return { all: rooms.getRooms().some((r) => r.id === ${JSON.stringify(id)}), active: rooms.getActiveRooms().some((r) => r.id === ${JSON.stringify(id)}),
+      byId: Boolean(rooms.getRoomById(${JSON.stringify(id)})), bySlug: Boolean(rooms.getActiveRoomBySlug("semeynyy-lyuks")),
+      quote: quote.quoteStay({ roomId: ${JSON.stringify(id)}, checkIn, checkOut: shiftDays(checkIn, 2), guests: 1, upsellIds: [] }) };`);
+  check(
+    "черновик не виден: ни сайту, ни админке броней, ни шахматке, ни по адресу; бронирование — unknown_room",
+    !invisible.all && !invisible.active && !invisible.byId && !invisible.bySlug && JSON.stringify(invisible.quote).includes("unknown_room"),
+    JSON.stringify(invisible)
+  );
+  const second = call<{ id: string }>(db, `dbRooms.createRoomCategoryDraft("Семейный люкс")`).id;
+  check("одинаковое название — адрес с суффиксом", adminRow(db, second)?.fields.slug === "semeynyy-lyuks-2");
+  check("занятый адрес вручную — отказ", update(db, second, { slug: "semeynyy-lyuks" }).error === "slug_taken");
+  update(db, second, { name: "Студия у парка" });
+  check("адрес по названию следует за переименованием черновика", adminRow(db, second)?.fields.slug === "studiya-u-parka", String(adminRow(db, second)?.fields.slug));
+  update(db, second, { slug: "park-studio" });
+  update(db, second, { name: "Студия у сквера" });
+  check("исправленный вручную адрес переименование не меняет", adminRow(db, second)?.fields.slug === "park-studio");
+  update(db, second, { slug: "" });
+  check("пустой адрес — снова по названию", adminRow(db, second)?.fields.slug === "studiya-u-skvera");
+
+  console.log("\n12. Публикация и продажа:");
+  const refused = call<{ ok: boolean; error?: string; fields?: string[] }>(db, `dbRooms.publishRoomCategory(${JSON.stringify(id)})`);
+  check(
+    "неготовый черновик не публикуется, ответ называет поля",
+    refused.error === "required_missing" && isDeepStrictEqual(refused.fields, ["pricePerNight", "unitsCount", "area", "layoutDetail"]),
+    JSON.stringify(refused)
+  );
+  check("и остаётся черновиком", adminRow(db, id)?.status === "draft");
+  update(db, id, READY);
+  // Заполненный, но не опубликованный черновик тоже не виден: скрывает статус, а не пустые поля
+  const filled = site<{ all: boolean; bySlug: boolean; quote: unknown }>(db, `
+    const { hotelToday, shiftDays } = await import("@/lib/dates");
+    const checkIn = shiftDays(hotelToday(), 30);
+    return { all: rooms.getRooms().some((r) => r.id === ${JSON.stringify(id)}), bySlug: Boolean(rooms.getActiveRoomBySlug("semeynyy-lyuks")),
+      quote: quote.quoteStay({ roomId: ${JSON.stringify(id)}, checkIn, checkOut: shiftDays(checkIn, 2), guests: 1, upsellIds: [] }) };`);
+  check(
+    "заполненный черновик до публикации тоже не виден и не бронируется",
+    !filled.all && !filled.bySlug && JSON.stringify(filled.quote).includes("unknown_room"),
+    JSON.stringify(filled)
+  );
+  const published = call<{ ok: boolean }>(db, `dbRooms.publishRoomCategory(${JSON.stringify(id)})`);
+  const pub = adminRow(db, id);
+  check("готовый черновик публикуется и сразу в продаже", published.ok && pub?.status === "published" && pub.isActive && pub.publishedAt !== null, JSON.stringify(pub));
+  check("повторная публикация — отказ", call<{ error?: string }>(db, `dbRooms.publishRoomCategory(${JSON.stringify(id)})`).error === "already_published");
+  const shown = site<{ room: ResolvedRoom | null; bySlug: boolean; quote: { ok: boolean; totalPrice?: number }; expected: number; order: string[] }>(db, `
+    const { hotelToday, shiftDays } = await import("@/lib/dates");
+    const { calculateTotal } = await import("@/lib/pricing");
+    const checkIn = shiftDays(hotelToday(), 30);
+    const room = rooms.getActiveRooms().find((r) => r.id === ${JSON.stringify(id)}) ?? null;
+    return { room, bySlug: rooms.getActiveRoomBySlug("semeynyy-lyuks")?.id === ${JSON.stringify(id)},
+      quote: quote.quoteStay({ roomId: ${JSON.stringify(id)}, checkIn, checkOut: shiftDays(checkIn, 3), guests: 4, upsellIds: [] }, { notBefore: hotelToday() }),
+      expected: calculateTotal({ pricePerNight: ${READY.pricePerNight}, nights: 3, guests: 4, services: [] }),
+      order: rooms.getRooms().map((r) => r.id) };`);
+  const r = shown.room;
+  check("на сайте и по адресу", r !== null && shown.bySlug);
+  check(
+    "без записи в конфиге: заглушка фото, без галереи, удобств и «Главного в номере»",
+    r !== null && r.hasPhotos === false && r.photo === "/images/rooms/placeholder.svg" && r.gallery.length === 0 && r.amenityCategories.length === 0 && r.feature === undefined,
+    JSON.stringify(r && { photo: r.photo, gallery: r.gallery, feature: r.feature })
+  );
+  check("файл заглушки на месте", fs.existsSync(path.join("public", "images", "rooms", "placeholder.svg")));
+  check("бронирование и цена — как у любой категории", shown.quote.ok && shown.quote.totalPrice === shown.expected, JSON.stringify(shown.quote));
+  check("в общем порядке — последней, старые категории на своих местах", isDeepStrictEqual(shown.order, [...ids(before).split(","), id]), shown.order.join(","));
+  check("после публикации адрес не меняется", update(db, id, { slug: "drugoy" }).error === "slug_locked" && adminRow(db, id)?.fields.slug === "semeynyy-lyuks");
+  update(db, id, { name: "Семейный номер" });
+  check("переименование опубликованной не меняет адрес", adminRow(db, id)?.fields.slug === "semeynyy-lyuks" && adminRow(db, id)?.fields.name === "Семейный номер");
+  const cleared = update(db, id, { area: null });
+  check("обязательное поле опубликованной не очищается", cleared.error === "required_missing" && isDeepStrictEqual(cleared.fields, ["area"]) && adminRow(db, id)?.fields.area === READY.area);
+  update(db, id, { pricePerNight: 9900 });
+  const mirrored = overridesOf(db).get(id);
+  check("цена — с зеркалом и снимком для отката", mirrored?.pricePerNight === 9900 && isDeepStrictEqual(handoff<Record<string, unknown>>(db, "room_overrides")?.[id], mirrored), JSON.stringify(mirrored));
+  const sale = site<{ off: string; offActive: boolean; offQuote: string; on: string; onActive: boolean; draft: string }>(db, `
+    const { hotelToday, shiftDays } = await import("@/lib/dates");
+    const checkIn = shiftDays(hotelToday(), 30);
+    const off = dbRooms.setRoomCategorySale(${JSON.stringify(id)}, false);
+    const offActive = rooms.getActiveRooms().some((r) => r.id === ${JSON.stringify(id)});
+    const q = quote.quoteStay({ roomId: ${JSON.stringify(id)}, checkIn, checkOut: shiftDays(checkIn, 1), guests: 1, upsellIds: [] });
+    const on = dbRooms.setRoomCategorySale(${JSON.stringify(id)}, true);
+    return { off, offActive, offQuote: q.ok ? "ok" : q.error, on, onActive: rooms.getActiveRooms().some((r) => r.id === ${JSON.stringify(id)}),
+      draft: dbRooms.setRoomCategorySale(${JSON.stringify(second)}, true) };`);
+  check("снять с продажи — нет на сайте, заявки не принимаются; вернуть — снова в продаже", sale.off === "ok" && !sale.offActive && sale.offQuote === "room_inactive" && sale.on === "ok" && sale.onActive, JSON.stringify(sale));
+  check("черновик в продажу не включается", sale.draft === "draft");
+  check("зеркало продажи", overridesOf(db).get(id)?.isActive === true);
+  const opened = fingerprint(db);
+  init(db);
+  check("открытие базы не принимает записи редактора за правку старого кода", fingerprint(db) === opened);
+
+  console.log("\n13. Количество номеров:");
+  // Номеров 5. Пик +700 — четыре брони (горизонта нет); ближний пик +11 — две брони и живая заявка;
+  // не держат: истёкшая заявка, отменённая, пять прошедших броней
+  const far = addBookings(db, [0, 1, 2, 3].map(() => ({ room: id, from: 700, to: 702, status: "confirmed" })));
+  const near = addBookings(db, [
+    { room: id, from: 10, to: 13, status: "confirmed", guests: 4 },
+    { room: id, from: 10, to: 13, status: "confirmed" },
+    { room: id, from: 11, to: 12, status: "pending", hold: "live" },
+  ]);
+  addBookings(db, [
+    { room: id, from: 11, to: 12, status: "pending", hold: "expired" },
+    { room: id, from: 11, to: 12, status: "cancelled", guests: 6 },
+    ...[0, 1, 2, 3, 4].map(() => ({ room: id, from: -10, to: -5, status: "confirmed", guests: 6 })),
+  ]);
+  const below = update(db, id, { unitsCount: 3 });
+  check(
+    "меньше пика — отказ: бронь через 700 дней учитывается, ответ называет ночь и записи",
+    below.error === "units_conflict" && below.needed === 4 && isDeepStrictEqual(below.records?.map((x) => x.id), far) && adminRow(db, id)?.fields.unitsCount === 5,
+    JSON.stringify(below)
+  );
+  check("ровно по пику — можно (прошлые ночи не считаются)", update(db, id, { unitsCount: 4 }).ok && adminRow(db, id)?.fields.unitsCount === 4);
+  exec(db, `DELETE FROM bookings WHERE id IN (${far.join(",")})`);
+  check("истёкшая заявка и отменённая запись не держат номер", update(db, id, { unitsCount: 3 }).ok);
+  const nearRefused = update(db, id, { unitsCount: 2 });
+  check("ближний пик — три записи, отказ", nearRefused.error === "units_conflict" && nearRefused.needed === 3 && isDeepStrictEqual(nearRefused.records?.map((x) => x.id), near), JSON.stringify(nearRefused));
+  check("увеличение — можно", update(db, id, { unitsCount: 12 }).ok && adminRow(db, id)?.fields.unitsCount === 12);
+  const sameSite = site<{ free: number }>(db, `
+    const { hotelToday, shiftDays } = await import("@/lib/dates");
+    const r = quote.quoteStay({ roomId: ${JSON.stringify(id)}, checkIn: shiftDays(hotelToday(), 11), checkOut: shiftDays(hotelToday(), 12), guests: 1, upsellIds: [] });
+    return { free: r.ok ? 1 : 0 };`);
+  check("после увеличения ночь пика снова продаётся", sameSite.free === 1);
+
+  console.log("\n14. Вместимость:");
+  const capRefused = update(db, id, { capacity: 3 });
+  check(
+    "меньше гостей в записи «в работе» — отказ со списком (закрытые и прошедшие с 6 гостями не мешают)",
+    capRefused.error === "capacity_conflict" && isDeepStrictEqual(capRefused.records?.map((x) => x.id), [near[0]]) && adminRow(db, id)?.fields.capacity === 4,
+    JSON.stringify(capRefused)
+  );
+  check("не меньше гостей в записях — можно", update(db, id, { capacity: 6 }).ok && update(db, id, { capacity: 4 }).ok);
+
+  console.log("\n15. Удаление:");
+  const del = (target: string) => call<string>(db, `dbRooms.deleteRoomCategory(${JSON.stringify(target)})`);
+  check("категория с записями не удаляется", del(id) === "has_history" && adminRow(db, id) !== null);
+  const third = call<{ id: string }>(db, `dbRooms.createRoomCategoryDraft("Мансарда")`).id;
+  addBookings(db, [{ room: third, from: 5, to: 6, status: "cancelled" }]);
+  check("даже если запись одна и отменена", del(third) === "has_history");
+  check("черновик без записей удаляется", del(second) === "ok" && adminRow(db, second) === null);
+  const lone = call<{ id: string }>(db, `dbRooms.createRoomCategoryDraft("Одноразовая")`).id;
+  update(db, lone, READY);
+  call(db, `dbRooms.publishRoomCategory(${JSON.stringify(lone)})`);
+  const freedSlug = adminRow(db, lone)?.fields.slug;
+  check("опубликованная без записей удаляется", del(lone) === "ok" && adminRow(db, lone) === null && !getRooms(db).some((x) => x.id === lone));
+  const again = call<{ id: string }>(db, `dbRooms.createRoomCategoryDraft("Одноразовая")`).id;
+  check("её адрес освобождается", adminRow(db, again)?.fields.slug === freedSlug, String(adminRow(db, again)?.fields.slug));
+  check("удаление несуществующей — not_found", del("room_nothere") === "not_found");
+  // Категория из конфига без записей (новая база): удаляется, а зеркало ставит «не в продаже»
+  const clean = copy(fresh, "stage6-delete-config");
+  const victim = CONFIG[0]!.id;
+  check("категория из конфига без записей удаляется", call<string>(clean, `dbRooms.deleteRoomCategory(${JSON.stringify(victim)})`) === "ok");
+  check(
+    "после отката на код до этапа 5 она видна снятой с продажи, не продаётся",
+    legacyRooms(CONFIG, overridesOf(clean)).find((x) => x.id === victim)?.isActive === false && !getRooms(clean).some((x) => x.id === victim)
+  );
+  const afterDelete = fingerprint(clean);
+  init(clean);
+  check("открытие базы после удаления ничего не переносит и не возвращает категорию", fingerprint(clean) === afterDelete);
+
+  console.log("\n16. Два порядка и «отель не меняется сам»:");
+  const orderDb = copy(switched, "stage6-order");
+  const recommended = () =>
+    site<string[]>(orderDb, `const { sortRooms } = await import("@/components/rooms-catalog/catalogFilters");
+      return sortRooms(rooms.getRooms(), "recommended", []).map((r) => r.id);`);
+  const recBefore = recommended();
+  const adminBefore = ids(getRooms(orderDb)).split(",");
+  const reversed = [...adminBefore].reverse();
+  check("«Порядок в списке» сохраняется", call<string>(orderDb, `dbRooms.reorderRoomCategories("admin", ${JSON.stringify(reversed)})`) === "ok" && isDeepStrictEqual(ids(getRooms(orderDb)).split(","), reversed));
+  check("и не меняет рекомендации", isDeepStrictEqual(recommended(), recBefore), recommended().join(","));
+  const recNew = [...recBefore.slice(1), recBefore[0]!];
+  check("«Приоритет в рекомендациях» сохраняется", call<string>(orderDb, `dbRooms.reorderRoomCategories("recommended", ${JSON.stringify(recNew)})`) === "ok" && isDeepStrictEqual(recommended(), recNew), recommended().join(","));
+  check("и не меняет порядок в списке", isDeepStrictEqual(ids(getRooms(orderDb)).split(","), reversed));
+  check(
+    "устаревший состав (без одной, с повтором, с чужой) — отказ",
+    call<string>(orderDb, `dbRooms.reorderRoomCategories("admin", ${JSON.stringify(reversed.slice(1))})`) === "stale" &&
+      call<string>(orderDb, `dbRooms.reorderRoomCategories("admin", ${JSON.stringify([reversed[0], ...reversed.slice(0, -1)])})`) === "stale" &&
+      call<string>(orderDb, `dbRooms.reorderRoomCategories("recommended", ${JSON.stringify([...recNew.slice(1), "room_nothere"])})`) === "stale"
+  );
+  const draftInOrder = call<{ id: string }>(orderDb, `dbRooms.createRoomCategoryDraft("Черновик в списке")`).id;
+  check(
+    "черновик — в «Порядке в списке», но не в рекомендациях",
+    call<string>(orderDb, `dbRooms.reorderRoomCategories("admin", ${JSON.stringify([draftInOrder, ...reversed])})`) === "ok" &&
+      call<string>(orderDb, `dbRooms.reorderRoomCategories("recommended", ${JSON.stringify([draftInOrder, ...recNew])})`) === "stale"
+  );
+
+  if (fs.existsSync(SOURCE)) {
+    const working = copy(SOURCE, "stage6-working");
+    const switchedSource = withDb(working, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'legacy_handoff'").get() !== undefined) &&
+      handoff(working, "room_overrides") !== undefined;
+    if (switchedSource) {
+      const was = fingerprint(working);
+      init(working);
+      const rows = withDb(working, (x) => x.prepare("SELECT COUNT(*) AS n FROM room_categories").get() as { n: number }).n;
+      check(`рабочая база (${path.basename(SOURCE)}): открытие новым кодом ничего не пишет — отель не меняется сам`, fingerprint(working) === was && rows > 0);
+    } else {
+      console.log("  (рабочая база ещё не переключена — её обновление проверяет раздел 2)");
+    }
+  }
+}
+
 async function main() {
   const fresh = checkFresh();
   const switched = checkLegacyDatabase(fresh);
@@ -466,6 +726,7 @@ async function main() {
   checkBaseline(fresh);
   checkInactiveAndSlug(switched);
   checkRefusalAndBootstrap(fresh, switched);
+  checkStage6(fresh, switched);
 
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);

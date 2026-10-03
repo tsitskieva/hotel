@@ -5,9 +5,9 @@ import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { RoomLightbox } from "@/components/rooms/RoomLightbox";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
-import type { ImageAsset, Room } from "@/types";
+import type { ImageAsset, ResolvedRoom } from "@/types";
 
-export function RoomGallery({ room }: { room: Room }) {
+export function RoomGallery({ room }: { room: ResolvedRoom }) {
   /* Лайтбокс принимает кадры с собственными alt: на странице номера они выводятся из названия,
      в других разделах (например, «Об отеле») приходят из данных. */
   const photos: ImageAsset[] = [
@@ -26,6 +26,23 @@ export function RoomGallery({ room }: { room: Room }) {
   function closeLightbox() {
     setLightboxIndex(null);
     triggerRef.current?.focus();
+  }
+
+  /* Своих фото у категории ещё нет (создана в админке, загрузка фото — этап 11): одна широкая
+     плитка-заглушка без счётчика «Все фото» и без лайтбокса — листать нечего. Заглушка не фото
+     номера, поэтому alt пустой. */
+  if (!room.hasPhotos) {
+    return (
+      <motion.div
+        variants={fadeUpVariants}
+        custom={0.15}
+        initial="hidden"
+        animate="show"
+        className="relative rounded-2xl overflow-hidden aspect-[4/3] md:aspect-[16/9] lg:aspect-[21/9] mb-10 md:mb-14"
+      >
+        <Image src={room.photo} alt="" fill unoptimized priority className="object-cover" />
+      </motion.div>
+    );
   }
 
   return (

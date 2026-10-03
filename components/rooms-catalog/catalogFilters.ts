@@ -102,7 +102,7 @@ export function hasActiveFilters(filters: CatalogFilters): boolean {
   return filters.group !== null || filters.features.length > 0 || filters.beds.length > 0;
 }
 
-export function applyFilters(rooms: Room[], filters: CatalogFilters): Room[] {
+export function applyFilters<T extends Room>(rooms: T[], filters: CatalogFilters): T[] {
   return rooms.filter((room) => {
     if (filters.group && room.group !== filters.group) return false;
     if (filters.beds.length > 0 && !filters.beds.includes(room.layoutDetail)) return false;

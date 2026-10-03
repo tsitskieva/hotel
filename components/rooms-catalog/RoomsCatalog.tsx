@@ -233,7 +233,7 @@ export function RoomsCatalog() {
                     priority={index === 0}
                     status={statuses.get(room.id) ?? "idle"}
                     selected={markedRoomId === room.id}
-                    href={withStay(`/rooms/${room.id}`, stay)}
+                    href={withStay(`/rooms/${room.slug}`, stay)}
                     nights={nights}
                     guests={guests}
                     checkIn={checkIn}

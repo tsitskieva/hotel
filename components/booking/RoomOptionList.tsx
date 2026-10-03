@@ -171,7 +171,9 @@ export function RoomOptionList() {
                       </span>
                       {/* Причина встаёт на место описания — так же, как в каталоге: номер, куда
                           гости не помещаются, не выбирается, и строка говорит почему */}
-                      <span className="block mt-0.5 text-xs opacity-65">{reasonText ?? room.highlight}</span>
+                      {(reasonText ?? room.highlight) && (
+                        <span className="block mt-0.5 text-xs opacity-65">{reasonText ?? room.highlight}</span>
+                      )}
                     </span>
 
                     <span className="block mt-1 md:mt-0 md:shrink-0 md:text-right">
@@ -184,7 +186,7 @@ export function RoomOptionList() {
                 </label>
 
                 <Link
-                  href={withStay(`/rooms/${room.id}`, { checkIn, checkOut, adults, children })}
+                  href={withStay(`/rooms/${room.slug}`, { checkIn, checkOut, adults, children })}
                   aria-label={`Подробнее о номере «${room.name}»`}
                   className="shrink-0 p-1.5 rounded-lg opacity-40 hover:opacity-100 hover:text-accent transition"
                 >

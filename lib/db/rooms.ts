@@ -1,13 +1,37 @@
+import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
+import { IN_PROGRESS_STATUSES } from "@/lib/bookingLifecycle";
+import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
+import { peakLoadFrom } from "@/lib/roomCategoryGuards";
+import { missingForPublish, type RoomCategoryFieldKey, type RoomCategoryFields } from "@/lib/roomCategoryFields";
+import { roomHoldCondition } from "@/lib/roomHold";
+import { slugify, uniqueSlug } from "@/lib/slug";
 import {
   readRoomBaseline,
   recordMirroredOverride,
+  type LegacyRoomFields,
   type RoomBaseline,
 } from "@/lib/db/roomCategoriesHandoff";
+import { placeholders } from "@/lib/db/sql";
+import type { BookingStatus } from "@/types";
 
 /**
- * Ядро категории номера из room_categories (задача 20, этап 5) — всё, кроме фото, удобств и
- * «Главного в номере»: они до этапов 11, 7 и 8 берутся из конфига (lib/rooms.ts).
+ * Категории номеров в room_categories (задача 20, этапы 5–6): всё, кроме фото, удобств и
+ * «Главного в номере» — они до этапов 11, 7 и 8 берутся из конфига (lib/rooms.ts).
+ *
+ * Жизненный цикл: черновик (`draft`, не продаётся, хранится частично заполненным) →
+ * публикация (`published` навсегда, сразу в продаже) → продажа включается и выключается
+ * `is_active`. Удалить можно только категорию, на которую не ссылается ни одна запись bookings.
+ *
+ * Зеркало для отката. Любая запись цены, описания или продажи опубликованной категории в той же
+ * транзакции пишет эти три поля конкретными значениями в room_overrides и в снимок
+ * (`mirrorLegacy`). Так откат на код до этапа 5 показывает то же самое, а следующее открытие
+ * базы не принимает запись нового кода за правку старого (lib/db/roomCategoriesHandoff.ts).
+ * Черновики не зеркалятся: старый код их не знает.
+ *
+ * Перебронирование и противоречие с записями (CLAUDE.md, правило 6): проверка записей и
+ * запись категории — один синхронный кусок в транзакции BEGIN IMMEDIATE, без await. Ручки
+ * читают тело запроса до вызова.
  */
 export interface RoomCategoryRow {
   id: string;
@@ -34,6 +58,17 @@ export interface RoomCategoryRow {
   units_count: number | null;
 }
 
+interface AdminCategoryRow extends RoomCategoryRow {
+  status: string;
+  published_at: string | null;
+  sort_order: number;
+}
+
+const CORE_COLUMNS = `id, slug, is_active, name, description, long_description, additional_note, tagline,
+  story_heading, capacity, area, layout_detail, layout_label, highlight, signature_value,
+  signature_label, context_label, key_features, catalog_group, sort_priority,
+  price_per_night, units_count`;
+
 /**
  * Опубликованные категории в порядке sort_order. Черновики не попадают никуда: ни на сайт, ни
  * в бронирование, ни в шахматку. Порядок задан явно — порядок строк в базе не используется.
@@ -41,10 +76,7 @@ export interface RoomCategoryRow {
 export function listPublishedRoomCategories(): RoomCategoryRow[] {
   return db
     .prepare(
-      `SELECT id, slug, is_active, name, description, long_description, additional_note, tagline,
-              story_heading, capacity, area, layout_detail, layout_label, highlight, signature_value,
-              signature_label, context_label, key_features, catalog_group, sort_priority,
-              price_per_night, units_count
+      `SELECT ${CORE_COLUMNS}
        FROM room_categories
        WHERE status = 'published'
        ORDER BY sort_order, id`
@@ -56,6 +88,126 @@ export function listPublishedRoomCategories(): RoomCategoryRow[] {
 export function getRoomBaseline(): RoomBaseline {
   return readRoomBaseline(db);
 }
+
+// ── Админка: чтение ─────────────────────────────────────────────────────────────────────────
+
+/** Колонка базы для каждого поля редактора */
+const COLUMN: Record<RoomCategoryFieldKey, keyof RoomCategoryRow> = {
+  name: "name",
+  slug: "slug",
+  catalogGroup: "catalog_group",
+  pricePerNight: "price_per_night",
+  capacity: "capacity",
+  unitsCount: "units_count",
+  area: "area",
+  layoutLabel: "layout_label",
+  layoutDetail: "layout_detail",
+  description: "description",
+  tagline: "tagline",
+  contextLabel: "context_label",
+  highlight: "highlight",
+  signatureValue: "signature_value",
+  signatureLabel: "signature_label",
+  keyFeatures: "key_features",
+  storyHeading: "story_heading",
+  longDescription: "long_description",
+  additionalNote: "additional_note",
+};
+
+export type RoomCategoryStatus = "draft" | "published";
+
+/** Категория, какой её видит редактор: и черновик, и опубликованная */
+export interface RoomCategoryAdmin {
+  id: string;
+  status: RoomCategoryStatus;
+  isActive: boolean;
+  publishedAt: string | null;
+  sortOrder: number;
+  sortPriority: number | null;
+  /** На категорию ссылается хотя бы одна запись — удалить нельзя */
+  hasHistory: boolean;
+  fields: RoomCategoryFields;
+}
+
+function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
+  const fields = {} as Record<RoomCategoryFieldKey, unknown>;
+  for (const [key, column] of Object.entries(COLUMN) as [RoomCategoryFieldKey, keyof RoomCategoryRow][]) {
+    fields[key] = key === "keyFeatures" ? (JSON.parse(row.key_features) as string[]) : row[column];
+  }
+  return fields as unknown as RoomCategoryFields;
+}
+
+function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>): RoomCategoryAdmin {
+  return {
+    id: row.id,
+    status: row.status === "published" ? "published" : "draft",
+    isActive: row.is_active === 1,
+    publishedAt: row.published_at,
+    sortOrder: row.sort_order,
+    sortPriority: row.sort_priority,
+    hasHistory: withHistory.has(row.id),
+    fields: fieldsFromRow(row),
+  };
+}
+
+function categoriesWithHistory(): Set<string> {
+  const rows = db.prepare("SELECT DISTINCT room_id FROM bookings").all() as { room_id: string }[];
+  return new Set(rows.map((row) => row.room_id));
+}
+
+/** Все категории, включая черновики, в «Порядке в списке» */
+export function listRoomCategoriesForAdmin(): RoomCategoryAdmin[] {
+  const rows = db
+    .prepare(
+      `SELECT ${CORE_COLUMNS}, status, published_at, sort_order
+       FROM room_categories ORDER BY sort_order, id`
+    )
+    .all() as AdminCategoryRow[];
+  const history = categoriesWithHistory();
+  return rows.map((row) => adminFromRow(row, history));
+}
+
+export function getRoomCategoryForAdmin(id: string): RoomCategoryAdmin | undefined {
+  const row = readAdminRow(id);
+  return row ? adminFromRow(row, categoriesWithHistory()) : undefined;
+}
+
+function readAdminRow(id: string): AdminCategoryRow | undefined {
+  return db
+    .prepare(`SELECT ${CORE_COLUMNS}, status, published_at, sort_order FROM room_categories WHERE id = ?`)
+    .get(id) as AdminCategoryRow | undefined;
+}
+
+// ── Зеркало для отката ──────────────────────────────────────────────────────────────────────
+
+/** Три поля в room_overrides конкретными значениями и в снимок. Вызывать в транзакции записи */
+function mirrorLegacy(roomId: string, fields: LegacyRoomFields): void {
+  db.prepare(
+    `INSERT INTO room_overrides (room_id, price_per_night, description, is_active)
+     VALUES (@roomId, @pricePerNight, @description, @isActive)
+     ON CONFLICT (room_id) DO UPDATE SET
+       price_per_night = excluded.price_per_night,
+       description = excluded.description,
+       is_active = excluded.is_active,
+       updated_at = datetime('now')`
+  ).run({ roomId, ...fields, isActive: fields.isActive ? 1 : 0 });
+  recordMirroredOverride(db, roomId, fields);
+}
+
+/** Зеркало по текущей строке опубликованной категории */
+function mirrorCurrent(roomId: string): void {
+  const row = db
+    .prepare("SELECT price_per_night, description, is_active FROM room_categories WHERE id = ?")
+    .get(roomId) as { price_per_night: number; description: string | null; is_active: number };
+  mirrorLegacy(roomId, {
+    pricePerNight: row.price_per_night,
+    // Пустое описание — пустое и у старого кода, а не «из конфига» (NULL у него значит конфиг)
+    description: row.description ?? "",
+    isActive: row.is_active === 1,
+  });
+}
+
+// ── Правка цены, описания и продажи (контракт этапа 5) ──────────────────────────────────────
 
 export interface RoomCoreInput {
   /** null — вернуть исходную цену (зафиксированную при переключении) */
@@ -69,12 +221,9 @@ export interface RoomCoreInput {
 export class NoRoomBaselineError extends Error {}
 
 /**
- * Правка существующей админки «Номера и цены»: цена, короткое описание, продажа.
- * Одной транзакцией:
- * - room_categories — источник для сайта, админки и бронирования;
- * - room_overrides — те же поля конкретными значениями (зеркало): откат на код до этапа 5
- *   покажет то же самое, независимо от конфига старого кода;
- * - снимок передачи (legacy_handoff) — чтобы эта запись не была принята за правку старого кода.
+ * Цена, короткое описание и продажа опубликованной категории одним действием — контракт этапа 5,
+ * на который опираются проверки (`check:rooms`, сетка `quoteStay`, страница заявки) и задача 11.
+ * Админка этапа 6 пишет через функции ниже; зеркало у них общее.
  * Возвращает false, если опубликованной категории с таким id нет.
  */
 export function saveRoomCore(roomId: string, input: RoomCoreInput): boolean {
@@ -95,18 +244,280 @@ export function saveRoomCore(roomId: string, input: RoomCoreInput): boolean {
          WHERE id = @roomId`
       ).run({ roomId, pricePerNight, description, isActive: input.isActive ? 1 : 0 });
 
-      db.prepare(
-        `INSERT INTO room_overrides (room_id, price_per_night, description, is_active)
-         VALUES (@roomId, @pricePerNight, @description, @isActive)
-         ON CONFLICT (room_id) DO UPDATE SET
-           price_per_night = excluded.price_per_night,
-           description = excluded.description,
-           is_active = excluded.is_active,
-           updated_at = datetime('now')`
-      ).run({ roomId, pricePerNight, description, isActive: input.isActive ? 1 : 0 });
-
-      recordMirroredOverride(db, roomId, { pricePerNight, description, isActive: input.isActive });
+      mirrorLegacy(roomId, { pricePerNight, description, isActive: input.isActive });
       return true;
+    })
+    .immediate();
+}
+
+// ── Черновик ────────────────────────────────────────────────────────────────────────────────
+
+function slugTaken(slug: string, exceptId?: string): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 FROM room_categories WHERE slug = ? AND id != ?").get(slug, exceptId ?? "")
+  );
+}
+
+/** Адрес из названия, свободный среди всех категорий (кроме самой правимой) */
+function autoSlug(name: string | null, exceptId?: string): string {
+  return uniqueSlug(slugify(name ?? ""), (slug) => slugTaken(slug, exceptId));
+}
+
+/**
+ * Новый id: непрозрачный room_<hex>, как svc_<hex> у услуг. Не совпадает ни с категорией, ни с
+ * room_id какой-либо записи — у категорий из конфига id без префикса.
+ */
+function newCategoryId(): string {
+  for (;;) {
+    const id = `room_${randomBytes(4).toString("hex")}`;
+    const used =
+      db.prepare("SELECT 1 FROM room_categories WHERE id = ?").get(id) ??
+      db.prepare("SELECT 1 FROM bookings WHERE room_id = ? LIMIT 1").get(id);
+    if (!used) return id;
+  }
+}
+
+/** Черновик по одному названию: в конец «Порядка в списке», адрес из названия */
+export function createRoomCategoryDraft(name: string): { id: string } {
+  return db
+    .transaction(() => {
+      const id = newCategoryId();
+      const { next } = db
+        .prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM room_categories")
+        .get() as { next: number };
+      db.prepare(
+        `INSERT INTO room_categories (id, slug, status, is_active, name, layout_label, sort_order)
+         VALUES (?, ?, 'draft', 0, ?, ?, ?)`
+      ).run(id, autoSlug(name), name, "Кровать", next);
+      return { id };
+    })
+    .immediate();
+}
+
+// ── Правка ──────────────────────────────────────────────────────────────────────────────────
+
+/** Запись, мешающая правке категории: показывается владельцу списком со ссылками */
+export interface ConflictRecord {
+  id: number;
+  guestName: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  status: BookingStatus;
+}
+
+export type RoomCategoryUpdateResult =
+  | { ok: true }
+  | { ok: false; error: "not_found" }
+  /** Адрес закреплён публикацией */
+  | { ok: false; error: "slug_locked" }
+  | { ok: false; error: "slug_taken" }
+  /** Опубликованной категории нельзя очистить обязательное поле */
+  | { ok: false; error: "required_missing"; fields: RoomCategoryFieldKey[] }
+  /** Номеров меньше, чем записей в самую загруженную ночь */
+  | { ok: false; error: "units_conflict"; needed: number; night: string; records: ConflictRecord[] }
+  /** Есть записи в работе с бо́льшим числом гостей */
+  | { ok: false; error: "capacity_conflict"; records: ConflictRecord[] };
+
+const CONFLICT_COLUMNS = "id, guest_name AS guestName, check_in AS checkIn, check_out AS checkOut, guests, status";
+
+/**
+ * Уменьшение числа номеров: сколько их нужно по записям, которые держат номер (правило — только
+ * lib/roomHold.ts), с «сегодня» отеля и без горизонта; и какие записи держат самую загруженную ночь.
+ */
+function unitsConflict(roomId: string, units: number, now: Date) {
+  const today = hotelToday(now);
+  const hold = roomHoldCondition(now);
+  const ranges = db
+    .prepare(`SELECT check_in AS checkIn, check_out AS checkOut FROM bookings WHERE room_id = ? AND ${hold.sql} AND check_out > ?`)
+    .all(roomId, ...hold.params, today) as { checkIn: string; checkOut: string }[];
+  const peak = peakLoadFrom(ranges, today);
+  if (peak.night === null || peak.load <= units) return null;
+  const records = db
+    .prepare(
+      `SELECT ${CONFLICT_COLUMNS} FROM bookings
+       WHERE room_id = ? AND ${hold.sql} AND check_in <= ? AND check_out > ?
+       ORDER BY check_in, id`
+    )
+    .all(roomId, ...hold.params, peak.night, peak.night) as ConflictRecord[];
+  return { needed: peak.load, night: peak.night, records };
+}
+
+/**
+ * Уменьшение вместимости: записи «в работе» (заявка ещё может стать бронью — подтверждение
+ * вместимость не проверяет) с выездом сегодня или позже и с бо́льшим числом гостей.
+ */
+function capacityConflicts(roomId: string, capacity: number, now: Date): ConflictRecord[] {
+  return db
+    .prepare(
+      `SELECT ${CONFLICT_COLUMNS} FROM bookings
+       WHERE room_id = ? AND status IN (${placeholders(IN_PROGRESS_STATUSES)})
+         AND check_out >= ? AND guests > ?
+       ORDER BY check_in, id`
+    )
+    .all(roomId, ...IN_PROGRESS_STATUSES, hotelToday(now), capacity) as ConflictRecord[];
+}
+
+/**
+ * Правка любых полей категории; в `patch` — только меняемые, null — очистить. У черновика
+ * поле может остаться пустым; у опубликованной обязательное — нет, и адрес не меняется.
+ * У черновика адрес, который ещё следует за названием, переименование меняет вместе с ним;
+ * исправленный вручную — нет. `now` — для проверок.
+ */
+export function updateRoomCategory(
+  roomId: string,
+  patch: Partial<RoomCategoryFields>,
+  now: Date = new Date()
+): RoomCategoryUpdateResult {
+  return db
+    .transaction((): RoomCategoryUpdateResult => {
+      const row = readAdminRow(roomId);
+      if (!row) return { ok: false, error: "not_found" };
+      const published = row.status === "published";
+      const next: Partial<RoomCategoryFields> = { ...patch };
+
+      if (published) {
+        if (next.slug !== undefined && next.slug !== row.slug) return { ok: false, error: "slug_locked" };
+        delete next.slug;
+        const merged = { ...fieldsFromRow(row), ...next };
+        const missing = missingForPublish(merged);
+        if (missing.length > 0) return { ok: false, error: "required_missing", fields: missing };
+      } else if (next.slug === null || next.slug === "") {
+        next.slug = autoSlug(next.name !== undefined ? next.name : row.name, roomId);
+      } else if (next.slug !== undefined) {
+        if (next.slug !== row.slug && slugTaken(next.slug, roomId)) return { ok: false, error: "slug_taken" };
+      } else if (next.name !== undefined && row.slug === autoSlug(row.name, roomId)) {
+        next.slug = autoSlug(next.name, roomId);
+      }
+
+      if (next.unitsCount != null && row.units_count !== null && next.unitsCount < row.units_count) {
+        const conflict = unitsConflict(roomId, next.unitsCount, now);
+        if (conflict) return { ok: false, error: "units_conflict", ...conflict };
+      }
+      if (next.capacity != null && row.capacity !== null && next.capacity < row.capacity) {
+        const records = capacityConflicts(roomId, next.capacity, now);
+        if (records.length > 0) return { ok: false, error: "capacity_conflict", records };
+      }
+
+      const keys = Object.keys(next) as RoomCategoryFieldKey[];
+      if (keys.length > 0) {
+        const values: Record<string, unknown> = { roomId };
+        for (const key of keys) {
+          values[COLUMN[key]] = key === "keyFeatures" ? JSON.stringify(next.keyFeatures ?? []) : next[key];
+        }
+        db.prepare(
+          `UPDATE room_categories
+           SET ${keys.map((key) => `${COLUMN[key]} = @${COLUMN[key]}`).join(", ")}, updated_at = datetime('now')
+           WHERE id = @roomId`
+        ).run(values);
+      }
+      if (published && (next.pricePerNight !== undefined || next.description !== undefined)) mirrorCurrent(roomId);
+      return { ok: true };
+    })
+    .immediate();
+}
+
+// ── Публикация и продажа ────────────────────────────────────────────────────────────────────
+
+export type RoomCategoryPublishResult =
+  | { ok: true }
+  | { ok: false; error: "not_found" }
+  | { ok: false; error: "already_published" }
+  | { ok: false; error: "required_missing"; fields: RoomCategoryFieldKey[] };
+
+/** Первая публикация: категория сразу в продаже, адрес закреплён, назад в черновик пути нет */
+export function publishRoomCategory(roomId: string, now: Date = new Date()): RoomCategoryPublishResult {
+  return db
+    .transaction((): RoomCategoryPublishResult => {
+      const row = readAdminRow(roomId);
+      if (!row) return { ok: false, error: "not_found" };
+      if (row.status === "published") return { ok: false, error: "already_published" };
+      const missing = missingForPublish(fieldsFromRow(row));
+      if (missing.length > 0) return { ok: false, error: "required_missing", fields: missing };
+
+      db.prepare(
+        `UPDATE room_categories
+         SET status = 'published', is_active = 1, published_at = ?, updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(toSqliteTimestamp(now), roomId);
+      mirrorCurrent(roomId);
+      return { ok: true };
+    })
+    .immediate();
+}
+
+/** Снять с продажи или вернуть. Только опубликованная: черновик и так не продаётся */
+export function setRoomCategorySale(roomId: string, isActive: boolean): "ok" | "not_found" | "draft" {
+  return db
+    .transaction(() => {
+      const row = readAdminRow(roomId);
+      if (!row) return "not_found" as const;
+      if (row.status !== "published") return "draft" as const;
+      db.prepare("UPDATE room_categories SET is_active = ?, updated_at = datetime('now') WHERE id = ?").run(
+        isActive ? 1 : 0,
+        roomId
+      );
+      mirrorCurrent(roomId);
+      return "ok" as const;
+    })
+    .immediate();
+}
+
+// ── Удаление ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Удалить можно, только если ни одна запись bookings (в любом статусе, включая отменённые) не
+ * ссылается на категорию: иначе история броней потеряет понятный тип номера. Удержаний вне
+ * bookings нет — срок удержания хранится в самой записи. Связи с фото и удобствами удаляются
+ * вместе с категорией. Опубликованной категории зеркало ставит «не в продаже»: код до этапа 5
+ * после отката берёт её из конфига и не должен продавать.
+ */
+export function deleteRoomCategory(roomId: string): "ok" | "not_found" | "has_history" {
+  return db
+    .transaction(() => {
+      const row = readAdminRow(roomId);
+      if (!row) return "not_found" as const;
+      if (db.prepare("SELECT 1 FROM bookings WHERE room_id = ? LIMIT 1").get(roomId)) return "has_history" as const;
+
+      if (row.status === "published") {
+        mirrorLegacy(roomId, {
+          pricePerNight: row.price_per_night,
+          description: row.description ?? "",
+          isActive: false,
+        });
+      }
+      db.prepare("DELETE FROM room_category_media WHERE category_id = ?").run(roomId);
+      db.prepare("DELETE FROM room_category_amenities WHERE category_id = ?").run(roomId);
+      db.prepare("DELETE FROM room_categories WHERE id = ?").run(roomId);
+      return "ok" as const;
+    })
+    .immediate();
+}
+
+// ── Порядок ─────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Два независимых порядка (решение владельца, этап 6):
+ * - `admin` — «Порядок в списке» (sort_order): админка, шахматка, форма брони; все категории;
+ * - `recommended` — «Приоритет в рекомендациях» (sort_priority): «Рекомендуемые» в каталоге и
+ *   первые три на главной; только опубликованные, им проставляется 1…N.
+ * `ids` — весь список в новом порядке; если состав изменился (вкладка устарела) — отказ.
+ */
+export function reorderRoomCategories(list: "admin" | "recommended", ids: string[]): "ok" | "stale" {
+  return db
+    .transaction(() => {
+      const current = (
+        db
+          .prepare(`SELECT id FROM room_categories ${list === "recommended" ? "WHERE status = 'published'" : ""}`)
+          .all() as { id: string }[]
+      ).map((row) => row.id);
+      const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((id) => current.includes(id));
+      if (!same) return "stale" as const;
+
+      const column = list === "admin" ? "sort_order" : "sort_priority";
+      const update = db.prepare(`UPDATE room_categories SET ${column} = ?, updated_at = datetime('now') WHERE id = ?`);
+      ids.forEach((id, index) => update.run(list === "admin" ? index : index + 1, id));
+      return "ok" as const;
     })
     .immediate();
 }

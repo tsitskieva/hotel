@@ -52,7 +52,7 @@ export function RoomCollectionCard({
         <p className="mt-1 text-sm opacity-70">
           {room.area} м² · до {room.capacity} гостей · {room.layoutDetail}
         </p>
-        <p className="mt-1 opacity-70 leading-snug">{room.description}</p>
+        {room.description && <p className="mt-1 opacity-70 leading-snug">{room.description}</p>}
 
         <div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 ${isFeatured ? "mt-2" : "mt-4"}`}>
           <p className={isFeatured ? "text-xl font-semibold" : "text-lg font-semibold"}>

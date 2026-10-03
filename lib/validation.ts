@@ -3,6 +3,8 @@ import { siteConfig } from "@/config/site.config";
 import { parseGuestPhone } from "@/lib/phone";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
+import { ROOM_LIMITS } from "@/lib/roomCategoryFields";
+import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 
 /** ГГГГ-ММ-ДД и существующая календарная дата: «2026-02-30» не пройдёт */
 const dateString = z
@@ -98,14 +100,78 @@ export const guestNotesSchema = z.object({
   notes: z.string().trim().max(2000, "Заметка длиннее 2000 символов"),
 });
 
+/** Строка необязательного поля категории: пустая — «не заполнено» (NULL), а не пустой текст */
+function roomText(max: number) {
+  return z
+    .string()
+    .trim()
+    .max(max, `Не длиннее ${max} символов`)
+    .transform((value) => (value === "" ? null : value))
+    .nullable()
+    .optional();
+}
+
+/** Новая категория номера: только название — остальное заполняется в черновике постепенно */
+export const roomCategoryCreateSchema = z.object({
+  name: z.string().trim().min(1, "Укажите название").max(80, "Не длиннее 80 символов"),
+});
+
 /**
- * Правка типа номера в админке. null в цене или описании — «вернуть значение из конфига»:
- * структура номера остаётся в config/site.config.ts, база хранит только отличия.
+ * Правка категории номера (задача 20, этап 6): только присланные поля; null или пустая строка —
+ * очистить. Обязательность для публикации здесь не проверяется — её проверяет запись
+ * (lib/db/rooms.ts): у черновика поле может быть пустым, у опубликованной — нет.
  */
-export const roomOverrideSchema = z.object({
-  pricePerNight: z.number().int().min(0, "Цена не может быть отрицательной").max(10_000_000).nullable(),
-  description: z.string().trim().max(500, "Описание длиннее 500 символов").nullable(),
-  isActive: z.boolean(),
+export const roomCategoryPatchSchema = z
+  .object({
+    name: roomText(80),
+    slug: z
+      .string()
+      .trim()
+      .max(SLUG_MAX_LENGTH, `Не длиннее ${SLUG_MAX_LENGTH} символов`)
+      .refine((value) => value === "" || SLUG_PATTERN.test(value), "Только латиница, цифры и дефисы между ними")
+      .nullable()
+      .optional(),
+    catalogGroup: roomText(40),
+    pricePerNight: z
+      .number()
+      .int("Цена — целое число рублей")
+      .min(0, "Цена не может быть отрицательной")
+      .max(ROOM_LIMITS.price)
+      .nullable()
+      .optional(),
+    capacity: z.number().int().min(1, "Хотя бы один гость").max(ROOM_LIMITS.capacity).nullable().optional(),
+    unitsCount: z.number().int().min(1, "Хотя бы один номер").max(ROOM_LIMITS.units).nullable().optional(),
+    area: z
+      .number()
+      .gt(0, "Площадь больше нуля")
+      .max(ROOM_LIMITS.area)
+      .refine((value) => Math.abs(value * 10 - Math.round(value * 10)) < 1e-9, "Не больше одного знака после запятой")
+      .nullable()
+      .optional(),
+    layoutLabel: roomText(40),
+    layoutDetail: roomText(80),
+    description: roomText(500),
+    tagline: roomText(200),
+    contextLabel: roomText(60),
+    highlight: roomText(120),
+    signatureValue: roomText(60),
+    signatureLabel: roomText(60),
+    keyFeatures: z
+      .array(z.string().trim().max(40, "Не длиннее 40 символов"))
+      .transform((items) => items.filter((item) => item !== ""))
+      .refine((items) => items.length <= ROOM_LIMITS.keyFeatures, `Не больше ${ROOM_LIMITS.keyFeatures}`)
+      .optional(),
+    storyHeading: roomText(120),
+    longDescription: roomText(2000),
+    additionalNote: roomText(1000),
+  })
+  .strict();
+
+export const roomCategorySaleSchema = z.object({ isActive: z.boolean() });
+
+export const roomCategoryOrderSchema = z.object({
+  list: z.enum(["admin", "recommended"]),
+  ids: z.array(z.string().min(1).max(64)).max(500),
 });
 
 const serviceFields = {

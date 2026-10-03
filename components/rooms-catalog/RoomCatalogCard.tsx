@@ -119,9 +119,14 @@ export function RoomCatalogCard({
 
         <div className="flex flex-col p-5 lg:p-7 min-w-0">
           <div className="flex items-start justify-between gap-3">
-            <span className="inline-block rounded-full bg-accent-soft/70 px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-accent">
-              {room.contextLabel}
-            </span>
+            {/* Пустой ярлык (категория из админки) — пустое место, чтобы «Выбрано» осталось справа */}
+            {room.contextLabel ? (
+              <span className="inline-block rounded-full bg-accent-soft/70 px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-accent">
+                {room.contextLabel}
+              </span>
+            ) : (
+              <span />
+            )}
 
             {selected && (
               <span className="shrink-0 inline-flex items-center gap-1.5 text-sm font-medium text-accent">
@@ -137,7 +142,7 @@ export function RoomCatalogCard({
             </Link>
           </h3>
 
-          <p className="mt-2 text-sm opacity-70 leading-snug">{room.tagline}</p>
+          {room.tagline && <p className="mt-2 text-sm opacity-70 leading-snug">{room.tagline}</p>}
 
           <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
             <Spec
@@ -155,11 +160,13 @@ export function RoomCatalogCard({
               value={bedValueForDisplay(room.layoutDetail)}
               label={room.layoutLabel}
             />
-            <Spec
-              icon={<SignatureIcon className={iconClassName} />}
-              value={room.signature.value}
-              label={room.signature.label}
-            />
+            {room.signature.value && (
+              <Spec
+                icon={<SignatureIcon className={iconClassName} />}
+                value={room.signature.value}
+                label={room.signature.label}
+              />
+            )}
           </div>
 
           {/* Занятой категории важнее ближайшие свободные даты, чем её особенности: они встают
@@ -171,7 +178,7 @@ export function RoomCatalogCard({
               showNote={!nearestNoteShown}
               className="mt-4"
             />
-          ) : (
+          ) : room.keyFeatures.length > 0 ? (
             <ul className="mt-4 flex flex-wrap gap-2">
               {room.keyFeatures.map((feature) => (
                 <li
@@ -183,7 +190,7 @@ export function RoomCatalogCard({
                 </li>
               ))}
             </ul>
-          )}
+          ) : null}
 
           <div className="mt-auto pt-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
             <Link

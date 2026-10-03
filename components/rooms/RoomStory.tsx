@@ -27,9 +27,10 @@ export function RoomStory({ room }: { room: Room }) {
         className="max-w-[600px] lg:min-h-[620px]"
       >
         <p className="uppercase tracking-wide text-sm text-accent mb-2">{room.name}</p>
-        <h2 className="text-2xl md:text-3xl font-semibold mb-4">{room.storyHeading}</h2>
-        <p className="opacity-80 leading-relaxed mb-4">{room.longDescription}</p>
-        <p className="opacity-70 leading-relaxed">{room.additionalNote}</p>
+        {/* Тексты необязательны у категории из админки: пустые абзацы не выводятся */}
+        {room.storyHeading && <h2 className="text-2xl md:text-3xl font-semibold mb-4">{room.storyHeading}</h2>}
+        {room.longDescription && <p className="opacity-80 leading-relaxed mb-4">{room.longDescription}</p>}
+        {room.additionalNote && <p className="opacity-70 leading-relaxed">{room.additionalNote}</p>}
       </motion.div>
 
       <div id="booking" className="lg:sticky lg:top-[calc(var(--header-height)+24px)] lg:self-start">

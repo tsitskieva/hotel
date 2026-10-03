@@ -100,7 +100,7 @@ export function RoomUnavailablePanel({
                     <li key={option.id}>
                       {mode === "link" ? (
                         <Link
-                          href={withStay(`/rooms/${option.id}`, stay)}
+                          href={withStay(`/rooms/${option.slug}`, stay)}
                           className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-lg bg-card
                             px-3 py-2.5 text-sm border border-black/8 hover:border-accent/40 transition"
                         >

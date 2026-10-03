@@ -92,8 +92,9 @@ export function outcomeHeading(outcome: SearchOutcome, guests: number): string |
   }
 }
 
-export interface FreeAlternative {
-  room: Room;
+export interface FreeAlternative<T extends Room = Room> {
+  /** Тот же объект, что пришёл на вход: у номера из каталога сайта есть slug для ссылки */
+  room: T;
   /** Предварительная стоимость проживания без услуг — та же функция, что везде */
   stayTotal: number;
 }
@@ -103,11 +104,11 @@ export interface FreeAlternative {
  * Отбираются ближайшие по цене за ночь к текущему номеру (гость уже выбрал уровень цены),
  * при равенстве — по порядку из данных; показываются по возрастанию цены.
  */
-export function freeAlternatives(
-  rooms: Room[],
+export function freeAlternatives<T extends Room>(
+  rooms: T[],
   current: Pick<Room, "id" | "pricePerNight">,
   { availability, guests, nights, limit }: { availability: AvailabilityState; guests: number; nights: number; limit: number }
-): { shown: FreeAlternative[]; total: number } {
+): { shown: FreeAlternative<T>[]; total: number } {
   if (availability.status !== "ready" || nights <= 0) return { shown: [], total: 0 };
 
   const free = roomsOnSale(rooms, availability).filter(

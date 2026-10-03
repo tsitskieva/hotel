@@ -18,7 +18,15 @@ import { roomHoldCondition } from "@/lib/roomHold";
  *   npm run check:race
  *
  * Запускать перед сдачей любой задачи, которая трогает статусы, занятость, удержание,
- * `quoteStay` или ручки `app/api/bookings`, `app/api/admin/bookings/**`.
+ * `quoteStay` или ручки `app/api/bookings`, `app/api/admin/bookings/**`, `app/api/admin/rooms/**`.
+ *
+ * Уменьшение числа номеров категории (задача 20, этап 6) — тоже путь, после которого номер
+ * может оказаться перебронирован: заявка на последний номер и уменьшение не должны пройти оба.
+ *
+ * Попутно, раз сервер уже поднят и категория, созданная в админке, опубликована: её страница
+ * открывается по адресу и не падает без фото, удобств, «Главного в номере» и текстов (у неё нет
+ * записи в конфиге) — newCategoryPages ниже. Обязательна и при правке lib/rooms.ts и компонентов
+ * страницы номера и каталога (components/rooms/**, components/rooms-catalog/**).
  *
  * Зачем сервер, а не прямые вызовы. Гонка живёт между `await` внутри ручки: в задаче 6 запись
  * читалась до `await request.json()`, и пока тело запроса шло по сети, два других запроса
@@ -417,6 +425,187 @@ async function parallel(name: string, round: (w: Window) => Promise<Array<() => 
   console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: ${summary}`);
 }
 
+/**
+ * Уменьшение числа номеров ∥ заявка на последний номер (задача 20, этап 6). Своя категория на
+ * два номера, созданная через ручки админки: у категорий из базы копии загрузка от прошлых
+ * сценариев не даёт уменьшать вовсе, и гонки бы не было. В каждом раунде один номер занят,
+ * заявка с сайта берёт второй, а админка уменьшает до одного — пройти может только одно. После
+ * раунда записи окна закрываются и номеров снова два. Отдельно — уменьшение с задержанным телом:
+ * пока оно идёт, заявка занимает номер, и уменьшение обязано это увидеть.
+ */
+async function unitsReduction(): Promise<void> {
+  const name = "Уменьшение номеров ∥ заявка с сайта";
+  const created = await request("POST", "/api/admin/rooms", { name: "Проверка гонки: номера" });
+  const id = (created.json.category as { id: string } | undefined)?.id;
+  if (created.status !== 201 || !id) throw new Error(`Подготовка: категория не создана (${created.status} ${JSON.stringify(created.json)})`);
+  const ready = { pricePerNight: 1000, capacity: 2, unitsCount: 2, area: 20, layoutDetail: "кровать" };
+  expectStatus(name, "заполнить категорию", await request("PATCH", `/api/admin/rooms/${id}`, ready), 200);
+  expectStatus(name, "опубликовать", await request("POST", `/api/admin/rooms/${id}/publish`), 200);
+
+  const units = () => (db.prepare("SELECT units_count AS n FROM room_categories WHERE id = ?").get(id) as { n: number }).n;
+  const hold = () => roomHoldCondition(new Date());
+  const load = (night: string) =>
+    (
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM bookings WHERE room_id = ? AND check_in <= ? AND check_out > ? AND ${hold().sql}`)
+        .get(id, night, night, ...hold().params) as { n: number }
+    ).n;
+  let ok = true;
+  const overbooked = (w: Window, label: string) => {
+    for (const night of w.nights) {
+      if (load(night) > units()) {
+        ok = false;
+        failures.push(`${label}: в ночь ${night} номер держат ${load(night)} записей при ${units()} номерах`);
+      }
+    }
+  };
+  const take = (w: Window, who: string, status?: "confirmed") =>
+    status
+      ? request("POST", "/api/admin/bookings", { ...stay(w, who), roomId: id, status })
+      : request("POST", "/api/bookings", { ...stay(w, who), roomId: id });
+  const reset = async (w: Window) => {
+    db.prepare("UPDATE bookings SET status = 'cancelled' WHERE room_id = ? AND check_in = ?").run(id, w.checkIn);
+    expectStatus(name, "вернуть два номера", await request("PATCH", `/api/admin/rooms/${id}`, { unitsCount: 2 }), 200);
+  };
+
+  const won = { guest: 0, reduce: 0, both: 0 };
+  for (let i = 0; i < ROUNDS; i++) {
+    const w = nextWindow();
+    expectStatus(name, "занять один номер", await take(w, "занято", "confirmed"), 201);
+    const calls = [() => take(w, "гость"), () => request("PATCH", `/api/admin/rooms/${id}`, { unitsCount: 1 })];
+    if (i % 2) calls.reverse();
+    const replies = await Promise.all(calls.map((call) => call()));
+    const guest = (i % 2 ? replies[1] : replies[0])!.status < 300;
+    const reduce = (i % 2 ? replies[0] : replies[1])!.status < 300;
+    if (guest && reduce) won.both++;
+    else if (guest) won.guest++;
+    else if (reduce) won.reduce++;
+    overbooked(w, name);
+    await reset(w);
+  }
+  if (won.both > 0) {
+    ok = false;
+    failures.push(`${name}: заявка и уменьшение прошли оба ${won.both}×`);
+  }
+  if (won.guest + won.reduce === 0) {
+    ok = false;
+    failures.push(`${name}: ни один запрос не прошёл — проверка пустая, подготовка сломана`);
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: заявка ${won.guest}×, уменьшение ${won.reduce}×, оба ${won.both}×`);
+
+  const stalledName = "Уменьшение номеров с задержанным телом";
+  const w = nextWindow();
+  expectStatus(stalledName, "занять один номер", await take(w, "занято", "confirmed"), 201);
+  const stalled = delayedRequest("PATCH", `/api/admin/rooms/${id}`, { unitsCount: 1 });
+  await sleep(300);
+  const guest = await take(w, "гость");
+  const reduced = await stalled.send();
+  const stalledOk = guest.status < 300 && reduced.status === 409 && reduced.json.error === "units_conflict";
+  if (!stalledOk) failures.push(`${stalledName}: заявка ${guest.status}, уменьшение ${reduced.status} ${JSON.stringify(reduced.json)}`);
+  overbooked(w, stalledName);
+  console.log(`  ${stalledOk ? "PASS" : "FAIL"}  ${stalledName}: заявка ${guest.status}, уменьшение ${reduced.status}`);
+  await reset(w);
+
+  // Зеркально: заявка ждёт тело, пока уменьшение проходит, — и обязана увидеть один номер
+  const mirrorName = "Заявка с задержанным телом ∥ уменьшение";
+  const v = nextWindow();
+  expectStatus(mirrorName, "занять один номер", await take(v, "занято", "confirmed"), 201);
+  const waiting = delayedRequest("POST", "/api/bookings", { ...stay(v, "гость"), roomId: id });
+  await sleep(300);
+  const reducedFirst = await request("PATCH", `/api/admin/rooms/${id}`, { unitsCount: 1 });
+  const late = await waiting.send();
+  const mirrorOk = reducedFirst.status === 200 && late.status === 409 && late.json.error === "unavailable";
+  if (!mirrorOk) failures.push(`${mirrorName}: уменьшение ${reducedFirst.status}, заявка ${late.status} ${JSON.stringify(late.json)}`);
+  overbooked(v, mirrorName);
+  console.log(`  ${mirrorOk ? "PASS" : "FAIL"}  ${mirrorName}: уменьшение ${reducedFirst.status}, заявка ${late.status}`);
+  await reset(v);
+}
+
+/** Страница целиком: статус и HTML (request() разбирает ответ как JSON) */
+function page(url: string): Promise<{ status: number; html: string }> {
+  return new Promise((resolve, reject) => {
+    http
+      .get({ host: "127.0.0.1", port, path: url, headers: cookie ? { cookie } : {} }, (res) => {
+        let html = "";
+        res.on("data", (chunk) => (html += chunk));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, html }));
+      })
+      .on("error", reject);
+  });
+}
+
+/**
+ * Опубликованная категория без записи в конфиге (задача 20, этап 6): страница по её адресу
+ * отвечает 200, вместо фото — заглушка, блоков удобств и «Главного в номере» нет, каталог и
+ * главная тоже открываются, в журнале сервера при этом нет ошибок. Категория — та, что создал
+ * unitsReduction: у неё нет ни фото, ни удобств, ни одного необязательного текста.
+ *
+ * У неё id (room_…) не равен адресу — у категорий из конфига они совпадают, и ссылка по id
+ * выглядела рабочей (ошибка ручной приёмки этапа 6: каталог вёл на /rooms/<id>). Поэтому здесь
+ * же: публичные ссылки каталога, главной и «Других номеров» ведут на адрес, а не на id; по id
+ * страницы нет; бронь и доступность — по id, а адрес как id не принимается.
+ */
+async function newCategoryPages(): Promise<void> {
+  const name = "Страница новой категории";
+  const row = db
+    .prepare("SELECT id, slug, name FROM room_categories WHERE name = 'Проверка гонки: номера' AND status = 'published' AND is_active = 1")
+    .get() as { id: string; slug: string; name: string } | undefined;
+  if (!row) {
+    failures.push(`${name}: нет опубликованной категории из сценария числа номеров — проверять нечего`);
+    console.log(`  FAIL  ${name}: категории нет`);
+    return;
+  }
+  // На главной — первые три из рекомендаций: новая категория встаёт первой
+  const published = (db.prepare("SELECT id FROM room_categories WHERE status = 'published' ORDER BY sort_order, id").all() as { id: string }[]).map((r) => r.id);
+  expectStatus(name, "первой в рекомендациях", await request("PUT", "/api/admin/rooms/order", { list: "recommended", ids: [row.id, ...published.filter((id) => id !== row.id)] }), 200);
+  const other = db
+    .prepare("SELECT slug FROM room_categories WHERE status = 'published' AND is_active = 1 AND id != ? ORDER BY sort_order, id LIMIT 1")
+    .get(row.id) as { slug: string } | undefined;
+
+  const logFrom = serverLog.length;
+  const room = await page(`/rooms/${row.slug}`);
+  const catalog = await page("/rooms");
+  const home = await page("/");
+  const otherRoom = other ? await page(`/rooms/${other.slug}`) : { status: 0, html: "" };
+  const byId = await page(`/rooms/${row.id}`);
+  const availabilityById = await request("GET", `/api/availability?roomId=${encodeURIComponent(row.id)}`);
+  const availabilityBySlug = await request("GET", `/api/availability?roomId=${encodeURIComponent(row.slug)}`);
+  const w = nextWindow();
+  const bookedBySlug = await request("POST", "/api/bookings", { ...stay(w, "адрес вместо id"), roomId: row.slug });
+  const markupOf = (html: string) => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+  const linksSlug = (html: string) => markupOf(html).includes(`href="/rooms/${row.slug}`);
+  const linksId = (html: string) => markupOf(html).includes(`/rooms/${row.id}`);
+  const errors = serverLog
+    .slice(logFrom)
+    .split("\n")
+    .filter((line) => /⨯|Error|не показана/.test(line));
+  // Только разметка: в <script> лежат данные всех номеров для клиентского каталога, включая
+  // «Главное в номере» старых категорий
+  const markup = markupOf(room.html);
+  const problems = [
+    room.status !== 200 && `страница ${room.status}`,
+    !markup.includes(row.name) && "на странице нет названия",
+    !markup.includes("/images/rooms/placeholder.svg") && "нет заглушки фото",
+    markup.includes("Все фото") && "счётчик «Все фото» у заглушки",
+    markup.includes("В номере есть всё необходимое") && "пустой блок удобств",
+    markup.includes("ГЛАВНОЕ В НОМЕРЕ") && "блок «Главное в номере»",
+    (catalog.status !== 200 || !catalog.html.includes(row.name)) && `каталог ${catalog.status} без категории`,
+    home.status !== 200 && `главная ${home.status}`,
+    (!linksSlug(catalog.html) || linksId(catalog.html)) && "каталог: ссылка на страницу не по адресу",
+    (!linksSlug(home.html) || linksId(home.html)) && "главная: ссылка на страницу не по адресу",
+    (otherRoom.status !== 200 || !linksSlug(otherRoom.html) || linksId(otherRoom.html)) && `«Другие номера» (${other?.slug}): ссылка не по адресу`,
+    byId.status !== 404 && `по id (/rooms/${row.id}) — ${byId.status}, а не 404`,
+    availabilityById.status !== 200 && `доступность по id — ${availabilityById.status}`,
+    availabilityBySlug.status === 200 && "доступность принимает адрес вместо id",
+    (bookedBySlug.status < 300 || bookedBySlug.json.error !== "unknown_room") && `заявка с адресом вместо id — ${bookedBySlug.status} ${JSON.stringify(bookedBySlug.json)}`,
+    errors.length > 0 && `журнал сервера: ${errors.slice(0, 3).join(" | ")}`,
+  ].filter(Boolean);
+  for (const problem of problems) failures.push(`${name}: ${problem}`);
+  console.log(
+    `  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: /rooms/${row.slug} ${room.status}, каталог ${catalog.status}, главная ${home.status}, «Другие номера» ${otherRoom.status}, по id ${byId.status}`
+  );
+}
+
 // ── Запуск ───────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -490,6 +679,12 @@ async function main() {
       () => request("PATCH", `/api/admin/bookings/${a}`, extendBody(EXPIRED)),
     ];
   });
+
+  console.log("\nЧисло номеров категории:");
+  await unitsReduction();
+
+  console.log("\nКатегория, созданная в админке:");
+  await newCategoryPages();
 
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ — ${failures.length}:`);

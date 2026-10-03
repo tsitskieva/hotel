@@ -64,8 +64,11 @@ export interface Room {
   sortPriority?: number;
   /** Удобства по категориям для страницы номера */
   amenityCategories: RoomAmenityCategory[];
-  /** Эмоциональный feature-блок страницы номера */
-  feature: RoomFeature;
+  /**
+   * Эмоциональный feature-блок страницы номера. Необязательный: у категории, созданной в админке,
+   * его пока нет (редактор блока — этап 8 задачи 20), и страница выводится без него
+   */
+  feature?: RoomFeature;
   /** Цена за ночь, целые рубли */
   pricePerNight: number;
   /**
@@ -82,15 +85,16 @@ export interface Room {
 
 /**
  * Номер, каким его видят сайт и админка: категория из базы (room_categories), фото, удобства и
- * «Главное в номере» пока из конфига (lib/rooms.ts).
+ * «Главное в номере» пока из конфига (lib/rooms.ts). У категории, созданной в админке, записи в
+ * конфиге нет: вместо фото — заглушка, удобств и «Главного в номере» нет.
  */
 export interface ResolvedRoom extends Room {
   /** Адрес страницы номера: /rooms/<slug>. Внутри сайта и в бронях категорию называет id */
   slug: string;
   /** Снят с продажи в админке — на сайте не показывается и забронировать нельзя */
   isActive: boolean;
-  /** Цена или описание отличаются от исходных, зафиксированных при переключении на базу */
-  isCustomised: boolean;
+  /** false — своих фото нет: `photo` — заглушка, `gallery` пуст (до этапа 11 задачи 20) */
+  hasPhotos: boolean;
 }
 
 export type ServiceUnit = "once" | "per_night" | "per_person" | "per_person_per_night";

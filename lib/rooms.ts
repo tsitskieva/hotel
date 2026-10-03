@@ -1,51 +1,53 @@
 import { siteConfig } from "@/config/site.config";
-import { getRoomBaseline, listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
+import { listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
 import type { ResolvedRoom, Room } from "@/types";
+
+/**
+ * Заглушка вместо фото у категории, для которой своих фото ещё нет (создана в админке; загрузка
+ * фото — этап 11 задачи 20). Нейтральный тон без акцента — подходит любой теме отеля.
+ */
+export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
 
 /**
  * Категории номеров для сайта, админки и бронирования.
  *
- * Источник — room_categories (задача 20, этап 5): состав, порядок, тексты, вместимость, площадь,
- * число номеров, цена и продажа. Пока не переключены и берутся из config/site.config.ts по id
- * категории только три части:
+ * Источник — room_categories (задача 20, этапы 5–6): состав, порядок, тексты, вместимость,
+ * площадь, число номеров, цена и продажа. Пока не переключены и берутся из
+ * config/site.config.ts по id категории только три части:
  * - удобства (`amenityCategories`) — до этапа 7;
  * - «Главное в номере» (`feature`) — до этапа 8;
  * - фото (`photo`, `gallery`) — до этапа 11.
+ * У категории, созданной в админке, записи в конфиге нет: удобств и «Главного в номере» нет
+ * (страница выводится без этих блоков), вместо фото — заглушка (`hasPhotos: false`).
  * Остальные поля конфига категорий здесь не читаются: правка конфига меняет их только на новой
  * базе (lib/db/roomCategoriesHandoff.ts).
  *
- * Чтение синхронное, `getRoomById` — поиск по id (стабильный ключ, тот же, что bookings.room_id);
- * публичная страница ищет категорию по slug.
+ * Только опубликованные категории: черновик не попадает ни на сайт, ни в бронирование, ни в
+ * шахматку. Чтение синхронное, `getRoomById` — поиск по id (стабильный ключ, тот же, что
+ * bookings.room_id); публичная страница ищет категорию по slug.
  */
 export function getRooms(): ResolvedRoom[] {
   const legacy = new Map(siteConfig.rooms.map((room) => [room.id, room]));
-  const baseline = getRoomBaseline();
 
   return listPublishedRoomCategories().flatMap((row) => {
-    const parts = legacy.get(row.id);
     const core = coreFromRow(row);
-    if (!parts || !core) {
-      // Этап 5 таких категорий не создаёт; появиться они могут после отката с этапа 6, где
-      // у категории уже нет записи в конфиге. Без фото и удобств страницу не построить — категория
-      // не выводится, сайт и остальные категории работают.
-      console.error(
-        `[rooms] категория ${row.id} не показана: ${!parts ? "нет фото, удобств и «Главного в номере» в конфиге" : "не заполнены обязательные поля"}`
-      );
+    if (!core) {
+      // Публикация и правка опубликованной категории не дают оставить обязательное поле пустым
+      // (lib/db/rooms.ts) — сюда строка попасть не должна. Если всё же попала, страницу не
+      // построить: категория не выводится, сайт и остальные категории работают.
+      console.error(`[rooms] категория ${row.id} не показана: не заполнены обязательные поля`);
       return [];
     }
-    const original = baseline[row.id];
+    const parts = legacy.get(row.id);
     return [
       {
         ...core,
-        amenityCategories: parts.amenityCategories,
-        feature: parts.feature,
-        photo: parts.photo,
-        gallery: parts.gallery,
+        amenityCategories: parts?.amenityCategories ?? [],
+        ...(parts?.feature ? { feature: parts.feature } : {}),
+        photo: parts?.photo ?? ROOM_PHOTO_PLACEHOLDER,
+        gallery: parts?.gallery ?? [],
+        hasPhotos: parts !== undefined,
         isActive: row.is_active === 1,
-        /** Цена или описание отличаются от исходных — админка предлагает «Вернуть исходные» */
-        isCustomised: Boolean(
-          original && (core.pricePerNight !== original.pricePerNight || core.description !== original.description)
-        ),
       },
     ];
   });
