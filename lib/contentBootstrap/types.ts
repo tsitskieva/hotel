@@ -10,7 +10,6 @@
  */
 export const PARTS = [
   "room_photos",
-  "room_feature",
   "service_showcase",
   "hotel_amenities",
   "placements_featured",

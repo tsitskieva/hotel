@@ -108,6 +108,8 @@ export function roomErrorText(data: Record<string, unknown>, attempted?: { units
       return "Список категорий изменился — обновите страницу и повторите.";
     case "amenity_missing":
       return "Одно из отмеченных удобств только что удалили из каталога. Обновите страницу и отметьте удобства заново.";
+    case "feature_incomplete":
+      return "Чтобы показывать «Главное в номере» на странице номера, заполните заголовок и текст блока — или выключите показ.";
     case "not_found":
       return "Категория не найдена — возможно, её удалили. Обновите страницу.";
     case "invalid_input":

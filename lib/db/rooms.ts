@@ -4,7 +4,14 @@ import { amenityIdsByCategory, categoryAmenityIds, missingAmenities, writeCatego
 import { IN_PROGRESS_STATUSES } from "@/lib/bookingLifecycle";
 import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
 import { peakLoadFrom } from "@/lib/roomCategoryGuards";
-import { missingForPublish, type RoomCategoryFieldKey, type RoomCategoryFields } from "@/lib/roomCategoryFields";
+import {
+  missingForFeature,
+  missingForPublish,
+  type RoomCategoryFieldKey,
+  type RoomCategoryFields,
+  type RoomFeatureAdmin,
+  type RoomFeatureFields,
+} from "@/lib/roomCategoryFields";
 import { roomHoldCondition } from "@/lib/roomHold";
 import { slugify, uniqueSlug } from "@/lib/slug";
 import {
@@ -17,9 +24,11 @@ import { placeholders } from "@/lib/db/sql";
 import type { BookingStatus } from "@/types";
 
 /**
- * Категории номеров в room_categories (задача 20, этапы 5–6): всё, кроме фото и «Главного в
- * номере» — они до этапов 11 и 8 берутся из конфига (lib/rooms.ts). Выбор удобств категории
- * (этап 7) пишется здесь же, в транзакции правки; сам каталог удобств — lib/db/amenities.ts.
+ * Категории номеров в room_categories (задача 20, этапы 5–6): всё, кроме фото — они до этапа 11
+ * берутся из конфига (lib/rooms.ts). Выбор удобств категории (этап 7) и «Главное в номере»
+ * (этап 8, колонки feature_*) пишутся здесь же, в транзакции правки; сам каталог удобств —
+ * lib/db/amenities.ts. Фото блока (feature_media_id) админка не пишет: до этапа 11 его ставит
+ * только перенос из конфига (lib/db/roomFeatureHandoff.ts).
  *
  * Жизненный цикл: черновик (`draft`, не продаётся, хранится частично заполненным) →
  * публикация (`published` навсегда, сразу в продаже) → продажа включается и выключается
@@ -58,6 +67,12 @@ export interface RoomCategoryRow {
   sort_priority: number | null;
   price_per_night: number | null;
   units_count: number | null;
+  feature_enabled: number;
+  feature_eyebrow: string | null;
+  feature_heading: string | null;
+  feature_text: string | null;
+  /** Путь фото блока (media.path по feature_media_id); NULL — фото нет */
+  feature_image: string | null;
 }
 
 interface AdminCategoryRow extends RoomCategoryRow {
@@ -69,7 +84,8 @@ interface AdminCategoryRow extends RoomCategoryRow {
 const CORE_COLUMNS = `id, slug, is_active, name, description, long_description, additional_note, tagline,
   story_heading, capacity, area, layout_detail, layout_label, highlight, signature_value,
   signature_label, context_label, key_features, catalog_group, sort_priority,
-  price_per_night, units_count`;
+  price_per_night, units_count, feature_enabled, feature_eyebrow, feature_heading, feature_text,
+  (SELECT path FROM media WHERE media.id = room_categories.feature_media_id) AS feature_image`;
 
 /**
  * Опубликованные категории в порядке sort_order. Черновики не попадают никуда: ни на сайт, ни
@@ -131,6 +147,8 @@ export interface RoomCategoryAdmin {
   fields: RoomCategoryFields;
   /** Выбранные удобства каталога (lib/db/amenities.ts), по id */
   amenityIds: number[];
+  /** «Главное в номере»: тексты, показ и фото (только для просмотра) */
+  feature: RoomFeatureAdmin;
 }
 
 function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
@@ -152,6 +170,16 @@ function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>, amenityId
     hasHistory: withHistory.has(row.id),
     fields: fieldsFromRow(row),
     amenityIds,
+    feature: { ...featureFromRow(row), image: row.feature_image },
+  };
+}
+
+function featureFromRow(row: RoomCategoryRow): RoomFeatureFields {
+  return {
+    enabled: row.feature_enabled === 1,
+    eyebrow: row.feature_eyebrow,
+    heading: row.feature_heading,
+    text: row.feature_text,
   };
 }
 
@@ -325,10 +353,25 @@ export type RoomCategoryUpdateResult =
   /** Есть записи в работе с бо́льшим числом гостей */
   | { ok: false; error: "capacity_conflict"; records: ConflictRecord[] }
   /** Выбранного удобства уже нет в каталоге (удалили, пока форма была открыта) */
-  | { ok: false; error: "amenity_missing" };
+  | { ok: false; error: "amenity_missing" }
+  /** Блок «Главное в номере» показывается, а заголовка или текста у него в итоге нет */
+  | { ok: false; error: "feature_incomplete"; fields: ("heading" | "text")[] };
 
-/** Правка категории: поля и, если прислан, весь набор выбранных удобств */
-export type RoomCategoryPatch = Partial<RoomCategoryFields> & { amenityIds?: number[] };
+/**
+ * Правка категории: поля, если прислан — весь набор выбранных удобств, и если прислан — меняемые
+ * поля «Главного в номере» (null — очистить)
+ */
+export type RoomCategoryPatch = Partial<RoomCategoryFields> & {
+  amenityIds?: number[];
+  feature?: Partial<RoomFeatureFields>;
+};
+
+const FEATURE_COLUMN: Record<keyof RoomFeatureFields, string> = {
+  enabled: "feature_enabled",
+  eyebrow: "feature_eyebrow",
+  heading: "feature_heading",
+  text: "feature_text",
+};
 
 const CONFLICT_COLUMNS = "id, guest_name AS guestName, check_in AS checkIn, check_out AS checkOut, guests, status";
 
@@ -374,7 +417,9 @@ function capacityConflicts(roomId: string, capacity: number, now: Date): Conflic
  * поле может остаться пустым; у опубликованной обязательное — нет, и адрес не меняется.
  * У черновика адрес, который ещё следует за названием, переименование меняет вместе с ним;
  * исправленный вручную — нет. Удобства (`amenityIds`) — набор целиком, у черновика тоже; на
- * продажу и обязательность они не влияют. `now` — для проверок.
+ * продажу и обязательность они не влияют. «Главное в номере» (`feature`) — только присланные поля;
+ * показ проверяется по итоговому блоку (строка + правка): включённому нужны заголовок и текст,
+ * выключенный хранится и неполным. На публикацию и продажу блок не влияет. `now` — для проверок.
  */
 export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now: Date = new Date()): RoomCategoryUpdateResult {
   return db
@@ -382,7 +427,7 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
       const row = readAdminRow(roomId);
       if (!row) return { ok: false, error: "not_found" };
       const published = row.status === "published";
-      const { amenityIds, ...fields } = patch;
+      const { amenityIds, feature, ...fields } = patch;
       const next: Partial<RoomCategoryFields> = { ...fields };
 
       if (published) {
@@ -409,6 +454,11 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
       }
       // Все отказы — до первой записи: транзакция, вернувшая отказ, всё равно фиксируется
       if (amenityIds !== undefined && missingAmenities(amenityIds).length > 0) return { ok: false, error: "amenity_missing" };
+      if (feature !== undefined) {
+        const merged = { ...featureFromRow(row), ...feature };
+        const missingFeature = missingForFeature(merged);
+        if (merged.enabled && missingFeature.length > 0) return { ok: false, error: "feature_incomplete", fields: missingFeature };
+      }
 
       const keys = Object.keys(next) as RoomCategoryFieldKey[];
       if (keys.length > 0) {
@@ -423,6 +473,18 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
         ).run(values);
       }
       if (amenityIds !== undefined) writeCategoryAmenities(roomId, amenityIds);
+      const featureKeys = feature ? (Object.keys(feature) as (keyof RoomFeatureFields)[]) : [];
+      if (feature && featureKeys.length > 0) {
+        const values: Record<string, unknown> = { roomId };
+        for (const key of featureKeys) {
+          values[FEATURE_COLUMN[key]] = key === "enabled" ? (feature.enabled ? 1 : 0) : feature[key];
+        }
+        db.prepare(
+          `UPDATE room_categories
+           SET ${featureKeys.map((key) => `${FEATURE_COLUMN[key]} = @${FEATURE_COLUMN[key]}`).join(", ")}, updated_at = datetime('now')
+           WHERE id = @roomId`
+        ).run(values);
+      }
       if (published && (next.pricePerNight !== undefined || next.description !== undefined)) mirrorCurrent(roomId);
       return { ok: true };
     })

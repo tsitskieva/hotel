@@ -12,6 +12,7 @@ import { PARTS, runSync, type Part } from "@/lib/contentBootstrap/sync";
 import type { ContentDecisions, CoverField, TextFate } from "@/lib/contentBootstrap/types";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
+import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
 /**
@@ -20,11 +21,13 @@ import type { ResolvedRoom, Room } from "@/types";
  *   npm run check:content                                # источник — data/hotel.db
  *   DATABASE_PATH=/путь/base.db npm run check:content    # другая существующая база
  *
- * Ядро категорий номеров с этапа 5 и каталог удобств номеров с этапа 7 не часть команды: их
- * создаёт и переключает открытие базы (lib/db/roomCategoriesHandoff.ts,
- * lib/db/roomAmenitiesHandoff.ts; своя проверка — npm run check:rooms), дальше их ведёт админка.
- * Здесь база «до переноса» — переключённая база без данных частей, а ядро категорий и каталог
- * удобств — то, что части обязаны не трогать.
+ * Ядро категорий номеров с этапа 5, каталог удобств номеров с этапа 7 и «Главное в номере» с
+ * этапа 8 не часть команды: их создаёт и переключает открытие базы
+ * (lib/db/roomCategoriesHandoff.ts, lib/db/roomAmenitiesHandoff.ts, lib/db/roomFeatureHandoff.ts;
+ * своя проверка — npm run check:rooms), дальше их ведёт админка. Здесь база «до переноса» —
+ * переключённая база без данных частей (строки media фото блоков переход уже создал), а ядро
+ * категорий с колонками блока, каталог удобств и строки media блока — то, что части обязаны не
+ * трогать (раздел 11 — общие строки media у блока и галереи).
  *
  * Проверяет, на копиях во временной папке ОС (РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ):
  * 1. обратная сборка: из новой модели собираются номера, «Ключевые услуги», список и «Сервис и
@@ -43,7 +46,11 @@ import type { ResolvedRoom, Room } from "@/types";
  *    одна часть не меняет данных других и ядра категорий;
  * 8. другой отель: другие числа категорий, фото, карточек, групп и пунктов;
  * 9. недопустимые источники — отказ без единой записи;
- * 10. чувствительность: каждая намеренная порча новой модели ловится обратной сборкой.
+ * 10. чувствительность: каждая намеренная порча новой модели ловится обратной сборкой;
+ * 11. общие строки media у «Главного в номере» и галереи категории (граница этапов 8 и 11):
+ *    база этапа 4, где блок и галерея уже делят строку, и новая база, где строку первым создаёт
+ *    переход блока, — `room_photos` её переиспользует, не меняет, не удаляет и не дублирует;
+ *    проверка чувствительна к удалению, правке и дублю строки.
  *
  * Чисел текущего набора проверка не знает: всё сверяется с источниками. Падение — код 1.
  * Обязательна при правке lib/contentBootstrap/**, config/content-bootstrap.ts, блоков витрины
@@ -113,12 +120,16 @@ function tableNames(db: Database.Database): string[] {
   );
 }
 
-/** Колонки ядра категорий — их ведёт переключение и админка, части команды их не пишут */
+/**
+ * Колонки категорий, которые ведут переключения и админка, а части команды не пишут: ядро и с
+ * этапа 8 — «Главное в номере»
+ */
 const CATEGORY_CORE = [
   "id", "slug", "status", "is_active", "published_at", "name", "description", "long_description", "additional_note",
   "tagline", "story_heading", "capacity", "area", "layout_detail", "layout_label", "highlight", "signature_value",
   "signature_label", "context_label", "key_features", "catalog_group", "sort_priority", "price_per_night", "units_count",
   "sort_order", "created_at", "updated_at",
+  "feature_enabled", "feature_eyebrow", "feature_heading", "feature_text", "feature_media_id",
 ];
 
 /**
@@ -251,23 +262,29 @@ function coreOf(d: ModelDump): unknown {
   return d.categories.map((c) => Object.fromEntries(CATEGORY_CORE.map((k) => [k, c[k]])));
 }
 
-/** Сбросить новую модель до состояния «переключено, частей нет»: ядро категорий остаётся */
+/**
+ * Сбросить новую модель до состояния «переключено, частей нет»: ядро категорий и «Главное в
+ * номере» остаются, из media — только строки, на которые ссылается блок (их создаёт переход этапа 8)
+ */
 function stripParts(db: Database.Database): void {
   for (const t of [...STORE_TABLES].reverse()) {
-    if (t === "room_categories") {
-      db.exec("UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL");
-    } else db.exec(`DELETE FROM ${t}`);
+    if (t === "room_categories") continue;
+    if (t === "media") db.exec(`DELETE FROM media WHERE id NOT IN (${FEATURE_MEDIA})`);
+    else db.exec(`DELETE FROM ${t}`);
   }
   db.exec("UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL");
 }
 
-/** Новая база другого отеля: категории и удобства переключены из его конфига, частей нет */
+const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
+
+/** Новая база другого отеля: категории, удобства и «Главное» переключены из его конфига, частей нет */
 function switchedFor(dbPath: string, rooms: Room[]): void {
   withDb(dbPath, (db) => {
     stripParts(db);
-    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM room_categories; DELETE FROM legacy_handoff");
+    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM room_categories; DELETE FROM media; DELETE FROM legacy_handoff");
     handoffRoomCategories(db, rooms);
     handoffRoomAmenities(db, rooms);
+    handoffRoomFeatures(db, rooms);
   });
 }
 
@@ -287,16 +304,14 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
 
   // Номера. Сверяются категории из конфига — их части пишет перенос. Категория, созданная в
   // админке (этап 6), конфигу неизвестна: перенос её не создаёт и не наполняет, поэтому
-  // частей у неё быть не должно. Категория из конфига, которой нет среди проверяемых, —
+  // фото у неё быть не должно («Главное в номере» с этапа 8 ведёт админка — у любой категории). Категория из конфига, которой нет среди проверяемых, —
   // лишняя, как и раньше.
   const configIds = new Set(sources.rooms.map((r) => r.id));
   const checked = rooms.filter((r) => configIds.has(r.id));
   const ids = new Set(checked.map((r) => r.id));
   for (const extra of d.categories.filter((c) => !ids.has(c.id))) {
     if (configIds.has(extra.id)) fail(`лишняя категория ${extra.id}`);
-    else if (extra.photos.length > 0 || extra.feature.enabled !== 0 || extra.feature.heading !== null) {
-      fail(`категория вне конфига ${extra.id} получила фото или «Главное в номере»`);
-    }
+    else if (extra.photos.length > 0) fail(`категория вне конфига ${extra.id} получила фото`);
   }
   for (const room of checked) {
     const c = d.categories.find((x) => x.id === room.id);
@@ -338,12 +353,8 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
       const m = media.get(p);
       if (!m || m.alt !== null || m.focal !== null) fail(`${room.id}: у фото ${p} подпись должна выводиться из названия`);
     }
-    const f = room.feature;
-    const featureExpect = f
-      ? { enabled: 1, eyebrow: f.eyebrow, heading: f.heading, text: f.text, media: f.image || null }
-      : { enabled: 0, eyebrow: null, heading: null, text: null, media: null };
-    if (!isDeepStrictEqual(c.feature, featureExpect)) fail(`${room.id}: «Главное в номере» ${JSON.stringify(c.feature)}`);
-
+    // «Главное в номере» с этапа 8 не дело команды: его не сверяют с источниками, а то, что
+    // прогон его не трогает, проверяют ядро категорий (CATEGORY_CORE) и раздел 11
   }
 
   // Витрина: кто где стоит
@@ -530,7 +541,6 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 const SLICES: Record<Part, (d: ModelDump) => unknown> = {
   room_photos: (d) => d.categories.map((c) => [c.id, c.photos]),
-  room_feature: (d) => d.categories.map((c) => [c.id, c.feature]),
   service_showcase: (d) => d.services,
   hotel_amenities: (d) => d.hotelAmenities,
   placements_featured: (d) => d.placements.services_featured ?? {},
@@ -547,8 +557,6 @@ function corrupt(part: Part, d: ModelDump): string {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(cat)};
               DELETE FROM room_category_media WHERE category_id = ${q(cat)} AND sort_order = 100`;
-    case "room_feature":
-      return `UPDATE room_categories SET feature_heading = 'испорчено', feature_enabled = 0, feature_media_id = NULL WHERE id = ${q(cat)}`;
     case "service_showcase":
       return `UPDATE services SET schedule = 'испорчено', details = '[]', display_name = NULL WHERE id = ${q(svc)};
               DELETE FROM service_media WHERE service_id = ${q(svc)}`;
@@ -570,8 +578,6 @@ function ownerEdit(part: Part, d: ModelDump): string {
   switch (part) {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(first)}`;
-    case "room_feature":
-      return `UPDATE room_categories SET feature_text = 'Свой текст', feature_enabled = 0 WHERE id = ${q(first)}`;
     case "service_showcase":
       return `UPDATE services SET display_name = 'Своя витрина', details = '["свой факт"]', note = 'своё' WHERE id = (SELECT MIN(id) FROM services)`;
     case "hotel_amenities":
@@ -630,6 +636,7 @@ function otherHotels(): [string, ContentSources][] {
     variant("одна категория", (s) => {
       s.rooms = [s.rooms[s.rooms.length - 1]!];
     }),
+    // «Главное» с отдельным фото: его строку media держит только блок — прогон её не удаляет
     variant("галерея из одного фото, «Главное» с отдельным фото и без «Главного»", (s) => {
       s.rooms[0]!.gallery = [];
       s.rooms[0]!.feature!.image = "/images/rooms/shared/room-bed-detail.png";
@@ -711,6 +718,184 @@ function refusals(): [string, ContentSources][] {
   ];
 }
 
+// ── 11. общие строки media «Главного в номере» и галереи ─────────────────────
+
+/** Колонки блока всех категорий и строки media, на которые он ссылается, — целиком */
+function featureState(db: Database.Database): string {
+  return JSON.stringify([
+    db.prepare("SELECT id, feature_enabled, feature_eyebrow, feature_heading, feature_text, feature_media_id FROM room_categories ORDER BY id").all(),
+    db.prepare(`SELECT id, source, path, alt, focal, created_at FROM media WHERE id IN (${FEATURE_MEDIA}) ORDER BY id`).all(),
+  ]);
+}
+
+/**
+ * Что сломано у блока после прогона по сравнению с `before` (featureState до него): колонки или
+ * строка изменились (в том числе удалена), ссылка не цела, одно изображение лежит в двух строках
+ * или галерея и блок держат разные строки одного фото
+ */
+function sharedMediaProblems(db: Database.Database, before: string): string[] {
+  const problems: string[] = [];
+  if (featureState(db) !== before) problems.push("колонки блока или его строки media изменились");
+  const broken = (db.pragma("foreign_key_check") as unknown[]).length;
+  if (broken > 0) problems.push(`нарушены внешние ключи (${broken})`);
+  const dup = db.prepare("SELECT path FROM media GROUP BY path HAVING COUNT(*) > 1").all() as { path: string }[];
+  if (dup.length > 0) problems.push(`одно изображение в нескольких строках: ${dup.map((d) => d.path).join(", ")}`);
+  const split = db
+    .prepare(
+      `SELECT DISTINCT rc.id FROM room_categories rc
+         JOIN media f ON f.id = rc.feature_media_id
+         JOIN room_category_media l ON l.category_id = rc.id
+         JOIN media g ON g.id = l.media_id
+       WHERE g.path = f.path AND g.id <> f.id`
+    )
+    .all() as { id: string }[];
+  if (split.length > 0) problems.push(`галерея и блок держат разные строки одного фото: ${split.map((r) => r.id).join(", ")}`);
+  return problems;
+}
+
+/** Блоки, фото которых стоит и в галерее той же категории, — по конфигу */
+function sharedInConfig(rooms: Room[]): number {
+  return rooms.filter((r) => r.feature?.image && [r.photo, ...r.gallery].includes(r.feature.image)).length;
+}
+
+/** Сколько категорий держат фото блока той же строкой, что и галерея */
+function sharedInDb(db: Database.Database): number {
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT rc.id) AS n FROM room_categories rc
+           JOIN room_category_media l ON l.category_id = rc.id AND l.media_id = rc.feature_media_id`
+      )
+      .get() as { n: number }
+  ).n;
+}
+
+/**
+ * Колонки блока так, как их писала часть `room_feature` переноса этапа 4 (удалена на этапе 8):
+ * строка media — по пути, существующая переиспользуется. Нужна, чтобы собрать базу этапа 4
+ */
+function stage4Feature(db: Database.Database, rooms: Room[]): void {
+  for (const room of rooms) {
+    if (!db.prepare("SELECT 1 FROM room_categories WHERE id = ?").get(room.id)) continue;
+    const f = room.feature;
+    let mediaId: number | null = null;
+    if (f?.image) {
+      const row = db.prepare("SELECT id FROM media WHERE source = 'static_demo' AND path = ?").get(f.image) as { id: number } | undefined;
+      mediaId = row ? row.id : Number(db.prepare("INSERT INTO media (source, path) VALUES ('static_demo', ?)").run(f.image).lastInsertRowid);
+    }
+    db.prepare(
+      `UPDATE room_categories SET feature_enabled = ?, feature_eyebrow = ?, feature_heading = ?, feature_text = ?, feature_media_id = ? WHERE id = ?`
+    ).run(f ? 1 : 0, f?.eyebrow ?? null, f?.heading ?? null, f?.text ?? null, mediaId, room.id);
+  }
+}
+
+async function checkSharedFeatureMedia(base: string, fresh: string): Promise<void> {
+  console.log("\nОбщие строки media у «Главного в номере» и галереи (граница этапов 8 и 11):");
+  const expectShared = sharedInConfig(configSources.rooms);
+  if (expectShared === 0) console.log("  (в конфиге нет блока с фото из галереи — общая строка проверяется только на испорченных копиях)");
+
+  // Прогон оставшихся частей: только room_photos, все части, команда --part=room_photos
+  const runs = async (label: string, start: string) => {
+    for (const [what, parts] of [["room_photos", ["room_photos"]], ["все части", PARTS]] as [string, readonly Part[]][]) {
+      const db = await clone(start, `shared-${what}`);
+      const before = withDb(db, featureState);
+      apply(db, configSources, parts);
+      const problems = withDb(db, (x) => sharedMediaProblems(x, before));
+      const shared = withDb(db, sharedInDb);
+      check(
+        `${label}, ${what}: строка блока не изменена и не удалена, ссылка цела, дублей нет, галерея держит ту же строку (${shared})`,
+        problems.length === 0 && shared === expectShared,
+        `${problems.join("; ")} общих: ${shared} из ${expectShared}`
+      );
+    }
+    const db = await clone(start, "shared-cli");
+    const before = withDb(db, featureState);
+    const run = cli([`--db=${db}`, "--part=room_photos", "--apply"]);
+    const problems = withDb(db, (x) => sharedMediaProblems(x, before));
+    check(`${label}, команда --part=room_photos --apply: то же`, run.code === 0 && problems.length === 0, `${problems.join("; ")} ${run.out.slice(-200)}`);
+  };
+
+  // (а) База этапа 4: перенос записал фото категорий и (удалённой теперь частью) блок — блок и
+  // галерея делят строку media; затем переход этапа 8
+  const a = await clone(base, "shared-stage4");
+  withDb(a, (db) =>
+    db.exec(`DELETE FROM legacy_handoff WHERE key = 'room_feature';
+      UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL;
+      DELETE FROM media;`)
+  );
+  apply(a, configSources, ["room_photos"]);
+  withDb(a, (db) => stage4Feature(db, configSources.rooms));
+  check("(а) база этапа 4: блок и галерея делят строку media", withDb(a, sharedInDb) === expectShared);
+  const stage4 = withDb(a, (db) => [featureState(db), digestTable(db, "media")].join());
+  withDb(a, (db) => handoffRoomFeatures(db));
+  check(
+    "(а) переход этапа 8 на ней переиспользует ту же строку: колонки и media не изменились, метка есть",
+    withDb(a, (db) => [featureState(db), digestTable(db, "media")].join()) === stage4 &&
+      withDb(a, (db) => db.prepare("SELECT 1 FROM legacy_handoff WHERE key = 'room_feature'").get() !== undefined)
+  );
+  await runs("(а) база этапа 4", a);
+
+  // (б) Новая база «как на сервере»: строки media фото блоков первым создал переход этапа 8,
+  // галереи в базе ещё нет — room_photos должен переиспользовать эти строки
+  const b = await clone(fresh, "shared-new");
+  const pre = withDb(b, (db) => ({
+    links: (db.prepare("SELECT COUNT(*) AS n FROM room_category_media").get() as { n: number }).n,
+    feature: (db.prepare(`SELECT COUNT(*) AS n FROM media WHERE id IN (${FEATURE_MEDIA})`).get() as { n: number }).n,
+  }));
+  check("(б) новая база: строки фото блоков есть, галереи нет", pre.links === 0 && pre.feature > 0, JSON.stringify(pre));
+  await runs("(б) новая база", b);
+
+  // Чувствительность: испорченный результат ловится (удаление, правка, дубль строки блока)
+  const shown = await clone(b, "shared-sense");
+  apply(shown, configSources, ["room_photos"]);
+  const ref = withDb(shown, featureState);
+  const featureRow = "(SELECT MIN(feature_media_id) FROM room_categories WHERE feature_media_id IS NOT NULL)";
+  for (const [name, sql] of [
+    ["удалена строка блока", `PRAGMA foreign_keys = OFF; DELETE FROM media WHERE id = ${featureRow}`],
+    ["изменена подпись строки блока", `UPDATE media SET alt = 'чужая подпись' WHERE id = ${featureRow}`],
+    [
+      "дубль: галерея держит другую строку того же фото",
+      `INSERT INTO media (source, path) SELECT 'uploaded', path FROM media WHERE id = ${featureRow};
+       UPDATE room_category_media SET media_id = (SELECT MAX(id) FROM media) WHERE media_id = ${featureRow}`,
+    ],
+  ] as const) {
+    const db = await clone(shown, "shared-break");
+    exec(db, sql);
+    const problems = withDb(db, (x) => sharedMediaProblems(x, ref));
+    check(`чувствительность: ${name} — замечено`, problems.length > 0, "порча не замечена");
+  }
+
+  // Защита в коде: строку, которую держит только блок, прогон не удаляет и не переподписывает;
+  // без ссылки блока та же строка удаляется — значит, держит именно ссылка
+  const own = "/images/rooms/shared/room-bed-detail.png";
+  const rooms = structuredClone(configSources.rooms);
+  rooms[0]!.feature = { eyebrow: "", heading: "Заголовок", text: "Текст", image: own };
+  const solo = await clone(fresh, "shared-solo");
+  withDb(solo, (db) => {
+    db.exec("DELETE FROM legacy_handoff WHERE key = 'room_feature'");
+    handoffRoomFeatures(db, rooms);
+  });
+  const ownRow = () => withDb(solo, (db) => db.prepare("SELECT id, alt, focal FROM media WHERE path = ?").get(own) as { id: number; alt: string | null } | undefined);
+  const soloBefore = ownRow();
+  const soloState = withDb(solo, featureState);
+  const signed = structuredClone(configSources);
+  const card = signed.featured.find((c) => c.serviceId && c.image);
+  let warned = false;
+  if (card) {
+    card.image = { src: own, alt: "Подпись карточки" };
+    warned = apply(solo, signed, ["service_showcase"]).warnings.some((w) => w.includes(own) && w.includes("«Главное в номере»"));
+  }
+  apply(solo, configSources, PARTS);
+  check(
+    "строку только блока прогон всех частей не удаляет и не переподписывает (карточка с другой подписью — предупреждение)",
+    soloBefore !== undefined && isDeepStrictEqual(ownRow(), soloBefore) && withDb(solo, featureState) === soloState && (card ? warned : true),
+    `${JSON.stringify(ownRow())} предупреждение: ${warned}`
+  );
+  exec(solo, `UPDATE room_categories SET feature_media_id = NULL WHERE id = ${q(rooms[0]!.id)}`);
+  apply(solo, configSources, PARTS);
+  check("та же строка без ссылки блока удаляется прогоном — защищает именно ссылка", ownRow() === undefined);
+}
+
 // ── запуск ────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -772,8 +957,14 @@ async function main() {
   check("проверка на ненаполненной базе — код 1 (есть что записать)", checkRun.code === 1, checkRun.out.slice(-400));
   const reportRun = cli([`--db=${untouched}`, "--report"]);
   check("отчёт — код 1, расхождения названы", reportRun.code === 1 && reportRun.out.includes("Совпадает с источниками: нет"), reportRun.out.slice(-400));
-  const partRun = cli([`--db=${untouched}`, "--part=room_photos,room_feature"]);
+  const partRun = cli([`--db=${untouched}`, "--part=room_photos,service_showcase"]);
   check("проверка выбранных частей — код 1", partRun.code === 1, partRun.out.slice(-400));
+  const featureRun = cli([`--db=${untouched}`, "--part=room_feature", "--apply"]);
+  check(
+    "части room_feature больше нет (этап 8) — отказ, код 2",
+    featureRun.code === 2 && featureRun.out.includes("неизвестные части: room_feature"),
+    featureRun.out.slice(-400)
+  );
   const roomsRun = cli([`--db=${untouched}`, "--part=rooms", "--apply"]);
   check("части rooms больше нет — отказ, код 2", roomsRun.code === 2 && roomsRun.out.includes("неизвестные части: rooms"), roomsRun.out.slice(-400));
   const amenitiesRun = cli([`--db=${untouched}`, "--part=room_amenities", "--apply"]);
@@ -857,9 +1048,15 @@ async function main() {
   const made = init(fresh, true);
   check("первый запуск без ошибок", made.code === 0 && made.stderr === "", made.stderr);
   const freshStore = withDb(fresh, (db) =>
-    STORE_TABLES.filter((t) => t !== "room_categories").map((t) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n)
+    STORE_TABLES.filter((t) => t !== "room_categories").map((t) =>
+      (db.prepare(t === "media" ? `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${FEATURE_MEDIA})` : `SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n
+    )
   );
-  check("из хранилища частей первый запуск наполняет только категории (каталог удобств — не часть команды)", freshStore.every((n) => n === 0), freshStore.join(","));
+  check(
+    "из хранилища частей первый запуск наполняет только категории и фото «Главного в номере» (каталог удобств и блок — не часть команды)",
+    freshStore.every((n) => n === 0),
+    freshStore.join(",")
+  );
   const freshBase = await clone(fresh, "fresh-base");
   const freshCopy = await clone(fresh, "fresh");
   apply(freshCopy);
@@ -886,7 +1083,7 @@ async function main() {
 
   const partial = await clone(base, "partial");
   apply(partial, configSources, ["room_photos", "service_showcase"]);
-  apply(partial, configSources, ["room_feature", "hotel_amenities", "placements_home"]);
+  apply(partial, configSources, ["hotel_amenities", "placements_home"]);
   apply(partial);
   check("перенос по частям в несколько заходов даёт тот же результат", isDeepStrictEqual(dump(partial), clean));
 
@@ -1047,7 +1244,7 @@ async function main() {
     scoped("фото дважды в галерее", db, broken, [
       [PARTS, true],
       [["room_photos"], true],
-      [["room_feature"], false],
+      [["hotel_amenities"], false],
       [PARTS.filter((p) => !p.startsWith("room")), false],
     ]);
   }
@@ -1059,7 +1256,7 @@ async function main() {
     scoped("одно фото у номера и у карточки услуги с разными подписями", db, broken, [
       [["room_photos"], true],
       [["service_showcase"], true],
-      [["room_feature", "hotel_amenities"], false],
+      [["hotel_amenities"], false],
     ]);
   }
 
@@ -1075,7 +1272,6 @@ async function main() {
     ["«в продаже»", `UPDATE room_categories SET is_active = 1 - is_active WHERE id = ${q(firstCat)}`],
     ["порядок фото", `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(firstCat)}`],
     ["пропавшее фото", `DELETE FROM room_category_media WHERE category_id = ${q(firstCat)} AND sort_order = (SELECT MAX(sort_order) FROM room_category_media WHERE category_id = ${q(firstCat)})`],
-    ["текст «Главного в номере»", `UPDATE room_categories SET feature_text = feature_text || '!' WHERE id = ${q(firstCat)}`],
     ["витринное название", `UPDATE services SET display_name = display_name || '!' WHERE id = ${q(cardSvc)}`],
     ["факты карточки", `UPDATE services SET details = '[]' WHERE id = ${q(cardSvc)}`],
     ["название возможности", `UPDATE hotel_amenities SET name = name || '!' WHERE name = ${q(shownHa)}`],
@@ -1096,6 +1292,8 @@ async function main() {
     const problems = withDb(db, (x) => verify(x, configSources, runtimeBefore.rooms));
     check(name, problems.length > 0, "порча не замечена");
   }
+
+  await checkSharedFeatureMedia(base, fresh);
 
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);

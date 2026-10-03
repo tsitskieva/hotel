@@ -26,7 +26,8 @@ import { roomHoldCondition } from "@/lib/roomHold";
  * Попутно, раз сервер уже поднят и категория, созданная в админке, опубликована: её страница
  * открывается по адресу и не падает без фото, удобств, «Главного в номере» и текстов (у неё нет
  * записи в конфиге) — newCategoryPages ниже; с этапа 7 — и с удобствами из каталога через
- * настоящие ручки /api/admin/room-amenities. Обязательна и при правке lib/rooms.ts и компонентов
+ * настоящие ручки /api/admin/room-amenities; с этапа 8 — и с «Главным в номере» через
+ * PATCH /api/admin/rooms/[id] (без фото, без надзаголовка, скрыт). Обязательна и при правке lib/rooms.ts и компонентов
  * страницы номера и каталога (components/rooms/**, components/rooms-catalog/**).
  *
  * Зачем сервер, а не прямые вызовы. Гонка живёт между `await` внутри ручки: в задаче 6 запись
@@ -606,6 +607,64 @@ async function newCategoryPages(): Promise<void> {
     `  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: /rooms/${row.slug} ${room.status}, каталог ${catalog.status}, главная ${home.status}, «Другие номера» ${otherRoom.status}, по id ${byId.status}`
   );
   await newCategoryAmenities(row);
+  await newCategoryFeature(row);
+}
+
+/**
+ * «Главное в номере» категории из админки (задача 20, этап 8) через настоящую ручку: показ без
+ * текста — отказ; блок без фото — на странице только текст; без надзаголовка — без его строки;
+ * скрытый — блока нет; длинный заголовок и запрос без входа — отказ.
+ */
+async function newCategoryFeature(row: { id: string; slug: string }): Promise<void> {
+  const name = "«Главное в номере» новой категории";
+  const heading = "Проверка гонки: главное";
+  const text = "Текст блока без фото";
+  const markupOf = (html: string) => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+  const logFrom = serverLog.length;
+  const incomplete = await request("PATCH", `/api/admin/rooms/${row.id}`, { feature: { enabled: true, heading } });
+  const tooLong = await request("PATCH", `/api/admin/rooms/${row.id}`, { feature: { heading: "х".repeat(121) } });
+  const shown = await request("PATCH", `/api/admin/rooms/${row.id}`, { feature: { enabled: true, eyebrow: "Главное в номере", heading, text } });
+  const withFeature = markupOf((await page(`/rooms/${row.slug}`)).html);
+  const noEyebrow = await request("PATCH", `/api/admin/rooms/${row.id}`, { feature: { eyebrow: "" } });
+  const withoutEyebrow = markupOf((await page(`/rooms/${row.slug}`)).html);
+  const hidden = await request("PATCH", `/api/admin/rooms/${row.id}`, { feature: { enabled: false } });
+  const withoutFeature = markupOf((await page(`/rooms/${row.slug}`)).html);
+  const kept = db.prepare("SELECT feature_heading AS heading, feature_text AS text, feature_media_id AS media FROM room_categories WHERE id = ?").get(row.id) as {
+    heading: string | null;
+    text: string | null;
+    media: number | null;
+  };
+  const anonymous = await new Promise<number>((resolve, reject) => {
+    http
+      .request({ host: "127.0.0.1", port, path: `/api/admin/rooms/${row.id}`, method: "PATCH", headers: { "Content-Type": "application/json" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      })
+      .on("error", reject)
+      .end(JSON.stringify({ feature: { enabled: true } }));
+  });
+  const errors = serverLog
+    .slice(logFrom)
+    .split("\n")
+    .filter((line) => /⨯|Error|не показано/.test(line));
+  const problems = [
+    (incomplete.status !== 400 || incomplete.json.error !== "feature_incomplete") && `показ без текста — ${incomplete.status} ${JSON.stringify(incomplete.json)}`,
+    (tooLong.status !== 400 || tooLong.json.error !== "invalid_input") && `заголовок длиннее предела — ${tooLong.status}`,
+    shown.status !== 200 && `блок без фото — ${shown.status} ${JSON.stringify(shown.json)}`,
+    (!withFeature.includes(heading) || !withFeature.includes(text) || !withFeature.includes("Главное в номере")) && "блока без фото нет на странице",
+    withFeature.includes(`alt="${heading}"`) && "у блока без фото есть изображение",
+    noEyebrow.status !== 200 && `пустой надзаголовок — ${noEyebrow.status}`,
+    (!withoutEyebrow.includes(heading) || withoutEyebrow.includes("Главное в номере")) && "без надзаголовка: блок пропал или строка надзаголовка осталась",
+    hidden.status !== 200 && `скрыть — ${hidden.status}`,
+    withoutFeature.includes(heading) && "скрытый блок на странице",
+    (kept.heading !== heading || kept.text !== text || kept.media !== null) && `скрытый блок не сохранил тексты: ${JSON.stringify(kept)}`,
+    anonymous !== 401 && `без входа — ${anonymous}, а не 401`,
+    errors.length > 0 && `журнал сервера: ${errors.slice(0, 3).join(" | ")}`,
+  ].filter(Boolean);
+  for (const problem of problems) failures.push(`${name}: ${problem}`);
+  console.log(
+    `  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: без текста ${incomplete.status}, без фото ${shown.status}, без надзаголовка ${noEyebrow.status}, скрыть ${hidden.status}, без входа ${anonymous}`
+  );
 }
 
 /**

@@ -83,7 +83,8 @@ function readDb<T>(dbPath: string, read: (db: Database.Database) => T): T {
 
 /**
  * Категории номеров после первого запуска: из конфига, по порядку, и база переключена (этап 5);
- * удобства категорий — из конфига в каталоге, переход отмечен (этап 7)
+ * удобства категорий — из конфига в каталоге, переход отмечен (этап 7); «Главное в номере» — из
+ * конфига в колонках категорий, фото — строкой media, переход отмечен (этап 8)
  */
 function checkRoomCategories(dbPath: string): void {
   const state = readDb(dbPath, (db) => ({
@@ -97,6 +98,12 @@ function checkRoomCategories(dbPath: string): void {
     handoff: (db.prepare("SELECT key FROM legacy_handoff ORDER BY key").all() as { key: string }[]).map((r) => r.key),
     amenities: (db.prepare("SELECT COUNT(*) AS n FROM amenities").get() as { n: number }).n,
     links: (db.prepare("SELECT COUNT(*) AS n FROM room_category_amenities").get() as { n: number }).n,
+    features: db
+      .prepare(
+        `SELECT rc.id, rc.feature_enabled AS enabled, rc.feature_heading AS heading, m.path AS image
+         FROM room_categories rc LEFT JOIN media m ON m.id = rc.feature_media_id ORDER BY rc.sort_order, rc.id`
+      )
+      .all() as { id: string; enabled: number; heading: string | null; image: string | null }[],
   }));
   const expected = siteConfig.rooms.map((r) => `${r.id}:${r.unitsCount}`).join(" ");
   const actual = state.rows.map((r) => `${r.id}:${r.units_count}`).join(" ");
@@ -107,8 +114,8 @@ function checkRoomCategories(dbPath: string): void {
     JSON.stringify(state.rows)
   );
   check(
-    "база переключена (снимок, исходные значения, метка перехода удобств)",
-    state.handoff.join(",") === "room_amenities,room_baseline,room_overrides",
+    "база переключена (снимок, исходные значения, метки переходов удобств и «Главного в номере»)",
+    state.handoff.join(",") === "room_amenities,room_baseline,room_feature,room_overrides",
     state.handoff.join(",")
   );
   const names = new Set(siteConfig.rooms.flatMap((r) => r.amenityCategories.flatMap((g) => g.items)));
@@ -117,6 +124,17 @@ function checkRoomCategories(dbPath: string): void {
     `удобства категорий из конфига в каталоге (${names.size}, связей ${links})`,
     state.amenities === names.size && state.links === links,
     `в базе ${state.amenities}, связей ${state.links}`
+  );
+  const wantFeatures = siteConfig.rooms.map((r) => ({
+    id: r.id,
+    enabled: r.feature ? 1 : 0,
+    heading: r.feature?.heading ?? null,
+    image: r.feature?.image || null,
+  }));
+  check(
+    `«Главное в номере» из конфига в категориях, с фото (${siteConfig.rooms.filter((r) => r.feature).length})`,
+    JSON.stringify(state.features) === JSON.stringify(wantFeatures),
+    JSON.stringify(state.features)
   );
 }
 

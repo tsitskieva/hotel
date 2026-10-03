@@ -4,7 +4,7 @@ import { parseGuestPhone } from "@/lib/phone";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGroups";
-import { ROOM_LIMITS } from "@/lib/roomCategoryFields";
+import { ROOM_FEATURE_LIMITS, ROOM_LIMITS } from "@/lib/roomCategoryFields";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 
 /** ГГГГ-ММ-ДД и существующая календарная дата: «2026-02-30» не пройдёт */
@@ -173,6 +173,19 @@ export const roomCategoryPatchSchema = z
     additionalNote: roomText(1000),
     /** Выбранные удобства каталога — весь набор (задача 20, этап 7) */
     amenityIds: amenityIds.optional(),
+    /**
+     * «Главное в номере» (этап 8): только меняемые поля, пустая строка — очистить. Заголовок и
+     * текст у показываемого блока проверяет запись — по итоговому блоку, а не по запросу
+     */
+    feature: z
+      .object({
+        enabled: z.boolean().optional(),
+        eyebrow: roomText(ROOM_FEATURE_LIMITS.eyebrow),
+        heading: roomText(ROOM_FEATURE_LIMITS.heading),
+        text: roomText(ROOM_FEATURE_LIMITS.text),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

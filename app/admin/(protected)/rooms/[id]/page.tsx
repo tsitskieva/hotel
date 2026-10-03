@@ -21,12 +21,10 @@ export default async function AdminRoomCategoryPage({ params }: { params: Promis
     notFound();
   }
 
-  // Фото и «Главное в номере» до этапов 11 и 8 берутся из конфига (lib/rooms.ts): здесь только
-  // сказать владельцу, что у категории есть, а чего нет. Удобства — из каталога (этап 7)
+  // Фото до этапа 11 берутся из конфига (lib/rooms.ts): здесь только сказать владельцу, есть ли
+  // они. Удобства (этап 7) и «Главное в номере» (этап 8) — из базы, в самой категории
   const legacy = siteConfig.rooms.find((room) => room.id === id);
-  const extras: CategoryExtras = legacy
-    ? { photos: 1 + legacy.gallery.length, hasFeature: Boolean(legacy.feature) }
-    : { photos: 0, hasFeature: false };
+  const extras: CategoryExtras = { photos: legacy ? 1 + legacy.gallery.length : 0 };
   const amenityCatalog = listAmenityCatalog().map(({ id: amenityId, name, group }) => ({ id: amenityId, name, group }));
   const groupSuggestions = [
     ...new Set(listRoomCategoriesForAdmin().flatMap((c) => (c.fields.catalogGroup ? [c.fields.catalogGroup] : []))),

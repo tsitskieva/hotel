@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FocusEvent, type ReactNode } from "react";
@@ -21,11 +22,16 @@ import {
   LAYOUT_LABEL_OPTIONS,
   PUBLISH_RECOMMENDED_FIELDS,
   PUBLISH_REQUIRED_FIELDS,
+  ROOM_FEATURE_DEFAULT_EYEBROW,
+  ROOM_FEATURE_LABELS,
+  ROOM_FEATURE_LIMITS,
   ROOM_FIELD_LABELS,
   ROOM_LIMITS,
   missingForPublish,
   type RoomCategoryFieldKey,
   type RoomCategoryFields,
+  type RoomFeatureAdmin,
+  type RoomFeatureFields,
 } from "@/lib/roomCategoryFields";
 import { SLUG_PATTERN, slugify } from "@/lib/slug";
 
@@ -38,12 +44,37 @@ export interface EditableCategory {
   fields: RoomCategoryFields;
   /** Выбранные удобства каталога */
   amenityIds: number[];
+  /** «Главное в номере»: тексты, показ, фото (только для просмотра) */
+  feature: RoomFeatureAdmin;
 }
 
-/** Фото и «Главное в номере» пока не редактируются: что о них сказать владельцу */
+/** Фото пока не редактируются: что о них сказать владельцу */
 export interface CategoryExtras {
   photos: number;
-  hasFeature: boolean;
+}
+
+type FeatureTextKey = "eyebrow" | "heading" | "text";
+const FEATURE_TEXT_KEYS: readonly FeatureTextKey[] = ["eyebrow", "heading", "text"];
+type FeatureForm = Record<FeatureTextKey, string> & { enabled: boolean };
+
+function toFeatureForm(feature: RoomFeatureAdmin): FeatureForm {
+  return {
+    enabled: feature.enabled,
+    eyebrow: feature.eyebrow ?? "",
+    heading: feature.heading ?? "",
+    text: feature.text ?? "",
+  };
+}
+
+/** У блока есть сохранённые данные: хоть один текст или фото. Нет — раздел предлагает его заполнить */
+function hasFeatureData(feature: RoomFeatureAdmin): boolean {
+  return feature.eyebrow !== null || feature.heading !== null || feature.text !== null || feature.image !== null;
+}
+
+/** Текст поля блока, как его хранит база: обрезан по краям, пустой — null */
+function featureValue(raw: string): string | null {
+  const value = raw.trim();
+  return value === "" ? null : value;
 }
 
 /** Набор удобств в сравнимом виде */
@@ -112,6 +143,9 @@ export function RoomCategoryEditor({
   const [saved, setSaved] = useState(category);
   const [values, setValues] = useState(() => toForm(category.fields));
   const [amenityIds, setAmenityIds] = useState(category.amenityIds);
+  const [feature, setFeature] = useState(() => toFeatureForm(category.feature));
+  // Поля блока раскрыты: у блока есть данные или владелец нажал «Заполнить блок»
+  const [featureOpen, setFeatureOpen] = useState(() => hasFeatureData(category.feature));
   const [slugEdited, setSlugEdited] = useState(false);
   const [busy, setBusy] = useState<null | "save" | "publish" | "sale" | "delete">(null);
   // Пока идёт запрос и пока страница получает с сервера новую версию, форма заперта: иначе
@@ -138,11 +172,13 @@ export function RoomCategoryEditor({
     setSaved(category);
     setValues(toForm(category.fields));
     setAmenityIds(category.amenityIds);
+    setFeature(toFeatureForm(category.feature));
+    setFeatureOpen(hasFeatureData(category.feature));
     setSlugEdited(false);
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
-  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds", unknown>> = {};
+  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds" | "feature", unknown>> = {};
   const problems: Partial<Record<RoomCategoryFieldKey, string>> = {};
   for (const key of Object.keys(values) as RoomCategoryFieldKey[]) {
     if (key === "keyFeatures") {
@@ -165,10 +201,31 @@ export function RoomCategoryEditor({
     if (value !== category.fields[key]) patch[key] = key === "slug" && value === null ? "" : value;
   }
   if (JSON.stringify(sortedIds(amenityIds)) !== JSON.stringify(sortedIds(category.amenityIds))) patch.amenityIds = sortedIds(amenityIds);
+  // «Главное в номере»: только изменённые поля; показ требует заголовок и текст (проверит и сервер)
+  const featurePatch: Partial<RoomFeatureFields> = {};
+  const featureProblems: Partial<Record<FeatureTextKey, string>> = {};
+  if (feature.enabled !== category.feature.enabled) featurePatch.enabled = feature.enabled;
+  for (const key of FEATURE_TEXT_KEYS) {
+    const value = featureValue(feature[key]);
+    if (value !== category.feature[key]) featurePatch[key] = value;
+    if (feature.enabled && key !== "eyebrow" && value === null) featureProblems[key] = "Нужно, пока блок показывается";
+  }
+  if (Object.keys(featurePatch).length > 0) patch.feature = featurePatch;
   const changed = Object.keys(patch).length > 0;
-  const hasProblems = Object.keys(problems).length > 0;
+  const hasProblems = Object.keys(problems).length > 0 || Object.keys(featureProblems).length > 0;
   const unitsDecrease =
     typeof patch.unitsCount === "number" && category.fields.unitsCount !== null && patch.unitsCount < category.fields.unitsCount;
+
+  function setFeatureField<K extends keyof FeatureForm>(key: K, value: FeatureForm[K]) {
+    setFeature((current) => ({ ...current, [key]: value }));
+    setMessage(null);
+  }
+
+  function openFeature() {
+    setFeature((current) => ({ ...current, eyebrow: current.eyebrow || ROOM_FEATURE_DEFAULT_EYEBROW }));
+    setFeatureOpen(true);
+    setMessage(null);
+  }
 
   function set(key: TextKey, value: string) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -454,6 +511,19 @@ export function RoomCategoryEditor({
           />
         </FieldGroup>
 
+        <FieldGroup title="Главное в номере">
+          <FeatureSection
+            state={state}
+            saved={category.feature}
+            slug={category.fields.slug}
+            form={feature}
+            open={featureOpen}
+            problems={featureProblems}
+            onOpen={openFeature}
+            onChange={setFeatureField}
+          />
+        </FieldGroup>
+
         {extras && <ExtrasNote extras={extras} />}
         </fieldset>
 
@@ -484,6 +554,8 @@ export function RoomCategoryEditor({
                   onClick={() => {
                     setValues(toForm(category.fields));
                     setAmenityIds(category.amenityIds);
+                    setFeature(toFeatureForm(category.feature));
+                    setFeatureOpen(hasFeatureData(category.feature));
                     setSlugEdited(false);
                     setMessage(null);
                   }}
@@ -634,23 +706,137 @@ function PublishChecklist({
 }
 
 function ExtrasNote({ extras }: { extras: CategoryExtras }) {
-  const configured = extras.photos > 0 || extras.hasFeature;
   return (
-    <section className="rounded-2xl border border-black/10 p-5 md:p-6 text-sm flex flex-col gap-1" aria-label="Фото и «Главное в номере»">
-      <h2 className="text-base font-semibold">Фото и «Главное в номере»</h2>
-      {configured ? (
-        <p className="opacity-70">
-          Заданы при настройке сайта: фото — {extras.photos}, блок «Главное в номере» —{" "}
-          {extras.hasFeature ? "есть" : "нет"}. Менять их здесь пока нельзя.
-        </p>
+    <section className="rounded-2xl border border-black/10 p-5 md:p-6 text-sm flex flex-col gap-1" aria-label="Фото">
+      <h2 className="text-base font-semibold">Фото</h2>
+      {extras.photos > 0 ? (
+        <p className="opacity-70">Заданы при настройке сайта: {extras.photos}. Менять их здесь пока нельзя.</p>
       ) : (
         <p className="opacity-70">
-          Пока нет: на сайте вместо фото — нейтральная заглушка, блока «Главное в номере» на странице
-          номера нет. Управление ими появится в админке позже.
+          Пока нет: на сайте вместо фото — нейтральная заглушка. Управление фото появится в админке позже.
         </p>
       )}
     </section>
   );
+}
+
+/**
+ * «Главное в номере» (этап 8): необязательный блок страницы номера. Три независимых состояния —
+ * сохранённые тексты, показ на сайте и фото. Выключенный показ скрывает блок, ничего не стирая.
+ * Фото до этапа 11 только просматривается.
+ */
+function FeatureSection({
+  state,
+  saved,
+  slug,
+  form,
+  open,
+  problems,
+  onOpen,
+  onChange,
+}: {
+  state: ReturnType<typeof categoryState>;
+  saved: RoomFeatureAdmin;
+  slug: string | null;
+  form: FeatureForm;
+  open: boolean;
+  problems: Partial<Record<FeatureTextKey, string>>;
+  onOpen: () => void;
+  onChange: <K extends keyof FeatureForm>(key: K, value: FeatureForm[K]) => void;
+}) {
+  const intro = <p className="text-sm opacity-70 max-w-3xl">Необязательный блок на странице номера — о том, чем этот номер особенный.</p>;
+  if (!open) {
+    return (
+      <>
+        {intro}
+        <div>
+          <button type="button" onClick={onOpen} className={secondaryButton}>
+            Заполнить блок
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  const canShow = form.enabled || (featureValue(form.heading) !== null && featureValue(form.text) !== null);
+  const input = (key: FeatureTextKey, multiline?: number) => {
+    const common = {
+      id: `field-feature-${key}`,
+      value: form[key],
+      maxLength: ROOM_FEATURE_LIMITS[key],
+      onChange: (e: { target: { value: string } }) => onChange(key, e.target.value),
+      "aria-invalid": problems[key] ? true : undefined,
+      "aria-describedby": `field-feature-${key}-hint`,
+      className: fieldClass,
+    };
+    return multiline ? <textarea rows={multiline} {...common} /> : <input {...common} />;
+  };
+
+  return (
+    <>
+      {intro}
+      <p className="text-sm" id="feature-status">
+        {featureStatus(state, saved)}
+        {state === "on_sale" && saved.enabled && slug && (
+          <>
+            {" "}
+            <a href={`/rooms/${slug}`} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+              Открыть страницу
+            </a>
+          </>
+        )}
+      </p>
+      <Field id="field-feature-eyebrow" label={ROOM_FEATURE_LABELS.eyebrow} hint="Короткая строка над заголовком. Можно оставить пустой — тогда её не будет." problem={problems.eyebrow}>
+        {input("eyebrow")}
+      </Field>
+      <Field id="field-feature-heading" label={ROOM_FEATURE_LABELS.heading} hint="Нужен, чтобы показывать блок" problem={problems.heading}>
+        {input("heading")}
+      </Field>
+      <Field id="field-feature-text" label={ROOM_FEATURE_LABELS.text} hint="Нужен, чтобы показывать блок" problem={problems.text}>
+        {input("text", 4)}
+      </Field>
+      <div className="flex flex-col gap-1.5">
+        <p className="text-sm font-medium">Фото</p>
+        {saved.image ? (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+            <div className="relative w-40 aspect-[4/3] rounded-xl overflow-hidden bg-black/5 shrink-0">
+              <Image src={saved.image} alt="Фото блока «Главное в номере»" fill unoptimized className="object-cover" />
+            </div>
+            <p className="text-xs opacity-60 max-w-sm">
+              Фото блока задано при настройке сайта. Заменить его можно будет после появления управления фотографиями.
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs opacity-60">Без фото — на сайте блок будет только с текстом.</p>
+        )}
+      </div>
+      <div className="flex flex-col gap-1">
+        <label className="inline-flex items-center gap-2 text-sm font-medium w-fit">
+          <input
+            type="checkbox"
+            checked={form.enabled}
+            disabled={!canShow}
+            onChange={(e) => onChange("enabled", e.target.checked)}
+            aria-describedby="field-feature-enabled-hint"
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          Показывать на странице номера
+        </label>
+        <p id="field-feature-enabled-hint" className="text-xs opacity-60">
+          {canShow
+            ? "Если выключить, блок исчезнет со страницы номера, а тексты и фото сохранятся."
+            : "Чтобы показывать блок, заполните заголовок и текст."}
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** Что сейчас с блоком на сайте — по сохранённым данным, а не по форме */
+function featureStatus(state: ReturnType<typeof categoryState>, saved: RoomFeatureAdmin): string {
+  if (state === "draft") return "Категория — черновик: блок появится на сайте после её публикации, если показ включён.";
+  if (state === "off_sale") return "Категория снята с продажи — её страницы сейчас нет на сайте. Блок сохранён.";
+  return saved.enabled ? "Сейчас блок показывается на странице номера." : "Сейчас блок скрыт — тексты и фото сохранены.";
 }
 
 function FieldGroup({ title, children }: { title: string; children: ReactNode }) {

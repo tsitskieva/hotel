@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 import { siteConfig } from "@/config/site.config";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
+import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
 /**
@@ -34,11 +35,11 @@ import type { ResolvedRoom, Room } from "@/types";
  * 5. исходные значения: зафиксированы при переключении, «Вернуть исходные» и NULL старого кода
  *    дают их, а не текущий конфиг;
  * 6. старые источники не источник: конфиг ядро не задаёт, room_overrides сайт не читает;
- * 7. непереключённые части (фото, «Главное в номере») — из конфига; удобства — из каталога в базе
- *    и на демо-данных совпадают с конфигом;
+ * 7. непереключённые части (фото) — из конфига; удобства и «Главное в номере» — из базы и на
+ *    демо-данных совпадают с конфигом;
  * 8. снятая с продажи категория: нет на сайте, `quoteStay` отказывает, в админке есть;
  * 9. адрес по slug, бронь по id;
- * 10. отказ переключения не оставляет следов; перенос этапа 4 ядро не трогает.
+ * 10. отказ переключения не оставляет следов; перенос этапа 4 ядро и «Главное в номере» не трогает.
  *
  * Этап 6 — полное управление категориями в админке (функции lib/db/rooms.ts, их вызывают ручки
  * /api/admin/rooms/**):
@@ -72,6 +73,20 @@ import type { ResolvedRoom, Room } from "@/types";
  * 20. уникальность названия без учёта регистра и пробелов: последовательно и в гонке двух
  *     процессов (создание и переименование); контроль — та же гонка без блокировки записи
  *     создаёт дубль, то есть проверка чувствительна.
+ *
+ * Этап 8 — «Главное в номере»: колонки feature_* категории, переход lib/db/roomFeatureHandoff.ts,
+ * правка через updateRoomCategory:
+ * 21. переход на новой базе, на базе этапа 7 без данных блока (как на сервере: колонки пусты,
+ *     media пуста), на базе после переноса этапа 4 (блок и галерея делят строку media — переход
+ *     её переиспользует и ничего не пишет, кроме метки): страница номера показывает ровно блоки
+ *     конфига; восемь открытий разом — один переход; удалённая до перехода категория конфига;
+ *     категория не из конфига не тронута; противоречивый конфиг — отказ без следов;
+ * 22. метка: скрытый, изменённый и очищенный владельцем блок открытие базы не возвращает, другой
+ *     конфиг после перехода ни на что не влияет; сайт не читает блок и его фото из конфига;
+ * 23. редактор: блок у черновика (неполный — сохраняется, включённый без заголовка или текста —
+ *     отказ без записи по итоговому блоку), после публикации — на сайте без фото и без
+ *     надзаголовка; скрыть и показать; снятая с продажи сохраняет блок; блок у категории из
+ *     конфига с фото; удаление категории; правка блока не трогает зеркало и снимок.
  *
  * Обязательна при правке lib/db/roomCategoriesHandoff.ts, lib/db/roomAmenitiesHandoff.ts,
  * lib/rooms.ts, lib/db/rooms.ts, lib/db/amenities.ts, ручек /api/admin/rooms и
@@ -423,10 +438,10 @@ function checkBaseline(fresh: string): void {
     return { same: before === afterEdit && before === afterHide, error };`);
   check("сайт не читает room_overrides: правка и даже отсутствие таблицы не меняют ответ", hidden.same && hidden.error === "", hidden.error);
 
-  console.log("\n7. Непереключённые части — из конфига, удобства — из каталога:");
+  console.log("\n7. Непереключённые части — из конфига, удобства и «Главное в номере» — из базы:");
   const shown = getRooms(db);
   check(
-    "фото, галерея и «Главное в номере» = конфиг по id; удобства из базы = конфиг (демо-данные)",
+    "фото и галерея = конфиг по id; удобства и «Главное в номере» из базы = конфиг (демо-данные)",
     shown.every((r) => {
       const c = CONFIG.find((x) => x.id === r.id)!;
       return isDeepStrictEqual([r.photo, r.gallery, r.amenityCategories, r.feature], [c.photo, c.gallery, c.amenityCategories, c.feature]);
@@ -481,14 +496,8 @@ function checkRefusalAndBootstrap(fresh: string, switched: string): void {
 
   const db = copy(switched, "bootstrap");
   site(db, `dbRooms.saveRoomCore(${JSON.stringify(CONFIG[0]!.id)}, { pricePerNight: 4242, description: "после переключения", isActive: true });`);
-  // Все колонки, кроме feature_* — их пишет часть room_feature
-  const core = () =>
-    withDb(db, (x) => {
-      const cols = (x.prepare("PRAGMA table_info(room_categories)").all() as { name: string }[])
-        .map((c) => c.name)
-        .filter((c) => !c.startsWith("feature_"));
-      return x.prepare(`SELECT ${cols.join(", ")} FROM room_categories ORDER BY id`).all();
-    });
+  // Все колонки, включая feature_*: часть room_feature удалена на этапе 8, блок ведёт админка
+  const core = () => withDb(db, (x) => x.prepare("SELECT * FROM room_categories ORDER BY id").all());
   const before = core();
   const amenityTables = () => withDb(db, (x) => JSON.stringify([
     x.prepare("SELECT * FROM amenities ORDER BY id").all(),
@@ -497,7 +506,7 @@ function checkRefusalAndBootstrap(fresh: string, switched: string): void {
   const amenitiesBefore = amenityTables();
   const run = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${db}`, "--apply"], { encoding: "utf-8" });
   check("полный перенос этапа 4 проходит", run.status === 0, `${run.stdout}${run.stderr}`.slice(-400));
-  check("и не трогает ядро категорий (цена из админки на месте)", isDeepStrictEqual(core(), before));
+  check("и не трогает ядро категорий и «Главное в номере» (цена из админки на месте)", isDeepStrictEqual(core(), before));
   check("и каталог удобств с выбором категорий (часть room_amenities удалена на этапе 7)", amenityTables() === amenitiesBefore);
   const rooms = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${db}`, "--part=rooms", "--apply"], { encoding: "utf-8" });
   check("части rooms нет — отказ", rooms.status === 2 && `${rooms.stdout}${rooms.stderr}`.includes("неизвестные части: rooms"));
@@ -739,14 +748,35 @@ function checkStage6(fresh: string, switched: string): void {
     const switchedSource = withDb(working, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'legacy_handoff'").get() !== undefined) &&
       handoff(working, "room_overrides") !== undefined;
     if (switchedSource) {
-      // Однократное переключение удобств (этап 7) — единственное, что новый код может записать
-      // в рабочую базу, и только если она его ещё не прошла; всё остальное не меняется
-      const amenityTables = ["amenities", "room_category_amenities", "legacy_handoff"];
-      const was = fingerprint(working, amenityTables);
+      // Однократные переходы удобств (этап 7) и «Главного в номере» (этап 8) — единственное, что
+      // новый код может записать в рабочую базу, и только если она их ещё не прошла; всё
+      // остальное не меняется. Переход блока пишет колонки feature_* и новые строки media его фото
+      const handoffTables = ["amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media"];
+      const categories = (withFeature: boolean) =>
+        withDb(working, (x) => {
+          const cols = (x.prepare("PRAGMA table_info(room_categories)").all() as { name: string }[])
+            .map((c) => c.name)
+            .filter((c) => withFeature || !c.startsWith("feature_"));
+          return JSON.stringify(x.prepare(`SELECT ${cols.join(", ")} FROM room_categories ORDER BY id`).all());
+        });
+      const mediaRows = () => withDb(working, (x) => x.prepare("SELECT * FROM media ORDER BY id").all());
+      const was = fingerprint(working, handoffTables);
+      const wasCategories = [categories(true), categories(false)];
+      const mediaBefore = mediaRows();
       const amenitiesSwitchedBefore = handoff(working, "room_amenities") !== undefined;
+      const featureSwitchedBefore = handoff(working, "room_feature") !== undefined;
       init(working);
       const rows = withDb(working, (x) => x.prepare("SELECT COUNT(*) AS n FROM room_categories").get() as { n: number }).n;
-      check(`рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократного перехода удобств`, fingerprint(working, amenityTables) === was && rows > 0);
+      // Переход блока может только дописать колонки feature_* и новые строки media; прошедшая его
+      // база не меняется совсем
+      const mediaAfter = mediaRows();
+      const featureOnly = featureSwitchedBefore
+        ? categories(true) === wasCategories[0] && isDeepStrictEqual(mediaAfter, mediaBefore)
+        : categories(false) === wasCategories[1] && isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
+      check(
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств и «Главного в номере»`,
+        fingerprint(working, handoffTables) === was && rows > 0 && featureOnly
+      );
       const settled = fingerprint(working);
       init(working);
       check("повторное открытие рабочей базы ничего не пишет", fingerprint(working) === settled);
@@ -757,6 +787,12 @@ function checkStage6(fresh: string, switched: string): void {
         "удобства категорий конфига на рабочей базе — те же, что показывал этап 6",
         shownAfter.every((r) => isDeepStrictEqual(r.amenityCategories, CONFIG.find((c) => c.id === r.id)!.amenityCategories)),
         JSON.stringify(shownAfter.map((r) => [r.id, r.amenityCategories.map((g) => g.items.length)]))
+      );
+      // До этапа 8 сайт брал «Главное в номере» из конфига по id — то же обязана показать база
+      if (!featureSwitchedBefore) check(
+        "«Главное в номере» категорий конфига на рабочей базе — то же, что показывал этап 7",
+        shownAfter.every((r) => isDeepStrictEqual(r.feature, CONFIG.find((c) => c.id === r.id)!.feature)),
+        JSON.stringify(shownAfter.map((r) => [r.id, r.feature?.heading]))
       );
     } else {
       console.log("  (рабочая база ещё не переключена — её обновление проверяет раздел 2)");
@@ -1191,6 +1227,285 @@ async function checkAmenityRace(server: string): Promise<void> {
   );
 }
 
+// ── этап 8: «Главное в номере» ───────────────────────────────────────────────
+
+type FeatureAdmin = { enabled: boolean; eyebrow: string | null; heading: string | null; text: string | null; image: string | null };
+
+/** Блоки категорий из конфига так, как их показывает страница номера */
+const shownFeatures = (dbPath: string) =>
+  getRooms(dbPath)
+    .filter((r) => CONFIG.some((c) => c.id === r.id))
+    .map((r) => [r.id, r.feature ?? null]);
+const CONFIG_FEATURES = CONFIG.map((r) => [r.id, r.feature ?? null]);
+const FEATURE_IMAGES = new Set(CONFIG.flatMap((r) => (r.feature?.image ? [r.feature.image] : [])));
+
+const featureOf = (dbPath: string, id: string) =>
+  call<FeatureAdmin | null>(dbPath, `dbRooms.getRoomCategoryForAdmin(${JSON.stringify(id)})?.feature ?? null`);
+const shownFeature = (dbPath: string, id: string) => getRooms(dbPath).find((r) => r.id === id)?.feature ?? null;
+const mediaCount = (dbPath: string) => withDb(dbPath, (x) => (x.prepare("SELECT COUNT(*) AS n FROM media").get() as { n: number }).n);
+
+/** База этапа 7 без данных блока — как на сервере: колонки по умолчанию, media пуста, метки нет */
+function featureServerLike(from: string, label: string): string {
+  const db = copy(from, label);
+  exec(
+    db,
+    `UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL;
+     DELETE FROM room_category_media; DELETE FROM service_media; UPDATE hotel_amenities SET media_id = NULL; DELETE FROM media;
+     DELETE FROM legacy_handoff WHERE key = 'room_feature';`
+  );
+  return db;
+}
+
+/**
+ * Что записал бы перенос этапа 4 (части room_photos и удалённая room_feature): фото категорий и
+ * блок, одна строка media на путь — блок и галерея делят строку
+ */
+function stage4Bootstrap(dbPath: string): void {
+  withDb(dbPath, (x) => {
+    const media = (p: string) => {
+      const row = x.prepare("SELECT id FROM media WHERE source = 'static_demo' AND path = ?").get(p) as { id: number } | undefined;
+      return row ? row.id : Number(x.prepare("INSERT INTO media (source, path) VALUES ('static_demo', ?)").run(p).lastInsertRowid);
+    };
+    for (const room of CONFIG) {
+      [room.photo, ...room.gallery].forEach((p, i) =>
+        x.prepare("INSERT INTO room_category_media (category_id, media_id, sort_order) VALUES (?, ?, ?)").run(room.id, media(p), i)
+      );
+      const f = room.feature;
+      x.prepare(
+        "UPDATE room_categories SET feature_enabled = ?, feature_eyebrow = ?, feature_heading = ?, feature_text = ?, feature_media_id = ? WHERE id = ?"
+      ).run(f ? 1 : 0, f?.eyebrow ?? null, f?.heading ?? null, f?.text ?? null, f?.image ? media(f.image) : null, room.id);
+    }
+  });
+}
+
+function checkFeatureHandoff(fresh: string, switched: string): string {
+  console.log("\n21. Переход «Главного в номере» на базу:");
+  check("новая база: страница номера показывает блоки конфига — тексты и фото", isDeepStrictEqual(shownFeatures(fresh), CONFIG_FEATURES), JSON.stringify(shownFeatures(fresh)));
+  check("новая база: метка перехода записана", handoff(fresh, "room_feature") !== undefined);
+  const freshMedia = withDb(fresh, (x) =>
+    x.prepare("SELECT m.source, m.path, m.alt, m.focal FROM room_categories rc JOIN media m ON m.id = rc.feature_media_id").all() as {
+      source: string;
+      path: string;
+      alt: string | null;
+      focal: string | null;
+    }[]
+  );
+  check(
+    "фото блоков — строки media static_demo по пути из конфига, без подписи и кадрирования",
+    freshMedia.length === CONFIG.filter((r) => r.feature?.image).length &&
+      freshMedia.every((m) => m.source === "static_demo" && FEATURE_IMAGES.has(m.path) && m.alt === null && m.focal === null),
+    JSON.stringify(freshMedia)
+  );
+
+  const server = featureServerLike(switched, "feature-server");
+  const run = init(server);
+  check(
+    "база этапа 7 без данных блока (как на сервере): блоки и их фото из конфига, страницы = конфиг",
+    run.code === 0 && run.out.includes("переключение «Главного в номере»") && isDeepStrictEqual(shownFeatures(server), CONFIG_FEATURES),
+    run.out.slice(-300)
+  );
+  check("строк media — по одной на фото блока", mediaCount(server) === FEATURE_IMAGES.size, String(mediaCount(server)));
+  const settled = fingerprint(server);
+  init(server);
+  check("повторное открытие ничего не пишет", fingerprint(server) === settled);
+
+  const boot = featureServerLike(switched, "feature-bootstrapped");
+  stage4Bootstrap(boot);
+  const bootBefore = fingerprint(boot, ["legacy_handoff"]);
+  const sharedExpected = CONFIG.filter((r) => r.feature?.image && [r.photo, ...r.gallery].includes(r.feature.image)).length;
+  const shared = () =>
+    withDb(boot, (x) => (x.prepare(
+      "SELECT COUNT(DISTINCT rc.id) AS n FROM room_categories rc JOIN room_category_media l ON l.category_id = rc.id AND l.media_id = rc.feature_media_id"
+    ).get() as { n: number }).n);
+  const bootRun = init(boot);
+  check(
+    "база после переноса этапа 4 (блок и галерея делят строку media): переход переиспользует строку и не пишет ничего, кроме метки",
+    bootRun.code === 0 && fingerprint(boot, ["legacy_handoff"]) === bootBefore && handoff(boot, "room_feature") !== undefined && shared() === sharedExpected,
+    `${bootRun.out.slice(-300)} общих строк: ${shared()} из ${sharedExpected}`
+  );
+  check("и показывает блоки конфига", isDeepStrictEqual(shownFeatures(boot), CONFIG_FEATURES));
+
+  const stale = featureServerLike(switched, "feature-stale");
+  stage4Bootstrap(stale);
+  exec(stale, `UPDATE room_categories SET feature_enabled = 0, feature_heading = 'устарело', feature_media_id = NULL WHERE id = '${CONFIG[0]!.id}'`);
+  init(stale);
+  check("устаревший перенос этапа 4 приводится к конфигу (до метки владельца нет)", isDeepStrictEqual(shownFeatures(stale), CONFIG_FEATURES));
+
+  const together = featureServerLike(switched, "feature-together");
+  const parallel = spawnSync("bash", ["-c", `for i in 1 2 3 4 5 6 7 8; do "${TSX}" scripts/ensure-admin.ts & done; wait`], {
+    encoding: "utf-8",
+    env: { ...process.env, DATABASE_PATH: together, ADMIN_EMAIL: "", ADMIN_PASSWORD: "" },
+  });
+  const switches = (parallel.stdout.match(/переключение «Главного в номере»/g) ?? []).length;
+  check(
+    "восемь открытий разом: один переход, без дублей фото и ошибок",
+    parallel.status === 0 && !/Error/.test(parallel.stderr) && switches === 1 && mediaCount(together) === FEATURE_IMAGES.size &&
+      isDeepStrictEqual(shownFeatures(together), CONFIG_FEATURES),
+    `код ${parallel.status}, переходов ${switches}, фото ${mediaCount(together)}; ${parallel.stderr.slice(-300)}`
+  );
+
+  const withFeature = CONFIG.findIndex((r) => r.feature);
+  const variants: [string, (rooms: Room[]) => void][] = [
+    ["категория дважды в конфиге", (rooms) => rooms.push(structuredClone(rooms[0]!))],
+    ["пустой заголовок блока", (rooms) => (rooms[withFeature]!.feature!.heading = "  ")],
+    ["пустой текст блока", (rooms) => (rooms[withFeature]!.feature!.text = "")],
+  ];
+  for (const [name, mutate] of variants) {
+    const db = featureServerLike(switched, "feature-refusal");
+    const rooms = structuredClone(CONFIG);
+    mutate(rooms);
+    const before = fingerprint(db);
+    let error = "";
+    try {
+      withDb(db, (conn) => handoffRoomFeatures(conn, rooms));
+    } catch (e) {
+      error = String(e);
+    }
+    check(`${name}: отказ, в базе ни строки и ни метки`, error.includes("остановлено") && fingerprint(db) === before, error || "прошло без отказа");
+  }
+
+  const gone = featureServerLike(switched, "feature-deleted-category");
+  exec(gone, `DELETE FROM room_categories WHERE id = '${CONFIG[0]!.id}'`);
+  const goneRun = init(gone);
+  check(
+    "категория конфига удалена до перехода: переход проходит, у остальных — блоки конфига",
+    goneRun.code === 0 && isDeepStrictEqual(shownFeatures(gone), CONFIG_FEATURES.slice(1)),
+    goneRun.out.slice(-300)
+  );
+
+  const foreign = featureServerLike(switched, "feature-foreign");
+  exec(foreign, "INSERT INTO room_categories (id, slug, status, name, sort_order) VALUES ('room_0f0f0f0f', 'ne-iz-konfiga', 'draft', 'Не из конфига', 99)");
+  init(foreign);
+  check(
+    "категория не из конфига переходом не тронута",
+    isDeepStrictEqual(featureOf(foreign, "room_0f0f0f0f"), { enabled: false, eyebrow: null, heading: null, text: null, image: null })
+  );
+  return server;
+}
+
+function checkFeatureMarker(server: string): void {
+  console.log("\n22. Метка перехода защищает правки владельца:");
+  const db = copy(server, "feature-owner");
+  const [a, b, c] = [CONFIG[0]!.id, (CONFIG[1] ?? CONFIG[0]!).id, (CONFIG[2] ?? CONFIG[0]!).id];
+  const edits = [
+    update(db, a, { feature: { enabled: false } }),
+    update(db, b, { feature: { text: "Свой текст владельца" } }),
+    update(db, c, { feature: { eyebrow: null } }),
+  ];
+  check("правки владельца сохранены", edits.every((e) => e.ok), JSON.stringify(edits));
+  const ownerView = shownFeatures(db);
+  check(
+    "на сайте: скрытого блока нет, изменённый текст, без надзаголовка — пустая строка",
+    shownFeature(db, a) === null && shownFeature(db, b)?.text === "Свой текст владельца" && shownFeature(db, c)?.eyebrow === "",
+    JSON.stringify(ownerView)
+  );
+  const cfgA = CONFIG[0]!.feature;
+  check(
+    "скрытый блок хранит тексты и фото",
+    cfgA === undefined || isDeepStrictEqual(featureOf(db, a), { enabled: false, eyebrow: cfgA.eyebrow, heading: cfgA.heading, text: cfgA.text, image: cfgA.image ?? null })
+  );
+  const edited = fingerprint(db);
+  init(db);
+  check("открытие базы (перезапуск) правки не возвращает и ничего не пишет", fingerprint(db) === edited);
+  const other = structuredClone(CONFIG);
+  for (const room of other) room.feature = { eyebrow: "Другой", heading: "Другой конфиг", text: "Другой текст", image: "/images/rooms/shared/room-bed-detail.png" };
+  withDb(db, (conn) => handoffRoomFeatures(conn, other));
+  check("другой конфиг после перехода ни на что не влияет", fingerprint(db) === edited && isDeepStrictEqual(shownFeatures(db), ownerView));
+
+  const view = site<{ before: unknown; after: unknown }>(db, `
+    const { siteConfig } = await import("@/config/site.config");
+    const before = rooms.getRooms().map((r) => [r.id, r.feature ?? null]);
+    for (const room of siteConfig.rooms) room.feature = { eyebrow: "из конфига", heading: "из конфига", text: "из конфига", image: "/images/rooms/shared/room-bed-detail.png" };
+    const after = rooms.getRooms().map((r) => [r.id, r.feature ?? null]);
+    return { before, after };`);
+  check("сайт не читает блок из конфига: подмена feature в конфиге ответ не меняет", isDeepStrictEqual(view.before, view.after), JSON.stringify(view.after));
+
+  const withImage = CONFIG.find((r) => r.feature?.image);
+  if (withImage) {
+    const noImage = copy(server, "feature-no-image");
+    exec(noImage, `UPDATE room_categories SET feature_media_id = NULL WHERE id = '${withImage.id}'`);
+    const f = shownFeature(noImage, withImage.id);
+    check(
+      "фото блока — только из базы: без feature_media_id блок без фото, хотя в конфиге оно есть",
+      f !== null && f.image === undefined && f.heading === withImage.feature!.heading,
+      JSON.stringify(f)
+    );
+  }
+}
+
+function checkFeatureEditor(server: string): void {
+  console.log("\n23. «Главное в номере» в редакторе категории:");
+  const db = copy(server, "feature-editor");
+  const id = call<{ id: string }>(db, `dbRooms.createRoomCategoryDraft("Номер с блоком")`).id;
+  const none = { enabled: false, eyebrow: null, heading: null, text: null, image: null };
+  check("у новой категории блока нет", isDeepStrictEqual(featureOf(db, id), none), JSON.stringify(featureOf(db, id)));
+  const partial = update(db, id, { feature: { eyebrow: "Главное в номере", heading: "Только заголовок" } });
+  check(
+    "черновик: неполный блок с выключенным показом сохраняется",
+    partial.ok && isDeepStrictEqual(featureOf(db, id), { enabled: false, eyebrow: "Главное в номере", heading: "Только заголовок", text: null, image: null })
+  );
+  let before = fingerprint(db);
+  const refused = update(db, id, { feature: { enabled: true } });
+  check(
+    "включить показ без текста — отказ feature_incomplete без записи (проверяется итоговый блок)",
+    refused.error === "feature_incomplete" && isDeepStrictEqual(refused.fields, ["text"]) && fingerprint(db) === before,
+    JSON.stringify(refused)
+  );
+  const mixed = update(db, id, { capacity: 3, feature: { enabled: true, heading: null, text: "Текст" } });
+  check(
+    "отказ блока не записывает и остальные поля правки",
+    mixed.error === "feature_incomplete" && isDeepStrictEqual(mixed.fields, ["heading"]) && fingerprint(db) === before,
+    JSON.stringify(mixed)
+  );
+  const enabled = update(db, id, { feature: { enabled: true, text: "Текст блока без фото" } });
+  check("заголовок из базы + текст из правки — показ включается", enabled.ok && featureOf(db, id)?.enabled === true, JSON.stringify(enabled));
+  check("черновик с включённым блоком на сайте не виден", !getRooms(db).some((r) => r.id === id));
+  update(db, id, READY);
+  const published = call<{ ok: boolean }>(db, `dbRooms.publishRoomCategory(${JSON.stringify(id)})`);
+  check(
+    "после публикации блок на сайте: без фото (поля image нет), с надзаголовком",
+    published.ok && isDeepStrictEqual(shownFeature(db, id), { eyebrow: "Главное в номере", heading: "Только заголовок", text: "Текст блока без фото" }),
+    JSON.stringify(shownFeature(db, id))
+  );
+  // Как присылает ручка: тело проходит ту же схему (пробелы обрезаются, пустое — null)
+  site(db, `const { roomCategoryPatchSchema } = await import("@/lib/validation");
+    return dbRooms.updateRoomCategory(${JSON.stringify(id)}, roomCategoryPatchSchema.parse({ feature: { eyebrow: "   " } }));`);
+  check("пустой надзаголовок хранится как «нет», на сайте — пустая строка", featureOf(db, id)?.eyebrow === null && shownFeature(db, id)?.eyebrow === "");
+  before = fingerprint(db);
+  const cleared = update(db, id, { feature: { heading: null } });
+  check("у показываемого блока заголовок не очищается", cleared.error === "feature_incomplete" && fingerprint(db) === before, JSON.stringify(cleared));
+  update(db, id, { feature: { enabled: false } });
+  check("скрыть: блока на сайте нет, тексты на месте", shownFeature(db, id) === null && featureOf(db, id)?.heading === "Только заголовок" && featureOf(db, id)?.text === "Текст блока без фото");
+  check("скрытый блок можно сделать неполным", update(db, id, { feature: { heading: null } }).ok && featureOf(db, id)?.heading === null);
+  update(db, id, { feature: { heading: "Снова заголовок", enabled: true } });
+  check("снова показать — блок на сайте с текущими данными", shownFeature(db, id)?.heading === "Снова заголовок" && shownFeature(db, id)?.text === "Текст блока без фото");
+  call(db, `dbRooms.setRoomCategorySale(${JSON.stringify(id)}, false)`);
+  check(
+    "снята с продажи: на сайте нет, блок сохранён",
+    !getRooms(db).some((r) => r.id === id && r.isActive) && featureOf(db, id)?.heading === "Снова заголовок" && featureOf(db, id)?.enabled === true
+  );
+  call(db, `dbRooms.setRoomCategorySale(${JSON.stringify(id)}, true)`);
+  check("возвращена в продажу — блок снова на сайте", shownFeature(db, id)?.heading === "Снова заголовок");
+
+  const withImage = CONFIG.find((r) => r.feature?.image);
+  if (withImage) {
+    const snapshot = handoff(db, "room_overrides");
+    const overrides = overridesOf(db);
+    update(db, withImage.id, { feature: { text: "Новый текст при старом фото" } });
+    const f = shownFeature(db, withImage.id);
+    check("категория из конфига: правка текста, фото блока прежнее", f?.text === "Новый текст при старом фото" && f?.image === withImage.feature!.image, JSON.stringify(f));
+    check("правка блока не трогает зеркало и снимок для отката", isDeepStrictEqual(handoff(db, "room_overrides"), snapshot) && isDeepStrictEqual(overridesOf(db), overrides));
+  }
+  const settled = fingerprint(db);
+  init(db);
+  check("открытие базы после правок блока ничего не пишет", fingerprint(db) === settled);
+
+  const media = mediaCount(db);
+  const removed = call<string>(db, `dbRooms.deleteRoomCategory(${JSON.stringify(id)})`);
+  const broken = withDb(db, (x) => (x.pragma("foreign_key_check") as unknown[]).length);
+  check("удаление категории с блоком: строка уходит, ссылок не остаётся, строки фото не тронуты", removed === "ok" && broken === 0 && mediaCount(db) === media, `${removed}, нарушений ${broken}`);
+}
+
 async function main() {
   const fresh = checkFresh();
   const switched = checkLegacyDatabase(fresh);
@@ -1204,6 +1519,9 @@ async function main() {
   checkAmenityMarker(server);
   checkAmenityCatalog(server);
   await checkAmenityRace(server);
+  const featureServer = checkFeatureHandoff(fresh, switched);
+  checkFeatureMarker(featureServer);
+  checkFeatureEditor(featureServer);
 
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);

@@ -6,6 +6,7 @@ import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
+import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 
 declare global {
   var __hotelDb: Database.Database | undefined;
@@ -55,6 +56,9 @@ function prepareDatabase(database: Database.Database) {
   // Удобства номеров: один раз — из конфига в каталог, дальше конфиг не читается (этап 7).
   // После категорий: связям нужны категории
   handoffRoomAmenities(database);
+  // «Главное в номере»: один раз — из конфига в колонки категории, дальше конфиг не читается
+  // (этап 8). После категорий: блок — колонки их строк
+  handoffRoomFeatures(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

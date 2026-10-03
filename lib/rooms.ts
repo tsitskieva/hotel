@@ -1,7 +1,7 @@
 import { siteConfig } from "@/config/site.config";
 import { publishedAmenityGroups } from "@/lib/db/amenities";
 import { listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
-import type { ResolvedRoom, Room } from "@/types";
+import type { ResolvedRoom, Room, RoomFeature } from "@/types";
 
 /**
  * Заглушка вместо фото у категории, для которой своих фото ещё нет (создана в админке; загрузка
@@ -15,12 +15,12 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  * Источник — room_categories (задача 20, этапы 5–6): состав, порядок, тексты, вместимость,
  * площадь, число номеров, цена и продажа; удобства (`amenityCategories`) — каталог удобств в
  * базе (этап 7, lib/db/amenities.ts): группы в фиксированном порядке, только непустые; нет
- * удобств — пустой список, и блока на странице нет. Пока не переключены и берутся из
- * config/site.config.ts по id категории только две части:
- * - «Главное в номере» (`feature`) — до этапа 8;
- * - фото (`photo`, `gallery`) — до этапа 11.
- * У категории, созданной в админке, записи в конфиге нет: «Главного в номере» нет (страница
- * выводится без блока), вместо фото — заглушка (`hasPhotos: false`).
+ * удобств — пустой список, и блока на странице нет. «Главное в номере» (`feature`) — колонки
+ * feature_* категории (этап 8), и тексты, и фото (feature_media_id → media): есть, только если
+ * показ включён и заполнены заголовок и текст; фото нет — блок без фото. Из конфига блок и его
+ * фото не берутся никогда. Пока не переключены и берутся из config/site.config.ts по id
+ * категории только фото категории (`photo`, `gallery`) — до этапа 11. У категории, созданной в
+ * админке, записи в конфиге нет: вместо фото — заглушка (`hasPhotos: false`).
  * Остальные поля конфига категорий здесь не читаются: правка конфига меняет их только на новой
  * базе (lib/db/roomCategoriesHandoff.ts).
  *
@@ -46,7 +46,7 @@ export function getRooms(): ResolvedRoom[] {
       {
         ...core,
         amenityCategories: amenities.get(row.id) ?? [],
-        ...(parts?.feature ? { feature: parts.feature } : {}),
+        ...featureFromRow(row),
         photo: parts?.photo ?? ROOM_PHOTO_PLACEHOLDER,
         gallery: parts?.gallery ?? [],
         hasPhotos: parts !== undefined,
@@ -54,6 +54,25 @@ export function getRooms(): ResolvedRoom[] {
       },
     ];
   });
+}
+
+/** Блок из колонок категории: только показываемый и полный */
+function featureFromRow(row: RoomCategoryRow): { feature?: RoomFeature } {
+  if (row.feature_enabled !== 1) return {};
+  if (row.feature_heading === null || row.feature_text === null) {
+    // Включить показ без заголовка и текста не даёт запись (lib/db/rooms.ts). Если всё же так —
+    // пустой блок не выводится, страница работает
+    console.error(`[rooms] «Главное в номере» категории ${row.id} не показано: нет заголовка или текста`);
+    return {};
+  }
+  return {
+    feature: {
+      eyebrow: row.feature_eyebrow ?? "",
+      heading: row.feature_heading,
+      text: row.feature_text,
+      ...(row.feature_image !== null ? { image: row.feature_image } : {}),
+    },
+  };
 }
 
 type RoomCore = Omit<Room, "amenityCategories" | "feature" | "photo" | "gallery"> & { slug: string };

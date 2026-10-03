@@ -18,12 +18,15 @@ import { siteConfig } from "@/config/site.config";
  *    services (дописаны колонки витрины, у существующих услуг пустые) и room_categories
  *    (дописана sort_order); новые таблицы есть. Инициализация наполняет из них только
  *    room_categories — категориями из конфига при переключении (этап 5), каталог удобств
- *    (amenities, room_category_amenities) — удобствами конфига при своём переключении (этап 7) —
- *    и legacy_handoff; остальное хранилище не трогает. Источник, который уже обновлён (рабочая база после
+ *    (amenities, room_category_amenities) — удобствами конфига при своём переключении (этап 7),
+ *    колонки feature_* категорий и строки media их фото — «Главным в номере» конфига при своём
+ *    переключении (этап 8: только строки, на которые ссылается блок; прежние строки media не
+ *    меняются) — и legacy_handoff; остальное хранилище не трогает. Источник, который уже обновлён (рабочая база после
  *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
  *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
- * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров и их удобства из конфига,
- *    остальные таблицы хранилища пустые — наполняет их только явный перенос; услуги из конфига как раньше;
+ * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров, их удобства и «Главное в
+ *    номере» (со строками media его фото) из конфига, остальные таблицы хранилища пустые —
+ *    наполняет их только явный перенос; услуги из конфига как раньше;
  * 2а. наполненное хранилище: перенос на копии, затем обычная инициализация — ничего не меняется;
  * 3. структура хранилища (колонки, умолчания, NOT NULL, ключи, внешние ключи с ON DELETE,
  *    индексы с условием) у новой и обновлённой базы одинакова: schema.sql и ALTER в
@@ -56,13 +59,19 @@ const STORE_TABLES = [
   "showcase_placements",
 ];
 
-/** Таблицы хранилища, которые наполняет сама инициализация (переключения этапов 5 и 7) */
+/**
+ * Таблицы хранилища, которые наполняет сама инициализация (переключения этапов 5 и 7). media
+ * переключение этапа 8 наполняет только фото «Главного в номере» — это проверяется отдельно
+ */
 const CATEGORY_TABLES = ["room_categories"];
 const AMENITY_TABLES = ["amenities", "room_category_amenities"];
 const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES];
 
+/** Строки media, на которые ссылается «Главное в номере» */
+const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
+
 /** Метки переключений в legacy_handoff после инициализации */
-const HANDOFF_KEYS = "room_amenities,room_baseline,room_overrides";
+const HANDOFF_KEYS = "room_amenities,room_baseline,room_feature,room_overrides";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -259,6 +268,13 @@ function checkUpdate(before: string, updated: string): boolean {
     switched: tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_overrides'") > 0,
     amenitiesSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_amenities'") > 0,
+    featureSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_feature'") > 0,
+    // Без колонок блока и только прежние строки media — то, что переход этапа 8 не меняет
+    featureFree: tables(db).includes("room_categories")
+      ? rowsDigest(db, "room_categories", columns(db, "room_categories").filter((c) => !c.startsWith("feature_")))
+      : null,
+    mediaIds: tables(db).includes("media") ? (db.prepare("SELECT id FROM media ORDER BY id").all() as { id: number }[]).map((r) => r.id) : [],
   }));
   // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
   // база после npm run dev), и тогда обновление обязано не изменить в нём ничего
@@ -298,15 +314,28 @@ function checkUpdate(before: string, updated: string): boolean {
     // Непереключённый источник: room_categories (пустую или от переноса этапа 4) переписывает
     // переключение — её состав проверяет checkStoreEmpty. Так же каталог удобств и метка в
     // legacy_handoff, если удобства не переключены (этап 7). Переключённый — не меняется вовсе
+    // «Главное в номере» (этап 8), если не переключён: колонки feature_* категорий, новые строки
+    // media его фото и метка — прежние строки media и остальные колонки категорий не меняются
     const rewritten = [
       ...(was.switched ? [] : CATEGORY_TABLES),
       ...(was.amenitiesSwitched ? [] : [...AMENITY_TABLES, ...(was.switched ? HANDOFF_TABLES : [])]),
+      ...(was.featureSwitched || !was.switched ? [] : HANDOFF_TABLES),
     ];
     let rows = 0;
     const differing: string[] = [];
-    for (const [table, before] of was.data) {
+    for (const [table, beforeRows] of was.data) {
       if (rewritten.includes(table)) continue;
-      const after = rowsDigest(db, table, before.cols);
+      let before = beforeRows;
+      let after = rowsDigest(db, table, before.cols);
+      if (!was.featureSwitched && table === "room_categories" && was.featureFree) {
+        before = { ...before, ...was.featureFree };
+        after = rowsDigest(db, table, before.cols.filter((c) => !c.startsWith("feature_")));
+      } else if (!was.featureSwitched && table === "media") {
+        const ids = was.mediaIds.join(",") || "NULL";
+        const list = before.cols.map((c) => `"${c}"`).join(", ");
+        const kept = db.prepare(`SELECT ${list} FROM media WHERE id IN (${ids}) ORDER BY rowid`).raw().all();
+        after = { count: kept.length, hash: createHash("sha1").update(JSON.stringify(kept)).digest("hex") };
+      }
       rows += after.count;
       if (after.count !== before.count || after.hash !== before.hash) differing.push(table);
     }
@@ -327,7 +356,7 @@ function checkUpdate(before: string, updated: string): boolean {
       });
     check("у существующих услуг добавленные колонки витрины пустые", filled.length === 0, `заполнены: ${filled.join(", ")}`);
 
-    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched);
+    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched);
     checkIntegrity(db);
   });
   return true;
@@ -342,17 +371,45 @@ function checkUpdate(before: string, updated: string): boolean {
  * категорий и удобств — дело владельца (админка), и с конфигом он не сверяется; что
  * инициализация не изменила в нём ни строки, проверяет checkUpdate.
  */
-function checkStoreEmpty(db: Database.Database, created: string[], switchedBefore = false, amenitiesSwitchedBefore = false): void {
+function checkStoreEmpty(
+  db: Database.Database,
+  created: string[],
+  switchedBefore = false,
+  amenitiesSwitchedBefore = false,
+  featureSwitchedBefore = false
+): void {
   const present = tables(db);
   const absent = [...STORE_TABLES, ...HANDOFF_TABLES].filter((t) => !present.includes(t));
   check("все таблицы хранилища на месте", absent.length === 0, `нет: ${absent.join(", ")}`);
   const untouched = created.filter((t) => !INIT_FILLED.includes(t));
-  const filled = untouched.filter((t) => present.includes(t) && count(db, `SELECT COUNT(*) AS n FROM "${t}"`) > 0);
+  const filled = untouched.filter(
+    (t) =>
+      present.includes(t) &&
+      count(db, t === "media" ? `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${FEATURE_MEDIA})` : `SELECT COUNT(*) AS n FROM "${t}"`) > 0
+  );
   check(
-    `инициализация не наполняет новые таблицы хранилища, кроме категорий и удобств (${untouched.length})`,
+    `инициализация не наполняет новые таблицы хранилища, кроме категорий, удобств и фото «Главного в номере» (${untouched.length})`,
     filled.length === 0,
     `есть строки: ${filled.join(", ")}`
   );
+  if (present.includes("room_categories") && !featureSwitchedBefore) {
+    // «Главное в номере» конфига — у категорий из конфига, которые есть в базе
+    const wrong = siteConfig.rooms.filter((room) => {
+      const row = db
+        .prepare(
+          `SELECT rc.feature_enabled AS enabled, rc.feature_eyebrow AS eyebrow, rc.feature_heading AS heading, rc.feature_text AS text, m.path AS image
+           FROM room_categories rc LEFT JOIN media m ON m.id = rc.feature_media_id WHERE rc.id = ?`
+        )
+        .get(room.id) as { enabled: number; eyebrow: string | null; heading: string | null; text: string | null; image: string | null } | undefined;
+      if (!row) return false;
+      const f = room.feature;
+      const want = f
+        ? { enabled: 1, eyebrow: f.eyebrow || null, heading: f.heading, text: f.text, image: f.image || null }
+        : { enabled: 0, eyebrow: null, heading: null, text: null, image: null };
+      return JSON.stringify(row) !== JSON.stringify(want);
+    });
+    check("«Главное в номере» переключено: блоки и их фото — из конфига", wrong.length === 0, `расходятся: ${wrong.map((r) => r.id).join(", ")}`);
+  }
   if (present.includes("room_categories") && !switchedBefore) {
     const ids = (db.prepare("SELECT id FROM room_categories WHERE status = 'published' ORDER BY sort_order, id").all() as { id: string }[])
       .map((r) => r.id)
@@ -485,7 +542,10 @@ function checkConstraints(fresh: string): void {
     expectAccepted(db, "черновик со slug принимается", "INSERT INTO room_categories (id, slug) VALUES ('s1', 'same')");
     expectRejected(db, "повтор slug отклоняется", "INSERT INTO room_categories (id, slug) VALUES ('s2', 'same')");
 
+    // Новая база уже держит фото «Главного в номере» (переход этапа 8) — фикстура начинает с пустой media
     db.exec(`
+      UPDATE room_categories SET feature_media_id = NULL;
+      DELETE FROM media;
       INSERT INTO media (id, source, path) VALUES (1, 'static_demo', '/a.png'), (2, 'static_demo', '/b.png'),
         (3, 'uploaded', 'u/c.webp'), (4, 'uploaded', 'u/d.webp'), (5, 'uploaded', 'u/e.webp');
       INSERT INTO room_category_media (category_id, media_id, sort_order) VALUES ('c1', 1, 0), ('c1', 2, 1);

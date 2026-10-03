@@ -15,7 +15,8 @@ import {
  * Желаемое состояние новой модели (задача 20, этап 4): из конфига, решений владельца и того,
  * что сейчас лежит в старой таблице services. Ядро категорий (часть `rooms`) удалено на этапе 5:
  * категории создаёт и переключает lib/db/roomCategoriesHandoff.ts; удобства номеров (часть
- * `room_amenities`) — на этапе 7: каталог наполняет lib/db/roomAmenitiesHandoff.ts. Чистая функция: ничего не
+ * `room_amenities`) — на этапе 7: каталог наполняет lib/db/roomAmenitiesHandoff.ts; «Главное в
+ * номере» (часть `room_feature`) — на этапе 8: блок переносит lib/db/roomFeatureHandoff.ts. Чистая функция: ничего не
  * пишет, соединение только читает. Не импортирует `@/lib/db` — вызывать её можно и там, где
  * lib/db.ts ещё не готов (правило задачи 19).
  *
@@ -23,7 +24,7 @@ import {
  * Противоречие или неоднозначность — отказ со списком причин, а не догадка.
  */
 
-const ROOM_PARTS: readonly Part[] = ["room_photos", "room_feature"];
+const ROOM_PARTS: readonly Part[] = ["room_photos"];
 const PLACEMENT_PARTS: readonly Part[] = ["placements_featured", "placements_catalog", "placements_home"];
 const SHOWCASE_PARTS: readonly Part[] = ["service_showcase", "hotel_amenities", ...PLACEMENT_PARTS];
 const PLACEMENT_PART: Record<ShowcaseBlock, Part> = {
@@ -75,15 +76,6 @@ export interface DesiredMedia {
   focal: string | null;
 }
 
-export interface DesiredFeature {
-  categoryId: string;
-  enabled: 0 | 1;
-  eyebrow: string | null;
-  heading: string | null;
-  text: string | null;
-  mediaPath: string | null;
-}
-
 export interface DesiredServiceShowcase {
   serviceId: string;
   display_name: string | null;
@@ -125,7 +117,6 @@ export interface LedgerEntry {
 
 export interface DesiredModel {
   photos: { categoryId: string; paths: string[] }[];
-  features: DesiredFeature[];
   services: DesiredServiceShowcase[];
   hotelAmenities: DesiredHotelAmenity[];
   placements: DesiredPlacement[];
@@ -171,7 +162,6 @@ class MediaRegistry {
 
 function deriveRooms(rooms: Room[], media: MediaRegistry, reasons: Refusals) {
   const photos: DesiredModel["photos"] = [];
-  const features: DesiredFeature[] = [];
   const seen = new Set<string>();
 
   for (const room of rooms) {
@@ -187,24 +177,9 @@ function deriveRooms(rooms: Room[], media: MediaRegistry, reasons: Refusals) {
     }
     paths.forEach((p) => media.add(p, null, null, `фото категории ${room.id}`, "room_photos"));
     photos.push({ categoryId: room.id, paths });
-
-    const feature = room.feature;
-    if (feature) {
-      if (feature.image) media.add(feature.image, null, null, `«Главное в номере» ${room.id}`, "room_feature");
-      features.push({
-        categoryId: room.id,
-        enabled: 1,
-        eyebrow: feature.eyebrow,
-        heading: feature.heading,
-        text: feature.text,
-        mediaPath: feature.image || null,
-      });
-    } else {
-      features.push({ categoryId: room.id, enabled: 0, eyebrow: null, heading: null, text: null, mediaPath: null });
-    }
   }
 
-  return { photos, features };
+  return { photos };
 }
 
 interface Occurrence {

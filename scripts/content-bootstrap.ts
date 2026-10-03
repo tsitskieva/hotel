@@ -15,7 +15,7 @@ import { parseParts, runSync, type SyncResult } from "@/lib/contentBootstrap/syn
  *   npm run content:bootstrap                    # проверка: что изменилось бы; ничего не пишет
  *   npm run content:bootstrap -- --apply         # записать
  *   npm run content:bootstrap -- --report        # показать новую модель и куда попал каждый текст
- *   npm run content:bootstrap -- --part=room_photos,room_feature   # только эти части
+ *   npm run content:bootstrap -- --part=room_photos,service_showcase   # только эти части
  *   npm run content:bootstrap -- --db=/путь/копия.db        # другая база (по умолчанию DATABASE_PATH)
  *
  * Коды: 0 — модель совпадает с источниками (или записана); 1 — проверка нашла расхождения;
@@ -86,7 +86,6 @@ function printReport(db: Database.Database, result: SyncResult): void {
       `  ${c.id} «${c.name}» — ${c.price_per_night} ₽, номеров ${c.units_count}, ${c.is_active ? "в продаже" : "снята с продажи"}`
     );
     console.log(`    фото: ${c.photos.join(", ") || "нет"}`);
-    console.log(`    «Главное в номере»: ${c.feature.enabled ? `«${c.feature.heading}», фото ${c.feature.media}` : "нет"}`);
   }
   console.log("\nВитрина услуг:");
   for (const s of model.services) {

@@ -92,3 +92,39 @@ export const ROOM_LIMITS = {
 export function missingForPublish(fields: RoomCategoryFields): RoomCategoryFieldKey[] {
   return PUBLISH_REQUIRED_FIELDS.filter((key) => fields[key] === null);
 }
+
+// ── «Главное в номере» (задача 20, этап 8) ──────────────────────────────────────────────────
+
+/**
+ * Необязательный блок категории. Три состояния независимы: сохранённые тексты, показ на сайте
+ * (`enabled`) и фото. Показ требует заголовок и текст; надзаголовок и фото — нет. Неполный блок
+ * хранится, пока показ выключен. Фото до этапа 11 только просматривается (меняет его перенос
+ * из конфига, а потом — управление фото).
+ */
+export interface RoomFeatureFields {
+  enabled: boolean;
+  eyebrow: string | null;
+  heading: string | null;
+  text: string | null;
+}
+
+/** Блок в редакторе: тексты, показ и путь фото (только для просмотра) */
+export interface RoomFeatureAdmin extends RoomFeatureFields {
+  image: string | null;
+}
+
+export const ROOM_FEATURE_LIMITS = { eyebrow: 40, heading: 120, text: 600 } as const;
+
+/** Надзаголовок, который подставляется при первом заполнении блока; владелец может стереть */
+export const ROOM_FEATURE_DEFAULT_EYEBROW = "Главное в номере";
+
+export const ROOM_FEATURE_LABELS = {
+  eyebrow: "Надзаголовок",
+  heading: "Заголовок",
+  text: "Текст",
+} as const;
+
+/** Каких полей не хватает, чтобы показывать блок */
+export function missingForFeature(feature: Pick<RoomFeatureFields, "heading" | "text">): ("heading" | "text")[] {
+  return (["heading", "text"] as const).filter((key) => feature[key] === null);
+}
