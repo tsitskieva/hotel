@@ -114,7 +114,8 @@ export function applyFilters(rooms: Room[], filters: CatalogFilters): Room[] {
  * Сортировка каталога. Занятые номера всегда уходят в конец, но НЕ исчезают: гость,
  * искавший конкретную категорию, должен видеть, что она существует, просто занята.
  */
-export function sortRooms(rooms: Room[], sort: CatalogSort, unavailableIds: string[]): Room[] {
+export function sortRooms<T extends Room>(rooms: T[], sort: CatalogSort, unavailableIds: string[]): T[] {
+  // Входной порядок — порядок категорий в базе (sort_order), раньше — порядок в конфиге
   const configOrder = new Map(rooms.map((room, index) => [room.id, index]));
 
   return [...rooms].sort((a, b) => {

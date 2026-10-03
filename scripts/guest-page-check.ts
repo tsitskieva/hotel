@@ -70,7 +70,7 @@ async function main() {
   const { holdUntilForNewRecord } = await import("@/lib/roomHold");
   const { guestRequestPath } = await import("@/lib/guestLink");
   const { getActiveRooms, getRoomById } = await import("@/lib/rooms");
-  const { listRoomOverrides, saveRoomOverride } = await import("@/lib/db/rooms");
+  const { saveRoomCore } = await import("@/lib/db/rooms");
   const { guestStatusView } = await import("@/lib/guestStatus");
   const { calculateTotal, nightsBetween } = await import("@/lib/pricing");
 
@@ -80,10 +80,9 @@ async function main() {
   // У отеля с одной категорией в продаже снимать нечего: иначе на сайте не останется ни одной,
   // и случай пропускается с предупреждением, а не роняет проверку остальных.
   if (withdrawnRoom) {
-    const override = listRoomOverrides().get(withdrawnRoom.id);
-    saveRoomOverride(withdrawnRoom.id, {
-      pricePerNight: override?.pricePerNight ?? null,
-      description: override?.description ?? null,
+    saveRoomCore(withdrawnRoom.id, {
+      pricePerNight: withdrawnRoom.pricePerNight,
+      description: withdrawnRoom.description,
       isActive: false,
     });
   }

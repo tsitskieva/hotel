@@ -163,7 +163,7 @@ export function ConfirmationMessage({ wide = false }: Props) {
         >
           {!lockRoom && room && (
             <a
-              href={`/rooms/${room.id}`}
+              href={`/rooms/${room.slug}`}
               className="text-sm text-accent font-medium hover:brightness-110 transition"
             >
               Перейти к номеру

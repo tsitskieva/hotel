@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { siteConfig } from "@/config/site.config";
 
 /**
  * Хранилище управляемого содержимого (задача 20) на обновлённой и на новой базе.
@@ -13,13 +14,15 @@ import Database from "better-sqlite3";
  *
  * Проверяет:
  * 1. обновление существующей базы: всё, что было в ней до обновления (объекты схемы и каждая
- *    строка каждой таблицы по прежним колонкам), осталось как было; меняется только определение
- *    services — дописанными колонками витрины; у существующих услуг они пустые; новые таблицы
- *    есть, и инициализация их не наполняет. Источник, который уже обновлён (рабочая база после
+ *    строка каждой таблицы по прежним колонкам), осталось как было; меняются только определения
+ *    services (дописаны колонки витрины, у существующих услуг пустые) и room_categories
+ *    (дописана sort_order); новые таблицы есть. Инициализация наполняет из них только
+ *    room_categories — категориями из конфига при переключении (этап 5) — и legacy_handoff;
+ *    остальное хранилище не трогает. Источник, который уже обновлён (рабочая база после
  *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
  *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
- * 2. новая база (`db:ensure-admin` на папке без базы): те же таблицы, пустые — наполняет их
- *    только явный перенос; услуги из конфига наполняются как раньше;
+ * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров из конфига, остальные
+ *    таблицы хранилища пустые — наполняет их только явный перенос; услуги из конфига как раньше;
  * 2а. наполненное хранилище: перенос на копии, затем обычная инициализация — ничего не меняется;
  * 3. структура хранилища (колонки, умолчания, NOT NULL, ключи, внешние ключи с ON DELETE,
  *    индексы с условием) у новой и обновлённой базы одинакова: schema.sql и ALTER в
@@ -37,8 +40,8 @@ import Database from "better-sqlite3";
  * числе когда проверять нечего (в источнике нет броней или услуг).
  *
  * Обязательна при правке lib/db/schema.sql, lib/db/migrate.ts и всего, что задача 20 добавит
- * в хранилище. Новая таблица хранилища — в STORE_TABLES, новая колонка услуги — в
- * SERVICE_SHOWCASE_COLUMNS.
+ * в хранилище. Новая таблица хранилища — в STORE_TABLES, новая колонка существующей таблицы —
+ * в ADDED_COLUMNS (у услуг — и в SERVICE_SHOWCASE_COLUMNS).
  */
 
 const STORE_TABLES = [
@@ -51,6 +54,18 @@ const STORE_TABLES = [
   "hotel_amenities",
   "showcase_placements",
 ];
+
+/** Таблицы хранилища, которые наполняет сама инициализация (переключение этапа 5) */
+const INIT_FILLED = ["room_categories"];
+
+/** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
+const HANDOFF_TABLES = ["legacy_handoff"];
+
+/** Колонки, которые обновление дописывает к существующим таблицам (COLUMN_MIGRATIONS) */
+const ADDED_COLUMNS: Record<string, string[]> = {
+  services: ["display_name", "detail_description", "card_status", "schedule", "details", "note"],
+  room_categories: ["sort_order"],
+};
 
 /** Колонки витрины услуги и что в них лежит у существующей услуги сразу после обновления */
 const SERVICE_SHOWCASE_COLUMNS: Record<string, string | null> = {
@@ -231,46 +246,63 @@ function checkUpdate(before: string, updated: string): boolean {
   const was = open(before, (db) => ({
     objects: schemaObjects(db),
     tables: tables(db),
-    serviceColumns: columns(db, "services"),
+    columns: Object.fromEntries(
+      Object.keys(ADDED_COLUMNS).map((t) => [t, tables(db).includes(t) ? columns(db, t) : []])
+    ) as Record<string, string[]>,
     data: new Map(tables(db).map((t) => [t, { cols: columns(db, t), ...rowsDigest(db, t, columns(db, t)) }])),
+    switched: tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_overrides'") > 0,
   }));
   // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
   // база после npm run dev), и тогда обновление обязано не изменить в нём ничего
   const addedTables = STORE_TABLES.filter((t) => !was.tables.includes(t));
-  const addedColumns = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !was.serviceColumns.includes(c));
+  const addedTo = Object.fromEntries(
+    Object.entries(ADDED_COLUMNS).map(([t, cols]) => [t, was.tables.includes(t) ? cols.filter((c) => !was.columns[t]!.includes(c)) : []])
+  ) as Record<string, string[]>;
+  const addedColumns = addedTo.services!;
+  const addedCount = Object.values(addedTo).reduce((n, cols) => n + cols.length, 0);
   console.log(
-    addedTables.length + addedColumns.length > 0
-      ? `  (источник до хранилища: обновление добавляет таблиц ${addedTables.length}, колонок services ${addedColumns.length})`
+    addedTables.length + addedCount > 0
+      ? `  (источник до хранилища: обновление добавляет таблиц ${addedTables.length}, колонок ${addedCount})`
       : "  (источник уже с хранилищем: проверяется, что обновление в нём ничего не меняет)"
   );
 
   open(updated, (db) => {
     const now = schemaObjects(db);
+    const altered = (key: string) => Object.entries(addedTo).some(([t, cols]) => key === `table ${t}` && cols.length > 0);
     const changed = [...was.objects]
-      .filter(([key, sql]) => !(key === "table services" && addedColumns.length > 0) && now.get(key) !== sql)
+      .filter(([key, sql]) => !altered(key) && now.get(key) !== sql)
       .map(([key]) => key);
     check("объекты схемы, бывшие до обновления, не изменились и не пропали", changed.length === 0, changed.join(", "));
 
-    if (addedColumns.length > 0) {
+    for (const [table, cols] of Object.entries(addedTo)) {
+      if (cols.length === 0) continue;
       // ALTER TABLE ADD COLUMN дописывает определение колонки перед закрывающей скобкой
       const flat = (sql: string | null | undefined) => (sql ?? "").replace(/\s+/g, " ").trim();
-      const head = flat(was.objects.get("table services")).replace(/\)$/, "").trim();
-      const servicesSql = flat(now.get("table services"));
+      const head = flat(was.objects.get(`table ${table}`)).replace(/\)$/, "").trim();
+      const sql = flat(now.get(`table ${table}`));
       check(
-        "определение services только дописано колонками витрины",
-        servicesSql.startsWith(head) && addedColumns.every((c) => servicesSql.slice(head.length).includes(c)),
-        servicesSql
+        `определение ${table} только дописано колонками (${cols.join(", ")})`,
+        sql.startsWith(head) && cols.every((c) => sql.slice(head.length).includes(c)),
+        sql
       );
     }
 
+    // Непереключённый источник: room_categories (пустую или от переноса этапа 4) переписывает
+    // переключение — её состав проверяет checkStoreEmpty. Переключённый — не меняется вовсе
+    const rewritten = was.switched ? [] : INIT_FILLED;
     let rows = 0;
     const differing: string[] = [];
     for (const [table, before] of was.data) {
+      if (rewritten.includes(table)) continue;
       const after = rowsDigest(db, table, before.cols);
       rows += after.count;
       if (after.count !== before.count || after.hash !== before.hash) differing.push(table);
     }
-    check(`строки старых таблиц не изменились (${was.data.size} таблиц, ${rows} строк)`, differing.length === 0, differing.join(", "));
+    check(
+      `строки старых таблиц не изменились (${was.data.size - rewritten.length} таблиц, ${rows} строк${rewritten.length ? "; категории переписывает переключение" : ""})`,
+      differing.length === 0,
+      differing.join(", ")
+    );
 
     const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
     check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
@@ -291,18 +323,31 @@ function checkUpdate(before: string, updated: string): boolean {
 
 /**
  * Таблицы хранилища есть; те, что появились только сейчас, пусты: наполняет их только явный
- * перенос (npm run content:bootstrap), а не инициализация
+ * перенос (npm run content:bootstrap), а не инициализация. Исключение — room_categories: её
+ * наполняет переключение (этап 5) категориями из конфига, и база после него переключена.
  */
 function checkStoreEmpty(db: Database.Database, created: string[]): void {
   const present = tables(db);
-  const absent = STORE_TABLES.filter((t) => !present.includes(t));
+  const absent = [...STORE_TABLES, ...HANDOFF_TABLES].filter((t) => !present.includes(t));
   check("все таблицы хранилища на месте", absent.length === 0, `нет: ${absent.join(", ")}`);
-  const filled = created.filter((t) => present.includes(t) && count(db, `SELECT COUNT(*) AS n FROM "${t}"`) > 0);
+  const untouched = created.filter((t) => !INIT_FILLED.includes(t));
+  const filled = untouched.filter((t) => present.includes(t) && count(db, `SELECT COUNT(*) AS n FROM "${t}"`) > 0);
   check(
-    `инициализация не наполняет новые таблицы хранилища (${created.length})`,
+    `инициализация не наполняет новые таблицы хранилища, кроме категорий (${untouched.length})`,
     filled.length === 0,
     `есть строки: ${filled.join(", ")}`
   );
+  if (present.includes("room_categories")) {
+    const ids = (db.prepare("SELECT id FROM room_categories WHERE status = 'published' ORDER BY sort_order, id").all() as { id: string }[])
+      .map((r) => r.id)
+      .join(",");
+    const expected = siteConfig.rooms.map((r) => r.id).join(",");
+    check("категории номеров переключены: все из конфига, по порядку", ids === expected, `в базе ${ids}, в конфиге ${expected}`);
+  }
+  if (present.includes("legacy_handoff")) {
+    const keys = (db.prepare("SELECT key FROM legacy_handoff ORDER BY key").all() as { key: string }[]).map((r) => r.key).join(",");
+    check("снимок и исходные значения переключения записаны", keys === "room_baseline,room_overrides", keys);
+  }
 }
 
 function checkIntegrity(db: Database.Database): void {
@@ -333,7 +378,7 @@ function checkFresh(): string | null {
 
 function checkSameStructure(fresh: string, updated: string): void {
   console.log("\nСтруктура хранилища у новой и обновлённой базы:");
-  for (const table of [...STORE_TABLES, "services"]) {
+  for (const table of [...STORE_TABLES, ...HANDOFF_TABLES, "services"]) {
     const a = open(fresh, (db) => structure(db, table));
     const b = open(updated, (db) => structure(db, table));
     check(table, a === b, `новая: ${a}\nобновлённая: ${b}`);
@@ -355,6 +400,8 @@ function checkFilled(updated: string): string | null {
   if (run.status !== 0) return null;
   const rows = open(filled, (db) => STORE_TABLES.reduce((n, t) => n + count(db, `SELECT COUNT(*) AS n FROM "${t}"`), 0));
   check("хранилище наполнено", rows > 0, "строк нет");
+  const photos = open(filled, (db) => count(db, "SELECT COUNT(*) AS n FROM room_category_media"));
+  check("перенос привязал фото к переключённым категориям", photos > 0, "фото категорий нет");
   return filled;
 }
 

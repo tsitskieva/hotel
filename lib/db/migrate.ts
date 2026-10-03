@@ -57,6 +57,13 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     ddl: "ALTER TABLE services ADD COLUMN details TEXT NOT NULL DEFAULT '[]'",
   },
   { table: "services", column: "note", ddl: "ALTER TABLE services ADD COLUMN note TEXT" },
+  // Порядок категорий (задача 20, этап 5). Значение у существующих строк выставляет переключение
+  // (lib/db/roomCategoriesHandoff.ts) из порядка в конфиге; код до этапа 5 колонку не знает.
+  {
+    table: "room_categories",
+    column: "sort_order",
+    ddl: "ALTER TABLE room_categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+  },
 ];
 
 /**

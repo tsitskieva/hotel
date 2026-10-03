@@ -14,15 +14,18 @@ const secondaryButton =
 /**
  * Карточка типа номера: администратор меняет цену, описание и снимает номер с продажи.
  * Структурные поля (фото, вместимость, количество номеров, удобства) показаны только для чтения —
- * они задаются в конфиге при настройке сайта под отель.
+ * они задаются при настройке сайта под отель; редактор категории — этап 6 задачи 20.
  */
 export function RoomOverrideForm({
   room,
   defaults,
 }: {
   room: ResolvedRoom;
-  /** Значения из конфига — их видно как «исходные» и к ним можно вернуться */
-  defaults: { pricePerNight: number; description: string };
+  /**
+   * Исходные значения, зафиксированные при переключении на базу: их видно как «исходные» и к
+   * ним можно вернуться. Нет — вернуться не к чему
+   */
+  defaults?: { pricePerNight: number; description: string };
 }) {
   const router = useRouter();
   const [price, setPrice] = useState(String(room.pricePerNight));
@@ -36,7 +39,8 @@ export function RoomOverrideForm({
   const priceValid = Number.isInteger(priceNumber) && priceNumber >= 0;
   const changed =
     priceNumber !== room.pricePerNight || description.trim() !== room.description || isActive !== room.isActive;
-  const isDefault = priceNumber === defaults.pricePerNight && description.trim() === defaults.description;
+  const isDefault =
+    defaults !== undefined && priceNumber === defaults.pricePerNight && description.trim() === defaults.description;
 
   async function save(next?: { pricePerNight: number | null; description: string | null; isActive: boolean }) {
     setSaving(true);
@@ -45,8 +49,8 @@ export function RoomOverrideForm({
 
     const body = next ?? {
       // Значение совпало с исходным — храним null, чтобы правка конфига снова подхватилась
-      pricePerNight: priceNumber === defaults.pricePerNight ? null : priceNumber,
-      description: description.trim() === defaults.description ? null : description.trim(),
+      pricePerNight: priceNumber === defaults?.pricePerNight ? null : priceNumber,
+      description: description.trim() === defaults?.description ? null : description.trim(),
       isActive,
     };
 
@@ -113,7 +117,7 @@ export function RoomOverrideForm({
             className={fieldClass}
           />
           <p className="text-xs opacity-60">
-            {isDefault ? "Как в исходных данных" : `Исходная: ${formatPrice(defaults.pricePerNight)}`}
+            {defaults && (isDefault ? "Как в исходных данных" : `Исходная: ${formatPrice(defaults.pricePerNight)}`)}
           </p>
         </div>
 
@@ -149,7 +153,7 @@ export function RoomOverrideForm({
         <button
           type="button"
           onClick={() => save({ pricePerNight: null, description: null, isActive })}
-          disabled={saving || (isDefault && !room.isCustomised)}
+          disabled={saving || !defaults || (isDefault && !room.isCustomised)}
           className={secondaryButton}
         >
           Вернуть исходные

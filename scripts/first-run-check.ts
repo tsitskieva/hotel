@@ -81,6 +81,29 @@ function readDb<T>(dbPath: string, read: (db: Database.Database) => T): T {
   }
 }
 
+/** Категории номеров после первого запуска: из конфига, по порядку, и база переключена (этап 5) */
+function checkRoomCategories(dbPath: string): void {
+  const state = readDb(dbPath, (db) => ({
+    rows: db.prepare("SELECT id, status, is_active, units_count, sort_order FROM room_categories ORDER BY sort_order, id").all() as {
+      id: string;
+      status: string;
+      is_active: number;
+      units_count: number;
+      sort_order: number;
+    }[],
+    handoff: (db.prepare("SELECT key FROM legacy_handoff ORDER BY key").all() as { key: string }[]).map((r) => r.key),
+  }));
+  const expected = siteConfig.rooms.map((r) => `${r.id}:${r.unitsCount}`).join(" ");
+  const actual = state.rows.map((r) => `${r.id}:${r.units_count}`).join(" ");
+  check(`категории номеров из конфига по порядку (${siteConfig.rooms.length})`, actual === expected, `в базе ${actual}`);
+  check(
+    "категории опубликованы и в продаже",
+    state.rows.every((r) => r.status === "published" && r.is_active === 1),
+    JSON.stringify(state.rows)
+  );
+  check("база переключена (снимок и исходные значения)", state.handoff.join(",") === "room_baseline,room_overrides", state.handoff.join(","));
+}
+
 const usersOf = (dbPath: string) =>
   readDb(dbPath, (db) => db.prepare("SELECT email, password_hash AS hash FROM users").all()) as {
     email: string;
@@ -111,6 +134,7 @@ async function checkEnsureAdmin(): Promise<void> {
   check("одна учётная запись из ADMIN_EMAIL", users.length === 1 && users[0].email === ADMIN.email, JSON.stringify(users.map((u) => u.email)));
   const services = readDb(dbPath, (db) => (db.prepare("SELECT COUNT(*) AS n FROM services").get() as { n: number }).n);
   check(`услуги из конфига (${siteConfig.services.length})`, services === siteConfig.services.length, `в базе ${services}`);
+  checkRoomCategories(dbPath);
 
   const again = await ensureAdmin(dbPath, { ADMIN_PASSWORD: "другой-пароль-после-первого-запуска" });
   const after = usersOf(dbPath);
@@ -127,6 +151,7 @@ async function checkEnsureAdmin(): Promise<void> {
   const failed = runs.filter((r) => r.code !== 0);
   check("все без ошибок", failed.length === 0, failed[0]?.out.split("\n").find((l) => /Error/.test(l)) ?? "");
   check("учётная запись одна", fs.existsSync(parallelDb) && usersOf(parallelDb).length === 1);
+  if (fs.existsSync(parallelDb)) checkRoomCategories(parallelDb);
 }
 
 // ── Сервер ────────────────────────────────────────────────────────────────────
@@ -195,6 +220,7 @@ function checkBuild(): void {
   check("сборка прошла", build.status === 0, out.split("\n").filter((l) => /Error|error/.test(l)).slice(0, 3).join(" | "));
   if (build.status !== 0) throw new Error("Без сборки сайт проверить нельзя.");
   check("учётная запись одна", fs.existsSync(dbPath) && usersOf(dbPath).length === 1);
+  if (fs.existsSync(dbPath)) checkRoomCategories(dbPath);
 }
 
 async function startServer(dbPath: string): Promise<void> {
@@ -254,7 +280,10 @@ async function checkSite(): Promise<void> {
   const signedIn = await login();
   check("вход в админку", signedIn.status === 200 && cookie !== "", String(signedIn.status));
 
-  const room = siteConfig.rooms[0];
+  // Категория, которую сайт показывает первой, — из базы, как её видит сервер
+  const room = readDb(dbPath, (db) =>
+    db.prepare("SELECT id FROM room_categories WHERE status = 'published' AND is_active = 1 ORDER BY sort_order, id LIMIT 1").get()
+  ) as { id: string };
   const checkIn = shiftDays(hotelToday(), 30);
   const booking = await request("POST", "/api/bookings", {
     roomId: room.id,

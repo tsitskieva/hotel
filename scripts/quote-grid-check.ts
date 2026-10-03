@@ -193,11 +193,11 @@ async function main() {
         process.exitCode = 2;
         return;
       }
-      // Только флаг продажи: цена и описание, переопределённые в админке, остаются как были
-      db.prepare(
-        `INSERT INTO room_overrides (room_id, is_active) VALUES (?, 0)
-         ON CONFLICT (room_id) DO UPDATE SET is_active = 0`
-      ).run(withdraw);
+      // Только флаг продажи — тем же путём, что «Снять с продажи» в админке; цена и описание
+      // остаются как были
+      const { saveRoomCore } = await import("@/lib/db/rooms");
+      const room = getRooms().find((r) => r.id === withdraw)!;
+      saveRoomCore(withdraw, { pricePerNight: room.pricePerNight, description: room.description, isActive: false });
     }
 
     const today = hotelDateOf(now);

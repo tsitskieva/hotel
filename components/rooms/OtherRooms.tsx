@@ -4,9 +4,9 @@ import { motion } from "motion/react";
 import { StayCarryLink } from "@/components/booking/StayCarryLink";
 import { OtherRoomCard } from "@/components/rooms/OtherRoomCard";
 import { fadeUpVariants, sectionRiseVariants } from "@/components/landing/motionVariants";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
-export function OtherRooms({ rooms }: { rooms: Room[] }) {
+export function OtherRooms({ rooms }: { rooms: ResolvedRoom[] }) {
   return (
     <motion.section
       variants={sectionRiseVariants}

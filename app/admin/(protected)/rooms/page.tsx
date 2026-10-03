@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { siteConfig } from "@/config/site.config";
 import { RoomOverrideForm } from "@/components/admin/rooms/RoomOverrideForm";
 import { requireSession } from "@/lib/auth/requireSession";
+import { getRoomBaseline } from "@/lib/db/rooms";
 import { getRooms } from "@/lib/rooms";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,8 @@ export default async function AdminRoomsPage() {
   }
 
   const rooms = getRooms();
+  // Исходные значения — зафиксированные при переключении на базу, а не текущий конфиг
+  const baseline = getRoomBaseline();
 
   return (
     <div className="flex flex-col gap-6">
@@ -27,16 +29,9 @@ export default async function AdminRoomsPage() {
         </p>
       </div>
 
-      {rooms.map((room) => {
-        const source = siteConfig.rooms.find((r) => r.id === room.id)!;
-        return (
-          <RoomOverrideForm
-            key={room.id}
-            room={room}
-            defaults={{ pricePerNight: source.pricePerNight, description: source.description }}
-          />
-        );
-      })}
+      {rooms.map((room) => (
+        <RoomOverrideForm key={room.id} room={room} defaults={baseline[room.id]} />
+      ))}
     </div>
   );
 }

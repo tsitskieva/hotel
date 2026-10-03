@@ -7,13 +7,13 @@ import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { imageMaskVariants } from "@/components/landing/motionVariants";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 export function RoomCollectionCard({
   room,
   variant,
 }: {
-  room: Room;
+  room: ResolvedRoom;
   variant: "featured" | "compact";
 }) {
   const { setSelectedRoomId, setStep, goToBooking } = useBooking();
@@ -38,14 +38,14 @@ export function RoomCollectionCard({
           isFeatured ? "lg:aspect-[2/1]" : "lg:aspect-[3/1]"
         }`}
       >
-        <Link href={`/rooms/${room.id}`} className="relative block w-full h-full">
+        <Link href={`/rooms/${room.slug}`} className="relative block w-full h-full">
           <Image src={room.photo} alt={room.name} fill unoptimized className="object-cover" />
         </Link>
       </motion.div>
 
       <div className={isFeatured ? "mt-2" : "mt-4"}>
         <h3 className={isFeatured ? "text-2xl md:text-3xl font-semibold" : "text-xl font-semibold"}>
-          <Link href={`/rooms/${room.id}`} className="hover:text-accent transition">
+          <Link href={`/rooms/${room.slug}`} className="hover:text-accent transition">
             {room.name}
           </Link>
         </h3>
@@ -62,7 +62,7 @@ export function RoomCollectionCard({
 
           <div className="flex items-center gap-4">
             <Link
-              href={`/rooms/${room.id}`}
+              href={`/rooms/${room.slug}`}
               className="text-sm opacity-70 hover:opacity-100 hover:text-accent transition"
             >
               О номере →

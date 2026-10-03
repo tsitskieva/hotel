@@ -79,9 +79,12 @@ CREATE TABLE IF NOT EXISTS guest_emails (
 
 CREATE INDEX IF NOT EXISTS idx_guest_emails_booking ON guest_emails(booking_id, id);
 
--- Что администратор поменял у типа номера. Структура номера (фото, галерея, удобства,
--- вместимость, количество номеров) остаётся в config/site.config.ts: её через админку не меняют.
--- Нет строки или NULL в колонке — берётся значение из конфига (см. lib/rooms.ts).
+-- Правки цены, описания и продажи категории в формате кода до задачи 20, этап 5. Сайт её больше
+-- не читает: источник — room_categories. Новый код пишет сюда те же три поля конкретными
+-- значениями (зеркало), чтобы откат на старый код показал то же, что новый, а правки, которые
+-- старый код сделает до перезапуска или после отката, при следующем открытии базы переносятся
+-- в room_categories (lib/db/roomCategoriesHandoff.ts). Удаляется на этапе 12.
+-- В старом коде: нет строки или NULL в колонке — значение из конфига.
 CREATE TABLE IF NOT EXISTS room_overrides (
   room_id         TEXT PRIMARY KEY,
   price_per_night INTEGER,
@@ -157,11 +160,12 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 -- ── Задача 20, этап 3: хранилище управляемого содержимого ────────────────────────────────
--- Таблицы ниже никто не читает: сайт и админка работают по конфигу, room_overrides и services
--- как раньше. Наполняет их только явный перенос текущего отеля (этап 4, npm run content:bootstrap),
--- а не создание базы и не первый запуск; переключение чтения — следующие этапы. Поэтому здесь
--- нет внешних ключей на bookings и из bookings: старый код, сиды и задача 11 пишут брони, не
--- зная этих таблиц.
+-- С этапа 5 сайт, админка и бронирование читают ядро категорий из room_categories; её строки
+-- при открытии базы создаёт и переключает lib/db/roomCategoriesHandoff.ts. Остальные таблицы
+-- ниже пока никто не читает: фото, удобства и «Главное в номере» идут из конфига до этапов 11,
+-- 7 и 8, витрина услуг — до этапов 9–10; наполняет их только явный перенос (этап 4,
+-- npm run content:bootstrap). Здесь нет внешних ключей на bookings и из bookings: старый код,
+-- сиды и задача 11 пишут брони, не зная этих таблиц.
 --
 -- Наборы значений (status, source, ключи групп, блоков, бейджей) не ограничены CHECK по той же
 -- причине, что bookings.status: набор живёт в коде, расширение не должно требовать пересборки.
@@ -228,7 +232,12 @@ CREATE TABLE IF NOT EXISTS room_categories (
   feature_text     TEXT,
   feature_media_id INTEGER REFERENCES media(id),
   created_at       TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at       TEXT
+  updated_at       TEXT,
+  -- Порядок категорий в админке, шахматке, форме брони и везде, где нет своей сортировки
+  -- (этап 5; у категорий из конфига — их порядок в конфиге). «Рекомендуемые» на сайте —
+  -- sort_priority, а без него — этот порядок. Последней колонкой: на старой базе её добавляет
+  -- lib/db/migrate.ts, и порядок колонок новой и обновлённой базы должен совпасть.
+  sort_order       INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_room_categories_slug ON room_categories(slug) WHERE slug IS NOT NULL;
@@ -307,3 +316,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_service
   ON showcase_placements(block, group_key, service_id) WHERE service_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_hotel_amenity
   ON showcase_placements(block, group_key, hotel_amenity_id) WHERE hotel_amenity_id IS NOT NULL;
+
+-- Передача данных от кода до переключения (задача 20, этап 5; lib/db/roomCategoriesHandoff.ts).
+-- Строка 'room_overrides' — снимок room_overrides, каким его в последний раз оставил новый код;
+-- отличие от снимка значит правку старого кода (сборка, пока работает старый релиз, или откат),
+-- и она переносится в room_categories. Есть строка — база переключена, конфиг ядро категорий
+-- больше не задаёт. Строка 'room_baseline' — исходные цена и описание категорий на момент
+-- переключения: к ним возвращает «Вернуть исходные»; после записи не меняется. value — JSON.
+-- Удаляется на этапе 12 вместе с room_overrides.
+CREATE TABLE IF NOT EXISTS legacy_handoff (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

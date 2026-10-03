@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -6,7 +6,6 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { siteConfig } from "@/config/site.config";
 import { hashPassword } from "@/lib/auth/password";
 import { hotelToday, shiftDays } from "@/lib/dates";
 import { roomHoldCondition } from "@/lib/roomHold";
@@ -186,17 +185,20 @@ function stopServer(): void {
 
 // ── Данные проверки ───────────────────────────────────────────────────────────
 
-/** Категория в продаже с наименьшим числом номеров: последний номер занимается быстрее всего */
+/**
+ * Категория в продаже с наименьшим числом номеров: последний номер занимается быстрее всего.
+ * Из room_categories — того, что читает сервер (копия к этому моменту поднята, см. main).
+ */
 function pickRoom(): { id: string; units: number } {
-  const inactive = new Set(
-    (db.prepare("SELECT room_id FROM room_overrides WHERE is_active = 0").all() as { room_id: string }[]).map(
-      (r) => r.room_id
+  const room = db
+    .prepare(
+      `SELECT id, units_count FROM room_categories
+       WHERE status = 'published' AND is_active = 1
+       ORDER BY units_count, sort_order, id LIMIT 1`
     )
-  );
-  const rooms = siteConfig.rooms.filter((r) => !inactive.has(r.id));
-  if (rooms.length === 0) throw new Error("Нет ни одной категории в продаже — проверять нечего.");
-  const room = rooms.reduce((a, b) => (b.unitsCount < a.unitsCount ? b : a));
-  return { id: room.id, units: room.unitsCount };
+    .get() as { id: string; units_count: number } | undefined;
+  if (!room) throw new Error("Нет ни одной категории в продаже — проверять нечего.");
+  return { id: room.id, units: room.units_count };
 }
 
 let ROOM = { id: "", units: 0 };
@@ -422,6 +424,13 @@ async function main() {
   const source = new Database(SOURCE, { readonly: true });
   await source.backup(COPY);
   source.close();
+  // Поднять копию так же, как при выкладке: схема, миграции и переключение категорий номеров
+  // (задача 20, этап 5) — без этого на копии базы до этапа 5 категорий ещё нет
+  const prepared = spawnSync(path.join(process.cwd(), "node_modules", ".bin", "tsx"), ["scripts/ensure-admin.ts"], {
+    encoding: "utf-8",
+    env: { ...process.env, DATABASE_PATH: COPY, ADMIN_EMAIL: "", ADMIN_PASSWORD: "" },
+  });
+  if (prepared.status !== 0) throw new Error(`Копия базы не поднялась: ${prepared.stderr}`);
 
   db = new Database(COPY);
   // Только тестовый администратор с одноразовым паролем. Заводится здесь, а не сервером при

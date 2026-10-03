@@ -9,7 +9,6 @@
  * к конкретным частям и останавливает только прогон, в который они входят.
  */
 export const PARTS = [
-  "rooms",
   "room_photos",
   "room_amenities",
   "room_feature",

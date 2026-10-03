@@ -13,7 +13,8 @@ import {
 
 /**
  * Желаемое состояние новой модели (задача 20, этап 4): из конфига, решений владельца и того,
- * что сейчас лежит в старых таблицах (room_overrides, services). Чистая функция: ничего не
+ * что сейчас лежит в старой таблице services. Ядро категорий (часть `rooms`) удалено на этапе 5:
+ * категории создаёт и переключает lib/db/roomCategoriesHandoff.ts. Чистая функция: ничего не
  * пишет, соединение только читает. Не импортирует `@/lib/db` — вызывать её можно и там, где
  * lib/db.ts ещё не готов (правило задачи 19).
  *
@@ -24,7 +25,7 @@ import {
 /** Ключи групп удобств номера: фиксированный набор первой версии (этап 2) */
 const AMENITY_GROUP_KEYS = ["comfort", "bathroom", "tech", "service"] as const;
 
-const ROOM_PARTS: readonly Part[] = ["rooms", "room_photos", "room_feature", "room_amenities"];
+const ROOM_PARTS: readonly Part[] = ["room_photos", "room_feature", "room_amenities"];
 const PLACEMENT_PARTS: readonly Part[] = ["placements_featured", "placements_catalog", "placements_home"];
 const SHOWCASE_PARTS: readonly Part[] = ["service_showcase", "hotel_amenities", ...PLACEMENT_PARTS];
 const PLACEMENT_PART: Record<ShowcaseBlock, Part> = {
@@ -59,12 +60,6 @@ export interface ContentSources {
   decisions: ContentDecisions;
 }
 
-export interface LegacyOverride {
-  pricePerNight: number | null;
-  description: string | null;
-  isActive: boolean;
-}
-
 export interface LegacyService {
   id: string;
   name: string;
@@ -73,7 +68,6 @@ export interface LegacyService {
 }
 
 export interface LegacySnapshot {
-  overrides: Map<string, LegacyOverride>;
   services: LegacyService[];
 }
 
@@ -81,34 +75,6 @@ export interface DesiredMedia {
   path: string;
   alt: string | null;
   focal: string | null;
-}
-
-/** Колонки room_categories, которыми владеет часть `rooms` (всё, кроме feature_*) */
-export interface DesiredCategory {
-  id: string;
-  slug: string;
-  status: "published";
-  is_active: 0 | 1;
-  published_at: null;
-  name: string;
-  description: string;
-  long_description: string;
-  additional_note: string;
-  tagline: string;
-  story_heading: string;
-  capacity: number;
-  area: number;
-  layout_detail: string;
-  layout_label: string;
-  highlight: string;
-  signature_value: string;
-  signature_label: string;
-  context_label: string;
-  key_features: string;
-  catalog_group: string | null;
-  sort_priority: number | null;
-  price_per_night: number;
-  units_count: number;
 }
 
 export interface DesiredFeature {
@@ -167,7 +133,6 @@ export interface LedgerEntry {
 }
 
 export interface DesiredModel {
-  categories: DesiredCategory[];
   photos: { categoryId: string; paths: string[] }[];
   features: DesiredFeature[];
   amenities: DesiredAmenity[];
@@ -181,26 +146,10 @@ export interface DesiredModel {
   notes: string[];
 }
 
-interface OverrideRow {
-  room_id: string;
-  price_per_night: number | null;
-  description: string | null;
-  is_active: number;
-}
-
 /** Снимок старых таблиц — то, что сейчас действует на сайте и в админке */
 export function readLegacy(db: Database.Database): LegacySnapshot {
-  const overrides = db.prepare("SELECT room_id, price_per_night, description, is_active FROM room_overrides").all() as OverrideRow[];
   const services = db.prepare("SELECT id, name, description FROM services ORDER BY sort_order, created_at, id").all() as LegacyService[];
-  return {
-    overrides: new Map(
-      overrides.map((row) => [
-        row.room_id,
-        { pricePerNight: row.price_per_night, description: row.description, isActive: Boolean(row.is_active) },
-      ])
-    ),
-    services,
-  };
+  return { services };
 }
 
 /** Сравнение текстов «то же ли это слово»: регистр и пробелы по краям не различают сущности */
@@ -264,8 +213,7 @@ class MediaRegistry {
   }
 }
 
-function deriveRooms(rooms: Room[], legacy: LegacySnapshot, media: MediaRegistry, reasons: Refusals, notes: string[]) {
-  const categories: DesiredCategory[] = [];
+function deriveRooms(rooms: Room[], media: MediaRegistry, reasons: Refusals) {
   const photos: DesiredModel["photos"] = [];
   const features: DesiredFeature[] = [];
   const seen = new Set<string>();
@@ -274,36 +222,6 @@ function deriveRooms(rooms: Room[], legacy: LegacySnapshot, media: MediaRegistry
     if (seen.has(room.id)) reasons.add(ROOM_PARTS, `категория ${room.id} указана в конфиге дважды`);
     seen.add(room.id);
 
-    // Действующее значение — как в lib/rooms.ts: правка администратора, иначе конфиг
-    const override = legacy.overrides.get(room.id);
-    categories.push({
-      id: room.id,
-      // Публичный адрес сейчас /rooms/<id>: slug равен id, чтобы он не изменился
-      slug: room.id,
-      status: "published",
-      is_active: (override?.isActive ?? true) ? 1 : 0,
-      // Момент публикации неизвестен — не выдумывается (как confirmed_at у старых броней)
-      published_at: null,
-      name: room.name,
-      description: override?.description ?? room.description,
-      long_description: room.longDescription,
-      additional_note: room.additionalNote,
-      tagline: room.tagline,
-      story_heading: room.storyHeading,
-      capacity: room.capacity,
-      area: room.area,
-      layout_detail: room.layoutDetail,
-      layout_label: room.layoutLabel,
-      highlight: room.highlight,
-      signature_value: room.signature.value,
-      signature_label: room.signature.label,
-      context_label: room.contextLabel,
-      key_features: JSON.stringify(room.keyFeatures),
-      catalog_group: room.group ?? null,
-      sort_priority: room.sortPriority ?? null,
-      price_per_night: override?.pricePerNight ?? room.pricePerNight,
-      units_count: room.unitsCount,
-    });
 
     // Сайт показывает [photo, ...gallery]; подпись выводится из названия номера — alt пустой
     const paths = [room.photo, ...room.gallery].filter((p) => p);
@@ -330,10 +248,7 @@ function deriveRooms(rooms: Room[], legacy: LegacySnapshot, media: MediaRegistry
     }
   }
 
-  for (const id of legacy.overrides.keys()) {
-    if (!seen.has(id)) notes.push(`правка администратора для категории ${id}, которой нет в конфиге: сайт её не применяет, перенос тоже`);
-  }
-  return { categories, photos, features };
+  return { photos, features };
 }
 
 function deriveAmenities(rooms: Room[], reasons: Refusals) {
@@ -781,7 +696,7 @@ export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, par
   const notes: string[] = [];
   const media = new MediaRegistry(reasons);
 
-  const rooms = deriveRooms(sources.rooms, legacy, media, reasons, notes);
+  const rooms = deriveRooms(sources.rooms, media, reasons);
   const amenities = deriveAmenities(sources.rooms, reasons);
   const showcase = deriveShowcase(sources, legacy, media, reasons);
 

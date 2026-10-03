@@ -14,26 +14,23 @@ import { OtherRooms } from "@/components/rooms/OtherRooms";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
-import { getActiveRooms } from "@/lib/rooms";
+import { getActiveRoomBySlug, getActiveRooms } from "@/lib/rooms";
 
 
 // Цены и состав номеров меняются в админке — страница собирается на каждый запрос,
-// иначе гость видел бы цены, вмороженные в сборку.
+// иначе гость видел бы цены, вмороженные в сборку. Поэтому и generateStaticParams нет:
+// список категорий живёт в базе, а не в сборке.
 export const dynamic = "force-dynamic";
-
-export function generateStaticParams() {
-  return siteConfig.rooms.map((room) => ({ roomId: room.id }));
-}
 
 export async function generateMetadata({
   params,
 }: {
-  params: Promise<{ roomId: string }>;
+  params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { roomId } = await params;
+  const { slug } = await params;
   // Снятый с продажи номер отдаёт страницу «не найдено» — и заголовок вкладки ей под стать,
   // а не название номера, которого для гостя нет
-  const room = getActiveRooms().find((r) => r.id === roomId);
+  const room = getActiveRoomBySlug(slug);
   return {
     title: room
       ? `${room.name} — ${siteConfig.business.name}`
@@ -41,11 +38,11 @@ export async function generateMetadata({
   };
 }
 
-export default async function RoomPage({ params }: { params: Promise<{ roomId: string }> }) {
-  const { roomId } = await params;
+export default async function RoomPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
   const rooms = getActiveRooms();
-  // Снятый с продажи номер для гостя не существует
-  const room = rooms.find((r) => r.id === roomId);
+  // Адрес — slug категории; снятый с продажи номер для гостя не существует
+  const room = rooms.find((r) => r.slug === slug);
 
   if (!room) {
     notFound();

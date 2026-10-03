@@ -15,8 +15,9 @@ import { PARTS, type Part } from "@/lib/contentBootstrap/types";
  * начинает читать или писать её данные в новой модели, — в том же коммите, где переключается,
  * после финального прогона этой части:
  *
- *   rooms                — строки room_categories, все колонки кроме feature_*   → этап 5
- *   room_photos          — room_category_media                                  → 5 или 11
+ *   rooms                — удалена на этапе 5: строки room_categories создаёт и переключает
+ *                          lib/db/roomCategoriesHandoff.ts при открытии базы
+ *   room_photos          — room_category_media                                  → этап 11
  *   room_amenities       — amenities, room_category_amenities                   → 7
  *   room_feature         — колонки feature_* в room_categories                  → 8
  *   service_showcase     — колонки витрины services, service_media              → 9
@@ -52,33 +53,6 @@ export interface SyncResult {
   model: DesiredModel;
 }
 
-/** Колонки room_categories части `rooms` — всё, кроме feature_*, created_at, updated_at */
-const CATEGORY_COLUMNS = [
-  "slug",
-  "status",
-  "is_active",
-  "published_at",
-  "name",
-  "description",
-  "long_description",
-  "additional_note",
-  "tagline",
-  "story_heading",
-  "capacity",
-  "area",
-  "layout_detail",
-  "layout_label",
-  "highlight",
-  "signature_value",
-  "signature_label",
-  "context_label",
-  "key_features",
-  "catalog_group",
-  "sort_priority",
-  "price_per_night",
-  "units_count",
-] as const;
-
 const SHOWCASE_COLUMNS = ["display_name", "detail_description", "card_status", "schedule", "details", "note"] as const;
 const HOTEL_AMENITY_COLUMNS = ["description", "detail_description", "media_id", "card_status", "schedule", "details", "note"] as const;
 
@@ -92,8 +66,8 @@ const REQUIRED_TABLES = [
   "service_media",
   "hotel_amenities",
   "showcase_placements",
-  "room_overrides",
   "services",
+  "legacy_handoff",
 ];
 
 type Row = Record<string, unknown>;
@@ -110,8 +84,15 @@ export function assertSchema(db: Database.Database): void {
   const missingColumns = SHOWCASE_COLUMNS.filter((c) => !columns.has(c));
   if (missing.length + missingColumns.length > 0) {
     throw new BootstrapRefusal([
-      `в базе нет структуры этапа 3 (${[...missing, ...missingColumns.map((c) => `services.${c}`)].join(", ")}); ` +
+      `в базе нет структуры этапов 3–5 (${[...missing, ...missingColumns.map((c) => `services.${c}`)].join(", ")}); ` +
         "сначала обновите её обычным запуском: npm run db:ensure-admin",
+    ]);
+  }
+  // Фото, удобства и «Главное в номере» привязываются к категориям, которые с этапа 5 создаёт
+  // переключение при открытии базы — без него этим частям не к чему привязываться
+  if (!db.prepare("SELECT 1 FROM legacy_handoff WHERE key = 'room_overrides'").get()) {
+    throw new BootstrapRefusal([
+      "категории номеров в базе ещё не переключены (этап 5); сначала обычный запуск: npm run db:ensure-admin",
     ]);
   }
 }
@@ -207,44 +188,11 @@ function syncOrderedLinks(
   });
 }
 
-function syncRooms(w: Writer, model: DesiredModel) {
-  const desiredIds = new Set(model.categories.map((c) => c.id));
-  for (const category of model.categories) {
-    const row = w.db.prepare("SELECT * FROM room_categories WHERE id = ?").get(category.id) as Row | undefined;
-    if (!row) {
-      const columns = ["id", ...CATEGORY_COLUMNS];
-      w.db
-        .prepare(`INSERT INTO room_categories (${columns.join(", ")}) VALUES (${columns.map((c) => `@${c}`).join(", ")})`)
-        .run(category);
-      w.count("room_categories", "inserted");
-      continue;
-    }
-    const differ = CATEGORY_COLUMNS.filter((c) => row[c] !== category[c]);
-    if (differ.length > 0) {
-      w.db
-        .prepare(`UPDATE room_categories SET ${differ.map((c) => `${c} = @${c}`).join(", ")} WHERE id = @id`)
-        .run(Object.fromEntries([["id", category.id], ...differ.map((c) => [c, category[c]])]));
-      w.count("room_categories", "updated");
-    }
-  }
-
-  // Категории, которой больше нет в конфиге: удаление уносит каскадом фото, удобства и
-  // «Главное в номере» — поэтому только в прогоне, где все эти части участвуют
-  for (const id of w.existingCategories()) {
-    if (desiredIds.has(id)) continue;
-    if (!w.has("room_photos", "room_amenities", "room_feature")) {
-      w.warnings.push(`категории ${id} нет в конфиге, но без частей фото/удобств/«Главного» её не удаляю`);
-      continue;
-    }
-    w.db.prepare("DELETE FROM room_categories WHERE id = ?").run(id);
-    w.count("room_categories", "deleted");
-  }
-}
-
 function configCategories(w: Writer, model: DesiredModel, what: string): Set<string> {
   const existing = w.existingCategories();
   const present = new Set<string>();
-  for (const { id } of model.categories) {
+  // По одной записи фото на каждую категорию конфига
+  for (const { categoryId: id } of model.photos) {
     if (existing.has(id)) present.add(id);
     else w.warnings.push(`${what}: категории ${id} нет в новой модели — не создаю, пропускаю`);
   }
@@ -496,7 +444,6 @@ function syncInto(db: Database.Database, sources: ContentSources, parts: Set<Par
   const model = deriveModel(sources, readLegacy(db), parts);
   const w = new Writer(db, parts);
 
-  if (parts.has("rooms")) syncRooms(w, model);
   if (parts.has("room_photos")) syncRoomPhotos(w, model);
   if (parts.has("room_feature")) syncRoomFeature(w, model);
   if (parts.has("room_amenities")) syncRoomAmenities(w, model);
@@ -516,8 +463,8 @@ function syncInto(db: Database.Database, sources: ContentSources, parts: Set<Par
 }
 
 /**
- * Одна транзакция BEGIN IMMEDIATE: блокировка записи берётся сразу, снимок room_overrides и
- * services читается под ней — правка админки не проскочит между чтением и записью. Отказ на
+ * Одна транзакция BEGIN IMMEDIATE: блокировка записи берётся сразу, снимок services читается
+ * под ней — правка админки не проскочит между чтением и записью. Отказ на
  * любом шаге откатывает всё: частично записанного результата не бывает.
  */
 export function runSync(db: Database.Database, sources: ContentSources, parts: Iterable<Part> = PARTS): SyncResult {

@@ -18,6 +18,7 @@
     "check:first-run": "tsx scripts/first-run-check.ts",
     "check:schema": "tsx scripts/schema-check.ts",
     "check:content": "tsx scripts/content-check.ts",
+    "check:rooms": "tsx scripts/rooms-handoff-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",

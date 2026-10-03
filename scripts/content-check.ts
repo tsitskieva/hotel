@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import Database from "better-sqlite3";
-import { BootstrapRefusal, sameText, type ContentSources, type LegacyOverride } from "@/lib/contentBootstrap/derive";
+import { BootstrapRefusal, sameText, type ContentSources } from "@/lib/contentBootstrap/derive";
 import { dumpModel, type ModelDump } from "@/lib/contentBootstrap/dump";
 import { configSources } from "@/lib/contentBootstrap/sources";
 import { PARTS, runSync, type Part } from "@/lib/contentBootstrap/sync";
 import type { ContentDecisions, CoverField, TextFate } from "@/lib/contentBootstrap/types";
+import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
 /**
@@ -18,19 +19,25 @@ import type { ResolvedRoom, Room } from "@/types";
  *   npm run check:content                                # источник — data/hotel.db
  *   DATABASE_PATH=/путь/base.db npm run check:content    # другая существующая база
  *
+ * Ядро категорий номеров с этапа 5 не часть команды: его создаёт и переключает открытие базы
+ * (lib/db/roomCategoriesHandoff.ts; своя проверка — npm run check:rooms). Здесь база «до
+ * переноса» — переключённая база без данных частей, а ядро категорий — то, что части обязаны
+ * не трогать.
+ *
  * Проверяет, на копиях во временной папке ОС (РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ):
  * 1. обратная сборка: из новой модели собираются номера, «Ключевые услуги», список и «Сервис и
- *    забота» и сравниваются со старым runtime (getRooms) и конфигом — поля, действующие цены,
+ *    забота» и сравниваются с runtime (getRooms) и конфигом — поля, действующие цены,
  *    порядок фото, удобств и размещений, alt, id; каждая строка источника либо хранится, либо
  *    её смысл лежит в заявленных решением полях; услуга и возможность отеля не дублируются;
- * 2. старые данные (все прежние таблицы и основные колонки services) не меняются, а старый
- *    runtime (номера, услуги) отвечает так же, как до переноса;
+ * 2. прежние данные (все прежние таблицы, основные колонки services и ядро категорий) не
+ *    меняются, а runtime (номера, услуги) отвечает так же, как до переноса;
  * 3. повтор — ноль изменений; `--check`, `--report` и запуск без `--apply` ничего не пишут;
- * 4. база с правками администратора; правка после переноса доходит повторным прогоном;
+ *    части `rooms` нет;
+ * 4. база с правками администратора: перенос их не трогает;
  * 5. новая база (db:ensure-admin на пустой папке);
  * 6. грязные состояния и частичный перенос сходятся к чистому результату;
  * 7. независимость частей: «переключённую» часть остальные не трогают и не воссоздают;
- *    одна часть не меняет данных других;
+ *    одна часть не меняет данных других и ядра категорий;
  * 8. другой отель: другие числа категорий, фото, удобств, карточек, групп и пунктов;
  * 9. недопустимые источники — отказ без единой записи;
  * 10. чувствительность: каждая намеренная порча новой модели ловится обратной сборкой.
@@ -105,9 +112,20 @@ function tableNames(db: Database.Database): string[] {
   );
 }
 
-/** Всё, что было до новой модели: прежние таблицы, основные колонки services, объекты схемы */
+/** Колонки ядра категорий — их ведёт переключение и админка, части команды их не пишут */
+const CATEGORY_CORE = [
+  "id", "slug", "status", "is_active", "published_at", "name", "description", "long_description", "additional_note",
+  "tagline", "story_heading", "capacity", "area", "layout_detail", "layout_label", "highlight", "signature_value",
+  "signature_label", "context_label", "key_features", "catalog_group", "sort_priority", "price_per_night", "units_count",
+  "sort_order", "created_at", "updated_at",
+];
+
+/**
+ * Всё, что было до новой модели или ведётся не командой: прежние таблицы, основные колонки
+ * services, ядро категорий, объекты схемы
+ */
 function legacyDigest(db: Database.Database): string {
-  const parts: [string, string][] = [];
+  const parts: [string, string][] = [["room_categories", digestTable(db, "room_categories", CATEGORY_CORE)]];
   for (const table of tableNames(db)) {
     if (STORE_TABLES.includes(table)) continue;
     if (table === "services") parts.push([table, digestTable(db, table, SERVICE_CORE)]);
@@ -149,7 +167,7 @@ interface RuntimeView {
   activeServices: string[];
 }
 
-/** Что отвечает старый runtime на этой базе — тем самым кодом, что у сайта */
+/** Что отвечает runtime на этой базе — тем самым кодом, что у сайта */
 function runtime(dbPath: string): RuntimeView {
   const code = `Promise.all([import("@/lib/rooms"), import("@/lib/db/services")]).then(([r, s]) =>
     process.stdout.write("\\n" + JSON.stringify({ rooms: r.getRooms(), activeRooms: r.getActiveRooms().map((x) => x.id),
@@ -174,6 +192,12 @@ function cli(args: string[]): { code: number; out: string } {
   return { code: result.status ?? 1, out: `${result.stdout}${result.stderr}` };
 }
 
+interface LegacyOverride {
+  pricePerNight: number | null;
+  description: string | null;
+  isActive: boolean;
+}
+
 function readOverrides(db: Database.Database): Map<string, LegacyOverride> {
   const rows = db.prepare("SELECT room_id, price_per_night, description, is_active FROM room_overrides").all() as {
     room_id: string;
@@ -186,17 +210,62 @@ function readOverrides(db: Database.Database): Map<string, LegacyOverride> {
   );
 }
 
-/** То же, что lib/rooms.ts getRooms, для конфига, которого нет в site.config.ts (другой отель) */
-function resolveRooms(rooms: Room[], overrides: Map<string, LegacyOverride>): ResolvedRoom[] {
+/**
+ * Что показывал сайт до этапа 5 для этого конфига и правок (выражение старого lib/rooms.ts) —
+ * независимая сверка того, что переключение перенесло ядро без потерь
+ */
+function legacyRooms(rooms: Room[], overrides: Map<string, LegacyOverride>): ResolvedRoom[] {
   return rooms.map((room) => {
     const o = overrides.get(room.id);
     return {
       ...room,
+      slug: room.id,
       pricePerNight: o?.pricePerNight ?? room.pricePerNight,
       description: o?.description ?? room.description,
       isActive: o?.isActive ?? true,
       isCustomised: Boolean(o && (o.pricePerNight !== null || o.description !== null)),
     };
+  });
+}
+
+/** Номера, как их покажет сайт с этим конфигом: ядро — из базы, остальное — из конфига */
+function roomsOf(db: Database.Database, rooms: Room[]): ResolvedRoom[] {
+  return rooms.map((room) => {
+    const row = db.prepare("SELECT slug, price_per_night, description, is_active FROM room_categories WHERE id = ?").get(room.id) as
+      | { slug: string; price_per_night: number; description: string; is_active: number }
+      | undefined;
+    return {
+      ...room,
+      slug: row?.slug ?? room.id,
+      pricePerNight: row?.price_per_night ?? room.pricePerNight,
+      description: row?.description ?? room.description,
+      isActive: row ? row.is_active === 1 : true,
+      isCustomised: false,
+    };
+  });
+}
+
+/** Ядро категорий без колонок частей — для сравнения «части его не трогают» */
+function coreOf(d: ModelDump): unknown {
+  return d.categories.map((c) => Object.fromEntries(CATEGORY_CORE.map((k) => [k, c[k]])));
+}
+
+/** Сбросить новую модель до состояния «переключено, частей нет»: ядро категорий остаётся */
+function stripParts(db: Database.Database): void {
+  for (const t of [...STORE_TABLES].reverse()) {
+    if (t === "room_categories") {
+      db.exec("UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL");
+    } else db.exec(`DELETE FROM ${t}`);
+  }
+  db.exec("UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL");
+}
+
+/** Новая база другого отеля: категории переключены из его конфига, частей нет */
+function switchedFor(dbPath: string, rooms: Room[]): void {
+  withDb(dbPath, (db) => {
+    stripParts(db);
+    db.exec("DELETE FROM room_categories; DELETE FROM legacy_handoff");
+    handoffRoomCategories(db, rooms);
   });
 }
 
@@ -472,7 +541,6 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 // ── части: что каждой принадлежит ─────────────────────────────────────────────
 
 const SLICES: Record<Part, (d: ModelDump) => unknown> = {
-  rooms: (d) => d.categories.map(({ photos, amenities, feature, ...rest }) => (void photos, void amenities, void feature, rest)),
   room_photos: (d) => d.categories.map((c) => [c.id, c.photos]),
   room_amenities: (d) => [d.amenities, d.categories.map((c) => [c.id, c.amenities])],
   room_feature: (d) => d.categories.map((c) => [c.id, c.feature]),
@@ -489,8 +557,6 @@ function corrupt(part: Part, d: ModelDump): string {
   const ha = d.hotelAmenities[0]?.name ?? "";
   const svc = d.services.find((s) => s.display_name !== null)?.id ?? d.services[0]!.id;
   switch (part) {
-    case "rooms":
-      return `UPDATE room_categories SET tagline = 'испорчено', price_per_night = 1, status = 'draft' WHERE id = ${q(cat)}`;
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(cat)};
               DELETE FROM room_category_media WHERE category_id = ${q(cat)} AND sort_order = 100`;
@@ -519,11 +585,6 @@ function ownerEdit(part: Part, d: ModelDump): string {
   const first = d.categories[0]!.id;
   const last = d.categories[d.categories.length - 1]!.id;
   switch (part) {
-    case "rooms":
-      // Владелец удалил категорию, создал новую и поменял существующую
-      return `DELETE FROM room_categories WHERE id = ${q(last)};
-              INSERT INTO room_categories (id, name) VALUES ('room_owner1', 'Новая владельца');
-              UPDATE room_categories SET name = 'Своё имя', price_per_night = 99999 WHERE id = ${q(first)}`;
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(first)}`;
     case "room_amenities":
@@ -695,33 +756,36 @@ async function main() {
     return;
   }
 
-  // База до переноса: копия источника, поднятая обычным запуском (схема этапа 3), без новой модели
+  // База до переноса: копия источника, поднятая обычным запуском — схема и переключённые
+  // категории (этап 5), без данных частей
   console.log(`\nИсходная база (копия ${SOURCE}):`);
   const raw = await clone(SOURCE, "source");
+  const rawOverrides = withDb(raw, readOverrides);
   const up = init(raw, false);
   check("копия поднимается без ошибок", up.code === 0 && up.stderr === "", up.stderr);
-  withDb(raw, (db) => {
-    // Источник мог быть уже наполнен — исходное состояние без новой модели; порядок — по внешним ключам
-    for (const t of [...STORE_TABLES].reverse()) db.exec(`DELETE FROM ${t}`);
-    db.exec("UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL");
-  });
+  // Источник мог быть уже наполнен — исходное состояние без данных частей; порядок — по внешним ключам
+  withDb(raw, stripParts);
   const base = await clone(raw, "base");
   const runtimeBefore = runtime(await clone(base, "runtime-before"));
   const legacyBefore = withDb(base, legacyDigest);
+  // Источник мог быть переключён раньше и с тех пор правиться в админке — тогда сверять не с чем
+  const sourceSwitched = withDb(base, (db) => db.prepare("SELECT updated_at FROM room_categories WHERE updated_at IS NOT NULL").get() !== undefined);
+  if (!sourceSwitched) {
+    check(
+      "переключённые категории совпадают с тем, что показывал сайт до этапа 5",
+      isDeepStrictEqual(legacyRooms(configSources.rooms, rawOverrides), runtimeBefore.rooms)
+    );
+  }
 
   // 1–3. перенос, обратная сборка, старые данные, повтор
   console.log("\nПеренос текущего отеля:");
   const applied = await clone(base, "applied");
   const first = apply(applied);
   check("перенос записал модель", first.total > 0, "ни одной записи");
-  verifyOk("обратная сборка совпадает со старым runtime и конфигом", applied, configSources, runtimeBefore.rooms);
-  check(
-    "своя сборка номеров совпадает с getRooms() старого runtime",
-    isDeepStrictEqual(resolveRooms(configSources.rooms, withDb(base, readOverrides)), runtimeBefore.rooms)
-  );
-  check("прежние таблицы и основные колонки services не изменились", withDb(applied, legacyDigest) === legacyBefore);
+  verifyOk("обратная сборка совпадает с runtime и конфигом", applied, configSources, runtimeBefore.rooms);
+  check("прежние таблицы, основные колонки services и ядро категорий не изменились", withDb(applied, legacyDigest) === legacyBefore);
   const runtimeAfter = runtime(await clone(applied, "runtime-after"));
-  check("старый runtime отвечает так же: номера, продажа, услуги", isDeepStrictEqual(runtimeAfter, runtimeBefore));
+  check("runtime отвечает так же: номера, продажа, услуги", isDeepStrictEqual(runtimeAfter, runtimeBefore));
   const digest = withDb(applied, fullDigest);
   const second = apply(applied);
   check("повторный перенос — ноль изменений", second.total === 0, JSON.stringify(second.changes));
@@ -746,8 +810,14 @@ async function main() {
   check("проверка на ненаполненной базе — код 1 (есть что записать)", checkRun.code === 1, checkRun.out.slice(-400));
   const reportRun = cli([`--db=${untouched}`, "--report"]);
   check("отчёт — код 1, расхождения названы", reportRun.code === 1 && reportRun.out.includes("Совпадает с источниками: нет"), reportRun.out.slice(-400));
-  const partRun = cli([`--db=${untouched}`, "--part=rooms,room_photos"]);
+  const partRun = cli([`--db=${untouched}`, "--part=room_photos,room_feature"]);
   check("проверка выбранных частей — код 1", partRun.code === 1, partRun.out.slice(-400));
+  const roomsRun = cli([`--db=${untouched}`, "--part=rooms", "--apply"]);
+  check("части rooms больше нет — отказ, код 2", roomsRun.code === 2 && roomsRun.out.includes("неизвестные части: rooms"), roomsRun.out.slice(-400));
+  const unswitched = await clone(base, "unswitched");
+  exec(unswitched, "DELETE FROM legacy_handoff");
+  const unswitchedRun = cli([`--db=${unswitched}`, "--apply"]);
+  check("непереключённая база — отказ, код 2", unswitchedRun.code === 2 && unswitchedRun.out.includes("не переключены"), unswitchedRun.out.slice(-400));
   const orphanRun = cli([`--db=${untouched}`, "--part=placements_home"]);
   check("размещения без возможностей отеля и без их части — отказ, код 2", orphanRun.code === 2, orphanRun.out.slice(-400));
   const badPart = cli([`--db=${untouched}`, "--part=nope", "--apply"]);
@@ -780,27 +850,23 @@ async function main() {
   const again = cli([`--db=${untouched}`]);
   check("проверка после записи — код 0, изменений нет", again.code === 0 && again.out.includes("совпадает"), again.out.slice(-400));
 
-  // 4. правки администратора
+  // 4. правки администратора: в категориях (как их пишет админка) и в услугах
   console.log("\nБаза с правками администратора:");
   const edited = await clone(base, "admin-edits");
   const [c0, c1] = [configSources.rooms[0]!, configSources.rooms[1] ?? configSources.rooms[0]!];
   const cardService = configSources.featured.find((c) => c.serviceId)!.serviceId!;
   exec(
     edited,
-    `INSERT INTO room_overrides (room_id, price_per_night, description, is_active) VALUES (${q(c0.id)}, ${c0.pricePerNight + 1234}, 'Описание администратора', 1)
-       ON CONFLICT (room_id) DO UPDATE SET price_per_night = excluded.price_per_night, description = excluded.description, is_active = 1;
-     INSERT INTO room_overrides (room_id, price_per_night, description, is_active) VALUES (${q(c1.id)}, NULL, NULL, 0)
-       ON CONFLICT (room_id) DO UPDATE SET price_per_night = NULL, description = NULL, is_active = 0;
+    `UPDATE room_categories SET price_per_night = ${c0.pricePerNight + 1234}, description = 'Описание администратора', is_active = 1, updated_at = datetime('now') WHERE id = ${q(c0.id)};
+     UPDATE room_categories SET is_active = 0, updated_at = datetime('now') WHERE id = ${q(c1.id)};
      UPDATE services SET name = 'Переименовано администратором', description = 'Текст администратора', price = 7, is_active = 0 WHERE id = ${q(cardService)};
-     INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_admin1', 'Новая услуга', 'Своя', 100, 'once', 99);
-     INSERT INTO room_overrides (room_id, price_per_night, is_active) VALUES ('ghost', 1, 1) ON CONFLICT DO NOTHING;`
+     INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_admin1', 'Новая услуга', 'Своя', 100, 'once', 99);`
   );
   const editedLegacy = withDb(edited, legacyDigest);
   const editedRuntime = runtime(await clone(edited, "runtime-edits"));
-  const editedResult = apply(edited);
-  verifyOk("обратная сборка совпадает со старым runtime (цена, описание, снятие с продажи)", edited, configSources, editedRuntime.rooms);
-  check("правка для категории вне конфига названа заметкой", editedResult.model.notes.some((n) => n.includes("ghost")));
-  check("старые таблицы с правками не изменились", withDb(edited, legacyDigest) === editedLegacy);
+  apply(edited);
+  verifyOk("обратная сборка совпадает с runtime (цена, описание, снятие с продажи)", edited, configSources, editedRuntime.rooms);
+  check("правки категорий и старые таблицы перенос не тронул", withDb(edited, legacyDigest) === editedLegacy);
   const ed = dump(edited);
   check(
     "снятая и переименованная услуга сохранила витрину и размещения",
@@ -813,29 +879,23 @@ async function main() {
       id: "svc_admin1", display_name: null, detail_description: null, card_status: null, schedule: null, details: [], note: null, media: [],
     })
   );
-  // Правка после переноса: проверка её видит, повторный перенос доносит
+  // Правка старого кода в room_overrides — дело переключения, а не команды: она её не читает
   exec(edited, `UPDATE room_overrides SET price_per_night = 4321 WHERE room_id = ${q(c0.id)}`);
-  const stale = withDb(await clone(edited, "stale"), (db) => runSync(db, configSources));
-  check("правка админки после переноса видна проверкой", stale.total > 0);
-  apply(edited);
-  verifyOk("повторный перенос донёс новую цену", edited, configSources, runtime(await clone(edited, "runtime-edits2")).rooms);
-  exec(edited, `UPDATE room_overrides SET price_per_night = NULL, description = NULL WHERE room_id = ${q(c0.id)}`);
-  apply(edited);
-  check(
-    "«вернуть цену из конфига» возвращает цену конфига",
-    dump(edited).categories.find((c) => c.id === c0.id)?.price_per_night === c0.pricePerNight
-  );
+  check("команда не читает room_overrides: правка в ней не даёт изменений", withDb(await clone(edited, "stale"), (db) => runSync(db, configSources)).total === 0);
 
   // 5. новая база
   console.log("\nНовая база (db:ensure-admin на папке без базы):");
   const fresh = path.join(WORK_DIR, "fresh", "data", "hotel.db");
   const made = init(fresh, true);
   check("первый запуск без ошибок", made.code === 0 && made.stderr === "", made.stderr);
-  const freshStore = withDb(fresh, (db) => STORE_TABLES.map((t) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n));
-  check("первый запуск хранилище не наполняет", freshStore.every((n) => n === 0), freshStore.join(","));
+  const freshStore = withDb(fresh, (db) =>
+    STORE_TABLES.filter((t) => t !== "room_categories").map((t) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n)
+  );
+  check("первый запуск наполняет только категории, остальное хранилище пусто", freshStore.every((n) => n === 0), freshStore.join(","));
+  const freshBase = await clone(fresh, "fresh-base");
   const freshCopy = await clone(fresh, "fresh");
   apply(freshCopy);
-  verifyOk("перенос на новой базе совпадает с конфигом", freshCopy, configSources, resolveRooms(configSources.rooms, new Map()));
+  verifyOk("перенос на новой базе совпадает с конфигом", freshCopy, configSources, legacyRooms(configSources.rooms, new Map()));
   check("повтор на новой базе — ноль изменений", apply(freshCopy).total === 0);
 
   // 6. грязные состояния
@@ -844,9 +904,7 @@ async function main() {
   exec(dirty, PARTS.map((p) => corrupt(p, clean)).join(";\n"));
   exec(
     dirty,
-    `DELETE FROM room_categories WHERE id = ${q(clean.categories[0]!.id)};
-     INSERT INTO room_categories (id, name) VALUES ('stray', 'Лишняя');
-     INSERT INTO amenities (name, group_key) VALUES ('Лишнее удобство', 'tech');
+    `INSERT INTO amenities (name, group_key) VALUES ('Лишнее удобство', 'tech');
      INSERT INTO hotel_amenities (name) VALUES (${q(clean.hotelAmenities[0]?.name ?? "x")});
      INSERT INTO hotel_amenities (name) VALUES ('Лишняя возможность');
      INSERT INTO showcase_placements (block, hotel_amenity_id, sort_order) SELECT 'home_care', id, 50 FROM hotel_amenities WHERE name = 'Лишняя возможность';
@@ -860,7 +918,7 @@ async function main() {
   verifyOk("обратная сборка после исправления", dirty, configSources, runtimeBefore.rooms);
 
   const partial = await clone(base, "partial");
-  apply(partial, configSources, ["rooms", "room_photos", "service_showcase"]);
+  apply(partial, configSources, ["room_photos", "service_showcase"]);
   apply(partial, configSources, ["room_feature", "hotel_amenities", "placements_home"]);
   apply(partial);
   check("перенос по частям в несколько заходов даёт тот же результат", isDeepStrictEqual(dump(partial), clean));
@@ -881,17 +939,7 @@ async function main() {
     }
     const after = dump(db);
     const ok = refused === "" && isDeepStrictEqual(SLICES[part](after), SLICES[part](owned));
-    let restored = isDeepStrictEqual(SLICES[other](after), SLICES[other](part === "rooms" ? owned : clean));
-    if (part === "rooms") {
-      // Удалённую владельцем категорию не воссоздают, новую — не наполняют; остальные чинятся
-      const kept = new Set(owned.categories.map((c) => c.id));
-      const expected = (d: ModelDump) => ({ ...d, categories: d.categories.filter((c) => kept.has(c.id) && c.id !== "room_owner1") });
-      const bare = after.categories.find((c) => c.id === "room_owner1");
-      restored =
-        !after.categories.some((c) => c.id === clean.categories[clean.categories.length - 1]!.id) &&
-        bare !== undefined && bare.photos.length === 0 && bare.amenities.length === 0 && bare.feature.enabled === 0 &&
-        isDeepStrictEqual(SLICES[other](expected(after)), SLICES[other](expected(clean)));
-    }
+    const restored = isDeepStrictEqual(SLICES[other](after), SLICES[other](clean));
     check(`${part}: правка владельца не тронута, ${other} исправлен`, ok && restored, refused || "срезы разошлись");
   }
   for (const part of PARTS) {
@@ -901,17 +949,40 @@ async function main() {
     apply(db, configSources, [part]);
     const after = dump(db);
     const othersSame = PARTS.filter((p) => p !== part).every((p) => isDeepStrictEqual(SLICES[p](after), SLICES[p](was)));
-    check(`${part} в одиночку исправляет своё и не трогает чужое`, othersSame && isDeepStrictEqual(SLICES[part](after), SLICES[part](clean)));
+    check(
+      `${part} в одиночку исправляет своё и не трогает чужое и ядро категорий`,
+      othersSame && isDeepStrictEqual(coreOf(after), coreOf(was)) && isDeepStrictEqual(SLICES[part](after), SLICES[part](clean))
+    );
+  }
+
+  {
+    const db = await clone(applied, "core-edited");
+    exec(db, `UPDATE room_categories SET name = 'Своё имя', price_per_night = 99999, tagline = 'своё', sort_order = 7, updated_at = datetime('now') WHERE id = ${q(clean.categories[0]!.id)};
+              INSERT INTO room_categories (id, name) VALUES ('room_owner1', 'Черновик владельца');`);
+    const was = dump(db);
+    apply(db);
+    const after = dump(db);
+    const draft = after.categories.find((c) => c.id === "room_owner1");
+    check(
+      "полный прогон не меняет ядро категорий и не наполняет категорию не из конфига",
+      isDeepStrictEqual(coreOf(after), coreOf(was)) && draft !== undefined && draft.photos.length === 0 && draft.amenities.length === 0
+    );
   }
 
   // 8. другой отель
   console.log("\nДругой отель (изменённый конфиг и решения):");
+  const currentIds = configSources.rooms.map((r) => r.id).join(",");
   for (const [name, sources] of otherHotels()) {
-    for (const [label, start] of [["новая база", freshCopy], ["поверх текущего переноса", applied]] as const) {
+    // Состав категорий задаёт переключение, не команда: «поверх текущего переноса» — только
+    // когда категории те же
+    const starts: [string, string][] = [["новая база", freshBase]];
+    if (sources.rooms.map((r) => r.id).join(",") === currentIds) starts.push(["поверх текущего переноса", applied]);
+    for (const [label, start] of starts) {
       const db = await clone(start, "hotel");
       try {
+        if (label === "новая база") switchedFor(db, sources.rooms);
         apply(db, sources);
-        const rooms = resolveRooms(sources.rooms, withDb(db, readOverrides));
+        const rooms = withDb(db, (x) => roomsOf(x, sources.rooms));
         const problems = withDb(db, (x) => verify(x, sources, rooms));
         const repeat = apply(db, sources).total;
         check(`${name} (${label})`, problems.length === 0 && repeat === 0, `${problems.slice(0, 5).join("; ")} повтор: ${repeat}`);
@@ -973,12 +1044,12 @@ async function main() {
     scoped("услуга с названием пункта списка", db, configSources, [
       [PARTS, true],
       [rest, false],
-      [["rooms"], false],
+      [["room_photos"], false],
       [["hotel_amenities"], true],
       [["placements_catalog"], true],
     ]);
-    const run = cli([`--db=${db}`, "--part=rooms"]);
-    check("та же база: команда --part=rooms — код 0", run.code === 0, run.out.slice(-300));
+    const run = cli([`--db=${db}`, "--part=room_photos"]);
+    check("та же база: команда --part=room_photos — код 0", run.code === 0, run.out.slice(-300));
   }
   {
     const broken = structuredClone(configSources);
@@ -987,7 +1058,7 @@ async function main() {
     scoped("фото дважды в галерее", db, broken, [
       [PARTS, true],
       [["room_photos"], true],
-      [["rooms", "room_feature", "room_amenities"], false],
+      [["room_feature", "room_amenities"], false],
       [PARTS.filter((p) => !p.startsWith("room")), false],
     ]);
   }
@@ -999,7 +1070,7 @@ async function main() {
     scoped("одно фото у номера и у карточки услуги с разными подписями", db, broken, [
       [["room_photos"], true],
       [["service_showcase"], true],
-      [["rooms", "room_feature", "room_amenities", "hotel_amenities"], false],
+      [["room_feature", "room_amenities", "hotel_amenities"], false],
     ]);
   }
 

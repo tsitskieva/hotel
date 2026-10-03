@@ -4,6 +4,7 @@ import path from "node:path";
 import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
+import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 
 declare global {
   var __hotelDb: Database.Database | undefined;
@@ -48,6 +49,8 @@ function prepareDatabase(database: Database.Database) {
   registerSqlFunctions(database);
   ensureAdminSeeded(database);
   ensureServicesSeeded(database);
+  // Ядро категорий номеров: переключение базы или перенос правок старого кода (задача 20, этап 5)
+  handoffRoomCategories(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

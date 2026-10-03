@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 /**
  * Номер снят с продажи или такого нет. Для гостя снятая категория не существует
- * (app/(site)/rooms/[roomId]/page.tsx), но адрес мог остаться в закладках и в поиске —
+ * (app/(site)/rooms/[slug]/page.tsx), но адрес мог остаться в закладках и в поиске —
  * гость получает причину и путь в каталог, а не общую страницу. Шапка — из app/(site)/layout.tsx.
  */
 export default function RoomNotFound() {
