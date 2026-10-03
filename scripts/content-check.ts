@@ -1,0 +1,1055 @@
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import Database from "better-sqlite3";
+import { BootstrapRefusal, sameText, type ContentSources, type LegacyOverride } from "@/lib/contentBootstrap/derive";
+import { dumpModel, type ModelDump } from "@/lib/contentBootstrap/dump";
+import { configSources } from "@/lib/contentBootstrap/sources";
+import { PARTS, runSync, type Part } from "@/lib/contentBootstrap/sync";
+import type { ContentDecisions, CoverField, TextFate } from "@/lib/contentBootstrap/types";
+import type { ResolvedRoom, Room } from "@/types";
+
+/**
+ * Перенос текущего отеля в новую модель (задача 20, этап 4): `npm run content:bootstrap`.
+ *
+ *   npm run check:content                                # источник — data/hotel.db
+ *   DATABASE_PATH=/путь/base.db npm run check:content    # другая существующая база
+ *
+ * Проверяет, на копиях во временной папке ОС (РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ):
+ * 1. обратная сборка: из новой модели собираются номера, «Ключевые услуги», список и «Сервис и
+ *    забота» и сравниваются со старым runtime (getRooms) и конфигом — поля, действующие цены,
+ *    порядок фото, удобств и размещений, alt, id; каждая строка источника либо хранится, либо
+ *    её смысл лежит в заявленных решением полях; услуга и возможность отеля не дублируются;
+ * 2. старые данные (все прежние таблицы и основные колонки services) не меняются, а старый
+ *    runtime (номера, услуги) отвечает так же, как до переноса;
+ * 3. повтор — ноль изменений; `--check`, `--report` и запуск без `--apply` ничего не пишут;
+ * 4. база с правками администратора; правка после переноса доходит повторным прогоном;
+ * 5. новая база (db:ensure-admin на пустой папке);
+ * 6. грязные состояния и частичный перенос сходятся к чистому результату;
+ * 7. независимость частей: «переключённую» часть остальные не трогают и не воссоздают;
+ *    одна часть не меняет данных других;
+ * 8. другой отель: другие числа категорий, фото, удобств, карточек, групп и пунктов;
+ * 9. недопустимые источники — отказ без единой записи;
+ * 10. чувствительность: каждая намеренная порча новой модели ловится обратной сборкой.
+ *
+ * Чисел текущего набора проверка не знает: всё сверяется с источниками. Падение — код 1.
+ * Обязательна при правке lib/contentBootstrap/**, config/content-bootstrap.ts, блоков витрины
+ * и номеров в site.config.ts, пока команда существует.
+ */
+
+/** Таблицы новой модели; от ссылаемых к ссылающимся (очистка — в обратном порядке) */
+const STORE_TABLES = [
+  "media",
+  "room_categories",
+  "room_category_media",
+  "amenities",
+  "room_category_amenities",
+  "service_media",
+  "hotel_amenities",
+  "showcase_placements",
+];
+const SERVICE_CORE = ["id", "name", "description", "price", "unit", "photo", "is_active", "sort_order", "created_at", "updated_at"];
+
+const SOURCE = path.resolve(process.env.DATABASE_PATH ?? path.join("data", "hotel.db"));
+const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "panorama-content-check-"));
+const TSX = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+const PUBLIC = path.join(process.cwd(), "public");
+
+const failures: string[] = [];
+
+function check(name: string, ok: boolean, detail = ""): void {
+  console.log(`  ${ok ? "✓" : "✗"} ${name}${ok || !detail ? "" : ` — ${detail}`}`);
+  if (!ok) failures.push(detail ? `${name}: ${detail}` : name);
+}
+
+let copies = 0;
+async function clone(from: string, label: string): Promise<string> {
+  const to = path.join(WORK_DIR, `${String(++copies).padStart(2, "0")}-${label}.db`);
+  const db = new Database(from, { readonly: true, fileMustExist: true });
+  try {
+    await db.backup(to);
+  } finally {
+    db.close();
+  }
+  return to;
+}
+
+function withDb<T>(dbPath: string, work: (db: Database.Database) => T): T {
+  const db = new Database(dbPath, { fileMustExist: true });
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+
+function sha(file: string): string {
+  return createHash("sha1").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** Отпечаток строк таблицы по колонкам, в порядке rowid */
+function digestTable(db: Database.Database, table: string, cols?: string[]): string {
+  const list = (cols ?? (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name))
+    .map((c) => `"${c}"`)
+    .join(", ");
+  const rows = db.prepare(`SELECT ${list} FROM "${table}" ORDER BY rowid`).raw().all();
+  return createHash("sha1").update(JSON.stringify(rows)).digest("hex");
+}
+
+function tableNames(db: Database.Database): string[] {
+  return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map(
+    (t) => t.name
+  );
+}
+
+/** Всё, что было до новой модели: прежние таблицы, основные колонки services, объекты схемы */
+function legacyDigest(db: Database.Database): string {
+  const parts: [string, string][] = [];
+  for (const table of tableNames(db)) {
+    if (STORE_TABLES.includes(table)) continue;
+    if (table === "services") parts.push([table, digestTable(db, table, SERVICE_CORE)]);
+    else if (table === "sqlite_sequence") {
+      const rows = (db.prepare("SELECT name, seq FROM sqlite_sequence ORDER BY name").all() as { name: string }[]).filter(
+        (r) => !STORE_TABLES.includes(r.name)
+      );
+      parts.push([table, JSON.stringify(rows)]);
+    } else parts.push([table, digestTable(db, table)]);
+  }
+  const schema = db.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all();
+  return createHash("sha1").update(JSON.stringify({ parts, schema })).digest("hex");
+}
+
+/** Вся база: каждая строка каждой таблицы */
+function fullDigest(db: Database.Database): string {
+  return createHash("sha1")
+    .update(JSON.stringify(tableNames(db).map((t) => [t, digestTable(db, t)])))
+    .digest("hex");
+}
+
+function init(dbPath: string, admin: boolean): { code: number; stderr: string } {
+  const result = spawnSync(TSX, ["scripts/ensure-admin.ts"], {
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      DATABASE_PATH: dbPath,
+      ADMIN_EMAIL: admin ? "content-check@example.com" : "",
+      ADMIN_PASSWORD: admin ? randomBytes(12).toString("hex") : "",
+    },
+  });
+  return { code: result.status ?? 1, stderr: (result.stderr ?? "").trim() };
+}
+
+interface RuntimeView {
+  rooms: ResolvedRoom[];
+  activeRooms: string[];
+  services: unknown[];
+  activeServices: string[];
+}
+
+/** Что отвечает старый runtime на этой базе — тем самым кодом, что у сайта */
+function runtime(dbPath: string): RuntimeView {
+  const code = `Promise.all([import("@/lib/rooms"), import("@/lib/db/services")]).then(([r, s]) =>
+    process.stdout.write("\\n" + JSON.stringify({ rooms: r.getRooms(), activeRooms: r.getActiveRooms().map((x) => x.id),
+      services: s.listServices(), activeServices: s.listActiveServices().map((x) => x.id) })))`;
+  const result = spawnSync(TSX, ["-e", code], { encoding: "utf-8", env: { ...process.env, DATABASE_PATH: dbPath } });
+  if (result.status !== 0) throw new Error(`runtime не ответил: ${result.stderr}`);
+  return JSON.parse(result.stdout.trim().split("\n").pop()!) as RuntimeView;
+}
+
+/**
+ * База «по умолчанию» для команды — одноразовая приманка во временной папке, а не рабочая:
+ * если разбор аргументов когда-нибудь снова начнёт терять --db, запись уйдёт в неё.
+ */
+let decoy = "";
+
+function cli(args: string[]): { code: number; out: string } {
+  if (!decoy) throw new Error("приманка для DATABASE_PATH не подготовлена");
+  const result = spawnSync(TSX, ["scripts/content-bootstrap.ts", ...args], {
+    encoding: "utf-8",
+    env: { ...process.env, DATABASE_PATH: decoy },
+  });
+  return { code: result.status ?? 1, out: `${result.stdout}${result.stderr}` };
+}
+
+function readOverrides(db: Database.Database): Map<string, LegacyOverride> {
+  const rows = db.prepare("SELECT room_id, price_per_night, description, is_active FROM room_overrides").all() as {
+    room_id: string;
+    price_per_night: number | null;
+    description: string | null;
+    is_active: number;
+  }[];
+  return new Map(
+    rows.map((r) => [r.room_id, { pricePerNight: r.price_per_night, description: r.description, isActive: Boolean(r.is_active) }])
+  );
+}
+
+/** То же, что lib/rooms.ts getRooms, для конфига, которого нет в site.config.ts (другой отель) */
+function resolveRooms(rooms: Room[], overrides: Map<string, LegacyOverride>): ResolvedRoom[] {
+  return rooms.map((room) => {
+    const o = overrides.get(room.id);
+    return {
+      ...room,
+      pricePerNight: o?.pricePerNight ?? room.pricePerNight,
+      description: o?.description ?? room.description,
+      isActive: o?.isActive ?? true,
+      isCustomised: Boolean(o && (o.pricePerNight !== null || o.description !== null)),
+    };
+  });
+}
+
+// ── обратная сборка ─────────────────────────────────────────────────────────
+
+type Entity = Record<string, unknown> & { details?: string[] };
+
+/**
+ * Новая модель против источников. Пишется отдельно от переноса: она не повторяет его логику,
+ * а проверяет итог — что показывал старый сайт, то и лежит в модели, а каждый текст учтён.
+ */
+function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedRoom[]): string[] {
+  const problems: string[] = [];
+  const d = dumpModel(db);
+  const fail = (m: string) => problems.push(m);
+  const media = new Map(d.media.map((m) => [m.path, m]));
+
+  // Номера
+  const ids = new Set(rooms.map((r) => r.id));
+  for (const extra of d.categories.filter((c) => !ids.has(c.id))) fail(`лишняя категория ${extra.id}`);
+  const amenityByName = new Map(d.amenities.map((a) => [a.name, a]));
+  for (const room of rooms) {
+    const c = d.categories.find((x) => x.id === room.id);
+    if (!c) {
+      fail(`нет категории ${room.id}`);
+      continue;
+    }
+    const expect: Record<string, unknown> = {
+      slug: room.id,
+      status: "published",
+      published_at: null,
+      is_active: room.isActive ? 1 : 0,
+      name: room.name,
+      description: room.description,
+      long_description: room.longDescription,
+      additional_note: room.additionalNote,
+      tagline: room.tagline,
+      story_heading: room.storyHeading,
+      capacity: room.capacity,
+      area: room.area,
+      layout_detail: room.layoutDetail,
+      layout_label: room.layoutLabel,
+      highlight: room.highlight,
+      signature_value: room.signature.value,
+      signature_label: room.signature.label,
+      context_label: room.contextLabel,
+      catalog_group: room.group ?? null,
+      sort_priority: room.sortPriority ?? null,
+      price_per_night: room.pricePerNight,
+      units_count: room.unitsCount,
+    };
+    for (const [key, value] of Object.entries(expect)) {
+      if (c[key] !== value) fail(`${room.id}.${key}: ${JSON.stringify(c[key])} вместо ${JSON.stringify(value)}`);
+    }
+    if (!isDeepStrictEqual(JSON.parse(c.key_features as string), room.keyFeatures)) fail(`${room.id}: чипы отличий`);
+    const photos = [room.photo, ...room.gallery].filter(Boolean);
+    if (!isDeepStrictEqual(c.photos, photos)) fail(`${room.id}: фото ${JSON.stringify(c.photos)} вместо ${JSON.stringify(photos)}`);
+    for (const p of photos) {
+      const m = media.get(p);
+      if (!m || m.alt !== null || m.focal !== null) fail(`${room.id}: у фото ${p} подпись должна выводиться из названия`);
+    }
+    const f = room.feature;
+    const featureExpect = f
+      ? { enabled: 1, eyebrow: f.eyebrow, heading: f.heading, text: f.text, media: f.image || null }
+      : { enabled: 0, eyebrow: null, heading: null, text: null, media: null };
+    if (!isDeepStrictEqual(c.feature, featureExpect)) fail(`${room.id}: «Главное в номере» ${JSON.stringify(c.feature)}`);
+
+    // Удобства: по группам, в порядке; порядок групп — по каталогу
+    const byGroup = new Map<string, string[]>();
+    for (const name of c.amenities) {
+      const a = amenityByName.get(name);
+      if (!a) continue;
+      if (a.icon !== null) fail(`удобство «${name}»: иконка ${a.icon}, а поштучных иконок нет`);
+      byGroup.set(a.group_key, [...(byGroup.get(a.group_key) ?? []), name]);
+    }
+    const groupsInModel = [...byGroup.keys()].sort(
+      (x, y) => Math.min(...byGroup.get(x)!.map((n) => amenityByName.get(n)!.sort_order)) -
+        Math.min(...byGroup.get(y)!.map((n) => amenityByName.get(n)!.sort_order))
+    );
+    const groupsInConfig = room.amenityCategories.filter((g) => g.items.length > 0).map((g) => g.icon as string);
+    if (!isDeepStrictEqual(groupsInModel, groupsInConfig)) fail(`${room.id}: порядок групп удобств ${groupsInModel.join(",")}`);
+    for (const group of room.amenityCategories) {
+      if (!isDeepStrictEqual(byGroup.get(group.icon) ?? [], group.items)) {
+        fail(`${room.id}: удобства группы ${group.icon} ${JSON.stringify(byGroup.get(group.icon))}`);
+      }
+    }
+  }
+  for (const a of d.amenities) {
+    if (!d.categories.some((c) => c.amenities.includes(a.name))) fail(`удобство «${a.name}» ни у одной категории`);
+  }
+
+  // Витрина: кто где стоит
+  const decisions = sources.decisions;
+  const canonical = new Map<string, string>();
+  const variantFate = new Map<string, TextFate>();
+  for (const m of decisions.hotelAmenityMerges) {
+    for (const v of m.variants) {
+      canonical.set(v.text, m.name);
+      variantFate.set(v.text, v);
+    }
+  }
+  const link = (block: string, group: string, text: string) =>
+    decisions.serviceLinks.find((l) => l.block === block && (l.group ?? "") === group && l.text === text);
+  const services = new Map(d.services.map((s) => [s.id, s]));
+  const serviceNames = new Map(
+    (db.prepare("SELECT id, name FROM services").all() as { id: string; name: string }[]).map((s) => [s.id, s.name])
+  );
+  const amenities = new Map(d.hotelAmenities.map((h) => [h.name, h]));
+  const usedServices = new Set<string>();
+
+  const coverOk = (entity: Entity, fate: TextFate | undefined, text: string, where: string) => {
+    if (!fate) return false;
+    if ("store" in fate) {
+      const stored = fate.store === "details" ? (entity.details ?? []).includes(text) : entity.description === text;
+      if (!stored) fail(`${where} «${text}»: решение «дословно в ${fate.store}», а там нет`);
+      return true;
+    }
+    for (const field of fate.covered as CoverField[]) {
+      const v = entity[field];
+      if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) {
+        fail(`${where} «${text}»: смысл обещан в ${field}, а поле пустое`);
+      }
+    }
+    return true;
+  };
+  /** Строка учтена: совпадает с названием, лежит дословно в тексте или факте, или её судьба записана решением */
+  const accounted = (entity: Entity, text: string, fate: TextFate | undefined, where: string) => {
+    const values = [entity.name, entity.display_name, entity.description, entity.detail_description, entity.schedule, entity.note, ...(entity.details ?? [])];
+    if (values.some((v) => v === text)) return;
+    if (!coverOk(entity, fate, text, where)) fail(`${where}: текст «${text}» потерян — его нет ни в одном поле и нет решения`);
+  };
+
+  type Want = { service: string } | { hotelAmenity: string };
+  const want: Record<string, Record<string, Want[]>> = {};
+  const put = (block: string, group: string, ref: Want) => {
+    want[block] ??= {};
+    want[block]![group] ??= [];
+    want[block]![group]!.push(ref);
+  };
+
+  sources.featured.forEach((card, i) => {
+    const where = `«Ключевые услуги» №${i + 1}`;
+    let e: Entity | undefined;
+    if (card.serviceId) {
+      put("services_featured", "", { service: card.serviceId });
+      const s = services.get(card.serviceId);
+      if (!s) return fail(`${where}: нет услуги ${card.serviceId}`);
+      usedServices.add(s.id);
+      e = { ...s, name: serviceNames.get(s.id) };
+      if (s.display_name !== card.title) fail(`${where}: витринное название «${s.display_name}» вместо «${card.title}»`);
+    } else {
+      const name = canonical.get(card.title) ?? card.title;
+      put("services_featured", "", { hotelAmenity: name });
+      const h = amenities.get(name);
+      if (!h) return fail(`${where}: нет возможности «${name}»`);
+      e = h;
+      accounted(e, card.title, variantFate.get(card.title), where);
+    }
+    if (e.detail_description !== card.description) fail(`${where}: полный текст «${e.detail_description}»`);
+    if (e.card_status !== (card.status ?? null)) fail(`${where}: бейдж ${e.card_status}`);
+    if (e.schedule !== (card.schedule ?? null)) fail(`${where}: расписание ${e.schedule}`);
+    if (e.note !== (card.note ?? null)) fail(`${where}: примечание ${e.note}`);
+    const facts = card.details ?? [];
+    if (!isDeepStrictEqual((e.details ?? []).slice(0, facts.length), facts)) fail(`${where}: факты ${JSON.stringify(e.details)}`);
+    const cover = card.serviceId ? (e.media as string[])[0] ?? null : (e.media as string | null);
+    if (cover !== (card.image?.src ?? null)) fail(`${where}: фото ${cover}`);
+    if (card.image) {
+      const m = media.get(card.image.src);
+      if (!m || m.alt !== card.image.alt || m.focal !== (card.image.focal ?? null)) fail(`${where}: подпись фото «${m?.alt}»`);
+    }
+  });
+
+  const listItem = (block: string, group: string, title: string, description: string | undefined, where: string) => {
+    const l = link(block, group, title);
+    if (l) {
+      put(block, group, { service: l.serviceId });
+      const s = services.get(l.serviceId);
+      if (!s) return fail(`${where}: нет услуги ${l.serviceId}`);
+      usedServices.add(s.id);
+      const e: Entity = { ...s, name: serviceNames.get(s.id) };
+      accounted(e, title, l.title, where);
+      if (description) {
+        if (!l.description) fail(`${where}: короткий текст «${description}» услуги без решения`);
+        else accounted(e, description, l.description, where);
+      }
+      return;
+    }
+    const name = canonical.get(title) ?? title;
+    put(block, group, { hotelAmenity: name });
+    const h = amenities.get(name);
+    if (!h) return fail(`${where}: нет возможности «${name}»`);
+    accounted(h, title, variantFate.get(title), where);
+    if (description) accounted(h, description, undefined, where);
+  };
+  for (const category of sources.catalog) {
+    category.items.forEach((text, i) => listItem("services_catalog", category.id, text, undefined, `«${category.title}» №${i + 1}`));
+  }
+  sources.care.forEach((item, i) => listItem("home_care", "", item.title, item.description, `«Сервис и забота» №${i + 1}`));
+
+  const blocks = new Set([...Object.keys(want), ...Object.keys(d.placements)]);
+  for (const block of blocks) {
+    const groups = new Set([...Object.keys(want[block] ?? {}), ...Object.keys(d.placements[block] ?? {})]);
+    for (const group of groups) {
+      const a = d.placements[block]?.[group] ?? [];
+      const b = want[block]?.[group] ?? [];
+      if (!isDeepStrictEqual(a, b)) fail(`размещения ${block}/${group}: ${JSON.stringify(a)} вместо ${JSON.stringify(b)}`);
+    }
+  }
+
+  // Сущности не дублируются
+  const names = d.hotelAmenities.map((h) => h.name.trim().toLocaleLowerCase("ru-RU"));
+  names.forEach((n, i) => names.indexOf(n) !== i && fail(`две возможности «${d.hotelAmenities[i]!.name}»`));
+  for (const h of d.hotelAmenities) {
+    const clash = d.services.find(
+      (s) => sameText(serviceNames.get(s.id) ?? "", h.name) || (s.display_name !== null && sameText(s.display_name, h.name))
+    );
+    if (clash) fail(`возможность «${h.name}» дублирует услугу ${clash.id}`);
+    const shown = Object.values(d.placements).some((g) => Object.values(g).some((refs) => refs.some((r) => "hotelAmenity" in r && r.hotelAmenity === h.name)));
+    if (!shown) fail(`возможность «${h.name}» нигде не показывается`);
+  }
+  for (const s of d.services) {
+    if (usedServices.has(s.id)) continue;
+    const empty = s.display_name === null && s.detail_description === null && s.card_status === null && s.schedule === null &&
+      s.note === null && s.details.length === 0 && s.media.length === 0;
+    if (!empty) fail(`у услуги ${s.id} нет карточки, а витрина заполнена`);
+  }
+
+  // Порядок записан явно: у каждого списка позиции не повторяются (иначе он держится на порядке вставки)
+  const ties = db
+    .prepare(
+      `SELECT 'размещения ' || block || '/' || group_key AS what FROM showcase_placements GROUP BY block, group_key
+         HAVING COUNT(*) <> COUNT(DISTINCT sort_order)
+       UNION ALL SELECT 'фото категории ' || category_id FROM room_category_media GROUP BY category_id
+         HAVING COUNT(*) <> COUNT(DISTINCT sort_order)
+       UNION ALL SELECT 'фото услуги ' || service_id FROM service_media GROUP BY service_id
+         HAVING COUNT(*) <> COUNT(DISTINCT sort_order)
+       UNION ALL SELECT 'каталог удобств' FROM (SELECT COUNT(*) AS n, COUNT(DISTINCT sort_order) AS d FROM amenities) WHERE n <> d`
+    )
+    .all() as { what: string }[];
+  for (const { what } of ties) fail(`${what}: одинаковые позиции — порядок не записан`);
+
+  // Изображения: каждое к чему-то привязано, файл есть в /public
+  for (const m of d.media) {
+    const used =
+      d.categories.some((c) => c.photos.includes(m.path) || c.feature.media === m.path) ||
+      d.services.some((s) => s.media.includes(m.path)) ||
+      d.hotelAmenities.some((h) => h.media === m.path);
+    if (!used) fail(`изображение ${m.path} ни к чему не привязано`);
+    if (m.source === "static_demo" && !fs.existsSync(path.join(PUBLIC, m.path))) fail(`файла ${m.path} нет в /public`);
+  }
+  return problems;
+}
+
+function verifyOk(label: string, dbPath: string, sources: ContentSources, rooms: ResolvedRoom[]): void {
+  const problems = withDb(dbPath, (db) => verify(db, sources, rooms));
+  check(label, problems.length === 0, problems.slice(0, 8).join("; "));
+}
+
+function apply(dbPath: string, sources: ContentSources = configSources, parts: readonly Part[] = PARTS) {
+  return withDb(dbPath, (db) => runSync(db, sources, parts));
+}
+
+function dump(dbPath: string): ModelDump {
+  return withDb(dbPath, (db) => dumpModel(db));
+}
+
+function exec(dbPath: string, sql: string): void {
+  withDb(dbPath, (db) => db.exec(sql));
+}
+
+const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+// ── части: что каждой принадлежит ─────────────────────────────────────────────
+
+const SLICES: Record<Part, (d: ModelDump) => unknown> = {
+  rooms: (d) => d.categories.map(({ photos, amenities, feature, ...rest }) => (void photos, void amenities, void feature, rest)),
+  room_photos: (d) => d.categories.map((c) => [c.id, c.photos]),
+  room_amenities: (d) => [d.amenities, d.categories.map((c) => [c.id, c.amenities])],
+  room_feature: (d) => d.categories.map((c) => [c.id, c.feature]),
+  service_showcase: (d) => d.services,
+  hotel_amenities: (d) => d.hotelAmenities,
+  placements_featured: (d) => d.placements.services_featured ?? {},
+  placements_catalog: (d) => d.placements.services_catalog ?? {},
+  placements_home: (d) => d.placements.home_care ?? {},
+};
+
+/** Порча данных части, которую должен исправить её прогон (выбор строк — по данным, не по демо) */
+function corrupt(part: Part, d: ModelDump): string {
+  const cat = d.categories[d.categories.length - 1]!.id;
+  const ha = d.hotelAmenities[0]?.name ?? "";
+  const svc = d.services.find((s) => s.display_name !== null)?.id ?? d.services[0]!.id;
+  switch (part) {
+    case "rooms":
+      return `UPDATE room_categories SET tagline = 'испорчено', price_per_night = 1, status = 'draft' WHERE id = ${q(cat)}`;
+    case "room_photos":
+      return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(cat)};
+              DELETE FROM room_category_media WHERE category_id = ${q(cat)} AND sort_order = 100`;
+    case "room_amenities":
+      return `DELETE FROM room_category_amenities WHERE category_id = ${q(cat)} AND amenity_id = (SELECT MIN(amenity_id) FROM room_category_amenities WHERE category_id = ${q(cat)});
+              UPDATE amenities SET sort_order = 999, group_key = 'tech' WHERE id = (SELECT MAX(id) FROM amenities)`;
+    case "room_feature":
+      return `UPDATE room_categories SET feature_heading = 'испорчено', feature_enabled = 0, feature_media_id = NULL WHERE id = ${q(cat)}`;
+    case "service_showcase":
+      return `UPDATE services SET schedule = 'испорчено', details = '[]', display_name = NULL WHERE id = ${q(svc)};
+              DELETE FROM service_media WHERE service_id = ${q(svc)}`;
+    case "hotel_amenities":
+      return `UPDATE hotel_amenities SET description = 'испорчено', details = '["лишний факт"]' WHERE name = ${q(ha)}`;
+    case "placements_featured":
+      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_featured'`;
+    case "placements_catalog":
+      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog';
+              DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements WHERE block = 'services_catalog')`;
+    case "placements_home":
+      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'home_care'`;
+  }
+}
+
+/** Правка «владельца» после переключения части: остальные части её не трогают */
+function ownerEdit(part: Part, d: ModelDump): string {
+  const first = d.categories[0]!.id;
+  const last = d.categories[d.categories.length - 1]!.id;
+  switch (part) {
+    case "rooms":
+      // Владелец удалил категорию, создал новую и поменял существующую
+      return `DELETE FROM room_categories WHERE id = ${q(last)};
+              INSERT INTO room_categories (id, name) VALUES ('room_owner1', 'Новая владельца');
+              UPDATE room_categories SET name = 'Своё имя', price_per_night = 99999 WHERE id = ${q(first)}`;
+    case "room_photos":
+      return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(first)}`;
+    case "room_amenities":
+      return `INSERT INTO amenities (name, group_key, sort_order) VALUES ('Сейф владельца', 'comfort', 500);
+              INSERT INTO room_category_amenities SELECT ${q(first)}, id FROM amenities WHERE name = 'Сейф владельца';
+              DELETE FROM room_category_amenities WHERE category_id = ${q(last)} AND amenity_id = (SELECT MAX(amenity_id) FROM room_category_amenities WHERE category_id = ${q(last)})`;
+    case "room_feature":
+      return `UPDATE room_categories SET feature_text = 'Свой текст', feature_enabled = 0 WHERE id = ${q(first)}`;
+    case "service_showcase":
+      return `UPDATE services SET display_name = 'Своя витрина', details = '["свой факт"]', note = 'своё' WHERE id = (SELECT MIN(id) FROM services)`;
+    case "hotel_amenities":
+      return `UPDATE hotel_amenities SET description = 'Свой текст', note = 'своё' WHERE id = (SELECT MIN(id) FROM hotel_amenities)`;
+    case "placements_featured":
+      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_featured'`;
+    case "placements_catalog":
+      return `DELETE FROM showcase_placements WHERE id = (SELECT MAX(id) FROM showcase_placements WHERE block = 'services_catalog');
+              UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog'`;
+    case "placements_home":
+      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'home_care'`;
+  }
+}
+
+// ── другой отель ────────────────────────────────────────────────────────────
+
+/** Решения, которые относятся только к пунктам, что есть в этом наборе (иначе — устаревшие) */
+function fitDecisions(sources: ContentSources): ContentDecisions {
+  const texts = new Set([
+    ...sources.featured.map((c) => c.title),
+    ...sources.catalog.flatMap((c) => c.items),
+    ...sources.care.map((c) => c.title),
+  ]);
+  const has = (block: string, group: string, text: string) =>
+    block === "home_care"
+      ? sources.care.some((c) => c.title === text)
+      : sources.catalog.some((c) => c.id === group && c.items.includes(text));
+  return {
+    serviceLinks: sources.decisions.serviceLinks.filter((l) => has(l.block, l.group ?? "", l.text)),
+    hotelAmenityMerges: sources.decisions.hotelAmenityMerges
+      .map((m) => ({ ...m, variants: m.variants.filter((v) => texts.has(v.text)) }))
+      .filter((m) => m.variants.length > 0),
+  };
+}
+
+function variant(name: string, edit: (s: ContentSources) => void): [string, ContentSources] {
+  const s = structuredClone(configSources);
+  edit(s);
+  s.decisions = fitDecisions(s);
+  return [name, s];
+}
+
+function otherHotels(): [string, ContentSources][] {
+  const base = configSources;
+  const anyPhoto = base.rooms.flatMap((r) => [r.photo, ...r.gallery]);
+  return [
+    variant("на одну категорию больше, общие фото, без sortPriority и группы", (s) => {
+      const extra = structuredClone(s.rooms[s.rooms.length - 1]!);
+      extra.id = "family";
+      extra.name = "Семейный";
+      extra.gallery = [anyPhoto[0]!, anyPhoto[anyPhoto.length - 1]!];
+      delete extra.sortPriority;
+      delete extra.group;
+      extra.amenityCategories = [{ icon: "service", title: s.rooms[0]!.amenityCategories.find((g) => g.icon === "service")?.title ?? "Сервис", items: ["Детская кроватка в номере"] }];
+      s.rooms.push(extra);
+    }),
+    variant("одна категория", (s) => {
+      s.rooms = [s.rooms[s.rooms.length - 1]!];
+    }),
+    variant("галерея из одного фото, «Главное» с отдельным фото и без «Главного»", (s) => {
+      s.rooms[0]!.gallery = [];
+      s.rooms[0]!.feature.image = "/images/rooms/shared/room-bed-detail.png";
+      if (s.rooms[1]) delete (s.rooms[1] as Partial<Room>).feature;
+    }),
+    variant("другой набор удобств", (s) => {
+      s.rooms[0]!.amenityCategories = s.rooms[0]!.amenityCategories.filter((g) => g.icon !== "service");
+      const tech = s.rooms[s.rooms.length - 1]!.amenityCategories.find((g) => g.icon === "tech");
+      tech?.items.push("Колонка с Bluetooth");
+    }),
+    variant("карточки: без фото, новая без услуги, на одну меньше", (s) => {
+      // Убирается карточка, на поля которой не опираются решения владельца (обратный случай — в отказах)
+      const relied = new Set(
+        s.decisions.hotelAmenityMerges.filter((m) => m.variants.some((v) => "covered" in v && v.covered.length > 0)).map((m) => m.name)
+      );
+      const removable = s.featured.findIndex((c) => !c.serviceId && !relied.has(c.title));
+      s.featured.splice(removable >= 0 ? removable : s.featured.length - 1, 1);
+      const withService = s.featured.findIndex((c) => c.serviceId);
+      const noService = s.featured.find((c) => !c.serviceId);
+      if (noService) delete noService.image;
+      if (withService >= 0 && s.featured[withService]) delete s.featured[withService]!.image;
+      s.featured.push({ id: "conf", title: "Конференц-сервис", description: "Подготовим зал к встрече.", status: "on_request", image: { src: "/images/services/cta.png", alt: "Зал" } });
+    }),
+    variant("две группы списка с другим числом пунктов, три пункта главной", (s) => {
+      s.catalog = [
+        { ...s.catalog[0]!, items: s.catalog[0]!.items.slice(0, 3) },
+        { ...s.catalog[s.catalog.length - 1]!, items: [...s.catalog[s.catalog.length - 1]!.items, "Утюг", "Зонт"] },
+      ];
+      s.care = s.care.slice(0, 3);
+    }),
+    variant("пустые «Ключевые услуги» и «Сервис и забота», один пункт списка", (s) => {
+      s.featured = [];
+      s.care = [];
+      s.catalog = [{ id: "only", title: "Всё", items: ["Лифт"] }];
+    }),
+  ];
+}
+
+/** Недопустимые источники: каждый — отказ без записи */
+function refusals(): [string, ContentSources][] {
+  const make = (name: string, edit: (s: ContentSources) => void): [string, ContentSources] => {
+    const s = structuredClone(configSources);
+    edit(s);
+    return [name, s];
+  };
+  const card = (s: ContentSources) => s.featured.find((c) => c.serviceId)!;
+  return [
+    make("карточка ссылается на несуществующую услугу", (s) => (card(s).serviceId = "nope")),
+    make("пункт списка совпадает с названием услуги без решения", (s) => s.catalog[0]!.items.push("Трансфер по городу")),
+    make("решение ссылается на пункт, которого нет", (s) => {
+      const l = s.decisions.serviceLinks.find((x) => x.block === "services_catalog")!;
+      const group = s.catalog.find((c) => c.id === l.group)!;
+      group.items = group.items.filter((t) => t !== l.text);
+    }),
+    make("фото дважды в одной галерее", (s) => s.rooms[0]!.gallery.push(s.rooms[0]!.photo)),
+    make("одно фото с разными подписями", (s) => {
+      const c = s.featured.find((x) => x.image)!;
+      c.image = { src: s.rooms[0]!.photo, alt: "Своя подпись" };
+    }),
+    make("порядок удобств противоречит между категориями", (s) => {
+      const items = s.rooms.map((r) => r.amenityCategories.find((g) => g.icon === "tech")!.items);
+      items[0]!.reverse();
+    }),
+    make("одно удобство в двух группах", (s) => {
+      const name = s.rooms[0]!.amenityCategories[0]!.items[0]!;
+      s.rooms[1]!.amenityCategories.find((g) => g.icon === "tech")!.items.push(name);
+    }),
+    make("группа удобств называется по-разному", (s) => (s.rooms[1]!.amenityCategories[0]!.title = "Уют")),
+    make("одна сущность дважды в одной группе", (s) => {
+      const m = s.decisions.hotelAmenityMerges.find((x) => x.variants.some((v) => s.catalog.some((c) => c.items.includes(v.text))))!;
+      const group = s.catalog.find((c) => m.variants.some((v) => c.items.includes(v.text)))!;
+      group.items.push(m.name);
+    }),
+    make("короткий текст возможности в двух местах по-разному", (s) => {
+      const m = s.decisions.hotelAmenityMerges.find((x) => x.variants.some((v) => "store" in v && v.store === "description"))!;
+      s.care.push({ title: m.name, description: "Другой короткий текст" });
+    }),
+    make("убрана карточка, на поля которой опирается решение", (s) => {
+      const relied = s.decisions.hotelAmenityMerges.find((m) =>
+        m.variants.some((v) => "covered" in v && v.covered.some((f) => f === "schedule" || f === "details"))
+      )!;
+      s.featured = s.featured.filter((c) => c.title !== relied.name);
+    }),
+    make("решение обещает смысл в пустом поле", (s) => {
+      const v = s.decisions.hotelAmenityMerges.flatMap((m) => m.variants).find((x) => "covered" in x)!;
+      Object.assign(v, { covered: ["note"] });
+      delete (v as { store?: string }).store;
+    }),
+    make("решение кладёт текст в короткий текст услуги (его ведёт админка)", (s) => {
+      const l = s.decisions.serviceLinks.find((x) => x.title)!;
+      l.title = { store: "description" };
+    }),
+  ];
+}
+
+// ── запуск ────────────────────────────────────────────────────────────────────
+
+async function main() {
+  if (!fs.existsSync(SOURCE)) {
+    console.error(`Нет базы ${SOURCE}. Нужна существующая база: npm run db:seed или DATABASE_PATH на неё.`);
+    process.exitCode = 1;
+    return;
+  }
+
+  // База до переноса: копия источника, поднятая обычным запуском (схема этапа 3), без новой модели
+  console.log(`\nИсходная база (копия ${SOURCE}):`);
+  const raw = await clone(SOURCE, "source");
+  const up = init(raw, false);
+  check("копия поднимается без ошибок", up.code === 0 && up.stderr === "", up.stderr);
+  withDb(raw, (db) => {
+    // Источник мог быть уже наполнен — исходное состояние без новой модели; порядок — по внешним ключам
+    for (const t of [...STORE_TABLES].reverse()) db.exec(`DELETE FROM ${t}`);
+    db.exec("UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL");
+  });
+  const base = await clone(raw, "base");
+  const runtimeBefore = runtime(await clone(base, "runtime-before"));
+  const legacyBefore = withDb(base, legacyDigest);
+
+  // 1–3. перенос, обратная сборка, старые данные, повтор
+  console.log("\nПеренос текущего отеля:");
+  const applied = await clone(base, "applied");
+  const first = apply(applied);
+  check("перенос записал модель", first.total > 0, "ни одной записи");
+  verifyOk("обратная сборка совпадает со старым runtime и конфигом", applied, configSources, runtimeBefore.rooms);
+  check(
+    "своя сборка номеров совпадает с getRooms() старого runtime",
+    isDeepStrictEqual(resolveRooms(configSources.rooms, withDb(base, readOverrides)), runtimeBefore.rooms)
+  );
+  check("прежние таблицы и основные колонки services не изменились", withDb(applied, legacyDigest) === legacyBefore);
+  const runtimeAfter = runtime(await clone(applied, "runtime-after"));
+  check("старый runtime отвечает так же: номера, продажа, услуги", isDeepStrictEqual(runtimeAfter, runtimeBefore));
+  const digest = withDb(applied, fullDigest);
+  const second = apply(applied);
+  check("повторный перенос — ноль изменений", second.total === 0, JSON.stringify(second.changes));
+  check("после повтора база побайтно та же", withDb(applied, fullDigest) === digest);
+  const clean = dump(applied);
+  const counts = {
+    категорий: clean.categories.length,
+    изображений: clean.media.length,
+    удобств: clean.amenities.length,
+    связей: clean.categories.reduce((n, c) => n + c.amenities.length, 0),
+    возможностей: clean.hotelAmenities.length,
+    размещений: Object.values(clean.placements).reduce((n, g) => n + Object.values(g).reduce((m, r) => m + r.length, 0), 0),
+  };
+  console.log(`  (текущий набор: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+
+  console.log("\nКоманда: без --apply ничего не пишет:");
+  decoy = await clone(base, "decoy");
+  const decoyBefore = withDb(decoy, fullDigest);
+  const untouched = await clone(base, "cli");
+  const before = { file: sha(untouched), data: withDb(untouched, fullDigest) };
+  const checkRun = cli([`--db=${untouched}`]);
+  check("проверка на ненаполненной базе — код 1 (есть что записать)", checkRun.code === 1, checkRun.out.slice(-400));
+  const reportRun = cli([`--db=${untouched}`, "--report"]);
+  check("отчёт — код 1, расхождения названы", reportRun.code === 1 && reportRun.out.includes("Совпадает с источниками: нет"), reportRun.out.slice(-400));
+  const partRun = cli([`--db=${untouched}`, "--part=rooms,room_photos"]);
+  check("проверка выбранных частей — код 1", partRun.code === 1, partRun.out.slice(-400));
+  const orphanRun = cli([`--db=${untouched}`, "--part=placements_home"]);
+  check("размещения без возможностей отеля и без их части — отказ, код 2", orphanRun.code === 2, orphanRun.out.slice(-400));
+  const badPart = cli([`--db=${untouched}`, "--part=nope", "--apply"]);
+  check("неизвестная часть — отказ, код 2", badPart.code === 2, badPart.out.slice(-400));
+  // Строгий разбор аргументов: непонятное — отказ до открытия любой базы (в том числе рабочей)
+  const working = [SOURCE, `${SOURCE}-wal`].map((f) => (fs.existsSync(f) ? sha(f) : "нет"));
+  for (const [args, expect] of [
+    [["--db", untouched, "--apply"], "со знаком равенства"],
+    [[`--db=${untouched}`, "--Apply"], "неизвестный аргумент"],
+    [["--db=", "--apply"], "пустое значение"],
+    [[`--db=${untouched}`, "--apply", "--apply"], "дважды"],
+    [[`--db=${untouched}`, "--apply", "лишнее"], "неизвестный аргумент"],
+  ] as const) {
+    const run = cli([...args]);
+    check(
+      `аргументы ${args.map((a) => a.replace(untouched, "<копия>")).join(" ")} — отказ, код 2`,
+      run.code === 2 && run.out.includes(expect) && !run.out.includes("База:"),
+      run.out.slice(-300)
+    );
+  }
+  check(
+    "непонятные аргументы не тронули ни рабочую базу, ни базу по умолчанию",
+    isDeepStrictEqual([SOURCE, `${SOURCE}-wal`].map((f) => (fs.existsSync(f) ? sha(f) : "нет")), working) &&
+      withDb(decoy, fullDigest) === decoyBefore
+  );
+  check("файл базы и данные не изменились", sha(untouched) === before.file && withDb(untouched, fullDigest) === before.data);
+  const appliedCli = cli([`--db=${untouched}`, "--apply"]);
+  check("--apply — код 0", appliedCli.code === 0, appliedCli.out.slice(-400));
+  check("--apply командой даёт тот же результат", isDeepStrictEqual(dump(untouched), clean));
+  const again = cli([`--db=${untouched}`]);
+  check("проверка после записи — код 0, изменений нет", again.code === 0 && again.out.includes("совпадает"), again.out.slice(-400));
+
+  // 4. правки администратора
+  console.log("\nБаза с правками администратора:");
+  const edited = await clone(base, "admin-edits");
+  const [c0, c1] = [configSources.rooms[0]!, configSources.rooms[1] ?? configSources.rooms[0]!];
+  const cardService = configSources.featured.find((c) => c.serviceId)!.serviceId!;
+  exec(
+    edited,
+    `INSERT INTO room_overrides (room_id, price_per_night, description, is_active) VALUES (${q(c0.id)}, ${c0.pricePerNight + 1234}, 'Описание администратора', 1)
+       ON CONFLICT (room_id) DO UPDATE SET price_per_night = excluded.price_per_night, description = excluded.description, is_active = 1;
+     INSERT INTO room_overrides (room_id, price_per_night, description, is_active) VALUES (${q(c1.id)}, NULL, NULL, 0)
+       ON CONFLICT (room_id) DO UPDATE SET price_per_night = NULL, description = NULL, is_active = 0;
+     UPDATE services SET name = 'Переименовано администратором', description = 'Текст администратора', price = 7, is_active = 0 WHERE id = ${q(cardService)};
+     INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_admin1', 'Новая услуга', 'Своя', 100, 'once', 99);
+     INSERT INTO room_overrides (room_id, price_per_night, is_active) VALUES ('ghost', 1, 1) ON CONFLICT DO NOTHING;`
+  );
+  const editedLegacy = withDb(edited, legacyDigest);
+  const editedRuntime = runtime(await clone(edited, "runtime-edits"));
+  const editedResult = apply(edited);
+  verifyOk("обратная сборка совпадает со старым runtime (цена, описание, снятие с продажи)", edited, configSources, editedRuntime.rooms);
+  check("правка для категории вне конфига названа заметкой", editedResult.model.notes.some((n) => n.includes("ghost")));
+  check("старые таблицы с правками не изменились", withDb(edited, legacyDigest) === editedLegacy);
+  const ed = dump(edited);
+  check(
+    "снятая и переименованная услуга сохранила витрину и размещения",
+    ed.services.find((s) => s.id === cardService)?.display_name === configSources.featured.find((c) => c.serviceId === cardService)!.title &&
+      Object.values(ed.placements).some((g) => Object.values(g).some((r) => r.some((x) => "service" in x && x.service === cardService)))
+  );
+  check(
+    "созданная администратором услуга — без витрины и размещений",
+    isDeepStrictEqual(ed.services.find((s) => s.id === "svc_admin1"), {
+      id: "svc_admin1", display_name: null, detail_description: null, card_status: null, schedule: null, details: [], note: null, media: [],
+    })
+  );
+  // Правка после переноса: проверка её видит, повторный перенос доносит
+  exec(edited, `UPDATE room_overrides SET price_per_night = 4321 WHERE room_id = ${q(c0.id)}`);
+  const stale = withDb(await clone(edited, "stale"), (db) => runSync(db, configSources));
+  check("правка админки после переноса видна проверкой", stale.total > 0);
+  apply(edited);
+  verifyOk("повторный перенос донёс новую цену", edited, configSources, runtime(await clone(edited, "runtime-edits2")).rooms);
+  exec(edited, `UPDATE room_overrides SET price_per_night = NULL, description = NULL WHERE room_id = ${q(c0.id)}`);
+  apply(edited);
+  check(
+    "«вернуть цену из конфига» возвращает цену конфига",
+    dump(edited).categories.find((c) => c.id === c0.id)?.price_per_night === c0.pricePerNight
+  );
+
+  // 5. новая база
+  console.log("\nНовая база (db:ensure-admin на папке без базы):");
+  const fresh = path.join(WORK_DIR, "fresh", "data", "hotel.db");
+  const made = init(fresh, true);
+  check("первый запуск без ошибок", made.code === 0 && made.stderr === "", made.stderr);
+  const freshStore = withDb(fresh, (db) => STORE_TABLES.map((t) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n));
+  check("первый запуск хранилище не наполняет", freshStore.every((n) => n === 0), freshStore.join(","));
+  const freshCopy = await clone(fresh, "fresh");
+  apply(freshCopy);
+  verifyOk("перенос на новой базе совпадает с конфигом", freshCopy, configSources, resolveRooms(configSources.rooms, new Map()));
+  check("повтор на новой базе — ноль изменений", apply(freshCopy).total === 0);
+
+  // 6. грязные состояния
+  console.log("\nГрязные и частичные состояния сходятся к чистому результату:");
+  const dirty = await clone(applied, "dirty");
+  exec(dirty, PARTS.map((p) => corrupt(p, clean)).join(";\n"));
+  exec(
+    dirty,
+    `DELETE FROM room_categories WHERE id = ${q(clean.categories[0]!.id)};
+     INSERT INTO room_categories (id, name) VALUES ('stray', 'Лишняя');
+     INSERT INTO amenities (name, group_key) VALUES ('Лишнее удобство', 'tech');
+     INSERT INTO hotel_amenities (name) VALUES (${q(clean.hotelAmenities[0]?.name ?? "x")});
+     INSERT INTO hotel_amenities (name) VALUES ('Лишняя возможность');
+     INSERT INTO showcase_placements (block, hotel_amenity_id, sort_order) SELECT 'home_care', id, 50 FROM hotel_amenities WHERE name = 'Лишняя возможность';
+     INSERT INTO media (source, path, alt) VALUES ('static_demo', '/images/лишнее.png', 'x');
+     UPDATE media SET alt = 'испорчено' WHERE alt IS NOT NULL;`
+  );
+  const healed = apply(dirty);
+  check("грязная модель исправлена", healed.total > 0);
+  check("результат равен чистому переносу", isDeepStrictEqual(dump(dirty), clean));
+  check("повтор после исправления — ноль изменений", apply(dirty).total === 0);
+  verifyOk("обратная сборка после исправления", dirty, configSources, runtimeBefore.rooms);
+
+  const partial = await clone(base, "partial");
+  apply(partial, configSources, ["rooms", "room_photos", "service_showcase"]);
+  apply(partial, configSources, ["room_feature", "hotel_amenities", "placements_home"]);
+  apply(partial);
+  check("перенос по частям в несколько заходов даёт тот же результат", isDeepStrictEqual(dump(partial), clean));
+
+  // 7. независимость частей
+  console.log("\nНезависимость частей:");
+  for (const [i, part] of PARTS.entries()) {
+    const other = PARTS[(i + 1) % PARTS.length]!;
+    const db = await clone(applied, `owned-${part}`);
+    exec(db, ownerEdit(part, clean));
+    const owned = dump(db);
+    exec(db, corrupt(other, owned));
+    let refused = "";
+    try {
+      apply(db, configSources, PARTS.filter((p) => p !== part));
+    } catch (e) {
+      refused = e instanceof BootstrapRefusal ? e.message : String(e);
+    }
+    const after = dump(db);
+    const ok = refused === "" && isDeepStrictEqual(SLICES[part](after), SLICES[part](owned));
+    let restored = isDeepStrictEqual(SLICES[other](after), SLICES[other](part === "rooms" ? owned : clean));
+    if (part === "rooms") {
+      // Удалённую владельцем категорию не воссоздают, новую — не наполняют; остальные чинятся
+      const kept = new Set(owned.categories.map((c) => c.id));
+      const expected = (d: ModelDump) => ({ ...d, categories: d.categories.filter((c) => kept.has(c.id) && c.id !== "room_owner1") });
+      const bare = after.categories.find((c) => c.id === "room_owner1");
+      restored =
+        !after.categories.some((c) => c.id === clean.categories[clean.categories.length - 1]!.id) &&
+        bare !== undefined && bare.photos.length === 0 && bare.amenities.length === 0 && bare.feature.enabled === 0 &&
+        isDeepStrictEqual(SLICES[other](expected(after)), SLICES[other](expected(clean)));
+    }
+    check(`${part}: правка владельца не тронута, ${other} исправлен`, ok && restored, refused || "срезы разошлись");
+  }
+  for (const part of PARTS) {
+    const db = await clone(applied, `alone-${part}`);
+    exec(db, PARTS.map((p) => corrupt(p, clean)).join(";\n"));
+    const was = dump(db);
+    apply(db, configSources, [part]);
+    const after = dump(db);
+    const othersSame = PARTS.filter((p) => p !== part).every((p) => isDeepStrictEqual(SLICES[p](after), SLICES[p](was)));
+    check(`${part} в одиночку исправляет своё и не трогает чужое`, othersSame && isDeepStrictEqual(SLICES[part](after), SLICES[part](clean)));
+  }
+
+  // 8. другой отель
+  console.log("\nДругой отель (изменённый конфиг и решения):");
+  for (const [name, sources] of otherHotels()) {
+    for (const [label, start] of [["новая база", freshCopy], ["поверх текущего переноса", applied]] as const) {
+      const db = await clone(start, "hotel");
+      try {
+        apply(db, sources);
+        const rooms = resolveRooms(sources.rooms, withDb(db, readOverrides));
+        const problems = withDb(db, (x) => verify(x, sources, rooms));
+        const repeat = apply(db, sources).total;
+        check(`${name} (${label})`, problems.length === 0 && repeat === 0, `${problems.slice(0, 5).join("; ")} повтор: ${repeat}`);
+      } catch (e) {
+        check(`${name} (${label})`, false, e instanceof Error ? e.message : String(e));
+      }
+    }
+  }
+
+  // 9. отказы
+  console.log("\nНедопустимые источники — отказ без записи:");
+  for (const [name, sources] of refusals()) {
+    const db = await clone(applied, "refusal");
+    const was = withDb(db, fullDigest);
+    let error: unknown;
+    try {
+      apply(db, sources);
+    } catch (e) {
+      error = e;
+    }
+    check(name, error instanceof BootstrapRefusal && withDb(db, fullDigest) === was, error ? String(error).split("\n")[1] ?? "" : "прошло без отказа");
+  }
+  {
+    const db = await clone(freshCopy, "refusal-parts");
+    exec(db, "DELETE FROM showcase_placements; DELETE FROM hotel_amenities;");
+    const was = withDb(db, fullDigest);
+    let error: unknown;
+    try {
+      apply(db, configSources, ["placements_catalog"]);
+    } catch (e) {
+      error = e;
+    }
+    check("размещения без возможностей и без их части — отказ", error instanceof BootstrapRefusal && withDb(db, fullDigest) === was);
+  }
+
+  // 9а. отказ касается только своих частей
+  console.log("\nОтказ останавливает только свои части:");
+  const scoped = (label: string, db: string, sources: ContentSources, cases: [readonly Part[], boolean][]) => {
+    for (const [parts, refused] of cases) {
+      const was = withDb(db, fullDigest);
+      let error: unknown;
+      try {
+        withDb(db, (x) => runSync(x, sources, parts));
+      } catch (e) {
+        error = e;
+      }
+      const ok = refused ? error instanceof BootstrapRefusal && withDb(db, fullDigest) === was : error === undefined;
+      check(`${label}: ${parts.join(", ")} — ${refused ? "отказ без записи" : "проходит"}`, ok, error ? String(error).split("\n")[1] ?? "" : "без отказа");
+    }
+  };
+  {
+    // Администратор завёл услугу с названием пункта списка (как будет с «Детской кроваткой» в задаче 12)
+    const listed = Object.values(clean.placements.services_catalog ?? {}).flat().find((r) => "hotelAmenity" in r) as
+      | { hotelAmenity: string }
+      | undefined;
+    const db = await clone(applied, "scoped-service");
+    exec(db, `INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_scoped', ${q(listed!.hotelAmenity)}, '', 1, 'once', 99)`);
+    const rest = PARTS.filter((p) => p !== "hotel_amenities" && !p.startsWith("placements_"));
+    scoped("услуга с названием пункта списка", db, configSources, [
+      [PARTS, true],
+      [rest, false],
+      [["rooms"], false],
+      [["hotel_amenities"], true],
+      [["placements_catalog"], true],
+    ]);
+    const run = cli([`--db=${db}`, "--part=rooms"]);
+    check("та же база: команда --part=rooms — код 0", run.code === 0, run.out.slice(-300));
+  }
+  {
+    const broken = structuredClone(configSources);
+    broken.rooms[0]!.gallery.push(broken.rooms[0]!.photo);
+    const db = await clone(applied, "scoped-photo");
+    scoped("фото дважды в галерее", db, broken, [
+      [PARTS, true],
+      [["room_photos"], true],
+      [["rooms", "room_feature", "room_amenities"], false],
+      [PARTS.filter((p) => !p.startsWith("room")), false],
+    ]);
+  }
+  {
+    const broken = structuredClone(configSources);
+    const card = broken.featured.find((c) => c.serviceId && c.image)!;
+    card.image = { src: broken.rooms[0]!.photo, alt: "Своя подпись" };
+    const db = await clone(applied, "scoped-media");
+    scoped("одно фото у номера и у карточки услуги с разными подписями", db, broken, [
+      [["room_photos"], true],
+      [["service_showcase"], true],
+      [["rooms", "room_feature", "room_amenities", "hotel_amenities"], false],
+    ]);
+  }
+
+  // 10. чувствительность обратной сборки
+  console.log("\nЧувствительность: каждая порча модели ловится:");
+  const firstCat = clean.categories[0]!.id;
+  const shownHa = clean.hotelAmenities.find((h) => h.description !== null)?.name ?? clean.hotelAmenities[0]!.name;
+  const storedHa = clean.hotelAmenities.find((h) => configSources.decisions.hotelAmenityMerges.some((m) => m.name === h.name && m.variants.some((v) => "store" in v)))?.name;
+  const cardSvc = clean.services.find((s) => s.display_name !== null)!.id;
+  const plainSvc = clean.services.find((s) => s.display_name === null && !Object.values(clean.placements).some((g) => Object.values(g).some((r) => r.some((x) => "service" in x && x.service === s.id))))?.id;
+  const breaks: [string, string][] = [
+    ["цена категории", `UPDATE room_categories SET price_per_night = price_per_night + 1 WHERE id = ${q(firstCat)}`],
+    ["«в продаже»", `UPDATE room_categories SET is_active = 1 - is_active WHERE id = ${q(firstCat)}`],
+    ["порядок фото", `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(firstCat)}`],
+    ["пропавшее фото", `DELETE FROM room_category_media WHERE category_id = ${q(firstCat)} AND sort_order = (SELECT MAX(sort_order) FROM room_category_media WHERE category_id = ${q(firstCat)})`],
+    ["текст «Главного в номере»", `UPDATE room_categories SET feature_text = feature_text || '!' WHERE id = ${q(firstCat)}`],
+    ["пропавшее удобство", `DELETE FROM room_category_amenities WHERE category_id = ${q(firstCat)} AND amenity_id = (SELECT MIN(amenity_id) FROM room_category_amenities WHERE category_id = ${q(firstCat)})`],
+    ["удобство в чужой группе", `UPDATE amenities SET group_key = CASE group_key WHEN 'tech' THEN 'comfort' ELSE 'tech' END WHERE id = (SELECT MIN(id) FROM amenities)`],
+    ["витринное название", `UPDATE services SET display_name = display_name || '!' WHERE id = ${q(cardSvc)}`],
+    ["факты карточки", `UPDATE services SET details = '[]' WHERE id = ${q(cardSvc)}`],
+    ["название возможности", `UPDATE hotel_amenities SET name = name || '!' WHERE name = ${q(shownHa)}`],
+    ["короткий текст возможности", `UPDATE hotel_amenities SET description = NULL WHERE name = ${q(shownHa)}`],
+    ["порядок размещений", `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog'`],
+    ["пропавшее размещение", `DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements)`],
+    ["дубль возможности", `INSERT INTO hotel_amenities (name) VALUES (${q(shownHa)})`],
+    ["подпись фото карточки", `UPDATE media SET alt = alt || '!' WHERE alt IS NOT NULL`],
+    ["лишняя категория", `INSERT INTO room_categories (id) VALUES ('extra')`],
+  ];
+  if (storedHa) breaks.push(["сохранённое уточнение формулировки", `UPDATE hotel_amenities SET description = NULL WHERE name = ${q(storedHa)}`]);
+  if (plainSvc) breaks.push(["витрина у услуги без карточки", `UPDATE services SET display_name = 'Вдруг' WHERE id = ${q(plainSvc)}`]);
+  for (const [name, sql] of breaks) {
+    const db = await clone(applied, "break");
+    exec(db, sql);
+    const problems = withDb(db, (x) => verify(x, configSources, runtimeBefore.rooms));
+    check(name, problems.length > 0, "порча не замечена");
+  }
+
+  if (failures.length > 0) {
+    console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);
+    process.exitCode = 1;
+  } else {
+    console.log("\nВсё в порядке.");
+  }
+}
+
+void main()
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    if (process.exitCode !== 1) fs.rmSync(WORK_DIR, { recursive: true, force: true });
+  });

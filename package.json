@@ -17,13 +17,15 @@
     "check:race": "tsx scripts/race-check.ts",
     "check:first-run": "tsx scripts/first-run-check.ts",
     "check:schema": "tsx scripts/schema-check.ts",
+    "check:content": "tsx scripts/content-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",
     "remote:seed": "bash scripts/remote.sh 'npm run db:seed -- --reset'",
     "remote:logs": "bash scripts/remote.sh --raw 'journalctl -u panorama -f -n 50'",
     "remote:status": "bash scripts/remote.sh --raw 'systemctl status panorama --no-pager -l | head -20'",
-    "db:ensure-admin": "tsx --env-file-if-exists=.env scripts/ensure-admin.ts"
+    "db:ensure-admin": "tsx --env-file-if-exists=.env scripts/ensure-admin.ts",
+    "content:bootstrap": "tsx --env-file-if-exists=.env scripts/content-bootstrap.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.2",

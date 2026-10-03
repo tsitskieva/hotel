@@ -15,11 +15,12 @@ import Database from "better-sqlite3";
  * 1. обновление существующей базы: всё, что было в ней до обновления (объекты схемы и каждая
  *    строка каждой таблицы по прежним колонкам), осталось как было; меняется только определение
  *    services — дописанными колонками витрины; у существующих услуг они пустые; новые таблицы
- *    есть и пусты — наполнения на этом шаге нет (этап 3 задачи 20; этап 4 наполнение добавит
- *    и поменяет это ожидание). Источник, который уже обновлён (рабочая база после
- *    `npm run dev`), проверяется на то, что обновление в нём ничего не меняет;
- * 2. новая база (`db:ensure-admin` на папке без базы): те же таблицы, пустые; услуги из конфига
- *    наполняются как раньше;
+ *    есть, и инициализация их не наполняет. Источник, который уже обновлён (рабочая база после
+ *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
+ *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
+ * 2. новая база (`db:ensure-admin` на папке без базы): те же таблицы, пустые — наполняет их
+ *    только явный перенос; услуги из конфига наполняются как раньше;
+ * 2а. наполненное хранилище: перенос на копии, затем обычная инициализация — ничего не меняется;
  * 3. структура хранилища (колонки, умолчания, NOT NULL, ключи, внешние ключи с ON DELETE,
  *    индексы с условием) у новой и обновлённой базы одинакова: schema.sql и ALTER в
  *    lib/db/migrate.ts не разошлись;
@@ -288,13 +289,20 @@ function checkUpdate(before: string, updated: string): boolean {
   return true;
 }
 
-/** Таблицы хранилища есть; те, что появились только сейчас, пусты — наполнения нет */
+/**
+ * Таблицы хранилища есть; те, что появились только сейчас, пусты: наполняет их только явный
+ * перенос (npm run content:bootstrap), а не инициализация
+ */
 function checkStoreEmpty(db: Database.Database, created: string[]): void {
   const present = tables(db);
   const absent = STORE_TABLES.filter((t) => !present.includes(t));
   check("все таблицы хранилища на месте", absent.length === 0, `нет: ${absent.join(", ")}`);
   const filled = created.filter((t) => present.includes(t) && count(db, `SELECT COUNT(*) AS n FROM "${t}"`) > 0);
-  check(`новые таблицы хранилища пусты — наполнения нет (${created.length})`, filled.length === 0, `есть строки: ${filled.join(", ")}`);
+  check(
+    `инициализация не наполняет новые таблицы хранилища (${created.length})`,
+    filled.length === 0,
+    `есть строки: ${filled.join(", ")}`
+  );
 }
 
 function checkIntegrity(db: Database.Database): void {
@@ -330,6 +338,24 @@ function checkSameStructure(fresh: string, updated: string): void {
     const b = open(updated, (db) => structure(db, table));
     check(table, a === b, `новая: ${a}\nобновлённая: ${b}`);
   }
+}
+
+// ── 2а. наполненное хранилище ─────────────────────────────────────────────────
+
+/**
+ * Перенос этапа 4 на копии обновлённой базы, затем обычная инициализация: строки хранилища и
+ * всё остальное не меняются. Перенос — той же командой, что у человека, с явной базой.
+ */
+function checkFilled(updated: string): string | null {
+  console.log("\nНаполненное хранилище (перенос на копии, затем инициализация):");
+  const filled = path.join(WORK_DIR, "filled.db");
+  fs.copyFileSync(updated, filled);
+  const run = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${filled}`, "--apply"], { encoding: "utf-8" });
+  check("перенос на копии прошёл", run.status === 0, `код ${run.status}\n${run.stdout}${run.stderr}`);
+  if (run.status !== 0) return null;
+  const rows = open(filled, (db) => STORE_TABLES.reduce((n, t) => n + count(db, `SELECT COUNT(*) AS n FROM "${t}"`), 0));
+  check("хранилище наполнено", rows > 0, "строк нет");
+  return filled;
 }
 
 // ── 4. повторный запуск ───────────────────────────────────────────────────────
@@ -456,6 +482,8 @@ async function main() {
   const fresh = checkFresh();
   if (updatedOk && fresh) checkSameStructure(fresh, updated);
   if (updatedOk) checkRepeat("обновлённая база", updated, false);
+  const filled = updatedOk ? checkFilled(updated) : null;
+  if (filled) checkRepeat("наполненное хранилище", filled, false);
   if (fresh) {
     checkRepeat("новая база", fresh, true);
     checkConstraints(fresh);
