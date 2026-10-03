@@ -4,6 +4,7 @@ import path from "node:path";
 import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
+import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 
 declare global {
@@ -51,6 +52,9 @@ function prepareDatabase(database: Database.Database) {
   ensureServicesSeeded(database);
   // Ядро категорий номеров: переключение базы или перенос правок старого кода (задача 20, этап 5)
   handoffRoomCategories(database);
+  // Удобства номеров: один раз — из конфига в каталог, дальше конфиг не читается (этап 7).
+  // После категорий: связям нужны категории
+  handoffRoomAmenities(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

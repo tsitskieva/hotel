@@ -2,8 +2,9 @@ import type Database from "better-sqlite3";
 import type { PlacementRef } from "@/lib/contentBootstrap/derive";
 
 /**
- * Новая модель как она лежит в базе — без внутренних числовых id (media, amenities,
- * hotel_amenities, placements): ссылки заменены путями, названиями и id услуг и категорий.
+ * Новая модель как она лежит в базе — без внутренних числовых id (media, hotel_amenities,
+ * placements): ссылки заменены путями, названиями и id услуг и категорий. Каталога удобств номеров
+ * здесь нет: с этапа 7 его ведёт админка, а не перенос.
  * Два состояния с одинаковым слепком — одно и то же содержимое, как бы ни расходились автономера.
  * Нужен команде для отчёта и проверке — для сравнения прогонов.
  */
@@ -13,10 +14,8 @@ export interface ModelDump {
     id: string;
     [column: string]: unknown;
     photos: string[];
-    amenities: string[];
     feature: { enabled: number; eyebrow: unknown; heading: unknown; text: unknown; media: string | null };
   }[];
-  amenities: { name: string; group_key: string; icon: string | null; sort_order: number }[];
   services: {
     id: string;
     display_name: string | null;
@@ -76,14 +75,6 @@ export function dumpModel(db: Database.Database): ModelDump {
           media_id: number;
         }[]
       ).map((r) => pathOf(r.media_id)!),
-      amenities: (
-        db
-          .prepare(
-            `SELECT a.name FROM room_category_amenities l JOIN amenities a ON a.id = l.amenity_id
-             WHERE l.category_id = ? ORDER BY a.sort_order, a.name`
-          )
-          .all(id) as { name: string }[]
-      ).map((r) => r.name),
       feature: {
         enabled: feature_enabled as number,
         eyebrow: feature_eyebrow,
@@ -93,10 +84,6 @@ export function dumpModel(db: Database.Database): ModelDump {
       },
     };
   });
-
-  const amenities = db
-    .prepare("SELECT name, group_key, icon, sort_order FROM amenities ORDER BY sort_order, name")
-    .all() as ModelDump["amenities"];
 
   const services = (
     db
@@ -143,5 +130,5 @@ export function dumpModel(db: Database.Database): ModelDump {
     .prepare("SELECT source, path, alt, focal FROM media ORDER BY source, path")
     .all() as ModelDump["media"];
 
-  return { categories, amenities, services, hotelAmenities, placements, media };
+  return { categories, services, hotelAmenities, placements, media };
 }

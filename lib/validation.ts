@@ -3,6 +3,7 @@ import { siteConfig } from "@/config/site.config";
 import { parseGuestPhone } from "@/lib/phone";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
+import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGroups";
 import { ROOM_LIMITS } from "@/lib/roomCategoryFields";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 
@@ -100,6 +101,12 @@ export const guestNotesSchema = z.object({
   notes: z.string().trim().max(2000, "Заметка длиннее 2000 символов"),
 });
 
+/** Список id удобств каталога без повторов */
+const amenityIds = z
+  .array(z.number().int().positive())
+  .max(500)
+  .refine((ids) => new Set(ids).size === ids.length, "Удобство выбрано дважды");
+
 /** Строка необязательного поля категории: пустая — «не заполнено» (NULL), а не пустой текст */
 function roomText(max: number) {
   return z
@@ -164,8 +171,27 @@ export const roomCategoryPatchSchema = z
     storyHeading: roomText(120),
     longDescription: roomText(2000),
     additionalNote: roomText(1000),
+    /** Выбранные удобства каталога — весь набор (задача 20, этап 7) */
+    amenityIds: amenityIds.optional(),
   })
   .strict();
+
+/** Удобство каталога (задача 20, этап 7): название без учёта регистра уникально — проверяет запись */
+const amenityName = z
+  .string()
+  .trim()
+  .min(1, "Укажите название")
+  .max(AMENITY_NAME_MAX, `Не длиннее ${AMENITY_NAME_MAX} символов`);
+const amenityGroup = z.enum(ROOM_AMENITY_GROUP_KEYS);
+
+export const amenityCreateSchema = z.object({ name: amenityName, group: amenityGroup }).strict();
+
+export const amenityPatchSchema = z
+  .object({ name: amenityName.optional(), group: amenityGroup.optional() })
+  .strict()
+  .refine((patch) => patch.name !== undefined || patch.group !== undefined, "Нечего менять");
+
+export const amenityOrderSchema = z.object({ group: amenityGroup, ids: amenityIds }).strict();
 
 export const roomCategorySaleSchema = z.object({ isActive: z.boolean() });
 

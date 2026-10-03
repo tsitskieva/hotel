@@ -81,7 +81,10 @@ function readDb<T>(dbPath: string, read: (db: Database.Database) => T): T {
   }
 }
 
-/** Категории номеров после первого запуска: из конфига, по порядку, и база переключена (этап 5) */
+/**
+ * Категории номеров после первого запуска: из конфига, по порядку, и база переключена (этап 5);
+ * удобства категорий — из конфига в каталоге, переход отмечен (этап 7)
+ */
 function checkRoomCategories(dbPath: string): void {
   const state = readDb(dbPath, (db) => ({
     rows: db.prepare("SELECT id, status, is_active, units_count, sort_order FROM room_categories ORDER BY sort_order, id").all() as {
@@ -92,6 +95,8 @@ function checkRoomCategories(dbPath: string): void {
       sort_order: number;
     }[],
     handoff: (db.prepare("SELECT key FROM legacy_handoff ORDER BY key").all() as { key: string }[]).map((r) => r.key),
+    amenities: (db.prepare("SELECT COUNT(*) AS n FROM amenities").get() as { n: number }).n,
+    links: (db.prepare("SELECT COUNT(*) AS n FROM room_category_amenities").get() as { n: number }).n,
   }));
   const expected = siteConfig.rooms.map((r) => `${r.id}:${r.unitsCount}`).join(" ");
   const actual = state.rows.map((r) => `${r.id}:${r.units_count}`).join(" ");
@@ -101,7 +106,18 @@ function checkRoomCategories(dbPath: string): void {
     state.rows.every((r) => r.status === "published" && r.is_active === 1),
     JSON.stringify(state.rows)
   );
-  check("база переключена (снимок и исходные значения)", state.handoff.join(",") === "room_baseline,room_overrides", state.handoff.join(","));
+  check(
+    "база переключена (снимок, исходные значения, метка перехода удобств)",
+    state.handoff.join(",") === "room_amenities,room_baseline,room_overrides",
+    state.handoff.join(",")
+  );
+  const names = new Set(siteConfig.rooms.flatMap((r) => r.amenityCategories.flatMap((g) => g.items)));
+  const links = siteConfig.rooms.reduce((n, r) => n + r.amenityCategories.reduce((m, g) => m + g.items.length, 0), 0);
+  check(
+    `удобства категорий из конфига в каталоге (${names.size}, связей ${links})`,
+    state.amenities === names.size && state.links === links,
+    `в базе ${state.amenities}, связей ${state.links}`
+  );
 }
 
 const usersOf = (dbPath: string) =>

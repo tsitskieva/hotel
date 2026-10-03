@@ -5,7 +5,10 @@ import { roomAmenityIcons } from "@/components/rooms/RoomIcons";
 import { sectionRiseVariants } from "@/components/landing/motionVariants";
 import type { Room } from "@/types";
 
-/** Нет удобств (категория создана в админке, каталог удобств — этап 7) — блока нет */
+/**
+ * Удобства номера по группам из каталога (задача 20, этап 7; lib/rooms.ts). Пустые группы сюда не
+ * приходят; не выбрано ни одного удобства — блока нет
+ */
 export function RoomAmenities({ room }: { room: Room }) {
   if (room.amenityCategories.length === 0) return null;
 

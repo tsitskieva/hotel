@@ -1,4 +1,5 @@
 import { siteConfig } from "@/config/site.config";
+import { publishedAmenityGroups } from "@/lib/db/amenities";
 import { listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
 import type { ResolvedRoom, Room } from "@/types";
 
@@ -12,13 +13,14 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  * Категории номеров для сайта, админки и бронирования.
  *
  * Источник — room_categories (задача 20, этапы 5–6): состав, порядок, тексты, вместимость,
- * площадь, число номеров, цена и продажа. Пока не переключены и берутся из
- * config/site.config.ts по id категории только три части:
- * - удобства (`amenityCategories`) — до этапа 7;
+ * площадь, число номеров, цена и продажа; удобства (`amenityCategories`) — каталог удобств в
+ * базе (этап 7, lib/db/amenities.ts): группы в фиксированном порядке, только непустые; нет
+ * удобств — пустой список, и блока на странице нет. Пока не переключены и берутся из
+ * config/site.config.ts по id категории только две части:
  * - «Главное в номере» (`feature`) — до этапа 8;
  * - фото (`photo`, `gallery`) — до этапа 11.
- * У категории, созданной в админке, записи в конфиге нет: удобств и «Главного в номере» нет
- * (страница выводится без этих блоков), вместо фото — заглушка (`hasPhotos: false`).
+ * У категории, созданной в админке, записи в конфиге нет: «Главного в номере» нет (страница
+ * выводится без блока), вместо фото — заглушка (`hasPhotos: false`).
  * Остальные поля конфига категорий здесь не читаются: правка конфига меняет их только на новой
  * базе (lib/db/roomCategoriesHandoff.ts).
  *
@@ -28,6 +30,7 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  */
 export function getRooms(): ResolvedRoom[] {
   const legacy = new Map(siteConfig.rooms.map((room) => [room.id, room]));
+  const amenities = publishedAmenityGroups();
 
   return listPublishedRoomCategories().flatMap((row) => {
     const core = coreFromRow(row);
@@ -42,7 +45,7 @@ export function getRooms(): ResolvedRoom[] {
     return [
       {
         ...core,
-        amenityCategories: parts?.amenityCategories ?? [],
+        amenityCategories: amenities.get(row.id) ?? [],
         ...(parts?.feature ? { feature: parts.feature } : {}),
         photo: parts?.photo ?? ROOM_PHOTO_PLACEHOLDER,
         gallery: parts?.gallery ?? [],

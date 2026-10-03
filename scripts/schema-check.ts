@@ -17,12 +17,13 @@ import { siteConfig } from "@/config/site.config";
  *    строка каждой таблицы по прежним колонкам), осталось как было; меняются только определения
  *    services (дописаны колонки витрины, у существующих услуг пустые) и room_categories
  *    (дописана sort_order); новые таблицы есть. Инициализация наполняет из них только
- *    room_categories — категориями из конфига при переключении (этап 5) — и legacy_handoff;
- *    остальное хранилище не трогает. Источник, который уже обновлён (рабочая база после
+ *    room_categories — категориями из конфига при переключении (этап 5), каталог удобств
+ *    (amenities, room_category_amenities) — удобствами конфига при своём переключении (этап 7) —
+ *    и legacy_handoff; остальное хранилище не трогает. Источник, который уже обновлён (рабочая база после
  *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
  *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
- * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров из конфига, остальные
- *    таблицы хранилища пустые — наполняет их только явный перенос; услуги из конфига как раньше;
+ * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров и их удобства из конфига,
+ *    остальные таблицы хранилища пустые — наполняет их только явный перенос; услуги из конфига как раньше;
  * 2а. наполненное хранилище: перенос на копии, затем обычная инициализация — ничего не меняется;
  * 3. структура хранилища (колонки, умолчания, NOT NULL, ключи, внешние ключи с ON DELETE,
  *    индексы с условием) у новой и обновлённой базы одинакова: schema.sql и ALTER в
@@ -55,8 +56,13 @@ const STORE_TABLES = [
   "showcase_placements",
 ];
 
-/** Таблицы хранилища, которые наполняет сама инициализация (переключение этапа 5) */
-const INIT_FILLED = ["room_categories"];
+/** Таблицы хранилища, которые наполняет сама инициализация (переключения этапов 5 и 7) */
+const CATEGORY_TABLES = ["room_categories"];
+const AMENITY_TABLES = ["amenities", "room_category_amenities"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES];
+
+/** Метки переключений в legacy_handoff после инициализации */
+const HANDOFF_KEYS = "room_amenities,room_baseline,room_overrides";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -251,6 +257,8 @@ function checkUpdate(before: string, updated: string): boolean {
     ) as Record<string, string[]>,
     data: new Map(tables(db).map((t) => [t, { cols: columns(db, t), ...rowsDigest(db, t, columns(db, t)) }])),
     switched: tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_overrides'") > 0,
+    amenitiesSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_amenities'") > 0,
   }));
   // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
   // база после npm run dev), и тогда обновление обязано не изменить в нём ничего
@@ -288,8 +296,12 @@ function checkUpdate(before: string, updated: string): boolean {
     }
 
     // Непереключённый источник: room_categories (пустую или от переноса этапа 4) переписывает
-    // переключение — её состав проверяет checkStoreEmpty. Переключённый — не меняется вовсе
-    const rewritten = was.switched ? [] : INIT_FILLED;
+    // переключение — её состав проверяет checkStoreEmpty. Так же каталог удобств и метка в
+    // legacy_handoff, если удобства не переключены (этап 7). Переключённый — не меняется вовсе
+    const rewritten = [
+      ...(was.switched ? [] : CATEGORY_TABLES),
+      ...(was.amenitiesSwitched ? [] : [...AMENITY_TABLES, ...(was.switched ? HANDOFF_TABLES : [])]),
+    ];
     let rows = 0;
     const differing: string[] = [];
     for (const [table, before] of was.data) {
@@ -299,7 +311,7 @@ function checkUpdate(before: string, updated: string): boolean {
       if (after.count !== before.count || after.hash !== before.hash) differing.push(table);
     }
     check(
-      `строки старых таблиц не изменились (${was.data.size - rewritten.length} таблиц, ${rows} строк${rewritten.length ? "; категории переписывает переключение" : ""})`,
+      `строки старых таблиц не изменились (${was.data.size - rewritten.filter((t) => was.data.has(t)).length} таблиц, ${rows} строк${rewritten.length ? `; переписывает переключение: ${rewritten.join(", ")}` : ""})`,
       differing.length === 0,
       differing.join(", ")
     );
@@ -315,7 +327,7 @@ function checkUpdate(before: string, updated: string): boolean {
       });
     check("у существующих услуг добавленные колонки витрины пустые", filled.length === 0, `заполнены: ${filled.join(", ")}`);
 
-    checkStoreEmpty(db, addedTables, was.switched);
+    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched);
     checkIntegrity(db);
   });
   return true;
@@ -323,20 +335,21 @@ function checkUpdate(before: string, updated: string): boolean {
 
 /**
  * Таблицы хранилища есть; те, что появились только сейчас, пусты: наполняет их только явный
- * перенос (npm run content:bootstrap), а не инициализация. Исключение — room_categories: её
- * наполняет переключение (этап 5) категориями из конфига, и база после него переключена.
- * `switchedBefore` — источник был переключён раньше: тогда состав категорий — дело владельца
- * (этап 6: созданные, удалённые, переставленные в админке), и с конфигом он не сверяется;
- * что инициализация не изменила в нём ни строки, проверяет checkUpdate.
+ * перенос (npm run content:bootstrap), а не инициализация. Исключения — room_categories (её
+ * наполняет переключение этапа 5 категориями из конфига) и каталог удобств (переключение этапа 7
+ * — удобствами конфига); база после них переключена.
+ * `switchedBefore` / `amenitiesSwitchedBefore` — источник был переключён раньше: тогда состав
+ * категорий и удобств — дело владельца (админка), и с конфигом он не сверяется; что
+ * инициализация не изменила в нём ни строки, проверяет checkUpdate.
  */
-function checkStoreEmpty(db: Database.Database, created: string[], switchedBefore = false): void {
+function checkStoreEmpty(db: Database.Database, created: string[], switchedBefore = false, amenitiesSwitchedBefore = false): void {
   const present = tables(db);
   const absent = [...STORE_TABLES, ...HANDOFF_TABLES].filter((t) => !present.includes(t));
   check("все таблицы хранилища на месте", absent.length === 0, `нет: ${absent.join(", ")}`);
   const untouched = created.filter((t) => !INIT_FILLED.includes(t));
   const filled = untouched.filter((t) => present.includes(t) && count(db, `SELECT COUNT(*) AS n FROM "${t}"`) > 0);
   check(
-    `инициализация не наполняет новые таблицы хранилища, кроме категорий (${untouched.length})`,
+    `инициализация не наполняет новые таблицы хранилища, кроме категорий и удобств (${untouched.length})`,
     filled.length === 0,
     `есть строки: ${filled.join(", ")}`
   );
@@ -347,9 +360,27 @@ function checkStoreEmpty(db: Database.Database, created: string[], switchedBefor
     const expected = siteConfig.rooms.map((r) => r.id).join(",");
     check("категории номеров переключены: все из конфига, по порядку", ids === expected, `в базе ${ids}, в конфиге ${expected}`);
   }
+  if (present.includes("amenities") && !amenitiesSwitchedBefore) {
+    // Удобства конфига — у категорий из конфига, которые есть в базе, ровно тем набором
+    const linked = (id: string) =>
+      (db.prepare("SELECT a.name FROM room_category_amenities l JOIN amenities a ON a.id = l.amenity_id WHERE l.category_id = ? ORDER BY a.name").all(id) as {
+        name: string;
+      }[]).map((r) => r.name);
+    const inDb = new Set((db.prepare("SELECT id FROM room_categories").all() as { id: string }[]).map((r) => r.id));
+    const wrong = siteConfig.rooms
+      .filter((room) => inDb.has(room.id))
+      .filter((room) => linked(room.id).join("|") !== room.amenityCategories.flatMap((g) => g.items).sort().join("|"))
+      .map((room) => room.id);
+    const names = new Set(siteConfig.rooms.flatMap((room) => room.amenityCategories.flatMap((g) => g.items)));
+    check(
+      "удобства переключены: каталог и выбор категорий — из конфига",
+      wrong.length === 0 && count(db, "SELECT COUNT(*) AS n FROM amenities") === names.size,
+      `расходятся: ${wrong.join(", ")}`
+    );
+  }
   if (present.includes("legacy_handoff")) {
     const keys = (db.prepare("SELECT key FROM legacy_handoff ORDER BY key").all() as { key: string }[]).map((r) => r.key).join(",");
-    check("снимок и исходные значения переключения записаны", keys === "room_baseline,room_overrides", keys);
+    check("метки переключений, снимок и исходные значения записаны", keys === HANDOFF_KEYS, keys);
   }
 }
 
@@ -429,6 +460,8 @@ function checkConstraints(fresh: string): void {
   const db = new Database(scratch);
   try {
     check("внешние ключи включены, как у сайта", db.pragma("foreign_keys", { simple: true }) === 1);
+    // Новая база уже с каталогом удобств из конфига (этап 7): ограничения проверяются на пустом
+    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities;");
     const service = (db.prepare("SELECT id FROM services ORDER BY sort_order LIMIT 1").get() as { id: string }).id;
 
     expectAccepted(db, "черновик без полей принимается", "INSERT INTO room_categories (id) VALUES ('d1')");

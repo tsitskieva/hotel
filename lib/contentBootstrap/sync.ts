@@ -18,7 +18,8 @@ import { PARTS, type Part } from "@/lib/contentBootstrap/types";
  *   rooms                — удалена на этапе 5: строки room_categories создаёт и переключает
  *                          lib/db/roomCategoriesHandoff.ts при открытии базы
  *   room_photos          — room_category_media                                  → этап 11
- *   room_amenities       — amenities, room_category_amenities                   → 7
+ *   room_amenities       — удалена на этапе 7: каталог удобств наполняет и переключает
+ *                          lib/db/roomAmenitiesHandoff.ts при открытии базы
  *   room_feature         — колонки feature_* в room_categories                  → 8
  *   service_showcase     — колонки витрины services, service_media              → 9
  *   hotel_amenities      — строки hotel_amenities                               → 10
@@ -29,7 +30,7 @@ import { PARTS, type Part } from "@/lib/contentBootstrap/types";
  * Правила, на которых держится независимость:
  * - чужую строку часть не создаёт, не меняет и не удаляет; нужной строки нет — связь пропускается
  *   с предупреждением, а если без неё нельзя — отказ без записи;
- * - фото, удобства и «Главное в номере» трогают только категории, которые есть в конфиге;
+ * - фото и «Главное в номере» трогают только категории, которые есть в конфиге;
  * - изображение добавляется, если его нет; подпись и кадрирование меняются, только если на него
  *   не ссылается часть вне прогона; ненужное демо-изображение удаляется только в прогоне всех
  *   частей, которые на изображения ссылаются;
@@ -61,8 +62,6 @@ const REQUIRED_TABLES = [
   "media",
   "room_categories",
   "room_category_media",
-  "amenities",
-  "room_category_amenities",
   "service_media",
   "hotel_amenities",
   "showcase_placements",
@@ -88,7 +87,7 @@ export function assertSchema(db: Database.Database): void {
         "сначала обновите её обычным запуском: npm run db:ensure-admin",
     ]);
   }
-  // Фото, удобства и «Главное в номере» привязываются к категориям, которые с этапа 5 создаёт
+  // Фото и «Главное в номере» привязываются к категориям, которые с этапа 5 создаёт
   // переключение при открытии базы — без него этим частям не к чему привязываться
   if (!db.prepare("SELECT 1 FROM legacy_handoff WHERE key = 'room_overrides'").get()) {
     throw new BootstrapRefusal([
@@ -231,66 +230,6 @@ function syncRoomFeature(w: Writer, model: DesiredModel) {
         .run({ id: feature.categoryId, ...Object.fromEntries(differ.map((c) => [c, desired[c]])) });
       w.count("room_categories", "updated");
     }
-  }
-}
-
-function syncRoomAmenities(w: Writer, model: DesiredModel) {
-  const ids = new Map<string, number>();
-  for (const amenity of model.amenities) {
-    const row = w.db.prepare("SELECT id, group_key, icon, sort_order FROM amenities WHERE name = ?").get(amenity.name) as
-      | { id: number; group_key: string; icon: string | null; sort_order: number }
-      | undefined;
-    if (!row) {
-      const result = w.db
-        .prepare("INSERT INTO amenities (name, group_key, icon, sort_order) VALUES (?, ?, ?, ?)")
-        .run(amenity.name, amenity.group_key, amenity.icon, amenity.sort_order);
-      w.count("amenities", "inserted");
-      ids.set(amenity.name, Number(result.lastInsertRowid));
-      continue;
-    }
-    ids.set(amenity.name, row.id);
-    if (row.group_key !== amenity.group_key || row.icon !== amenity.icon || row.sort_order !== amenity.sort_order) {
-      w.db
-        .prepare("UPDATE amenities SET group_key = ?, icon = ?, sort_order = ? WHERE id = ?")
-        .run(amenity.group_key, amenity.icon, amenity.sort_order, row.id);
-      w.count("amenities", "updated");
-    }
-  }
-
-  const present = configCategories(w, model, "удобства");
-  for (const { categoryId, names } of model.amenityLinks) {
-    if (!present.has(categoryId)) continue;
-    const want = new Set(names.map((n) => ids.get(n)!));
-    const have = new Set(
-      (w.db.prepare("SELECT amenity_id FROM room_category_amenities WHERE category_id = ?").all(categoryId) as {
-        amenity_id: number;
-      }[]).map((r) => r.amenity_id)
-    );
-    for (const id of have) {
-      if (!want.has(id)) {
-        w.db.prepare("DELETE FROM room_category_amenities WHERE category_id = ? AND amenity_id = ?").run(categoryId, id);
-        w.count("room_category_amenities", "deleted");
-      }
-    }
-    for (const id of want) {
-      if (!have.has(id)) {
-        w.db.prepare("INSERT INTO room_category_amenities (category_id, amenity_id) VALUES (?, ?)").run(categoryId, id);
-        w.count("room_category_amenities", "inserted");
-      }
-    }
-  }
-
-  // Удобство, которого больше нет в конфиге, — только если ни одна категория его не держит
-  const desired = new Set(model.amenities.map((a) => a.name));
-  const stale = w.db.prepare("SELECT id, name FROM amenities").all() as { id: number; name: string }[];
-  for (const { id, name } of stale) {
-    if (desired.has(name)) continue;
-    if (w.db.prepare("SELECT 1 FROM room_category_amenities WHERE amenity_id = ?").get(id)) {
-      w.warnings.push(`удобства «${name}» нет в конфиге, но его держит категория вне конфига — не удаляю`);
-      continue;
-    }
-    w.db.prepare("DELETE FROM amenities WHERE id = ?").run(id);
-    w.count("amenities", "deleted");
   }
 }
 
@@ -446,7 +385,6 @@ function syncInto(db: Database.Database, sources: ContentSources, parts: Set<Par
 
   if (parts.has("room_photos")) syncRoomPhotos(w, model);
   if (parts.has("room_feature")) syncRoomFeature(w, model);
-  if (parts.has("room_amenities")) syncRoomAmenities(w, model);
   if (parts.has("service_showcase")) syncServiceShowcase(w, model);
   if (parts.has("hotel_amenities")) syncHotelAmenities(w, model);
   for (const part of ["placements_featured", "placements_catalog", "placements_home"] as const) {

@@ -252,9 +252,11 @@ CREATE TABLE IF NOT EXISTS room_category_media (
 );
 
 -- Общий каталог удобств номера: удобство заводится один раз и назначается многим категориям.
--- group_key — одна из фиксированных групп (comfort, bathroom, tech, service), названия групп
--- живут в коде. icon — ключ из набора иконок проекта, свои SVG не загружаются. Порядок общий
--- для каталога: на демо-данных он совпадает с порядком в каждой категории.
+-- group_key — одна из фиксированных групп (comfort, bathroom, tech, service); названия, порядок
+-- групп и их иконки — в lib/roomAmenityGroups.ts. icon не используется (этап 7: иконка — у группы,
+-- поштучных иконок нет). sort_order — порядок внутри группы, один для всех категорий. Название
+-- уникально и без учёта регистра и пробелов по краям: это держит запись (lib/db/amenities.ts,
+-- BEGIN IMMEDIATE), UNIQUE(name) здесь — страховка от точного повтора.
 CREATE TABLE IF NOT EXISTS amenities (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL UNIQUE,

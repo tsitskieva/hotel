@@ -16,6 +16,7 @@ import {
   sendJson,
   type ConflictRecord,
 } from "@/components/admin/rooms/roomAdmin";
+import { CategoryAmenitiesPicker, type PickerAmenity } from "@/components/admin/rooms/CategoryAmenitiesPicker";
 import {
   LAYOUT_LABEL_OPTIONS,
   PUBLISH_RECOMMENDED_FIELDS,
@@ -35,13 +36,19 @@ export interface EditableCategory {
   isActive: boolean;
   hasHistory: boolean;
   fields: RoomCategoryFields;
+  /** Выбранные удобства каталога */
+  amenityIds: number[];
 }
 
-/** Фото, удобства и «Главное в номере» пока не редактируются: что о них сказать владельцу */
+/** Фото и «Главное в номере» пока не редактируются: что о них сказать владельцу */
 export interface CategoryExtras {
   photos: number;
-  amenities: number;
   hasFeature: boolean;
+}
+
+/** Набор удобств в сравнимом виде */
+function sortedIds(ids: number[]): number[] {
+  return [...ids].sort((a, b) => a - b);
 }
 
 type TextKey = Exclude<RoomCategoryFieldKey, "keyFeatures">;
@@ -93,15 +100,18 @@ export function RoomCategoryEditor({
   category,
   extras,
   groupSuggestions,
+  amenityCatalog,
 }: {
   category: EditableCategory;
   extras: CategoryExtras | null;
   groupSuggestions: string[];
+  amenityCatalog: PickerAmenity[];
 }) {
   const router = useRouter();
   const published = category.status === "published";
   const [saved, setSaved] = useState(category);
   const [values, setValues] = useState(() => toForm(category.fields));
+  const [amenityIds, setAmenityIds] = useState(category.amenityIds);
   const [slugEdited, setSlugEdited] = useState(false);
   const [busy, setBusy] = useState<null | "save" | "publish" | "sale" | "delete">(null);
   // Пока идёт запрос и пока страница получает с сервера новую версию, форма заперта: иначе
@@ -127,11 +137,12 @@ export function RoomCategoryEditor({
   if (saved !== category) {
     setSaved(category);
     setValues(toForm(category.fields));
+    setAmenityIds(category.amenityIds);
     setSlugEdited(false);
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
-  const patch: Partial<Record<RoomCategoryFieldKey, unknown>> = {};
+  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds", unknown>> = {};
   const problems: Partial<Record<RoomCategoryFieldKey, string>> = {};
   for (const key of Object.keys(values) as RoomCategoryFieldKey[]) {
     if (key === "keyFeatures") {
@@ -153,6 +164,7 @@ export function RoomCategoryEditor({
     }
     if (value !== category.fields[key]) patch[key] = key === "slug" && value === null ? "" : value;
   }
+  if (JSON.stringify(sortedIds(amenityIds)) !== JSON.stringify(sortedIds(category.amenityIds))) patch.amenityIds = sortedIds(amenityIds);
   const changed = Object.keys(patch).length > 0;
   const hasProblems = Object.keys(problems).length > 0;
   const unitsDecrease =
@@ -286,7 +298,12 @@ export function RoomCategoryEditor({
               опубликуйте — категория сразу появится на сайте и станет доступна для заявок. Снять с
               продажи можно будет в любой момент.
             </p>
-            <PublishChecklist missing={missing} recommendedMissing={recommendedMissing} extras={extras} />
+            <PublishChecklist
+              missing={missing}
+              recommendedMissing={recommendedMissing}
+              extras={extras}
+              noAmenities={category.amenityIds.length === 0}
+            />
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -386,7 +403,7 @@ export function RoomCategoryEditor({
               </>,
               "Подпись к строке ниже на сайте: «Кровать» или «Планировка»"
             )}
-            {field("layoutDetail", text("layoutDetail", { max: 80 }), "Например: «двуспальная кровать» или «спальня и гостиная»")}
+            {field("layoutDetail", text("layoutDetail", { max: 80 }), layoutDetailHint(values.layoutLabel))}
           </div>
         </FieldGroup>
 
@@ -425,6 +442,18 @@ export function RoomCategoryEditor({
           {field("additionalNote", text("additionalNote", { max: 1000, multiline: 2 }), "Короткий абзац после рассказа")}
         </FieldGroup>
 
+        <FieldGroup title="Удобства">
+          <CategoryAmenitiesPicker
+            catalog={amenityCatalog}
+            selected={amenityIds}
+            onChange={(ids) => {
+              setAmenityIds(ids);
+              setMessage(null);
+            }}
+            dirty={changed}
+          />
+        </FieldGroup>
+
         {extras && <ExtrasNote extras={extras} />}
         </fieldset>
 
@@ -454,6 +483,7 @@ export function RoomCategoryEditor({
                   type="button"
                   onClick={() => {
                     setValues(toForm(category.fields));
+                    setAmenityIds(category.amenityIds);
                     setSlugEdited(false);
                     setMessage(null);
                   }}
@@ -523,6 +553,21 @@ export function RoomCategoryEditor({
   );
 }
 
+/**
+ * Подсказка к значению «Кровать / Планировка» по выбранной подписи: значение стоит в компактной
+ * строке карточки номера, поэтому — коротко, а подробности планировки — в рассказе о номере
+ */
+function layoutDetailHint(label: string): string {
+  const key = label.trim().toLocaleLowerCase("ru-RU");
+  if (key === "кровать") {
+    return "Укажите кратко тип кровати. Например: «Двуспальная кровать». Подробности — в «Рассказе о номере».";
+  }
+  if (key === "планировка") {
+    return "Укажите кратко количество комнат или тип. Например: «2 комнаты», «Студия». Подробности планировки — в «Рассказе о номере».";
+  }
+  return "Укажите кратко тип кровати или количество комнат. Например: «Двуспальная кровать», «2 комнаты», «Студия».";
+}
+
 function publishErrorText(data: Record<string, unknown>): string {
   if (data.error === "required_missing" && Array.isArray(data.fields)) {
     return `Чтобы опубликовать, заполните: ${(data.fields as RoomCategoryFieldKey[]).map((key) => `«${ROOM_FIELD_LABELS[key]}»`).join(", ")}.`;
@@ -534,10 +579,12 @@ function PublishChecklist({
   missing,
   recommendedMissing,
   extras,
+  noAmenities,
 }: {
   missing: RoomCategoryFieldKey[];
   recommendedMissing: RoomCategoryFieldKey[];
   extras: CategoryExtras | null;
+  noAmenities: boolean;
 }) {
   const noPhotos = extras !== null && extras.photos === 0;
   return (
@@ -558,7 +605,7 @@ function PublishChecklist({
           </ul>
         )}
       </div>
-      {(recommendedMissing.length > 0 || noPhotos) && (
+      {(recommendedMissing.length > 0 || noPhotos || noAmenities) && (
         <div>
           <h2 className="text-sm font-semibold">Рекомендуем заполнить</h2>
           <p className="text-xs opacity-60">Публикацию не блокирует, но без этого страница номера выглядит пустой.</p>
@@ -570,6 +617,14 @@ function PublishChecklist({
                 </a>
               </li>
             ))}
+            {noAmenities && (
+              <li>
+                <a href="#field-amenities" className="text-accent hover:underline">
+                  Удобства
+                </a>{" "}
+                — не выбраны, блока удобств на странице номера не будет
+              </li>
+            )}
             {noPhotos && <li>Фото — пока их нет, на сайте будет нейтральная заглушка</li>}
           </ul>
         </div>
@@ -579,19 +634,19 @@ function PublishChecklist({
 }
 
 function ExtrasNote({ extras }: { extras: CategoryExtras }) {
-  const configured = extras.photos > 0 || extras.amenities > 0 || extras.hasFeature;
+  const configured = extras.photos > 0 || extras.hasFeature;
   return (
-    <section className="rounded-2xl border border-black/10 p-5 md:p-6 text-sm flex flex-col gap-1" aria-label="Фото, удобства и «Главное в номере»">
-      <h2 className="text-base font-semibold">Фото, удобства и «Главное в номере»</h2>
+    <section className="rounded-2xl border border-black/10 p-5 md:p-6 text-sm flex flex-col gap-1" aria-label="Фото и «Главное в номере»">
+      <h2 className="text-base font-semibold">Фото и «Главное в номере»</h2>
       {configured ? (
         <p className="opacity-70">
-          Заданы при настройке сайта: фото — {extras.photos}, групп удобств — {extras.amenities}, блок «Главное в
-          номере» — {extras.hasFeature ? "есть" : "нет"}. Менять их здесь пока нельзя.
+          Заданы при настройке сайта: фото — {extras.photos}, блок «Главное в номере» —{" "}
+          {extras.hasFeature ? "есть" : "нет"}. Менять их здесь пока нельзя.
         </p>
       ) : (
         <p className="opacity-70">
-          Пока нет: на сайте вместо фото — нейтральная заглушка, блоков «Удобства» и «Главное в номере» на
-          странице номера нет. Управление ими появится в админке позже.
+          Пока нет: на сайте вместо фото — нейтральная заглушка, блока «Главное в номере» на странице
+          номера нет. Управление ими появится в админке позже.
         </p>
       )}
     </section>

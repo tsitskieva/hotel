@@ -64,7 +64,7 @@ export function readHandoff<T>(database: Database.Database, key: string): T | un
   return row ? (JSON.parse(row.value) as T) : undefined;
 }
 
-function writeHandoff(database: Database.Database, key: string, value: unknown): void {
+export function writeHandoff(database: Database.Database, key: string, value: unknown): void {
   database
     .prepare(
       `INSERT INTO legacy_handoff (key, value) VALUES (?, ?)

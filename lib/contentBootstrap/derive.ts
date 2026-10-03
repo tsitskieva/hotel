@@ -14,7 +14,8 @@ import {
 /**
  * Желаемое состояние новой модели (задача 20, этап 4): из конфига, решений владельца и того,
  * что сейчас лежит в старой таблице services. Ядро категорий (часть `rooms`) удалено на этапе 5:
- * категории создаёт и переключает lib/db/roomCategoriesHandoff.ts. Чистая функция: ничего не
+ * категории создаёт и переключает lib/db/roomCategoriesHandoff.ts; удобства номеров (часть
+ * `room_amenities`) — на этапе 7: каталог наполняет lib/db/roomAmenitiesHandoff.ts. Чистая функция: ничего не
  * пишет, соединение только читает. Не импортирует `@/lib/db` — вызывать её можно и там, где
  * lib/db.ts ещё не готов (правило задачи 19).
  *
@@ -22,10 +23,7 @@ import {
  * Противоречие или неоднозначность — отказ со списком причин, а не догадка.
  */
 
-/** Ключи групп удобств номера: фиксированный набор первой версии (этап 2) */
-const AMENITY_GROUP_KEYS = ["comfort", "bathroom", "tech", "service"] as const;
-
-const ROOM_PARTS: readonly Part[] = ["room_photos", "room_feature", "room_amenities"];
+const ROOM_PARTS: readonly Part[] = ["room_photos", "room_feature"];
 const PLACEMENT_PARTS: readonly Part[] = ["placements_featured", "placements_catalog", "placements_home"];
 const SHOWCASE_PARTS: readonly Part[] = ["service_showcase", "hotel_amenities", ...PLACEMENT_PARTS];
 const PLACEMENT_PART: Record<ShowcaseBlock, Part> = {
@@ -86,13 +84,6 @@ export interface DesiredFeature {
   mediaPath: string | null;
 }
 
-export interface DesiredAmenity {
-  name: string;
-  group_key: string;
-  icon: null;
-  sort_order: number;
-}
-
 export interface DesiredServiceShowcase {
   serviceId: string;
   display_name: string | null;
@@ -135,8 +126,6 @@ export interface LedgerEntry {
 export interface DesiredModel {
   photos: { categoryId: string; paths: string[] }[];
   features: DesiredFeature[];
-  amenities: DesiredAmenity[];
-  amenityLinks: { categoryId: string; names: string[] }[];
   services: DesiredServiceShowcase[];
   hotelAmenities: DesiredHotelAmenity[];
   placements: DesiredPlacement[];
@@ -155,39 +144,6 @@ export function readLegacy(db: Database.Database): LegacySnapshot {
 /** Сравнение текстов «то же ли это слово»: регистр и пробелы по краям не различают сущности */
 export function sameText(a: string, b: string): boolean {
   return a.trim().toLocaleLowerCase("ru-RU") === b.trim().toLocaleLowerCase("ru-RU");
-}
-
-/**
- * Общий порядок, согласованный со всеми последовательностями: A раньше B в одной из них —
- * A раньше B в результате. Равные — по первому появлению. Противоречие (A раньше B в одной и
- * B раньше A в другой) общим порядком не выразить — это отказ, а не молча выбранный вариант.
- */
-function mergeOrder(sequences: string[][], label: string, reasons: Refusals): string[] {
-  const firstSeen = new Map<string, number>();
-  const after = new Map<string, Set<string>>();
-  for (const sequence of sequences) {
-    sequence.forEach((item, index) => {
-      if (!firstSeen.has(item)) firstSeen.set(item, firstSeen.size);
-      if (!after.has(item)) after.set(item, new Set());
-      if (index > 0) after.get(sequence[index - 1]!)!.add(item);
-    });
-  }
-  const indegree = new Map([...firstSeen.keys()].map((item) => [item, 0]));
-  for (const targets of after.values()) for (const t of targets) indegree.set(t, indegree.get(t)! + 1);
-
-  const result: string[] = [];
-  const ready = () =>
-    [...indegree].filter(([, d]) => d === 0).map(([item]) => item).sort((a, b) => firstSeen.get(a)! - firstSeen.get(b)!);
-  for (let next = ready(); next.length > 0; next = ready()) {
-    const item = next[0]!;
-    result.push(item);
-    indegree.delete(item);
-    for (const t of after.get(item)!) if (indegree.has(t)) indegree.set(t, indegree.get(t)! - 1);
-  }
-  if (indegree.size > 0) {
-    reasons.add(["room_amenities"], `${label}: порядок в разных категориях противоречит друг другу (${[...indegree.keys()].join(", ")})`);
-  }
-  return result;
 }
 
 class MediaRegistry {
@@ -249,61 +205,6 @@ function deriveRooms(rooms: Room[], media: MediaRegistry, reasons: Refusals) {
   }
 
   return { photos, features };
-}
-
-function deriveAmenities(rooms: Room[], reasons: Refusals) {
-  const refuse = (message: string) => reasons.add(["room_amenities"], message);
-  const titles = new Map<string, string>();
-  const groupSequences: string[][] = [];
-  const itemSequences = new Map<string, string[][]>();
-  const groupOfItem = new Map<string, string>();
-  const links: DesiredModel["amenityLinks"] = [];
-
-  for (const room of rooms) {
-    const keys: string[] = [];
-    const names: string[] = [];
-    for (const group of room.amenityCategories) {
-      const key = group.icon as string;
-      if (!(AMENITY_GROUP_KEYS as readonly string[]).includes(key)) {
-        refuse(`категория ${room.id}: группа удобств «${group.title}» с неизвестным ключом ${key}`);
-        continue;
-      }
-      if (keys.includes(key)) refuse(`категория ${room.id}: группа удобств ${key} указана дважды`);
-      keys.push(key);
-      const title = titles.get(key);
-      if (title === undefined) titles.set(key, group.title);
-      else if (title !== group.title) {
-        refuse(`группа удобств ${key} называется по-разному: «${title}» и «${group.title}»`);
-      }
-
-      const repeated = group.items.filter((item, i) => group.items.indexOf(item) !== i);
-      if (repeated.length > 0) refuse(`категория ${room.id}: удобство «${repeated[0]}» указано дважды`);
-      for (const item of group.items) {
-        const other = groupOfItem.get(item);
-        if (other && other !== key) {
-          refuse(`удобство «${item}» стоит в разных группах (${other} и ${key}): у удобства одна группа`);
-        }
-        groupOfItem.set(item, key);
-        if (names.includes(item)) refuse(`категория ${room.id}: удобство «${item}» указано дважды`);
-        names.push(item);
-      }
-      if (!itemSequences.has(key)) itemSequences.set(key, []);
-      itemSequences.get(key)!.push(group.items);
-    }
-    groupSequences.push(keys);
-    links.push({ categoryId: room.id, names });
-  }
-
-  const groupOrder = mergeOrder(groupSequences, "порядок групп удобств", reasons);
-  const amenities: DesiredAmenity[] = [];
-  for (const key of groupOrder) {
-    for (const name of mergeOrder(itemSequences.get(key) ?? [], `порядок удобств группы ${key}`, reasons)) {
-      amenities.push({ name, group_key: key, icon: null, sort_order: amenities.length });
-    }
-  }
-  // Названия и порядок групп только проверяются на согласованность: в модели их нет, они
-  // остаются в конфиге и переходят в код на этапе 7
-  return { amenities, links };
 }
 
 interface Occurrence {
@@ -697,7 +598,6 @@ export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, par
   const media = new MediaRegistry(reasons);
 
   const rooms = deriveRooms(sources.rooms, media, reasons);
-  const amenities = deriveAmenities(sources.rooms, reasons);
   const showcase = deriveShowcase(sources, legacy, media, reasons);
 
   const blocking = reasons.list.filter((r) => r.parts.some((p) => selected.has(p))).map((r) => r.message);
@@ -705,8 +605,6 @@ export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, par
 
   return {
     ...rooms,
-    amenities: amenities.amenities,
-    amenityLinks: amenities.links,
     ...showcase,
     media: media.items,
     notes,

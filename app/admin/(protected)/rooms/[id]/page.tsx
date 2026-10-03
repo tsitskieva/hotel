@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { RoomCategoryEditor, type CategoryExtras } from "@/components/admin/rooms/RoomCategoryEditor";
 import { requireSession } from "@/lib/auth/requireSession";
+import { listAmenityCatalog } from "@/lib/db/amenities";
 import { getRoomCategoryForAdmin, listRoomCategoriesForAdmin } from "@/lib/db/rooms";
 
 export const dynamic = "force-dynamic";
@@ -20,15 +21,24 @@ export default async function AdminRoomCategoryPage({ params }: { params: Promis
     notFound();
   }
 
-  // Фото, удобства и «Главное в номере» до этапов 11, 7 и 8 берутся из конфига (lib/rooms.ts):
-  // здесь только сказать владельцу, что у категории есть, а чего нет
+  // Фото и «Главное в номере» до этапов 11 и 8 берутся из конфига (lib/rooms.ts): здесь только
+  // сказать владельцу, что у категории есть, а чего нет. Удобства — из каталога (этап 7)
   const legacy = siteConfig.rooms.find((room) => room.id === id);
   const extras: CategoryExtras = legacy
-    ? { photos: 1 + legacy.gallery.length, amenities: legacy.amenityCategories.length, hasFeature: Boolean(legacy.feature) }
-    : { photos: 0, amenities: 0, hasFeature: false };
+    ? { photos: 1 + legacy.gallery.length, hasFeature: Boolean(legacy.feature) }
+    : { photos: 0, hasFeature: false };
+  const amenityCatalog = listAmenityCatalog().map(({ id: amenityId, name, group }) => ({ id: amenityId, name, group }));
   const groupSuggestions = [
     ...new Set(listRoomCategoriesForAdmin().flatMap((c) => (c.fields.catalogGroup ? [c.fields.catalogGroup] : []))),
   ];
 
-  return <RoomCategoryEditor key={category.id} category={category} extras={extras} groupSuggestions={groupSuggestions} />;
+  return (
+    <RoomCategoryEditor
+      key={category.id}
+      category={category}
+      extras={extras}
+      groupSuggestions={groupSuggestions}
+      amenityCatalog={amenityCatalog}
+    />
+  );
 }

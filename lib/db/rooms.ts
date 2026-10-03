@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
+import { amenityIdsByCategory, categoryAmenityIds, missingAmenities, writeCategoryAmenities } from "@/lib/db/amenities";
 import { IN_PROGRESS_STATUSES } from "@/lib/bookingLifecycle";
 import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
 import { peakLoadFrom } from "@/lib/roomCategoryGuards";
@@ -16,8 +17,9 @@ import { placeholders } from "@/lib/db/sql";
 import type { BookingStatus } from "@/types";
 
 /**
- * Категории номеров в room_categories (задача 20, этапы 5–6): всё, кроме фото, удобств и
- * «Главного в номере» — они до этапов 11, 7 и 8 берутся из конфига (lib/rooms.ts).
+ * Категории номеров в room_categories (задача 20, этапы 5–6): всё, кроме фото и «Главного в
+ * номере» — они до этапов 11 и 8 берутся из конфига (lib/rooms.ts). Выбор удобств категории
+ * (этап 7) пишется здесь же, в транзакции правки; сам каталог удобств — lib/db/amenities.ts.
  *
  * Жизненный цикл: черновик (`draft`, не продаётся, хранится частично заполненным) →
  * публикация (`published` навсегда, сразу в продаже) → продажа включается и выключается
@@ -127,6 +129,8 @@ export interface RoomCategoryAdmin {
   /** На категорию ссылается хотя бы одна запись — удалить нельзя */
   hasHistory: boolean;
   fields: RoomCategoryFields;
+  /** Выбранные удобства каталога (lib/db/amenities.ts), по id */
+  amenityIds: number[];
 }
 
 function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
@@ -137,7 +141,7 @@ function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
   return fields as unknown as RoomCategoryFields;
 }
 
-function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>): RoomCategoryAdmin {
+function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>, amenityIds: number[]): RoomCategoryAdmin {
   return {
     id: row.id,
     status: row.status === "published" ? "published" : "draft",
@@ -147,6 +151,7 @@ function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>): RoomCate
     sortPriority: row.sort_priority,
     hasHistory: withHistory.has(row.id),
     fields: fieldsFromRow(row),
+    amenityIds,
   };
 }
 
@@ -164,12 +169,13 @@ export function listRoomCategoriesForAdmin(): RoomCategoryAdmin[] {
     )
     .all() as AdminCategoryRow[];
   const history = categoriesWithHistory();
-  return rows.map((row) => adminFromRow(row, history));
+  const amenities = amenityIdsByCategory();
+  return rows.map((row) => adminFromRow(row, history, amenities.get(row.id) ?? []));
 }
 
 export function getRoomCategoryForAdmin(id: string): RoomCategoryAdmin | undefined {
   const row = readAdminRow(id);
-  return row ? adminFromRow(row, categoriesWithHistory()) : undefined;
+  return row ? adminFromRow(row, categoriesWithHistory(), categoryAmenityIds(id)) : undefined;
 }
 
 function readAdminRow(id: string): AdminCategoryRow | undefined {
@@ -317,7 +323,12 @@ export type RoomCategoryUpdateResult =
   /** Номеров меньше, чем записей в самую загруженную ночь */
   | { ok: false; error: "units_conflict"; needed: number; night: string; records: ConflictRecord[] }
   /** Есть записи в работе с бо́льшим числом гостей */
-  | { ok: false; error: "capacity_conflict"; records: ConflictRecord[] };
+  | { ok: false; error: "capacity_conflict"; records: ConflictRecord[] }
+  /** Выбранного удобства уже нет в каталоге (удалили, пока форма была открыта) */
+  | { ok: false; error: "amenity_missing" };
+
+/** Правка категории: поля и, если прислан, весь набор выбранных удобств */
+export type RoomCategoryPatch = Partial<RoomCategoryFields> & { amenityIds?: number[] };
 
 const CONFLICT_COLUMNS = "id, guest_name AS guestName, check_in AS checkIn, check_out AS checkOut, guests, status";
 
@@ -362,19 +373,17 @@ function capacityConflicts(roomId: string, capacity: number, now: Date): Conflic
  * Правка любых полей категории; в `patch` — только меняемые, null — очистить. У черновика
  * поле может остаться пустым; у опубликованной обязательное — нет, и адрес не меняется.
  * У черновика адрес, который ещё следует за названием, переименование меняет вместе с ним;
- * исправленный вручную — нет. `now` — для проверок.
+ * исправленный вручную — нет. Удобства (`amenityIds`) — набор целиком, у черновика тоже; на
+ * продажу и обязательность они не влияют. `now` — для проверок.
  */
-export function updateRoomCategory(
-  roomId: string,
-  patch: Partial<RoomCategoryFields>,
-  now: Date = new Date()
-): RoomCategoryUpdateResult {
+export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now: Date = new Date()): RoomCategoryUpdateResult {
   return db
     .transaction((): RoomCategoryUpdateResult => {
       const row = readAdminRow(roomId);
       if (!row) return { ok: false, error: "not_found" };
       const published = row.status === "published";
-      const next: Partial<RoomCategoryFields> = { ...patch };
+      const { amenityIds, ...fields } = patch;
+      const next: Partial<RoomCategoryFields> = { ...fields };
 
       if (published) {
         if (next.slug !== undefined && next.slug !== row.slug) return { ok: false, error: "slug_locked" };
@@ -398,6 +407,8 @@ export function updateRoomCategory(
         const records = capacityConflicts(roomId, next.capacity, now);
         if (records.length > 0) return { ok: false, error: "capacity_conflict", records };
       }
+      // Все отказы — до первой записи: транзакция, вернувшая отказ, всё равно фиксируется
+      if (amenityIds !== undefined && missingAmenities(amenityIds).length > 0) return { ok: false, error: "amenity_missing" };
 
       const keys = Object.keys(next) as RoomCategoryFieldKey[];
       if (keys.length > 0) {
@@ -411,6 +422,7 @@ export function updateRoomCategory(
            WHERE id = @roomId`
         ).run(values);
       }
+      if (amenityIds !== undefined) writeCategoryAmenities(roomId, amenityIds);
       if (published && (next.pricePerNight !== undefined || next.description !== undefined)) mirrorCurrent(roomId);
       return { ok: true };
     })

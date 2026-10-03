@@ -25,7 +25,8 @@ import { roomHoldCondition } from "@/lib/roomHold";
  *
  * Попутно, раз сервер уже поднят и категория, созданная в админке, опубликована: её страница
  * открывается по адресу и не падает без фото, удобств, «Главного в номере» и текстов (у неё нет
- * записи в конфиге) — newCategoryPages ниже. Обязательна и при правке lib/rooms.ts и компонентов
+ * записи в конфиге) — newCategoryPages ниже; с этапа 7 — и с удобствами из каталога через
+ * настоящие ручки /api/admin/room-amenities. Обязательна и при правке lib/rooms.ts и компонентов
  * страницы номера и каталога (components/rooms/**, components/rooms-catalog/**).
  *
  * Зачем сервер, а не прямые вызовы. Гонка живёт между `await` внутри ручки: в задаче 6 запись
@@ -604,6 +605,52 @@ async function newCategoryPages(): Promise<void> {
   console.log(
     `  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: /rooms/${row.slug} ${room.status}, каталог ${catalog.status}, главная ${home.status}, «Другие номера» ${otherRoom.status}, по id ${byId.status}`
   );
+  await newCategoryAmenities(row);
+}
+
+/**
+ * Удобства категории из админки (задача 20, этап 7) через настоящие ручки: новое удобство в
+ * каталоге, выбор у категории — на странице блок ровно с одной группой; выбранное не удаляется;
+ * снятое — удаляется, и блок исчезает.
+ */
+async function newCategoryAmenities(row: { id: string; slug: string }): Promise<void> {
+  const name = "Удобства новой категории";
+  const amenity = "Проверка гонки: сейф";
+  const markupOf = (html: string) => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+  const created = await request("POST", "/api/admin/room-amenities", { name: amenity, group: "service" });
+  const id = (created.json.amenity as { id?: number } | undefined)?.id;
+  const duplicate = await request("POST", "/api/admin/room-amenities", { name: ` ${amenity.toLocaleUpperCase("ru-RU")} `, group: "tech" });
+  const chosen = await request("PATCH", `/api/admin/rooms/${row.id}`, { amenityIds: id ? [id] : [] });
+  const withAmenity = markupOf((await page(`/rooms/${row.slug}`)).html);
+  const blocked = await request("DELETE", `/api/admin/room-amenities/${id}`);
+  const cleared = await request("PATCH", `/api/admin/rooms/${row.id}`, { amenityIds: [] });
+  const removed = await request("DELETE", `/api/admin/room-amenities/${id}`);
+  const without = markupOf((await page(`/rooms/${row.slug}`)).html);
+  const anonymous = await new Promise<number>((resolve, reject) => {
+    http
+      .request({ host: "127.0.0.1", port, path: "/api/admin/room-amenities", method: "POST", headers: { "Content-Type": "application/json" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      })
+      .on("error", reject)
+      .end(JSON.stringify({ name: "Без входа", group: "tech" }));
+  });
+  const problems = [
+    (created.status !== 201 || !id) && `создание — ${created.status} ${JSON.stringify(created.json)}`,
+    (duplicate.status !== 409 || duplicate.json.error !== "name_taken") && `дубль без учёта регистра — ${duplicate.status} ${JSON.stringify(duplicate.json)}`,
+    chosen.status !== 200 && `выбор у категории — ${chosen.status} ${JSON.stringify(chosen.json)}`,
+    !withAmenity.includes("В номере есть всё необходимое") && "блока удобств нет после выбора",
+    !withAmenity.includes(amenity) && "выбранного удобства нет на странице",
+    (withAmenity.match(/<h3[^>]*>[^<]*<\/h3>/g) ?? []).filter((h) => /Комфорт|Ванная комната|Технологии|Сервис/.test(h)).length !== 1 &&
+      "групп на странице не одна",
+    (blocked.status !== 409 || blocked.json.error !== "in_use") && `удаление выбранного — ${blocked.status} ${JSON.stringify(blocked.json)}`,
+    cleared.status !== 200 && `снятие у категории — ${cleared.status}`,
+    removed.status !== 200 && `удаление снятого — ${removed.status} ${JSON.stringify(removed.json)}`,
+    without.includes("В номере есть всё необходимое") && "блок удобств остался без удобств",
+    anonymous !== 401 && `без входа — ${anonymous}, а не 401`,
+  ].filter(Boolean);
+  for (const problem of problems) failures.push(`${name}: ${problem}`);
+  console.log(`  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: создание ${created.status}, выбор ${chosen.status}, удаление выбранного ${blocked.status}, снятого ${removed.status}`);
 }
 
 // ── Запуск ───────────────────────────────────────────────────────────────────

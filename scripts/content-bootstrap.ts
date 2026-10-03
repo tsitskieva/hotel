@@ -87,10 +87,7 @@ function printReport(db: Database.Database, result: SyncResult): void {
     );
     console.log(`    фото: ${c.photos.join(", ") || "нет"}`);
     console.log(`    «Главное в номере»: ${c.feature.enabled ? `«${c.feature.heading}», фото ${c.feature.media}` : "нет"}`);
-    console.log(`    удобства: ${c.amenities.join(", ")}`);
   }
-  console.log(`\nКаталог удобств (${model.amenities.length}):`);
-  for (const a of model.amenities) console.log(`  ${a.sort_order}. [${a.group_key}] ${a.name}`);
   console.log("\nВитрина услуг:");
   for (const s of model.services) {
     if (!s.display_name && s.media.length === 0) {

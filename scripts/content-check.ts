@@ -10,6 +10,7 @@ import { dumpModel, type ModelDump } from "@/lib/contentBootstrap/dump";
 import { configSources } from "@/lib/contentBootstrap/sources";
 import { PARTS, runSync, type Part } from "@/lib/contentBootstrap/sync";
 import type { ContentDecisions, CoverField, TextFate } from "@/lib/contentBootstrap/types";
+import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
@@ -19,26 +20,28 @@ import type { ResolvedRoom, Room } from "@/types";
  *   npm run check:content                                # источник — data/hotel.db
  *   DATABASE_PATH=/путь/base.db npm run check:content    # другая существующая база
  *
- * Ядро категорий номеров с этапа 5 не часть команды: его создаёт и переключает открытие базы
- * (lib/db/roomCategoriesHandoff.ts; своя проверка — npm run check:rooms). Здесь база «до
- * переноса» — переключённая база без данных частей, а ядро категорий — то, что части обязаны
- * не трогать.
+ * Ядро категорий номеров с этапа 5 и каталог удобств номеров с этапа 7 не часть команды: их
+ * создаёт и переключает открытие базы (lib/db/roomCategoriesHandoff.ts,
+ * lib/db/roomAmenitiesHandoff.ts; своя проверка — npm run check:rooms), дальше их ведёт админка.
+ * Здесь база «до переноса» — переключённая база без данных частей, а ядро категорий и каталог
+ * удобств — то, что части обязаны не трогать.
  *
  * Проверяет, на копиях во временной папке ОС (РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ):
  * 1. обратная сборка: из новой модели собираются номера, «Ключевые услуги», список и «Сервис и
  *    забота» и сравниваются с runtime (getRooms) и конфигом — поля, действующие цены,
- *    порядок фото, удобств и размещений, alt, id; каждая строка источника либо хранится, либо
+ *    порядок фото и размещений, alt, id; каждая строка источника либо хранится, либо
  *    её смысл лежит в заявленных решением полях; услуга и возможность отеля не дублируются;
- * 2. прежние данные (все прежние таблицы, основные колонки services и ядро категорий) не
- *    меняются, а runtime (номера, услуги) отвечает так же, как до переноса;
+ * 2. прежние данные (все прежние таблицы, основные колонки services, ядро категорий и каталог
+ *    удобств с выбором в категориях) не меняются, а runtime (номера, услуги) отвечает так же,
+ *    как до переноса;
  * 3. повтор — ноль изменений; `--check`, `--report` и запуск без `--apply` ничего не пишут;
- *    части `rooms` нет;
+ *    частей `rooms` и `room_amenities` нет; правки владельца в каталоге удобств команда не трогает;
  * 4. база с правками администратора: перенос их не трогает;
  * 5. новая база (db:ensure-admin на пустой папке);
  * 6. грязные состояния и частичный перенос сходятся к чистому результату;
  * 7. независимость частей: «переключённую» часть остальные не трогают и не воссоздают;
  *    одна часть не меняет данных других и ядра категорий;
- * 8. другой отель: другие числа категорий, фото, удобств, карточек, групп и пунктов;
+ * 8. другой отель: другие числа категорий, фото, карточек, групп и пунктов;
  * 9. недопустимые источники — отказ без единой записи;
  * 10. чувствительность: каждая намеренная порча новой модели ловится обратной сборкой.
  *
@@ -52,8 +55,6 @@ const STORE_TABLES = [
   "media",
   "room_categories",
   "room_category_media",
-  "amenities",
-  "room_category_amenities",
   "service_media",
   "hotel_amenities",
   "showcase_placements",
@@ -260,12 +261,13 @@ function stripParts(db: Database.Database): void {
   db.exec("UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL");
 }
 
-/** Новая база другого отеля: категории переключены из его конфига, частей нет */
+/** Новая база другого отеля: категории и удобства переключены из его конфига, частей нет */
 function switchedFor(dbPath: string, rooms: Room[]): void {
   withDb(dbPath, (db) => {
     stripParts(db);
-    db.exec("DELETE FROM room_categories; DELETE FROM legacy_handoff");
+    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM room_categories; DELETE FROM legacy_handoff");
     handoffRoomCategories(db, rooms);
+    handoffRoomAmenities(db, rooms);
   });
 }
 
@@ -292,11 +294,10 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   const ids = new Set(checked.map((r) => r.id));
   for (const extra of d.categories.filter((c) => !ids.has(c.id))) {
     if (configIds.has(extra.id)) fail(`лишняя категория ${extra.id}`);
-    else if (extra.photos.length > 0 || extra.amenities.length > 0 || extra.feature.enabled !== 0 || extra.feature.heading !== null) {
-      fail(`категория вне конфига ${extra.id} получила фото, удобства или «Главное в номере»`);
+    else if (extra.photos.length > 0 || extra.feature.enabled !== 0 || extra.feature.heading !== null) {
+      fail(`категория вне конфига ${extra.id} получила фото или «Главное в номере»`);
     }
   }
-  const amenityByName = new Map(d.amenities.map((a) => [a.name, a]));
   for (const room of checked) {
     const c = d.categories.find((x) => x.id === room.id);
     if (!c) {
@@ -343,28 +344,6 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
       : { enabled: 0, eyebrow: null, heading: null, text: null, media: null };
     if (!isDeepStrictEqual(c.feature, featureExpect)) fail(`${room.id}: «Главное в номере» ${JSON.stringify(c.feature)}`);
 
-    // Удобства: по группам, в порядке; порядок групп — по каталогу
-    const byGroup = new Map<string, string[]>();
-    for (const name of c.amenities) {
-      const a = amenityByName.get(name);
-      if (!a) continue;
-      if (a.icon !== null) fail(`удобство «${name}»: иконка ${a.icon}, а поштучных иконок нет`);
-      byGroup.set(a.group_key, [...(byGroup.get(a.group_key) ?? []), name]);
-    }
-    const groupsInModel = [...byGroup.keys()].sort(
-      (x, y) => Math.min(...byGroup.get(x)!.map((n) => amenityByName.get(n)!.sort_order)) -
-        Math.min(...byGroup.get(y)!.map((n) => amenityByName.get(n)!.sort_order))
-    );
-    const groupsInConfig = room.amenityCategories.filter((g) => g.items.length > 0).map((g) => g.icon as string);
-    if (!isDeepStrictEqual(groupsInModel, groupsInConfig)) fail(`${room.id}: порядок групп удобств ${groupsInModel.join(",")}`);
-    for (const group of room.amenityCategories) {
-      if (!isDeepStrictEqual(byGroup.get(group.icon) ?? [], group.items)) {
-        fail(`${room.id}: удобства группы ${group.icon} ${JSON.stringify(byGroup.get(group.icon))}`);
-      }
-    }
-  }
-  for (const a of d.amenities) {
-    if (!d.categories.some((c) => c.amenities.includes(a.name))) fail(`удобство «${a.name}» ни у одной категории`);
   }
 
   // Витрина: кто где стоит
@@ -511,8 +490,7 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
        UNION ALL SELECT 'фото категории ' || category_id FROM room_category_media GROUP BY category_id
          HAVING COUNT(*) <> COUNT(DISTINCT sort_order)
        UNION ALL SELECT 'фото услуги ' || service_id FROM service_media GROUP BY service_id
-         HAVING COUNT(*) <> COUNT(DISTINCT sort_order)
-       UNION ALL SELECT 'каталог удобств' FROM (SELECT COUNT(*) AS n, COUNT(DISTINCT sort_order) AS d FROM amenities) WHERE n <> d`
+         HAVING COUNT(*) <> COUNT(DISTINCT sort_order)`
     )
     .all() as { what: string }[];
   for (const { what } of ties) fail(`${what}: одинаковые позиции — порядок не записан`);
@@ -552,7 +530,6 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 const SLICES: Record<Part, (d: ModelDump) => unknown> = {
   room_photos: (d) => d.categories.map((c) => [c.id, c.photos]),
-  room_amenities: (d) => [d.amenities, d.categories.map((c) => [c.id, c.amenities])],
   room_feature: (d) => d.categories.map((c) => [c.id, c.feature]),
   service_showcase: (d) => d.services,
   hotel_amenities: (d) => d.hotelAmenities,
@@ -570,9 +547,6 @@ function corrupt(part: Part, d: ModelDump): string {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(cat)};
               DELETE FROM room_category_media WHERE category_id = ${q(cat)} AND sort_order = 100`;
-    case "room_amenities":
-      return `DELETE FROM room_category_amenities WHERE category_id = ${q(cat)} AND amenity_id = (SELECT MIN(amenity_id) FROM room_category_amenities WHERE category_id = ${q(cat)});
-              UPDATE amenities SET sort_order = 999, group_key = 'tech' WHERE id = (SELECT MAX(id) FROM amenities)`;
     case "room_feature":
       return `UPDATE room_categories SET feature_heading = 'испорчено', feature_enabled = 0, feature_media_id = NULL WHERE id = ${q(cat)}`;
     case "service_showcase":
@@ -593,14 +567,9 @@ function corrupt(part: Part, d: ModelDump): string {
 /** Правка «владельца» после переключения части: остальные части её не трогают */
 function ownerEdit(part: Part, d: ModelDump): string {
   const first = d.categories[0]!.id;
-  const last = d.categories[d.categories.length - 1]!.id;
   switch (part) {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(first)}`;
-    case "room_amenities":
-      return `INSERT INTO amenities (name, group_key, sort_order) VALUES ('Сейф владельца', 'comfort', 500);
-              INSERT INTO room_category_amenities SELECT ${q(first)}, id FROM amenities WHERE name = 'Сейф владельца';
-              DELETE FROM room_category_amenities WHERE category_id = ${q(last)} AND amenity_id = (SELECT MAX(amenity_id) FROM room_category_amenities WHERE category_id = ${q(last)})`;
     case "room_feature":
       return `UPDATE room_categories SET feature_text = 'Свой текст', feature_enabled = 0 WHERE id = ${q(first)}`;
     case "service_showcase":
@@ -656,7 +625,6 @@ function otherHotels(): [string, ContentSources][] {
       extra.gallery = [anyPhoto[0]!, anyPhoto[anyPhoto.length - 1]!];
       delete extra.sortPriority;
       delete extra.group;
-      extra.amenityCategories = [{ icon: "service", title: s.rooms[0]!.amenityCategories.find((g) => g.icon === "service")?.title ?? "Сервис", items: ["Детская кроватка в номере"] }];
       s.rooms.push(extra);
     }),
     variant("одна категория", (s) => {
@@ -666,11 +634,6 @@ function otherHotels(): [string, ContentSources][] {
       s.rooms[0]!.gallery = [];
       s.rooms[0]!.feature!.image = "/images/rooms/shared/room-bed-detail.png";
       if (s.rooms[1]) delete (s.rooms[1] as Partial<Room>).feature;
-    }),
-    variant("другой набор удобств", (s) => {
-      s.rooms[0]!.amenityCategories = s.rooms[0]!.amenityCategories.filter((g) => g.icon !== "service");
-      const tech = s.rooms[s.rooms.length - 1]!.amenityCategories.find((g) => g.icon === "tech");
-      tech?.items.push("Колонка с Bluetooth");
     }),
     variant("карточки: без фото, новая без услуги, на одну меньше", (s) => {
       // Убирается карточка, на поля которой не опираются решения владельца (обратный случай — в отказах)
@@ -721,15 +684,6 @@ function refusals(): [string, ContentSources][] {
       const c = s.featured.find((x) => x.image)!;
       c.image = { src: s.rooms[0]!.photo, alt: "Своя подпись" };
     }),
-    make("порядок удобств противоречит между категориями", (s) => {
-      const items = s.rooms.map((r) => r.amenityCategories.find((g) => g.icon === "tech")!.items);
-      items[0]!.reverse();
-    }),
-    make("одно удобство в двух группах", (s) => {
-      const name = s.rooms[0]!.amenityCategories[0]!.items[0]!;
-      s.rooms[1]!.amenityCategories.find((g) => g.icon === "tech")!.items.push(name);
-    }),
-    make("группа удобств называется по-разному", (s) => (s.rooms[1]!.amenityCategories[0]!.title = "Уют")),
     make("одна сущность дважды в одной группе", (s) => {
       const m = s.decisions.hotelAmenityMerges.find((x) => x.variants.some((v) => s.catalog.some((c) => c.items.includes(v.text))))!;
       const group = s.catalog.find((c) => m.variants.some((v) => c.items.includes(v.text)))!;
@@ -804,8 +758,6 @@ async function main() {
   const counts = {
     категорий: clean.categories.length,
     изображений: clean.media.length,
-    удобств: clean.amenities.length,
-    связей: clean.categories.reduce((n, c) => n + c.amenities.length, 0),
     возможностей: clean.hotelAmenities.length,
     размещений: Object.values(clean.placements).reduce((n, g) => n + Object.values(g).reduce((m, r) => m + r.length, 0), 0),
   };
@@ -824,6 +776,12 @@ async function main() {
   check("проверка выбранных частей — код 1", partRun.code === 1, partRun.out.slice(-400));
   const roomsRun = cli([`--db=${untouched}`, "--part=rooms", "--apply"]);
   check("части rooms больше нет — отказ, код 2", roomsRun.code === 2 && roomsRun.out.includes("неизвестные части: rooms"), roomsRun.out.slice(-400));
+  const amenitiesRun = cli([`--db=${untouched}`, "--part=room_amenities", "--apply"]);
+  check(
+    "части room_amenities больше нет (этап 7) — отказ, код 2",
+    amenitiesRun.code === 2 && amenitiesRun.out.includes("неизвестные части: room_amenities"),
+    amenitiesRun.out.slice(-400)
+  );
   const unswitched = await clone(base, "unswitched");
   exec(unswitched, "DELETE FROM legacy_handoff");
   const unswitchedRun = cli([`--db=${unswitched}`, "--apply"]);
@@ -901,7 +859,7 @@ async function main() {
   const freshStore = withDb(fresh, (db) =>
     STORE_TABLES.filter((t) => t !== "room_categories").map((t) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n)
   );
-  check("первый запуск наполняет только категории, остальное хранилище пусто", freshStore.every((n) => n === 0), freshStore.join(","));
+  check("из хранилища частей первый запуск наполняет только категории (каталог удобств — не часть команды)", freshStore.every((n) => n === 0), freshStore.join(","));
   const freshBase = await clone(fresh, "fresh-base");
   const freshCopy = await clone(fresh, "fresh");
   apply(freshCopy);
@@ -914,8 +872,7 @@ async function main() {
   exec(dirty, PARTS.map((p) => corrupt(p, clean)).join(";\n"));
   exec(
     dirty,
-    `INSERT INTO amenities (name, group_key) VALUES ('Лишнее удобство', 'tech');
-     INSERT INTO hotel_amenities (name) VALUES (${q(clean.hotelAmenities[0]?.name ?? "x")});
+    `INSERT INTO hotel_amenities (name) VALUES (${q(clean.hotelAmenities[0]?.name ?? "x")});
      INSERT INTO hotel_amenities (name) VALUES ('Лишняя возможность');
      INSERT INTO showcase_placements (block, hotel_amenity_id, sort_order) SELECT 'home_care', id, 50 FROM hotel_amenities WHERE name = 'Лишняя возможность';
      INSERT INTO media (source, path, alt) VALUES ('static_demo', '/images/лишнее.png', 'x');
@@ -975,7 +932,29 @@ async function main() {
     const draft = after.categories.find((c) => c.id === "room_owner1");
     check(
       "полный прогон не меняет ядро категорий и не наполняет категорию не из конфига",
-      isDeepStrictEqual(coreOf(after), coreOf(was)) && draft !== undefined && draft.photos.length === 0 && draft.amenities.length === 0
+      isDeepStrictEqual(coreOf(after), coreOf(was)) && draft !== undefined && draft.photos.length === 0
+    );
+  }
+
+  {
+    // Каталог удобств с этапа 7 ведёт админка: правки владельца команда не трогает и не «чинит»
+    const db = await clone(applied, "amenities-owner");
+    const firstId = clean.categories[0]!.id;
+    exec(
+      db,
+      `INSERT INTO amenities (name, group_key, sort_order) VALUES ('Сейф владельца', 'comfort', 500);
+       INSERT INTO room_category_amenities SELECT ${q(firstId)}, id FROM amenities WHERE name = 'Сейф владельца';
+       UPDATE amenities SET name = name || ' (своё)' WHERE id = (SELECT MIN(id) FROM amenities);
+       DELETE FROM room_category_amenities WHERE category_id = ${q(firstId)} AND amenity_id = (SELECT MIN(amenity_id) FROM room_category_amenities WHERE category_id = ${q(firstId)})`
+    );
+    const amenityTables = () => withDb(db, (x) => [digestTable(x, "amenities"), digestTable(x, "room_category_amenities")].join());
+    const was = amenityTables();
+    apply(db);
+    const run = cli([`--db=${db}`, "--apply"]);
+    check(
+      "правки владельца в каталоге удобств и выборе категорий перенос не трогает (функция и команда)",
+      run.code === 0 && amenityTables() === was,
+      run.out.slice(-300)
     );
   }
 
@@ -1068,7 +1047,7 @@ async function main() {
     scoped("фото дважды в галерее", db, broken, [
       [PARTS, true],
       [["room_photos"], true],
-      [["room_feature", "room_amenities"], false],
+      [["room_feature"], false],
       [PARTS.filter((p) => !p.startsWith("room")), false],
     ]);
   }
@@ -1080,7 +1059,7 @@ async function main() {
     scoped("одно фото у номера и у карточки услуги с разными подписями", db, broken, [
       [["room_photos"], true],
       [["service_showcase"], true],
-      [["room_feature", "room_amenities", "hotel_amenities"], false],
+      [["room_feature", "hotel_amenities"], false],
     ]);
   }
 
@@ -1097,8 +1076,6 @@ async function main() {
     ["порядок фото", `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(firstCat)}`],
     ["пропавшее фото", `DELETE FROM room_category_media WHERE category_id = ${q(firstCat)} AND sort_order = (SELECT MAX(sort_order) FROM room_category_media WHERE category_id = ${q(firstCat)})`],
     ["текст «Главного в номере»", `UPDATE room_categories SET feature_text = feature_text || '!' WHERE id = ${q(firstCat)}`],
-    ["пропавшее удобство", `DELETE FROM room_category_amenities WHERE category_id = ${q(firstCat)} AND amenity_id = (SELECT MIN(amenity_id) FROM room_category_amenities WHERE category_id = ${q(firstCat)})`],
-    ["удобство в чужой группе", `UPDATE amenities SET group_key = CASE group_key WHEN 'tech' THEN 'comfort' ELSE 'tech' END WHERE id = (SELECT MIN(id) FROM amenities)`],
     ["витринное название", `UPDATE services SET display_name = display_name || '!' WHERE id = ${q(cardSvc)}`],
     ["факты карточки", `UPDATE services SET details = '[]' WHERE id = ${q(cardSvc)}`],
     ["название возможности", `UPDATE hotel_amenities SET name = name || '!' WHERE name = ${q(shownHa)}`],

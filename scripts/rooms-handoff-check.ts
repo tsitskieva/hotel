@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,6 +6,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import Database from "better-sqlite3";
 import { siteConfig } from "@/config/site.config";
+import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
@@ -33,7 +34,8 @@ import type { ResolvedRoom, Room } from "@/types";
  * 5. исходные значения: зафиксированы при переключении, «Вернуть исходные» и NULL старого кода
  *    дают их, а не текущий конфиг;
  * 6. старые источники не источник: конфиг ядро не задаёт, room_overrides сайт не читает;
- * 7. непереключённые части (фото, удобства, «Главное в номере») — из конфига;
+ * 7. непереключённые части (фото, «Главное в номере») — из конфига; удобства — из каталога в базе
+ *    и на демо-данных совпадают с конфигом;
  * 8. снятая с продажи категория: нет на сайте, `quoteStay` отказывает, в админке есть;
  * 9. адрес по slug, бронь по id;
  * 10. отказ переключения не оставляет следов; перенос этапа 4 ядро не трогает.
@@ -51,10 +53,30 @@ import type { ResolvedRoom, Room } from "@/types";
  * 15. удаление: без записей — можно (черновик, опубликованная, категория из конфига — с зеркалом
  *     «не в продаже»); с любой записью, даже отменённой, — нельзя;
  * 16. два порядка независимы; устаревший состав — отказ; открытие рабочей базы новым кодом
- *     ничего не пишет (отель не меняется сам).
+ *     ничего не пишет (отель не меняется сам; единственное исключение — однократное переключение
+ *     удобств, если рабочая база его ещё не прошла).
  *
- * Обязательна при правке lib/db/roomCategoriesHandoff.ts, lib/rooms.ts, lib/db/rooms.ts,
- * ручки /api/admin/rooms и всего, что пишет room_overrides или legacy_handoff. Падение — код 1.
+ * Этап 7 — удобства номеров: каталог в базе (lib/db/amenities.ts) и переход
+ * lib/db/roomAmenitiesHandoff.ts:
+ * 17. переход на новой базе, на базе этапа 6 с пустыми таблицами (как на сервере), на базе после
+ *     переноса этапа 4 (id сохраняются, лишнее уходит): страница номера показывает ровно удобства
+ *     конфига — те же группы, названия, порядок, иконки; повторное открытие ничего не пишет;
+ *     восемь открытий разом — один переход без дублей; противоречивый конфиг — отказ без следов;
+ * 18. метка: правки владельца (переименование, снятие, удаление всех удобств) открытие базы не
+ *     трогает и из конфига не возвращает, другой конфиг после перехода ни на что не влияет;
+ * 19. каталог и выбор: одно удобство в нескольких категориях, переименование и смена группы видны
+ *     везде, порядок внутри группы, устаревший состав — отказ; черновик с удобствами нигде не
+ *     виден, после публикации — нужные группы; категория без удобств — без блока; удаление
+ *     выбранного — отказ со списком (с черновиком), невыбранного — без висящих связей;
+ *     удалённое удобство в сохранении категории — отказ без записи; неизвестная группа не роняет сайт;
+ * 20. уникальность названия без учёта регистра и пробелов: последовательно и в гонке двух
+ *     процессов (создание и переименование); контроль — та же гонка без блокировки записи
+ *     создаёт дубль, то есть проверка чувствительна.
+ *
+ * Обязательна при правке lib/db/roomCategoriesHandoff.ts, lib/db/roomAmenitiesHandoff.ts,
+ * lib/rooms.ts, lib/db/rooms.ts, lib/db/amenities.ts, ручек /api/admin/rooms и
+ * /api/admin/room-amenities и всего, что пишет room_overrides, legacy_handoff, amenities или
+ * room_category_amenities. Падение — код 1.
  */
 
 const SOURCE = path.resolve(process.env.DATABASE_PATH ?? path.join("data", "hotel.db"));
@@ -106,12 +128,13 @@ function init(dbPath: string): { code: number; out: string } {
 
 /**
  * Код сайта в дочернем процессе на этой базе. `body` — тело async-функции с модулями
- * rooms, dbRooms, quote, db; что она вернёт, приходит JSON'ом.
+ * rooms, dbRooms, amenities, quote, db; что она вернёт, приходит JSON'ом.
  */
 function site<T>(dbPath: string, body: string): T {
   const code = `(async () => {
     const rooms = await import("@/lib/rooms");
     const dbRooms = await import("@/lib/db/rooms");
+    const amenities = await import("@/lib/db/amenities");
     const quote = await import("@/lib/bookingQuote");
     const { db } = await import("@/lib/db");
     const result = await (async () => { ${body} })();
@@ -185,9 +208,11 @@ function handoff<T>(dbPath: string, key: string): T | undefined {
   });
 }
 
-function fingerprint(dbPath: string): string {
+function fingerprint(dbPath: string, except: string[] = []): string {
   return withDb(dbPath, (db) => {
-    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[])
+      .map((t) => t.name)
+      .filter((t) => !except.includes(t));
     const data = tables.map((t) => [t, db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).raw().all()]);
     return createHash("sha1").update(JSON.stringify(data)).digest("hex");
   });
@@ -398,10 +423,10 @@ function checkBaseline(fresh: string): void {
     return { same: before === afterEdit && before === afterHide, error };`);
   check("сайт не читает room_overrides: правка и даже отсутствие таблицы не меняют ответ", hidden.same && hidden.error === "", hidden.error);
 
-  console.log("\n7. Непереключённые части — из конфига:");
+  console.log("\n7. Непереключённые части — из конфига, удобства — из каталога:");
   const shown = getRooms(db);
   check(
-    "фото, галерея, удобства и «Главное в номере» = конфиг по id",
+    "фото, галерея и «Главное в номере» = конфиг по id; удобства из базы = конфиг (демо-данные)",
     shown.every((r) => {
       const c = CONFIG.find((x) => x.id === r.id)!;
       return isDeepStrictEqual([r.photo, r.gallery, r.amenityCategories, r.feature], [c.photo, c.gallery, c.amenityCategories, c.feature]);
@@ -465,9 +490,15 @@ function checkRefusalAndBootstrap(fresh: string, switched: string): void {
       return x.prepare(`SELECT ${cols.join(", ")} FROM room_categories ORDER BY id`).all();
     });
   const before = core();
+  const amenityTables = () => withDb(db, (x) => JSON.stringify([
+    x.prepare("SELECT * FROM amenities ORDER BY id").all(),
+    x.prepare("SELECT * FROM room_category_amenities ORDER BY category_id, amenity_id").all(),
+  ]));
+  const amenitiesBefore = amenityTables();
   const run = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${db}`, "--apply"], { encoding: "utf-8" });
   check("полный перенос этапа 4 проходит", run.status === 0, `${run.stdout}${run.stderr}`.slice(-400));
   check("и не трогает ядро категорий (цена из админки на месте)", isDeepStrictEqual(core(), before));
+  check("и каталог удобств с выбором категорий (часть room_amenities удалена на этапе 7)", amenityTables() === amenitiesBefore);
   const rooms = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${db}`, "--part=rooms", "--apply"], { encoding: "utf-8" });
   check("части rooms нет — отказ", rooms.status === 2 && `${rooms.stdout}${rooms.stderr}`.includes("неизвестные части: rooms"));
 }
@@ -708,14 +739,456 @@ function checkStage6(fresh: string, switched: string): void {
     const switchedSource = withDb(working, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'legacy_handoff'").get() !== undefined) &&
       handoff(working, "room_overrides") !== undefined;
     if (switchedSource) {
-      const was = fingerprint(working);
+      // Однократное переключение удобств (этап 7) — единственное, что новый код может записать
+      // в рабочую базу, и только если она его ещё не прошла; всё остальное не меняется
+      const amenityTables = ["amenities", "room_category_amenities", "legacy_handoff"];
+      const was = fingerprint(working, amenityTables);
+      const amenitiesSwitchedBefore = handoff(working, "room_amenities") !== undefined;
       init(working);
       const rows = withDb(working, (x) => x.prepare("SELECT COUNT(*) AS n FROM room_categories").get() as { n: number }).n;
-      check(`рабочая база (${path.basename(SOURCE)}): открытие новым кодом ничего не пишет — отель не меняется сам`, fingerprint(working) === was && rows > 0);
+      check(`рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократного перехода удобств`, fingerprint(working, amenityTables) === was && rows > 0);
+      const settled = fingerprint(working);
+      init(working);
+      check("повторное открытие рабочей базы ничего не пишет", fingerprint(working) === settled);
+      // До этапа 7 сайт брал удобства из конфига по id — то же обязан показать каталог в базе
+      // (после перехода состав — дело владельца, с конфигом не сверяется)
+      const shownAfter = getRooms(working).filter((r) => CONFIG.some((c) => c.id === r.id));
+      if (!amenitiesSwitchedBefore) check(
+        "удобства категорий конфига на рабочей базе — те же, что показывал этап 6",
+        shownAfter.every((r) => isDeepStrictEqual(r.amenityCategories, CONFIG.find((c) => c.id === r.id)!.amenityCategories)),
+        JSON.stringify(shownAfter.map((r) => [r.id, r.amenityCategories.map((g) => g.items.length)]))
+      );
     } else {
       console.log("  (рабочая база ещё не переключена — её обновление проверяет раздел 2)");
     }
   }
+}
+
+// ── этап 7: удобства номеров ─────────────────────────────────────────────────
+
+/** Удобства категорий из конфига так, как их показывает страница номера */
+const shownAmenities = (dbPath: string) =>
+  getRooms(dbPath)
+    .filter((r) => CONFIG.some((c) => c.id === r.id))
+    .map((r) => [r.id, r.amenityCategories]);
+const CONFIG_AMENITIES = CONFIG.map((r) => [r.id, r.amenityCategories]);
+const CONFIG_NAMES = new Set(CONFIG.flatMap((r) => r.amenityCategories.flatMap((g) => g.items)));
+const CONFIG_LINKS = CONFIG.reduce((n, r) => n + r.amenityCategories.reduce((m, g) => m + g.items.length, 0), 0);
+
+function amenityRows(dbPath: string) {
+  return withDb(dbPath, (x) => ({
+    catalog: x.prepare("SELECT id, name, group_key AS groupKey, sort_order AS sortOrder FROM amenities ORDER BY id").all() as {
+      id: number;
+      name: string;
+      groupKey: string;
+      sortOrder: number;
+    }[],
+    links: x.prepare("SELECT category_id, amenity_id FROM room_category_amenities ORDER BY category_id, amenity_id").all(),
+  }));
+}
+
+/** Позиции в каждой группе — 0…n-1 */
+function positionsInGroups(dbPath: string): boolean {
+  const { catalog } = amenityRows(dbPath);
+  const groups = new Map<string, number[]>();
+  for (const a of catalog) groups.set(a.groupKey, [...(groups.get(a.groupKey) ?? []), a.sortOrder]);
+  return [...groups.values()].every((orders) => isDeepStrictEqual([...orders].sort((x, y) => x - y), orders.map((_, i) => i)));
+}
+
+/** База этапа 6 без перехода удобств — как на сервере: каталог пуст, метки нет */
+function serverLike(from: string, label: string): string {
+  const db = copy(from, label);
+  exec(db, "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM legacy_handoff WHERE key = 'room_amenities';");
+  return db;
+}
+
+function checkAmenityHandoff(fresh: string, switched: string): string {
+  console.log("\n17. Переход удобств на каталог в базе:");
+  check(
+    "новая база: страница номера показывает удобства конфига — группы, названия, порядок, иконки",
+    isDeepStrictEqual(shownAmenities(fresh), CONFIG_AMENITIES)
+  );
+  check("новая база: метка перехода записана", handoff(fresh, "room_amenities") !== undefined);
+
+  const server = serverLike(switched, "amenities-server");
+  const run = init(server);
+  const rows = amenityRows(server);
+  check(
+    "база этапа 6 с пустыми таблицами (как на сервере): каталог и выбор наполнены из конфига, страницы = конфиг",
+    run.code === 0 && isDeepStrictEqual(shownAmenities(server), CONFIG_AMENITIES) && rows.catalog.length === CONFIG_NAMES.size && rows.links.length === CONFIG_LINKS,
+    `${run.out.slice(-300)} удобств ${rows.catalog.length}, связей ${rows.links.length}`
+  );
+  check("позиции — внутри своей группы, 0…n-1", positionsInGroups(server));
+  check("иконки у удобств не заводятся (иконка — у группы)", withDb(server, (x) => x.prepare("SELECT 1 FROM amenities WHERE icon IS NOT NULL").get()) === undefined);
+  const settled = fingerprint(server);
+  init(server);
+  check("повторное открытие ничего не пишет", fingerprint(server) === settled);
+
+  // Перенос этапа 4 оставил общий сквозной порядок и мог оставить удобство из старого конфига
+  const boot = copy(switched, "amenities-bootstrapped");
+  exec(
+    boot,
+    `DELETE FROM legacy_handoff WHERE key = 'room_amenities';
+     UPDATE amenities SET sort_order = id + 1000;
+     INSERT INTO amenities (name, group_key, sort_order) VALUES ('Устаревшее из старого конфига', 'tech', 5000);`
+  );
+  const idsBefore = amenityRows(boot).catalog.filter((a) => CONFIG_NAMES.has(a.name)).map((a) => [a.id, a.name]);
+  const bootRun = init(boot);
+  const bootRows = amenityRows(boot);
+  check(
+    "база после переноса этапа 4: те же id, страницы = конфиг",
+    bootRun.code === 0 && isDeepStrictEqual(bootRows.catalog.map((a) => [a.id, a.name]), idsBefore) && isDeepStrictEqual(shownAmenities(boot), CONFIG_AMENITIES),
+    bootRun.out.slice(-300)
+  );
+  check("лишнее удобство без связей удалено, позиции перенумерованы внутри групп", !bootRows.catalog.some((a) => !CONFIG_NAMES.has(a.name)) && positionsInGroups(boot));
+
+  const together = serverLike(switched, "amenities-together");
+  const parallel = spawnSync("bash", ["-c", `for i in 1 2 3 4 5 6 7 8; do "${TSX}" scripts/ensure-admin.ts & done; wait`], {
+    encoding: "utf-8",
+    env: { ...process.env, DATABASE_PATH: together, ADMIN_EMAIL: "", ADMIN_PASSWORD: "" },
+  });
+  const togetherRows = amenityRows(together);
+  const switches = (parallel.stdout.match(/переключение на каталог удобств/g) ?? []).length;
+  check(
+    "восемь открытий разом: один переход, без дублей и ошибок",
+    parallel.status === 0 && !/Error/.test(parallel.stderr) && switches === 1 &&
+      togetherRows.catalog.length === CONFIG_NAMES.size && togetherRows.links.length === CONFIG_LINKS,
+    `код ${parallel.status}, переходов ${switches}, удобств ${togetherRows.catalog.length}, связей ${togetherRows.links.length}; ${parallel.stderr.slice(-300)}`
+  );
+
+  const variants: [string, (rooms: Room[]) => void][] = [
+    ["удобство в двух группах", (rooms) => rooms[1]!.amenityCategories.find((g) => g.icon === "tech")!.items.push(rooms[0]!.amenityCategories[0]!.items[0]!)],
+    ["порядок удобств в категориях противоречит", (rooms) => rooms[0]!.amenityCategories.find((g) => g.icon === "tech")!.items.reverse()],
+    ["название группы не совпадает с тем, что показывает сайт", (rooms) => (rooms[0]!.amenityCategories[0]!.title = "Уют")],
+    ["группы в конфиге не в порядке сайта", (rooms) => rooms[0]!.amenityCategories.reverse()],
+    [
+      "два названия различаются только регистром и пробелами",
+      (rooms) => {
+        const group = rooms[1]!.amenityCategories[0]!;
+        group.items.push(` ${rooms[0]!.amenityCategories[0]!.items[0]!.toLocaleUpperCase("ru-RU")} `);
+      },
+    ],
+  ];
+  for (const [name, mutate] of variants) {
+    const db = serverLike(switched, "amenities-refusal");
+    const rooms = structuredClone(CONFIG);
+    mutate(rooms);
+    const before = fingerprint(db);
+    let error = "";
+    try {
+      withDb(db, (conn) => handoffRoomAmenities(conn, rooms));
+    } catch (e) {
+      error = String(e);
+    }
+    check(`${name}: отказ, в базе ни строки и ни метки`, error.includes("остановлено") && fingerprint(db) === before, error || "прошло без отказа");
+  }
+
+  const gone = serverLike(fresh, "amenities-deleted-category");
+  exec(gone, `DELETE FROM room_categories WHERE id = '${CONFIG[0]!.id}'`);
+  const goneRun = init(gone);
+  check(
+    "категория конфига удалена до перехода: переход проходит, у остальных — удобства конфига",
+    goneRun.code === 0 && isDeepStrictEqual(shownAmenities(gone), CONFIG_AMENITIES.slice(1)),
+    goneRun.out.slice(-300)
+  );
+  return server;
+}
+
+function checkAmenityMarker(server: string): void {
+  console.log("\n18. Метка перехода защищает правки владельца:");
+  const db = copy(server, "amenities-owner");
+  const [a, b] = [CONFIG[0]!.id, (CONFIG[1] ?? CONFIG[0]!).id];
+  const renamedId = site<number>(db, `
+    const first = amenities.listAmenityCatalog().find((x) => x.categories.some((c) => c.id === ${JSON.stringify(b)}));
+    amenities.updateAmenity(first.id, { name: "Своё название владельца" });
+    dbRooms.updateRoomCategory(${JSON.stringify(a)}, { amenityIds: [] });
+    return first.id;`);
+  const edited = fingerprint(db);
+  init(db);
+  init(db);
+  const shown = getRooms(db);
+  check(
+    "переименование и снятие всех удобств категории: открытие базы ничего не возвращает",
+    fingerprint(db) === edited && shown.find((r) => r.id === a)!.amenityCategories.length === 0 &&
+      shown.find((r) => r.id === b)!.amenityCategories.some((g) => g.items.includes("Своё название владельца")),
+    `id ${renamedId}`
+  );
+  const otherConfig = structuredClone(CONFIG).map((room) => ({
+    ...room,
+    amenityCategories: [{ icon: "comfort" as const, title: "Комфорт", items: ["Из нового конфига"] }],
+  }));
+  withDb(db, (conn) => handoffRoomAmenities(conn, otherConfig));
+  check("другой конфиг после перехода ни на что не влияет", fingerprint(db) === edited);
+
+  site(db, `
+    for (const c of dbRooms.listRoomCategoriesForAdmin()) dbRooms.updateRoomCategory(c.id, { amenityIds: [] });
+    for (const x of amenities.listAmenityCatalog()) amenities.deleteAmenity(x.id);`);
+  const empty = fingerprint(db);
+  init(db);
+  const left = amenityRows(db);
+  check(
+    "владелец удалил все удобства: после открытия базы каталог пуст, блока удобств нет ни у одной категории",
+    fingerprint(db) === empty && left.catalog.length === 0 && left.links.length === 0 && getRooms(db).every((r) => r.amenityCategories.length === 0)
+  );
+}
+
+type Groups = { icon: string; title: string; items: string[] }[];
+
+function checkAmenityCatalog(server: string): void {
+  console.log("\n19. Каталог удобств и выбор в категориях:");
+  const db = copy(server, "amenities-catalog");
+  const [a, b] = [CONFIG[0]!.id, (CONFIG[1] ?? CONFIG[0]!).id];
+  const r = site<{
+    created: { ok: boolean; amenity?: { id: number } };
+    lastInComfort: boolean;
+    assigned: boolean;
+    both: (Groups | null)[];
+    afterRename: (Groups | null)[];
+    afterMove: (Groups | null)[];
+    renameOnly: Groups | null;
+    techOrder: string[];
+    afterReorder: (Groups | null)[];
+    stale: string[];
+    ties: number;
+  }>(db, `
+    const groups = (id) => rooms.getRoomById(id)?.amenityCategories ?? null;
+    const pick = (id) => dbRooms.getRoomCategoryForAdmin(id).amenityIds;
+    const created = amenities.createAmenity({ name: "Сейф", group: "comfort" });
+    const id = created.amenity.id;
+    const lastInComfort = amenities.listAmenityCatalog().filter((x) => x.group === "comfort").at(-1).id === id;
+    const assigned = dbRooms.updateRoomCategory(${JSON.stringify(a)}, { amenityIds: [...pick(${JSON.stringify(a)}), id] }).ok &&
+      dbRooms.updateRoomCategory(${JSON.stringify(b)}, { amenityIds: [...pick(${JSON.stringify(b)}), id] }).ok;
+    const both = [groups(${JSON.stringify(a)}), groups(${JSON.stringify(b)})];
+    amenities.updateAmenity(id, { name: "Сейф для ноутбука" });
+    const afterRename = [groups(${JSON.stringify(a)}), groups(${JSON.stringify(b)})];
+    amenities.updateAmenity(id, { group: "tech" });
+    const afterMove = [groups(${JSON.stringify(a)}), groups(${JSON.stringify(b)})];
+    amenities.updateAmenity(id, { name: "Сейф" });
+    const renameOnly = groups(${JSON.stringify(a)});
+    const tech = amenities.listAmenityCatalog().filter((x) => x.group === "tech");
+    const reversed = tech.map((x) => x.id).reverse();
+    amenities.reorderAmenityGroup("tech", reversed);
+    const techOrder = amenities.listAmenityCatalog().filter((x) => x.group === "tech").map((x) => x.name);
+    const afterReorder = [groups(${JSON.stringify(a)}), groups(${JSON.stringify(b)})];
+    const stale = [
+      amenities.reorderAmenityGroup("tech", reversed.slice(1)),
+      amenities.reorderAmenityGroup("tech", [...reversed.slice(1), reversed[1]]),
+      amenities.reorderAmenityGroup("tech", [...reversed.slice(1), 999999]),
+      amenities.reorderAmenityGroup("comfort", reversed),
+    ];
+    const ties = db.prepare("SELECT COUNT(*) AS n FROM (SELECT group_key FROM amenities GROUP BY group_key HAVING COUNT(*) <> COUNT(DISTINCT sort_order))").get().n;
+    return { created, lastInComfort, assigned, both, afterRename, afterMove, renameOnly, techOrder, afterReorder, stale, ties };`);
+  const items = (g: Groups | null, icon: string) => g?.find((x) => x.icon === icon)?.items ?? [];
+  check("новое удобство — в конец своей группы", r.created.ok && r.lastInComfort);
+  check(
+    "одно удобство выбрано в двух категориях — видно в обеих, последним в группе",
+    r.assigned && r.both.every((g) => items(g, "comfort").at(-1) === "Сейф"),
+    JSON.stringify(r.both.map((g) => items(g, "comfort")))
+  );
+  check(
+    "переименование видно во всех категориях",
+    r.afterRename.every((g) => items(g, "comfort").includes("Сейф для ноутбука") && !items(g, "comfort").includes("Сейф"))
+  );
+  check(
+    "смена группы — во всех категориях, в конец новой группы",
+    r.afterMove.every((g) => items(g, "tech").at(-1) === "Сейф для ноутбука" && !items(g, "comfort").includes("Сейф для ноутбука"))
+  );
+  check("переименование без смены группы место не меняет", items(r.renameOnly, "tech").at(-1) === "Сейф");
+  check(
+    "порядок внутри группы — один для всех категорий",
+    r.afterReorder.every((g) => isDeepStrictEqual(items(g, "tech"), r.techOrder.filter((n) => items(g, "tech").includes(n)))) &&
+      isDeepStrictEqual(r.techOrder.at(0), "Сейф"),
+    JSON.stringify(r.techOrder)
+  );
+  check("устаревший состав группы (без одного, с повтором, с чужим, из другой группы) — отказ", r.stale.every((x) => x === "stale"), r.stale.join(","));
+  check("позиции в группе не повторяются", r.ties === 0);
+
+  const d = site<{
+    draft: string;
+    saved: boolean;
+    draftIds: number[];
+    hidden: { inRooms: boolean; inGroups: boolean };
+    blocked: { ok: boolean; error?: string; categories?: { id: string; status: string }[] };
+    published: Groups | null;
+    emptyGroups: Groups | null;
+    offSale: { ids: number[]; bySlug: boolean };
+    missing: { ok: boolean; error?: string };
+    taglineKept: boolean;
+    deletedLinks: number;
+    unlinked: boolean;
+    delUsed: { ok: boolean };
+    delUnused: { ok: boolean };
+    notFound: { ok: boolean; error?: string };
+    orphans: number;
+    fk: number;
+    unknown: Groups | null;
+  }>(db, `
+    const READY = ${JSON.stringify(READY)};
+    const groups = (id) => rooms.getRoomById(id)?.amenityCategories ?? null;
+    const catalog = amenities.listAmenityCatalog();
+    const bathroom = catalog.find((x) => x.group === "bathroom" && x.categories.length > 0).id;
+    const service = catalog.find((x) => x.group === "service").id;
+    const draft = dbRooms.createRoomCategoryDraft("Студия с удобствами").id;
+    const saved = dbRooms.updateRoomCategory(draft, { amenityIds: [service, bathroom] }).ok;
+    const draftIds = dbRooms.getRoomCategoryForAdmin(draft).amenityIds;
+    const hidden = { inRooms: rooms.getRooms().some((x) => x.id === draft), inGroups: amenities.publishedAmenityGroups().has(draft) };
+    const blocked = amenities.deleteAmenity(bathroom);
+    dbRooms.updateRoomCategory(draft, READY);
+    dbRooms.publishRoomCategory(draft);
+    const published = groups(draft);
+    const empty = dbRooms.createRoomCategoryDraft("Номер без удобств").id;
+    dbRooms.updateRoomCategory(empty, READY);
+    dbRooms.publishRoomCategory(empty);
+    const emptyGroups = groups(empty);
+    dbRooms.setRoomCategorySale(draft, false);
+    const offSale = { ids: dbRooms.getRoomCategoryForAdmin(draft).amenityIds, bySlug: Boolean(rooms.getActiveRoomBySlug(dbRooms.getRoomCategoryForAdmin(draft).fields.slug)) };
+    const tagline = dbRooms.getRoomCategoryForAdmin(draft).fields.tagline;
+    const missing = dbRooms.updateRoomCategory(draft, { amenityIds: [999999], tagline: "не должно сохраниться" });
+    const taglineKept = dbRooms.getRoomCategoryForAdmin(draft).fields.tagline === tagline && dbRooms.getRoomCategoryForAdmin(draft).amenityIds.length === 2;
+    const lone = dbRooms.createRoomCategoryDraft("Удаляемая").id;
+    dbRooms.updateRoomCategory(lone, { amenityIds: [bathroom] });
+    dbRooms.deleteRoomCategory(lone);
+    const deletedLinks = db.prepare("SELECT COUNT(*) AS n FROM room_category_amenities WHERE category_id = ?").get(lone).n;
+    for (const c of dbRooms.listRoomCategoriesForAdmin()) {
+      if (c.amenityIds.includes(bathroom)) dbRooms.updateRoomCategory(c.id, { amenityIds: c.amenityIds.filter((x) => x !== bathroom) });
+    }
+    const unlinked = (amenities.listAmenityCatalog().find((x) => x.id === bathroom)?.categories.length ?? -1) === 0;
+    const delUsed = amenities.deleteAmenity(bathroom);
+    const unused = amenities.createAmenity({ name: "Невыбранное", group: "service" });
+    const delUnused = amenities.deleteAmenity(unused.amenity.id);
+    const notFound = amenities.deleteAmenity(999999);
+    const orphans = db.prepare("SELECT COUNT(*) AS n FROM room_category_amenities WHERE amenity_id NOT IN (SELECT id FROM amenities) OR category_id NOT IN (SELECT id FROM room_categories)").get().n;
+    const fk = db.pragma("foreign_key_check").length;
+    const odd = db.prepare("INSERT INTO amenities (name, group_key, sort_order) VALUES ('Странная группа', 'spa', 0)").run().lastInsertRowid;
+    db.prepare("INSERT INTO room_category_amenities (category_id, amenity_id) VALUES (?, ?)").run(${JSON.stringify(a)}, odd);
+    const unknown = groups(${JSON.stringify(a)});
+    return { draft, saved, draftIds, hidden, blocked, published, emptyGroups, offSale, missing, taglineKept, deletedLinks, unlinked, delUsed, delUnused, notFound, orphans, fk, unknown };`);
+  check("черновику можно выбрать удобства", d.saved && d.draftIds.length === 2);
+  check("удобства черновика нигде не видны гостю", !d.hidden.inRooms && !d.hidden.inGroups, JSON.stringify(d.hidden));
+  check(
+    "выбранное удобство не удаляется: отказ со списком категорий, включая черновик",
+    d.blocked.error === "in_use" && d.blocked.categories!.some((c) => c.id === d.draft && c.status === "draft") && d.blocked.categories!.length >= 2,
+    JSON.stringify(d.blocked)
+  );
+  check(
+    "после публикации — только выбранные группы, в порядке сайта",
+    isDeepStrictEqual(d.published?.map((g) => [g.icon, g.title, g.items.length]), [["bathroom", "Ванная комната", 1], ["service", "Сервис", 1]]),
+    JSON.stringify(d.published)
+  );
+  check("категория без удобств — пустой список (блока нет)", isDeepStrictEqual(d.emptyGroups, []));
+  check("снятая с продажи: выбор сохраняется, по адресу не находится", d.offSale.ids.length === 2 && !d.offSale.bySlug);
+  check("удалённое удобство в сохранении категории — отказ, ничего не записано", d.missing.error === "amenity_missing" && d.taglineKept, JSON.stringify(d.missing));
+  check("удаление категории снимает её удобства", d.deletedLinks === 0);
+  check("снятое во всех категориях удобство удаляется", d.unlinked && d.delUsed.ok);
+  check("невыбранное удобство удаляется, несуществующее — not_found", d.delUnused.ok && d.notFound.error === "not_found");
+  check("висящих связей нет, внешние ключи целы", d.orphans === 0 && d.fk === 0);
+  check(
+    "удобство в неизвестной группе (ручная правка базы) не показывается и не роняет страницу",
+    d.unknown !== null && !d.unknown.some((g) => g.items.includes("Странная группа"))
+  );
+}
+
+/** Два процесса сайта одновременно делают запись в каталог; барьер — общий момент старта */
+function raceOnce(dbPath: string, jobs: { mode: "create" | "rename" | "naive"; name: string; target?: number }[]): Promise<{ result: { ok: boolean; error?: string }; onTime: boolean }[]> {
+  const start = Date.now() + 7000;
+  return Promise.all(
+    jobs.map(
+      (job) =>
+        new Promise<{ result: { ok: boolean; error?: string }; onTime: boolean }>((resolve, reject) => {
+          const code = `(async () => {
+            const amenities = await import("@/lib/db/amenities");
+            const { db } = await import("@/lib/db");
+            const job = ${JSON.stringify(job)};
+            const onTime = Date.now() < ${start};
+            while (Date.now() < ${start}) {}
+            // Задержка между проверкой названия и записью: без блокировки записи второй процесс
+            // гарантированно успел бы проверить то же самое
+            const hold = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+            let result;
+            if (job.mode === "create") result = amenities.createAmenity({ name: job.name, group: "tech" }, { afterNameCheck: hold });
+            else if (job.mode === "rename") result = amenities.updateAmenity(job.target, { name: job.name }, { afterNameCheck: hold });
+            else {
+              const key = (s) => s.trim().toLocaleLowerCase("ru-RU");
+              const taken = db.prepare("SELECT name FROM amenities").all().some((r) => key(r.name) === key(job.name));
+              hold();
+              if (!taken) db.prepare("INSERT INTO amenities (name, group_key, sort_order) VALUES (?, 'tech', 999)").run(job.name.trim());
+              result = taken ? { ok: false, error: "name_taken" } : { ok: true };
+            }
+            process.stdout.write("\\n@@" + JSON.stringify({ result, onTime }));
+          })().catch((e) => { console.error(e); process.exit(1); })`;
+          const child = spawn(TSX, ["-e", code], { env: { ...process.env, DATABASE_PATH: dbPath } });
+          let out = "";
+          let err = "";
+          child.stdout.on("data", (chunk) => (out += chunk));
+          child.stderr.on("data", (chunk) => (err += chunk));
+          child.on("close", (status) => {
+            if (status !== 0) reject(new Error(`процесс гонки упал: ${err.slice(-500)}`));
+            else resolve(JSON.parse(out.slice(out.lastIndexOf("@@") + 2)));
+          });
+        })
+    )
+  );
+}
+
+async function checkAmenityRace(server: string): Promise<void> {
+  console.log("\n20. Уникальность названия удобства:");
+  const db = copy(server, "amenities-unique");
+  const seq = site<{ ok: boolean; error?: string }[]>(db, `
+    const first = amenities.createAmenity({ name: "Wi-Fi на балконе", group: "tech" });
+    const other = amenities.createAmenity({ name: "Фен", group: "bathroom" });
+    const second = amenities.createAmenity({ name: "  wi-fi НА балконе ", group: "comfort" });
+    const renameClash = amenities.updateAmenity(first.amenity.id, { name: other.ok ? "Фен" : "ФЕН" });
+    const fen = amenities.listAmenityCatalog().find((x) => x.name === "Фен");
+    const ownCase = amenities.updateAmenity(fen.id, { name: "фен" });
+    return [first, second, renameClash, ownCase];`);
+  check(
+    "последовательно: эквивалентное название при создании и переименовании — name_taken",
+    seq[0]!.ok && seq[1]!.error === "name_taken" && seq[2]!.error === "name_taken",
+    JSON.stringify(seq)
+  );
+  check("своё же название в другом регистре — можно", seq[3]!.ok, JSON.stringify(seq[3]));
+
+  const count = (name: string) =>
+    withDb(db, (x) => (x.prepare("SELECT name FROM amenities").all() as { name: string }[]).filter((r) => r.name.trim().toLocaleLowerCase("ru-RU") === name.trim().toLocaleLowerCase("ru-RU")).length);
+  for (const round of [1, 2, 3]) {
+    const name = `Гонка ${round}`;
+    const results = await raceOnce(db, [
+      { mode: "create", name },
+      { mode: "create", name: ` ${name.toLocaleUpperCase("ru-RU")} ` },
+    ]);
+    const okCount = results.filter((x) => x.result.ok).length;
+    check(
+      `гонка создания, раунд ${round}: одно удобство, второй процесс — name_taken`,
+      results.every((x) => x.onTime) && okCount === 1 && results.some((x) => x.result.error === "name_taken") && count(name) === 1,
+      JSON.stringify(results) + ` в каталоге ${count(name)}`
+    );
+  }
+  for (const round of [1, 2]) {
+    const name = `Тишина ${round}`;
+    const targets = site<number[]>(db, `return [amenities.createAmenity({ name: "Старое A${round}", group: "service" }).amenity.id,
+      amenities.createAmenity({ name: "Старое B${round}", group: "comfort" }).amenity.id];`);
+    const results = await raceOnce(db, [
+      { mode: "rename", name, target: targets[0] },
+      { mode: "rename", name: ` ${name.toLocaleLowerCase("ru-RU")}  `, target: targets[1] },
+    ]);
+    check(
+      `гонка переименования, раунд ${round}: одно удобство с этим названием, второй — name_taken`,
+      results.every((x) => x.onTime) && results.filter((x) => x.result.ok).length === 1 && count(name) === 1,
+      JSON.stringify(results) + ` в каталоге ${count(name)}`
+    );
+  }
+  // Контроль: та же гонка с проверкой вне транзакции записи — проверка обязана увидеть дубль
+  const control = copy(server, "amenities-unique-control");
+  const naive = await raceOnce(control, [
+    { mode: "naive", name: "Контроль" },
+    { mode: "naive", name: " контроль " },
+  ]);
+  const controlCount = withDb(control, (x) => (x.prepare("SELECT name FROM amenities").all() as { name: string }[]).filter((r) => r.name.toLocaleLowerCase("ru-RU") === "контроль").length);
+  check(
+    "контроль: без блокировки записи та же гонка создаёт дубль (проверка чувствительна)",
+    naive.every((x) => x.onTime) && controlCount === 2,
+    `в каталоге ${controlCount}: ${JSON.stringify(naive)}`
+  );
 }
 
 async function main() {
@@ -727,6 +1200,10 @@ async function main() {
   checkInactiveAndSlug(switched);
   checkRefusalAndBootstrap(fresh, switched);
   checkStage6(fresh, switched);
+  const server = checkAmenityHandoff(fresh, switched);
+  checkAmenityMarker(server);
+  checkAmenityCatalog(server);
+  await checkAmenityRace(server);
 
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);

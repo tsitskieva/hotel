@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RoomCategoryList, type CategoryListItem } from "@/components/admin/rooms/RoomCategoryList";
 import { sortRooms } from "@/components/rooms-catalog/catalogFilters";
@@ -36,6 +37,12 @@ export default async function AdminRoomsPage() {
           Категории номеров отеля. Новая категория сначала сохраняется черновиком и не видна гостям;
           после публикации она сразу появляется на сайте и в бронировании. Цена применяется к новым
           заявкам — у уже созданных сумма не меняется.
+        </p>
+        <p className="mt-3 text-sm">
+          <Link href="/admin/rooms/amenities" className="underline underline-offset-2 hover:no-underline">
+            Удобства номеров
+          </Link>
+          <span className="opacity-60"> — общий список удобств, из которого их выбирают в категориях</span>
         </p>
       </div>
 
