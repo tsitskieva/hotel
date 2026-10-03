@@ -94,6 +94,14 @@ CREATE TABLE IF NOT EXISTS room_overrides (
 -- а оверлеем поверх конфига добавить новую услугу нельзя. config.services — начальное наполнение
 -- при первом запуске (lib/db/services.ts), дальше источник истины — эта таблица.
 -- «Удаление» услуги — is_active = 0: старые брони ссылаются на неё в upsell_ids.
+--
+-- Колонки от display_name и ниже — витрина услуги (задача 20, этап 3); пока их никто не читает.
+-- На старой базе их добавляет lib/db/migrate.ts (COLUMN_MIGRATIONS) в том же порядке и с теми же
+-- определениями. Все допускают NULL или имеют умолчание: код до задачи 20 вставляет услугу без
+-- них и после отката должен продолжать это делать.
+-- На services ссылаются service_media и showcase_placements (ниже). Если таблицу когда-нибудь
+-- придётся пересобирать (recreateTable), это делается при выключенных внешних ключах, как
+-- пересборка bookings, иначе RENAME уведёт их ссылки на services_legacy.
 CREATE TABLE IF NOT EXISTS services (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
@@ -104,7 +112,22 @@ CREATE TABLE IF NOT EXISTS services (
   is_active   INTEGER NOT NULL DEFAULT 1,
   sort_order  INTEGER NOT NULL DEFAULT 0,
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at  TEXT
+  updated_at  TEXT,
+  -- Название на витрине. NULL — витрина показывает name. Бронирование, письма и админка брони
+  -- всегда показывают name: это одна услуга, а не её копия.
+  display_name       TEXT,
+  -- Полный текст для карточки и будущего подробного показа (формат не выбран). Короткий
+  -- текст — description.
+  detail_description TEXT,
+  -- Бейдж карточки: included / paid / on_request. Хранится, а не выводится из цены: трансфер
+  -- платный и при этом «по запросу». Набор проверяется в коде, не CHECK.
+  card_status        TEXT,
+  -- Время работы: «Ежедневно 7:30–11:00»
+  schedule           TEXT,
+  -- Короткие факты карточки: JSON-список строк
+  details            TEXT NOT NULL DEFAULT '[]',
+  -- Мелкая строка под фактами
+  note               TEXT
 );
 
 -- Гость узнаётся по нормализованному телефону (lib/phone.ts): цифры E.164 без «+».
@@ -131,3 +154,154 @@ CREATE TABLE IF NOT EXISTS users (
   role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin','reception')),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- ── Задача 20, этап 3: хранилище управляемого содержимого ────────────────────────────────
+-- Таблицы ниже пока пусты, и их никто не читает: сайт и админка работают по конфигу,
+-- room_overrides и services как раньше. Наполнение существующими данными — отдельный этап,
+-- переключение чтения — следующие. Поэтому здесь нет внешних ключей на bookings и из bookings:
+-- старый код, сиды и задача 11 пишут брони, не зная этих таблиц.
+--
+-- Наборы значений (status, source, ключи групп, блоков, бейджей) не ограничены CHECK по той же
+-- причине, что bookings.status: набор живёт в коде, расширение не должно требовать пересборки.
+-- CHECK стоят только на числа, контракт которых не меняется, и на «ровно одну ссылку» в
+-- showcase_placements. NULL проверку чисел проходит: так черновик категории оставляет поле
+-- незаполненным, а не заполняет выдуманным значением.
+
+-- Изображение. source: 'static_demo' — файл из /public репозитория (демо-контент), 'uploaded' —
+-- загрузка владельца. Путь уникален внутри источника: повторное наполнение не плодит дублей.
+-- Удалить изображение, на которое кто-то ссылается, не даёт сама база (внешние ключи ниже).
+CREATE TABLE IF NOT EXISTS media (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  source     TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  -- NULL — подпись берётся из названия того, что изображено
+  alt        TEXT,
+  -- CSS object-position, напр. "50% 35%"; NULL — центр
+  focal      TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (source, path)
+);
+
+-- Категория номера. id — стабильный ключ, тот же, что bookings.room_id: у нынешних категорий
+-- он сохранится, новым выдаётся непрозрачный room_<…>. slug — адрес страницы, отдельно от id;
+-- пустой у черновика. status: 'draft' → 'published' (навсегда); после публикации продажу
+-- включает и выключает is_active. Черновик хранится частично заполненным: всё, что нужно
+-- публикации (name, slug, capacity, units_count, price_per_night, area, layout_detail),
+-- допускает NULL, а полноту проверяет публикация.
+CREATE TABLE IF NOT EXISTS room_categories (
+  id               TEXT PRIMARY KEY,
+  slug             TEXT,
+  status           TEXT NOT NULL DEFAULT 'draft',
+  is_active        INTEGER NOT NULL DEFAULT 0,
+  published_at     TEXT,
+  name             TEXT,
+  -- Короткое описание для карточек
+  description      TEXT,
+  long_description TEXT,
+  additional_note  TEXT,
+  tagline          TEXT,
+  story_heading    TEXT,
+  capacity         INTEGER CHECK (capacity >= 1),
+  -- м²; дробная площадь допустима
+  area             REAL CHECK (area > 0),
+  layout_detail    TEXT,
+  layout_label     TEXT,
+  highlight        TEXT,
+  signature_value  TEXT,
+  signature_label  TEXT,
+  context_label    TEXT,
+  -- Чипы отличий в каталоге: JSON-список строк
+  key_features     TEXT NOT NULL DEFAULT '[]',
+  -- Тип размещения для вкладок каталога («Номера», «Люксы»)
+  catalog_group    TEXT,
+  sort_priority    INTEGER,
+  -- Цена 0 допустима, отрицательная — нет
+  price_per_night  INTEGER CHECK (price_per_night >= 0),
+  -- Физических номеров категории. 0 не означает «снят с продажи» — для этого is_active
+  units_count      INTEGER CHECK (units_count >= 1),
+  -- Необязательный блок «Главное в номере»
+  feature_enabled  INTEGER NOT NULL DEFAULT 0,
+  feature_eyebrow  TEXT,
+  feature_heading  TEXT,
+  feature_text     TEXT,
+  feature_media_id INTEGER REFERENCES media(id),
+  created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at       TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_categories_slug ON room_categories(slug) WHERE slug IS NOT NULL;
+
+-- Фото категории по порядку. Первое — главное: сайт и сейчас показывает [photo, ...gallery].
+-- «Сделать главным» — переставить в начало. Нет строк — заглушка.
+CREATE TABLE IF NOT EXISTS room_category_media (
+  category_id TEXT NOT NULL REFERENCES room_categories(id) ON DELETE CASCADE,
+  media_id    INTEGER NOT NULL REFERENCES media(id),
+  sort_order  INTEGER NOT NULL,
+  PRIMARY KEY (category_id, media_id)
+);
+
+-- Общий каталог удобств номера: удобство заводится один раз и назначается многим категориям.
+-- group_key — одна из фиксированных групп (comfort, bathroom, tech, service), названия групп
+-- живут в коде. icon — ключ из набора иконок проекта, свои SVG не загружаются. Порядок общий
+-- для каталога: на демо-данных он совпадает с порядком в каждой категории.
+CREATE TABLE IF NOT EXISTS amenities (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL UNIQUE,
+  group_key  TEXT NOT NULL,
+  icon       TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS room_category_amenities (
+  category_id TEXT NOT NULL REFERENCES room_categories(id) ON DELETE CASCADE,
+  amenity_id  INTEGER NOT NULL REFERENCES amenities(id) ON DELETE CASCADE,
+  PRIMARY KEY (category_id, amenity_id)
+);
+
+-- Фото услуги по порядку; первое — обложка карточки, остальные — для подробного показа.
+-- Устроено как room_category_media.
+CREATE TABLE IF NOT EXISTS service_media (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  media_id   INTEGER NOT NULL REFERENCES media(id),
+  sort_order INTEGER NOT NULL,
+  PRIMARY KEY (service_id, media_id)
+);
+
+-- Возможность отеля, которую не бронируют: стойка 24/7, хранение багажа, парковка по запросу.
+-- Не услуга с ценой 0: цены и участия в заявке у неё нет. Название одно, текста два: короткий
+-- (главная, списки) и полный (карточка). Поля карточки — как у витрины услуги.
+CREATE TABLE IF NOT EXISTS hotel_amenities (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  name               TEXT NOT NULL,
+  description        TEXT,
+  detail_description TEXT,
+  media_id           INTEGER REFERENCES media(id),
+  card_status        TEXT,
+  schedule           TEXT,
+  details            TEXT NOT NULL DEFAULT '[]',
+  note               TEXT,
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at         TEXT
+);
+
+-- Где на витрине показывается услуга или возможность отеля и в каком порядке. Строка — это
+-- показ, а не копия: одна запись может стоять в нескольких блоках. Блоки бывают смешанными
+-- («Ключевые услуги», «Сервис и забота»), поэтому порядок — общий список блока, а не поля
+-- в двух таблицах. block: services_featured, services_catalog, home_care; group_key — группа
+-- в списке «Ещё для вашего комфорта», в остальных блоках пустая строка. Ровно одна ссылка.
+CREATE TABLE IF NOT EXISTS showcase_placements (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  block            TEXT NOT NULL,
+  group_key        TEXT NOT NULL DEFAULT '',
+  service_id       TEXT REFERENCES services(id) ON DELETE CASCADE,
+  hotel_amenity_id INTEGER REFERENCES hotel_amenities(id) ON DELETE CASCADE,
+  sort_order       INTEGER NOT NULL,
+  CHECK ((service_id IS NULL) <> (hotel_amenity_id IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_service
+  ON showcase_placements(block, group_key, service_id) WHERE service_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_hotel_amenity
+  ON showcase_placements(block, group_key, hotel_amenity_id) WHERE hotel_amenity_id IS NOT NULL;

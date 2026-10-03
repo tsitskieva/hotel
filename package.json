@@ -16,6 +16,7 @@
     "check:mail": "tsx --env-file-if-exists=.env scripts/mail-check.ts",
     "check:race": "tsx scripts/race-check.ts",
     "check:first-run": "tsx scripts/first-run-check.ts",
+    "check:schema": "tsx scripts/schema-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",

@@ -1,0 +1,479 @@
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
+
+/**
+ * Хранилище управляемого содержимого (задача 20) на обновлённой и на новой базе.
+ *
+ *   npm run check:schema                                 # источник — data/hotel.db
+ *   DATABASE_PATH=/путь/base.db npm run check:schema     # другая существующая база
+ *
+ * Проверяет:
+ * 1. обновление существующей базы: всё, что было в ней до обновления (объекты схемы и каждая
+ *    строка каждой таблицы по прежним колонкам), осталось как было; меняется только определение
+ *    services — дописанными колонками витрины; у существующих услуг они пустые; новые таблицы
+ *    есть и пусты — наполнения на этом шаге нет (этап 3 задачи 20; этап 4 наполнение добавит
+ *    и поменяет это ожидание). Источник, который уже обновлён (рабочая база после
+ *    `npm run dev`), проверяется на то, что обновление в нём ничего не меняет;
+ * 2. новая база (`db:ensure-admin` на папке без базы): те же таблицы, пустые; услуги из конфига
+ *    наполняются как раньше;
+ * 3. структура хранилища (колонки, умолчания, NOT NULL, ключи, внешние ключи с ON DELETE,
+ *    индексы с условием) у новой и обновлённой базы одинакова: schema.sql и ALTER в
+ *    lib/db/migrate.ts не разошлись;
+ * 4. повторные запуски ничего не меняют и ничего не пишут в stderr;
+ * 5. ограничения держат контракт: черновик с пустыми полями принимается; capacity и
+ *    units_count от 1, цена от 0 (0 принимается), площадь больше 0; slug уникален; размещение
+ *    ссылается ровно на одну запись; используемое изображение не удаляется; удаление категории,
+ *    услуги, удобства снимает их связи, а изображения оставляет;
+ * 6. integrity_check и foreign_key_check чистые.
+ *
+ * РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ: копия снимается через `backup()` во временную папку ОС, база
+ * поднимается в дочернем процессе — тем же `scripts/ensure-admin.ts`, что и при выкладке, то
+ * есть настоящим перезапуском. Писем нет: инициализация их не шлёт. Падение — код 1, в том
+ * числе когда проверять нечего (в источнике нет броней или услуг).
+ *
+ * Обязательна при правке lib/db/schema.sql, lib/db/migrate.ts и всего, что задача 20 добавит
+ * в хранилище. Новая таблица хранилища — в STORE_TABLES, новая колонка услуги — в
+ * SERVICE_SHOWCASE_COLUMNS.
+ */
+
+const STORE_TABLES = [
+  "media",
+  "room_categories",
+  "room_category_media",
+  "amenities",
+  "room_category_amenities",
+  "service_media",
+  "hotel_amenities",
+  "showcase_placements",
+];
+
+/** Колонки витрины услуги и что в них лежит у существующей услуги сразу после обновления */
+const SERVICE_SHOWCASE_COLUMNS: Record<string, string | null> = {
+  display_name: null,
+  detail_description: null,
+  card_status: null,
+  schedule: null,
+  details: "[]",
+  note: null,
+};
+
+const SOURCE = path.resolve(process.env.DATABASE_PATH ?? path.join("data", "hotel.db"));
+const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "panorama-schema-check-"));
+const TSX = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+
+const failures: string[] = [];
+
+function check(name: string, ok: boolean, detail = ""): void {
+  console.log(`  ${ok ? "✓" : "✗"} ${name}${ok || !detail ? "" : ` — ${detail}`}`);
+  if (!ok) failures.push(detail ? `${name}: ${detail}` : name);
+}
+
+function open<T>(dbPath: string, read: (db: Database.Database) => T): T {
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    return read(db);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Поднять базу так же, как при выкладке. .env не читается: путь и учётная запись — только
+ * проверки. Для существующей базы учётная запись не задаётся — администратор там уже есть.
+ */
+function init(dbPath: string, admin: boolean): { code: number; stderr: string } {
+  const result = spawnSync(TSX, ["scripts/ensure-admin.ts"], {
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      DATABASE_PATH: dbPath,
+      ADMIN_EMAIL: admin ? "schema-check@example.com" : "",
+      ADMIN_PASSWORD: admin ? randomBytes(12).toString("hex") : "",
+    },
+  });
+  return { code: result.status ?? 1, stderr: (result.stderr ?? "").trim() };
+}
+
+function tables(db: Database.Database): string[] {
+  return (
+    db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]
+  ).map((row) => row.name);
+}
+
+function columns(db: Database.Database, table: string): string[] {
+  return (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
+}
+
+/** Строки таблицы по заданным колонкам, в порядке rowid — отпечатком */
+function rowsDigest(db: Database.Database, table: string, cols: string[]): { count: number; hash: string } {
+  const list = cols.map((c) => `"${c}"`).join(", ");
+  const rows = db.prepare(`SELECT ${list} FROM "${table}" ORDER BY rowid`).raw().all();
+  return { count: rows.length, hash: createHash("sha1").update(JSON.stringify(rows)).digest("hex") };
+}
+
+/** Объекты схемы: тип, имя, текст определения */
+function schemaObjects(db: Database.Database): Map<string, string | null> {
+  const rows = db
+    .prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_autoindex_%'")
+    .all() as { type: string; name: string; sql: string | null }[];
+  return new Map(rows.map((row) => [`${row.type} ${row.name}`, row.sql]));
+}
+
+/** Вся база отпечатком: определения и строки всех таблиц */
+function fingerprint(dbPath: string): string {
+  return open(dbPath, (db) => {
+    const objects = [...schemaObjects(db)].sort(([a], [b]) => a.localeCompare(b));
+    const data = tables(db).map((t) => [t, rowsDigest(db, t, columns(db, t))]);
+    return createHash("sha1").update(JSON.stringify({ objects, data })).digest("hex");
+  });
+}
+
+/**
+ * Структура таблицы, как её видит SQLite, — без текста CREATE: у обновлённой базы колонки
+ * services дописаны ALTER'ом, и текст определения законно отличается от новой базы.
+ */
+function structure(db: Database.Database, table: string): string {
+  const cols = db.prepare(`PRAGMA table_info("${table}")`).all();
+  const fks = (
+    db.prepare(`PRAGMA foreign_key_list("${table}")`).all() as {
+      table: string;
+      from: string;
+      to: string | null;
+      on_delete: string;
+      on_update: string;
+    }[]
+  ).map(({ table: target, from, to, on_delete, on_update }) => ({ target, from, to, on_delete, on_update }));
+  const indexes = (
+    db.prepare(`PRAGMA index_list("${table}")`).all() as {
+      name: string;
+      unique: number;
+      origin: string;
+      partial: number;
+    }[]
+  )
+    .map((index) => ({
+      // Имя автоиндекса зависит от порядка создания — сравниваем по составу
+      name: index.origin === "c" ? index.name : index.origin,
+      unique: index.unique,
+      partial: index.partial,
+      columns: (db.prepare(`PRAGMA index_info("${index.name}")`).all() as { name: string }[]).map((c) => c.name),
+      sql:
+        (db.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(index.name) as { sql: string | null })?.sql ??
+        null,
+    }))
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return JSON.stringify({ cols, fks, indexes });
+}
+
+/** Ограничение должно отказать (или пропустить) операцию */
+function expectRejected(db: Database.Database, name: string, sql: string): void {
+  let error = "";
+  try {
+    db.exec(sql);
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  check(name, error !== "", "операция прошла, а должна была упасть");
+}
+
+function expectAccepted(db: Database.Database, name: string, sql: string): void {
+  let error = "";
+  try {
+    db.exec(sql);
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  check(name, error === "", error);
+}
+
+const count = (db: Database.Database, sql: string) => (db.prepare(sql).get() as { n: number }).n;
+
+// ── 1. обновление существующей базы ──────────────────────────────────────────
+
+async function prepareCopies(): Promise<{ before: string; updated: string }> {
+  const before = path.join(WORK_DIR, "before.db");
+  const updated = path.join(WORK_DIR, "updated.db");
+  const source = new Database(SOURCE, { readonly: true, fileMustExist: true });
+  try {
+    await source.backup(before);
+  } finally {
+    source.close();
+  }
+  fs.copyFileSync(before, updated);
+  return { before, updated };
+}
+
+function checkUpdate(before: string, updated: string): boolean {
+  console.log(`\nОбновление существующей базы (копия ${SOURCE}):`);
+
+  const sizes = open(before, (db) => ({
+    bookings: tables(db).includes("bookings") ? count(db, "SELECT COUNT(*) AS n FROM bookings") : 0,
+    services: tables(db).includes("services") ? count(db, "SELECT COUNT(*) AS n FROM services") : 0,
+    users: tables(db).includes("users") ? count(db, "SELECT COUNT(*) AS n FROM users") : 0,
+  }));
+  check(
+    "в источнике есть брони, услуги и администратор — обновлять есть что",
+    sizes.bookings > 0 && sizes.services > 0 && sizes.users > 0,
+    `броней ${sizes.bookings}, услуг ${sizes.services}, учётных записей ${sizes.users}; ` +
+      "нужна работающая база (npm run db:seed) или DATABASE_PATH на неё"
+  );
+  if (sizes.bookings === 0 || sizes.services === 0 || sizes.users === 0) return false;
+
+  const run = init(updated, false);
+  check("обновление без ошибок и без stderr", run.code === 0 && run.stderr === "", `код ${run.code}\n${run.stderr}`);
+  if (run.code !== 0) return false;
+
+  const was = open(before, (db) => ({
+    objects: schemaObjects(db),
+    tables: tables(db),
+    serviceColumns: columns(db, "services"),
+    data: new Map(tables(db).map((t) => [t, { cols: columns(db, t), ...rowsDigest(db, t, columns(db, t)) }])),
+  }));
+  // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
+  // база после npm run dev), и тогда обновление обязано не изменить в нём ничего
+  const addedTables = STORE_TABLES.filter((t) => !was.tables.includes(t));
+  const addedColumns = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !was.serviceColumns.includes(c));
+  console.log(
+    addedTables.length + addedColumns.length > 0
+      ? `  (источник до хранилища: обновление добавляет таблиц ${addedTables.length}, колонок services ${addedColumns.length})`
+      : "  (источник уже с хранилищем: проверяется, что обновление в нём ничего не меняет)"
+  );
+
+  open(updated, (db) => {
+    const now = schemaObjects(db);
+    const changed = [...was.objects]
+      .filter(([key, sql]) => !(key === "table services" && addedColumns.length > 0) && now.get(key) !== sql)
+      .map(([key]) => key);
+    check("объекты схемы, бывшие до обновления, не изменились и не пропали", changed.length === 0, changed.join(", "));
+
+    if (addedColumns.length > 0) {
+      // ALTER TABLE ADD COLUMN дописывает определение колонки перед закрывающей скобкой
+      const flat = (sql: string | null | undefined) => (sql ?? "").replace(/\s+/g, " ").trim();
+      const head = flat(was.objects.get("table services")).replace(/\)$/, "").trim();
+      const servicesSql = flat(now.get("table services"));
+      check(
+        "определение services только дописано колонками витрины",
+        servicesSql.startsWith(head) && addedColumns.every((c) => servicesSql.slice(head.length).includes(c)),
+        servicesSql
+      );
+    }
+
+    let rows = 0;
+    const differing: string[] = [];
+    for (const [table, before] of was.data) {
+      const after = rowsDigest(db, table, before.cols);
+      rows += after.count;
+      if (after.count !== before.count || after.hash !== before.hash) differing.push(table);
+    }
+    check(`строки старых таблиц не изменились (${was.data.size} таблиц, ${rows} строк)`, differing.length === 0, differing.join(", "));
+
+    const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
+    check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
+    const filled = addedColumns
+      .filter((c) => !missing.includes(c))
+      .filter((column) => {
+        const empty = SERVICE_SHOWCASE_COLUMNS[column];
+        const where = empty === null ? `"${column}" IS NOT NULL` : `"${column}" IS NOT '${empty}'`;
+        return count(db, `SELECT COUNT(*) AS n FROM services WHERE ${where}`) > 0;
+      });
+    check("у существующих услуг добавленные колонки витрины пустые", filled.length === 0, `заполнены: ${filled.join(", ")}`);
+
+    checkStoreEmpty(db, addedTables);
+    checkIntegrity(db);
+  });
+  return true;
+}
+
+/** Таблицы хранилища есть; те, что появились только сейчас, пусты — наполнения нет */
+function checkStoreEmpty(db: Database.Database, created: string[]): void {
+  const present = tables(db);
+  const absent = STORE_TABLES.filter((t) => !present.includes(t));
+  check("все таблицы хранилища на месте", absent.length === 0, `нет: ${absent.join(", ")}`);
+  const filled = created.filter((t) => present.includes(t) && count(db, `SELECT COUNT(*) AS n FROM "${t}"`) > 0);
+  check(`новые таблицы хранилища пусты — наполнения нет (${created.length})`, filled.length === 0, `есть строки: ${filled.join(", ")}`);
+}
+
+function checkIntegrity(db: Database.Database): void {
+  check("integrity_check", db.pragma("integrity_check", { simple: true }) === "ok");
+  const broken = db.pragma("foreign_key_check") as unknown[];
+  check("foreign_key_check", broken.length === 0, JSON.stringify(broken));
+}
+
+// ── 2. новая база ─────────────────────────────────────────────────────────────
+
+function checkFresh(): string | null {
+  console.log("\nНовая база (db:ensure-admin на папке без базы):");
+  const fresh = path.join(WORK_DIR, "fresh", "data", "hotel.db");
+  const run = init(fresh, true);
+  check("первый запуск без ошибок и без stderr", run.code === 0 && run.stderr === "", `код ${run.code}\n${run.stderr}`);
+  if (run.code !== 0 || !fs.existsSync(fresh)) return null;
+
+  open(fresh, (db) => {
+    check("администратор создан", count(db, "SELECT COUNT(*) AS n FROM users") === 1);
+    check("услуги из конфига наполнены", count(db, "SELECT COUNT(*) AS n FROM services") > 0);
+    checkStoreEmpty(db, STORE_TABLES);
+    checkIntegrity(db);
+  });
+  return fresh;
+}
+
+// ── 3. одинаковая структура ───────────────────────────────────────────────────
+
+function checkSameStructure(fresh: string, updated: string): void {
+  console.log("\nСтруктура хранилища у новой и обновлённой базы:");
+  for (const table of [...STORE_TABLES, "services"]) {
+    const a = open(fresh, (db) => structure(db, table));
+    const b = open(updated, (db) => structure(db, table));
+    check(table, a === b, `новая: ${a}\nобновлённая: ${b}`);
+  }
+}
+
+// ── 4. повторный запуск ───────────────────────────────────────────────────────
+
+function checkRepeat(label: string, dbPath: string, admin: boolean): void {
+  console.log(`\nПовторный запуск (${label}):`);
+  const first = fingerprint(dbPath);
+  for (const attempt of [2, 3]) {
+    const run = init(dbPath, admin);
+    check(`запуск ${attempt}: без ошибок и без stderr`, run.code === 0 && run.stderr === "", `код ${run.code}\n${run.stderr}`);
+    check(`запуск ${attempt}: схема и данные не изменились`, fingerprint(dbPath) === first);
+  }
+}
+
+// ── 5. ограничения ────────────────────────────────────────────────────────────
+
+function checkConstraints(fresh: string): void {
+  console.log("\nОграничения (на копии новой базы):");
+  const scratch = path.join(WORK_DIR, "constraints.db");
+  fs.copyFileSync(fresh, scratch);
+  const db = new Database(scratch);
+  try {
+    check("внешние ключи включены, как у сайта", db.pragma("foreign_keys", { simple: true }) === 1);
+    const service = (db.prepare("SELECT id FROM services ORDER BY sort_order LIMIT 1").get() as { id: string }).id;
+
+    expectAccepted(db, "черновик без полей принимается", "INSERT INTO room_categories (id) VALUES ('d1')");
+    expectAccepted(db, "второй черновик без slug принимается", "INSERT INTO room_categories (id) VALUES ('d2')");
+    const draft = db.prepare("SELECT status, is_active, feature_enabled FROM room_categories WHERE id = 'd1'").get();
+    check(
+      "черновик по умолчанию: draft, не продаётся, без «Главного в номере»",
+      JSON.stringify(draft) === JSON.stringify({ status: "draft", is_active: 0, feature_enabled: 0 }),
+      JSON.stringify(draft)
+    );
+    expectAccepted(
+      db,
+      "заполненная категория с ценой 0 принимается",
+      `INSERT INTO room_categories (id, slug, name, capacity, units_count, price_per_night, area, layout_detail)
+       VALUES ('c1', 'c1', 'Категория', 1, 1, 0, 24.5, 'кровать')`
+    );
+    expectRejected(db, "capacity = 0 отклоняется", "INSERT INTO room_categories (id, capacity) VALUES ('r1', 0)");
+    expectRejected(db, "units_count = 0 отклоняется", "INSERT INTO room_categories (id, units_count) VALUES ('r2', 0)");
+    expectRejected(db, "отрицательная цена отклоняется", "INSERT INTO room_categories (id, price_per_night) VALUES ('r3', -1)");
+    expectRejected(db, "площадь 0 отклоняется", "INSERT INTO room_categories (id, area) VALUES ('r4', 0)");
+    expectAccepted(db, "черновик со slug принимается", "INSERT INTO room_categories (id, slug) VALUES ('s1', 'same')");
+    expectRejected(db, "повтор slug отклоняется", "INSERT INTO room_categories (id, slug) VALUES ('s2', 'same')");
+
+    db.exec(`
+      INSERT INTO media (id, source, path) VALUES (1, 'static_demo', '/a.png'), (2, 'static_demo', '/b.png'),
+        (3, 'uploaded', 'u/c.webp'), (4, 'uploaded', 'u/d.webp'), (5, 'uploaded', 'u/e.webp');
+      INSERT INTO room_category_media (category_id, media_id, sort_order) VALUES ('c1', 1, 0), ('c1', 2, 1);
+      UPDATE room_categories SET feature_media_id = 3 WHERE id = 'c1';
+      INSERT INTO amenities (id, name, group_key) VALUES (1, 'Wi-Fi', 'tech');
+      INSERT INTO room_category_amenities (category_id, amenity_id) VALUES ('c1', 1), ('d1', 1);
+      INSERT INTO service_media (service_id, media_id, sort_order) VALUES ('${service}', 4, 0);
+      INSERT INTO hotel_amenities (id, name, media_id) VALUES (1, 'Хранение багажа', 5);
+    `);
+    expectRejected(db, "повтор изображения в том же источнике отклоняется", "INSERT INTO media (source, path) VALUES ('static_demo', '/a.png')");
+    expectRejected(db, "повтор названия удобства отклоняется", "INSERT INTO amenities (name, group_key) VALUES ('Wi-Fi', 'comfort')");
+    expectRejected(db, "ссылка на несуществующее изображение отклоняется", "INSERT INTO room_category_media VALUES ('c1', 99, 2)");
+    for (const [id, where] of [
+      [1, "в галерее категории"],
+      [3, "в «Главном в номере»"],
+      [4, "в фото услуги"],
+      [5, "у возможности отеля"],
+    ] as const) {
+      expectRejected(db, `используемое изображение (${where}) не удаляется`, `DELETE FROM media WHERE id = ${id}`);
+    }
+
+    expectRejected(db, "размещение без ссылки отклоняется", "INSERT INTO showcase_placements (block, sort_order) VALUES ('home_care', 0)");
+    expectRejected(
+      db,
+      "размещение с двумя ссылками отклоняется",
+      `INSERT INTO showcase_placements (block, service_id, hotel_amenity_id, sort_order) VALUES ('home_care', '${service}', 1, 0)`
+    );
+    expectAccepted(
+      db,
+      "одна запись в нескольких блоках и группах принимается",
+      `INSERT INTO showcase_placements (block, service_id, sort_order) VALUES ('services_featured', '${service}', 0);
+       INSERT INTO showcase_placements (block, service_id, sort_order) VALUES ('home_care', '${service}', 0);
+       INSERT INTO showcase_placements (block, group_key, hotel_amenity_id, sort_order) VALUES ('services_catalog', 'hotel', 1, 0);
+       INSERT INTO showcase_placements (block, group_key, hotel_amenity_id, sort_order) VALUES ('services_catalog', 'trip', 1, 0);`
+    );
+    expectRejected(
+      db,
+      "повтор размещения в том же блоке отклоняется",
+      `INSERT INTO showcase_placements (block, service_id, sort_order) VALUES ('services_featured', '${service}', 1)`
+    );
+
+    expectAccepted(db, "категорию с фото и удобствами можно удалить", "DELETE FROM room_categories WHERE id = 'c1'");
+    check(
+      "удаление категории снимает её фото и удобства, изображения остаются",
+      count(db, "SELECT COUNT(*) AS n FROM room_category_media") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM room_category_amenities WHERE category_id = 'c1'") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM media") === 5
+    );
+    expectAccepted(db, "назначенное удобство можно удалить", "DELETE FROM amenities WHERE id = 1");
+    check("удаление удобства снимает его со всех категорий", count(db, "SELECT COUNT(*) AS n FROM room_category_amenities") === 0);
+    expectAccepted(db, "услугу с фото и размещениями можно удалить", `DELETE FROM services WHERE id = '${service}'`);
+    check(
+      "удаление услуги снимает её фото и размещения, изображения остаются",
+      count(db, "SELECT COUNT(*) AS n FROM service_media") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE service_id IS NOT NULL") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM media") === 5
+    );
+    expectAccepted(db, "возможность отеля с размещениями можно удалить", "DELETE FROM hotel_amenities WHERE id = 1");
+    check("удаление возможности отеля снимает её размещения", count(db, "SELECT COUNT(*) AS n FROM showcase_placements") === 0);
+    check("после всего внешние ключи целы", (db.pragma("foreign_key_check") as unknown[]).length === 0);
+  } finally {
+    db.close();
+  }
+}
+
+// ── запуск ────────────────────────────────────────────────────────────────────
+
+async function main() {
+  if (!fs.existsSync(SOURCE)) {
+    console.error(`Нет базы ${SOURCE}. Нужна существующая база: npm run db:seed или DATABASE_PATH на неё.`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const { before, updated } = await prepareCopies();
+  const updatedOk = checkUpdate(before, updated);
+  const fresh = checkFresh();
+  if (updatedOk && fresh) checkSameStructure(fresh, updated);
+  if (updatedOk) checkRepeat("обновлённая база", updated, false);
+  if (fresh) {
+    checkRepeat("новая база", fresh, true);
+    checkConstraints(fresh);
+  }
+
+  if (failures.length > 0) {
+    console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);
+    process.exitCode = 1;
+  } else {
+    console.log("\nВсё в порядке.");
+  }
+}
+
+void main()
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    if (process.exitCode !== 1) fs.rmSync(WORK_DIR, { recursive: true, force: true });
+  });

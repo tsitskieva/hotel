@@ -40,6 +40,23 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   { table: "bookings", column: "closed_at", ddl: "ALTER TABLE bookings ADD COLUMN closed_at TEXT" },
   // Из какого статуса закрыли (задача 10). У старых строк пусто: откуда их закрыли, неизвестно
   { table: "bookings", column: "closed_from", ddl: "ALTER TABLE bookings ADD COLUMN closed_from TEXT" },
+  // Витрина услуги (задача 20, этап 3). Существующие услуги получают пустые значения: наполнение
+  // — отдельный этап, и до него эти колонки никто не читает. Порядок и определения — как в
+  // schema.sql, иначе новая и обновлённая базы разойдутся (npm run check:schema).
+  { table: "services", column: "display_name", ddl: "ALTER TABLE services ADD COLUMN display_name TEXT" },
+  {
+    table: "services",
+    column: "detail_description",
+    ddl: "ALTER TABLE services ADD COLUMN detail_description TEXT",
+  },
+  { table: "services", column: "card_status", ddl: "ALTER TABLE services ADD COLUMN card_status TEXT" },
+  { table: "services", column: "schedule", ddl: "ALTER TABLE services ADD COLUMN schedule TEXT" },
+  {
+    table: "services",
+    column: "details",
+    ddl: "ALTER TABLE services ADD COLUMN details TEXT NOT NULL DEFAULT '[]'",
+  },
+  { table: "services", column: "note", ddl: "ALTER TABLE services ADD COLUMN note TEXT" },
 ];
 
 /**
