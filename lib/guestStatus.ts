@@ -45,14 +45,14 @@ export function isActiveForGuest(status: BookingStatus): boolean {
  * выдавать новое при каждом открытии. Сам срок удержания при этом берётся из колонки —
  * записанное значение, а не пересчёт: расписание отеля могли поменять после приёма заявки.
  */
-function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
+function pendingView(booking: BookingRecord, now: Date, roomsCount: number): GuestStatusView {
   const { guestPage } = siteConfig.booking;
   const created = fromSqliteTimestamp(booking.createdAt);
   const submitted = `Заявка отправлена ${formatHoldDate(created)} в ${formatHoldTime(created)}.`;
 
   if (requestHoldExpired(booking, now)) {
     return {
-      ...guestPage.status.pendingExpired({ hotelPhone: siteConfig.contact.phone }),
+      ...guestPage.status.pendingExpired({ hotelPhone: siteConfig.contact.phone, roomsCount }),
       submitted,
       action: null,
     };
@@ -67,7 +67,12 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
   // выведенное из момента приёма, устарело. Остаётся срок и телефон (задача 6).
   if (booking.holdExtensions.length > 0) {
     return {
-      ...guestPage.status.pendingExtended({ holdTime, holdDate, hotelPhone: siteConfig.contact.phone }),
+      ...guestPage.status.pendingExtended({
+        holdTime,
+        holdDate,
+        hotelPhone: siteConfig.contact.phone,
+        roomsCount,
+      }),
       submitted,
       action: null,
     };
@@ -76,7 +81,7 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
   const hold = computeRequestHold(created);
 
   if (hold.withinResponseTime) {
-    return { ...guestPage.status.pendingHeld({ holdTime, holdDate }), submitted, action: null };
+    return { ...guestPage.status.pendingHeld({ holdTime, holdDate, roomsCount }), submitted, action: null };
   }
 
   return {
@@ -85,19 +90,26 @@ function pendingView(booking: BookingRecord, now: Date): GuestStatusView {
       windowStart: formatHoldTime(hold.replyWindowStart),
       holdTime,
       holdDate,
+      roomsCount,
     }),
     submitted,
     action: null,
   };
 }
 
-export function guestStatusView(booking: BookingRecord, now: Date = new Date()): GuestStatusView {
+/**
+ * `roomsCount` — сколько номеров в заявке (задача 11, этап 2): тексты об удержании номера
+ * («Номер придержан» / «Номера придержаны») зависят от числа. По умолчанию 1 — вызывающие,
+ * которые ещё не умеют работать с несколькими номерами (проверочный скрипт), получают прежний
+ * единственный текст без изменений.
+ */
+export function guestStatusView(booking: BookingRecord, now: Date = new Date(), roomsCount = 1): GuestStatusView {
   const { status } = siteConfig.booking.guestPage;
   const hotelPhone = siteConfig.contact.phone;
 
   switch (booking.status) {
     case "pending":
-      return pendingView(booking, now);
+      return pendingView(booking, now, roomsCount);
     case "confirmed":
       return {
         ...status.confirmed({

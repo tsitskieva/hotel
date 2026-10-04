@@ -65,7 +65,7 @@ async function main() {
   // Модули базы читают DATABASE_PATH при загрузке, поэтому импорт только теперь —
   // статический импорт наверху файла открыл бы демо-базу до подмены пути
   process.env.DATABASE_PATH = COPY;
-  const { createBooking, setRequestHold } = await import("@/lib/db/bookings");
+  const { createBooking, getRequestRows, insertRequestRows, setRequestHold } = await import("@/lib/db/bookings");
   const { hotelToday, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { holdUntilForNewRecord } = await import("@/lib/roomHold");
   const { guestRequestPath } = await import("@/lib/guestLink");
@@ -135,7 +135,7 @@ async function main() {
       // Строка истории как у настоящего продления: срок в колонке — уже продлённый, а исходный
       // (на сутки раньше) — в истории. Проверка занятости здесь не нужна: заявка проверочная.
       const earlier = toSqliteTimestamp(new Date(now.getTime() - 86_400_000));
-      setRequestHold(booking.id, holdUntil, { at: earlier, from: earlier, to: holdUntil });
+      setRequestHold(booking.requestId, 1, holdUntil, { at: earlier, from: earlier, to: holdUntil });
     }
 
     if (item.status === "declined") {
@@ -150,6 +150,70 @@ async function main() {
 
     console.log(`№${booking.id}  ${item.what}`);
     console.log(`   http://localhost:3000${guestRequestPath(booking.guestToken)}\n`);
+  }
+
+  // Многономерные заявки (задача 11, этап 2) — сайт и админка пока не умеют их создавать,
+  // поэтому заводим напрямую слоем записи этапа 1 (insertRequestRows), в обход ручек.
+  // Категории без детей и услуг — шаблон проверки этого этапа. Ссылка печатается по КАЖДОЙ
+  // строке, не только по якорю: любой токен заявки обязан открывать её целиком (раздел 8
+  // файла состояния).
+  const multiCategories = getActiveRooms();
+  if (multiCategories.length === 0) {
+    console.log("ПРЕДУПРЕЖДЕНИЕ: нет ни одной категории в продаже — многономерные случаи пропущены.\n");
+  } else {
+    const multiCheckIn = shiftDays(today, 40);
+    const multiCheckOut = shiftDays(multiCheckIn, 3);
+    const multiNights = nightsBetween(multiCheckIn, multiCheckOut);
+
+    function multiRoom(index: number) {
+      const category = multiCategories[index % multiCategories.length];
+      return {
+        roomId: category.id,
+        guests: 2,
+        children: null,
+        upsellIds: [],
+        totalPrice: calculateTotal({ pricePerNight: category.pricePerNight, nights: multiNights, guests: 2, services: [] }),
+      };
+    }
+
+    const multiHold = holdUntilForNewRecord("pending", now);
+    const pendingMulti = insertRequestRows(
+      {
+        checkIn: multiCheckIn,
+        checkOut: multiCheckOut,
+        guestName: "Проверка страницы заявки — группа",
+        contact: "+7 900 000-00-98",
+        status: "pending",
+        source: "admin",
+        internalNote: "Проверочная запись: многономерная, новая",
+        holdUntil: multiHold,
+      },
+      [multiRoom(0), multiRoom(1), multiRoom(2)]
+    );
+    console.log(`№${pendingMulti.requestId}  новая заявка на 3 номера, номер придержан`);
+    for (const row of getRequestRows(pendingMulti.requestId)) {
+      console.log(`   http://localhost:3000${guestRequestPath(row.guestToken)}`);
+    }
+    console.log();
+
+    const confirmedMulti = insertRequestRows(
+      {
+        checkIn: shiftDays(multiCheckIn, 20),
+        checkOut: shiftDays(multiCheckOut, 20),
+        guestName: "Проверка страницы заявки — группа подтверждена",
+        contact: "+7 900 000-00-97",
+        status: "confirmed",
+        source: "admin",
+        internalNote: "Проверочная запись: многономерная, подтверждена",
+        holdUntil: null,
+      },
+      [multiRoom(1), multiRoom(2)]
+    );
+    console.log(`№${confirmedMulti.requestId}  подтверждена, 2 номера`);
+    for (const row of getRequestRows(confirmedMulti.requestId)) {
+      console.log(`   http://localhost:3000${guestRequestPath(row.guestToken)}`);
+    }
+    console.log();
   }
 
   if (withdrawnRoom) console.log(`Категория «${withdrawnRoom.name}» в копии снята с продажи.\n`);

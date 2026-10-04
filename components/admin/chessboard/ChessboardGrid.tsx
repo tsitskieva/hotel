@@ -124,6 +124,9 @@ function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: st
     : booking.status === "pending" && booking.holdUntil
       ? `, держит номер до ${formatTimestamp(booking.holdUntil)}`
       : "";
+  // «Заявка №41 · номер 2 из 3» — только у заявки из нескольких номеров (задача 11, этап 2)
+  const roomsNote =
+    bar.roomPosition.total > 1 ? `, заявка №${booking.requestId} · номер ${bar.roomPosition.index} из ${bar.roomPosition.total}` : "";
   // Бронь, уходящая за край периода, не скругляется с этой стороны
   const radius =
     span.continuesLeft && span.continuesRight
@@ -138,7 +141,7 @@ function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: st
     <td colSpan={span.end - span.start} className={`p-0.5 ${monthEdge(days[span.start], days)} ${columnTone(days[span.start], today)}`}>
       <Link
         href={`/admin/bookings/${booking.id}`}
-        title={`${booking.guestName} · ${formatDateRange(booking.checkIn, booking.checkOut)} · ${STATUS_LABELS[booking.status]}${holdNote}`}
+        title={`${booking.guestName} · ${formatDateRange(booking.checkIn, booking.checkOut)} · ${STATUS_LABELS[booking.status]}${holdNote}${roomsNote}`}
         className={`flex h-9 items-center gap-1 px-2 text-xs font-medium hover:brightness-95 focus-visible:outline-2 focus-visible:outline-accent ${barTone(bar)} ${radius}`}
       >
         {span.continuesLeft && <span aria-hidden="true">‹</span>}
@@ -147,6 +150,7 @@ function BarCell({ bar, days, afterLast, today }: { bar: ChessboardBar; days: st
         <span className="sr-only">
           , {formatDate(booking.checkIn)} — {formatDate(booking.checkOut)}, {STATUS_LABELS[booking.status]}
           {holdNote}
+          {roomsNote}
         </span>
         {span.continuesRight && (
           <span aria-hidden="true" className="ml-auto">

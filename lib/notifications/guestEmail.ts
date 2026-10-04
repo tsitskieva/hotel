@@ -5,6 +5,7 @@ import {
   guestsWord,
   nightsWord,
 } from "@/components/booking/formatting";
+import { getRequestRows } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { guestRequestUrl } from "@/lib/guestLink";
 import { guestStatusView } from "@/lib/guestStatus";
@@ -50,28 +51,55 @@ export function guestEmailKindFor(status: BookingStatus): GuestEmailKind | null 
 function subjectFor(kind: GuestEmailKind, booking: BookingRecord): string {
   const { subjects } = siteConfig.booking.guestEmail;
   const hotelName = siteConfig.business.name;
+  // Номер заявки, а не строки (задача 11): для заявки из одного номера — то же число
+  const id = booking.requestId;
 
   switch (kind) {
     case "received":
-      return subjects.received({ id: booking.id, hotelName });
+      return subjects.received({ id, hotelName });
     case "confirmed":
       return subjects.confirmed({ hotelName });
     case "closed":
-      return booking.status === "declined"
-        ? subjects.declined({ id: booking.id, hotelName })
-        : subjects.closed({ id: booking.id, hotelName });
+      return booking.status === "declined" ? subjects.declined({ id, hotelName }) : subjects.closed({ id, hotelName });
   }
 }
 
-/** Состав заявки теми же подписями, что на странице заявки */
-function summaryRows(booking: BookingRecord): [string, string][] {
+function serviceNamesOf(room: Pick<BookingRecord, "upsellIds">): string[] {
+  return room.upsellIds.map((id) => getServiceById(id)?.name ?? "Дополнительная услуга");
+}
+
+/**
+ * Состав заявки теми же подписями, что на странице заявки. У заявки из нескольких номеров
+ * (задача 11, этап 2) — строка на каждый номер плюс общий итог; у одного номера вывод не
+ * меняется.
+ */
+function summaryRows(booking: BookingRecord, rooms: BookingRecord[]): [string, string][] {
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
+
+  if (rooms.length > 1) {
+    const rows: [string, string][] = [
+      ["Номер заявки", `№${booking.requestId}`],
+      ["Даты", `${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`],
+    ];
+    rooms.forEach((room, index) => {
+      // Категорию и услуги берём даже снятые с продажи: гость заказывал именно их
+      const roomInfo = getRoomById(room.roomId);
+      const services = serviceNamesOf(room);
+      const guestsPart = `${room.guests} ${guestsWord(room.guests)}`;
+      const servicesPart = services.length > 0 ? ` · ${services.join(", ")}` : "";
+      rows.push([`Номер ${index + 1} · ${roomInfo?.name ?? room.roomId}`, `${guestsPart}${servicesPart} · ${formatPrice(room.totalPrice)}`]);
+    });
+    const totalPriceSum = rooms.reduce((sum, room) => sum + room.totalPrice, 0);
+    rows.push(["Предварительная стоимость", formatPrice(totalPriceSum)]);
+    return rows;
+  }
+
   // Категорию и услуги берём даже снятые с продажи: гость заказывал именно их
   const room = getRoomById(booking.roomId);
-  const services = booking.upsellIds.map((id) => getServiceById(id)?.name ?? "Дополнительная услуга");
+  const services = serviceNamesOf(booking);
 
   const rows: [string, string][] = [
-    ["Номер заявки", `№${booking.id}`],
+    ["Номер заявки", `№${booking.requestId}`],
     ["Категория", room?.name ?? booking.roomId],
     ["Даты", `${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`],
     ["Гости", `${booking.guests} ${guestsWord(booking.guests)}`],
@@ -178,13 +206,16 @@ export function buildGuestEmail(
   kind: GuestEmailKind,
   siteUrl: string
 ): GuestEmailContent {
-  const view = guestStatusView(booking);
+  // Все номера заявки (задача 11, этап 2) — у одного номера rooms.length === 1, и письмо
+  // выглядит ровно как раньше.
+  const rooms = getRequestRows(booking.requestId);
+  const view = guestStatusView(booking, new Date(), rooms.length);
   const parts = {
     heading: view.heading,
     body: view.body,
     // «Заявка отправлена 21 сентября в 13:40» — есть только у неразобранной заявки
     submitted: view.submitted,
-    rows: summaryRows(booking),
+    rows: summaryRows(booking, rooms),
     url: guestRequestUrl(booking.guestToken, siteUrl),
     guestName: booking.guestName,
   };

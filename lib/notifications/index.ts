@@ -31,7 +31,7 @@ export async function notifyNewBooking(booking: BookingRecord): Promise<void> {
   try {
     const subject = `Новая ${recordNoun(booking).toLowerCase()}: ${booking.guestName}`;
     if (await sendBookingEmail(subject, formatBookingMessage(booking))) {
-      markAdminEmailNotified(booking.id);
+      markAdminEmailNotified(booking.requestId);
     }
   } catch (err) {
     console.error("[notifications] Неожиданная ошибка при отправке уведомления:", err);
@@ -68,7 +68,8 @@ export async function notifyGuestEmail(
   }
 
   try {
-    logGuestEmail({ bookingId: booking.id, kind, outcome, address });
+    // На якорь: история писем — одна на заявку (задача 11)
+    logGuestEmail({ bookingId: booking.requestId, kind, outcome, address });
   } catch (err) {
     console.error("[notifications] Не удалось записать историю письма:", err);
   }

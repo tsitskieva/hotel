@@ -30,6 +30,12 @@ import type { BookingStatus } from "@/types";
  * в демо-данных их нет, а без них проверка отказа на занятые даты пустая. Фикстура
  * детерминирована и одинакова в обоих прогонах; отключается флагом --no-fixture.
  *
+ * --multi (задача 11) добавляет вторую фикстуру — заявки на несколько номеров (новая на три
+ * номера с действующим сроком, новая на два с истёкшим, подтверждённая на два) — и раздел
+ * `requests`: список и фильтры, «Новых заявок», заезды и выезды, курсор нового и уведомление,
+ * гость и его история, занятость на ночах фикстуры, проверка заявки без самой себя. Без флага
+ * снимок прежний: сравнение до/после на базе без многономерных заявок идёт без него.
+ *
  * Время передаётся моментом, а не датой: срок удержания заявки истекает внутри суток,
  * и проверять его придётся на конкретных моментах. Календарная дата выводится отсюда же —
  * по часовому поясу отеля (lib/dates.ts), а не по поясу сервера.
@@ -90,13 +96,21 @@ async function main() {
   const { addDay, freeUnitsForStay, fullyBookedNights } = await import("@/lib/availability");
   const { ACTIVE_STATUS_FILTER, BOOKINGS_PAGE_SIZE, parseBookingQuery } = await import("@/lib/bookingFilters");
   const { BOOKING_STATUSES } = await import("@/lib/bookingLifecycle");
-  const { quoteStay } = await import("@/lib/bookingQuote");
+  const { quoteRequest, quoteStay } = await import("@/lib/bookingQuote");
   const { CHESSBOARD_STATUSES, buildChessboard, chessboardDays } = await import("@/lib/chessboard");
   const { HOTEL_TIME_ZONE, hotelDateOf, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { db } = await import("@/lib/db");
-  const { findBookings, findBookingsInPeriod, getBookedRanges, getDashboardCounts, sumRevenue } =
-    await import("@/lib/db/bookings");
-  const { findGuests } = await import("@/lib/db/guests");
+  const {
+    findBookings,
+    findBookingsByGuest,
+    findBookingsInPeriod,
+    getBookedRanges,
+    getDashboardCounts,
+    latestPendingId,
+    recentPendingSummaries,
+    sumRevenue,
+  } = await import("@/lib/db/bookings");
+  const { findGuests, getGuestById } = await import("@/lib/db/guests");
   const { HOTEL_SCHEDULE, computeRequestHold, holdsRoom, requestHoldExpired } = await import("@/lib/roomHold");
   const { getActiveRooms, getRooms } = await import("@/lib/rooms");
 
@@ -183,6 +197,51 @@ async function main() {
 
   const fixture = flag("no-fixture") ? [] : applyFixture();
 
+  /**
+   * Фикстура заявок на несколько номеров (--multi). Сырой INSERT с заданными id и request_id — по
+   * той же причине, что и выше. Свой гость (id 9901), чтобы проверить счёт обращений: заявка на
+   * три номера — одно обращение. Даты +42…+47 — за первой фикстурой и за сидом.
+   */
+  const MULTI_PHONE = "+7 900 000-90-04";
+  const MULTI_GUEST = 9901;
+  function applyMultiFixture() {
+    const rooms = getActiveRooms();
+    const [first, second, third = rooms[1]] = rooms;
+    if (!first || !second) return [];
+    const plans: { id: number; requestId: number; room: string; status: BookingStatus; from: number; to: number; hold: string | null }[] = [
+      // Новая на три номера (два одной категории), срок действует
+      { id: 9101, requestId: 9101, room: first.id, status: "pending", from: 42, to: 44, hold: "2099-01-01 00:00:00" },
+      { id: 9102, requestId: 9101, room: first.id, status: "pending", from: 42, to: 44, hold: "2099-01-01 00:00:00" },
+      { id: 9103, requestId: 9101, room: second.id, status: "pending", from: 42, to: 44, hold: "2099-01-01 00:00:00" },
+      // Новая на два номера, срок истёк — номера не держит, но в работе
+      { id: 9104, requestId: 9104, room: first.id, status: "pending", from: 42, to: 44, hold: "2000-01-01 00:00:00" },
+      { id: 9105, requestId: 9104, room: third.id, status: "pending", from: 42, to: 44, hold: "2000-01-01 00:00:00" },
+      // Подтверждённая на два номера
+      { id: 9106, requestId: 9106, room: second.id, status: "confirmed", from: 45, to: 47, hold: null },
+      { id: 9107, requestId: 9106, room: third.id, status: "confirmed", from: 45, to: 47, hold: null },
+    ];
+
+    db.transaction(() => {
+      db.prepare(
+        `INSERT INTO guests (id, full_name, contact, contact_key, created_at)
+         VALUES (?, 'Фикстура заявок', ?, '79000009004', '2000-01-01 00:00:00')`
+      ).run(MULTI_GUEST, MULTI_PHONE);
+      const insert = db.prepare(
+        `INSERT INTO bookings (id, request_id, room_id, check_in, check_out, guests, upsell_ids, guest_name,
+           contact, total_price, status, source, internal_note, guest_id, created_at, hold_until)
+         VALUES (@id, @requestId, @room, @checkIn, @checkOut, 1, '[]', 'Фикстура заявок',
+           @phone, 10000, @status, 'admin', 'фикстура снимка, заявки', @guest, '2000-01-02 00:00:00', @hold)`
+      );
+      for (const plan of plans) {
+        insert.run({ ...plan, checkIn: day(plan.from), checkOut: day(plan.to), phone: MULTI_PHONE, guest: MULTI_GUEST });
+      }
+    })();
+
+    return plans.map((plan) => ({ id: plan.id, requestId: plan.requestId, roomId: plan.room, status: plan.status, checkIn: day(plan.from) }));
+  }
+
+  const multiFixture = flag("multi") ? applyMultiFixture() : null;
+
   // ── Понятие 1: занимает номер ──────────────────────────────────────────────────
   // Периоды занятости, полностью занятые ночи и свободные места на каждую дату
   // диапазона −30…+40 от «сегодня» — там демо-данные содержат брони всех шести статусов.
@@ -209,13 +268,14 @@ async function main() {
     };
   });
 
-  // Занятость с исключением брони (режим редактирования): бронь не конкурирует сама с собой
+  // Занятость с исключением заявки (режим редактирования): заявка не конкурирует сама с собой.
+  // Имя поля в выводе — прежнее: по нему снимок сравнивается со снятыми до задачи 11
   const occupancyExcluding = getRooms().flatMap((room) => {
     const ids = findBookings({ statuses: undefined }, { limit: 5, offset: 0 }).bookings.map((b) => b.id);
     return ids.map((excludeId) => ({
       roomId: room.id,
       excludeId,
-      bookedRanges: sorted(getBookedRanges(room.id, { excludeId, now }), (r) => `${r.checkIn}|${r.checkOut}`),
+      bookedRanges: sorted(getBookedRanges(room.id, { excludeRequestId: excludeId, now }), (r) => `${r.checkIn}|${r.checkOut}`),
     }));
   });
 
@@ -368,6 +428,59 @@ async function main() {
       .sort((a, b) => a.id - b.id),
   };
 
+  // ── Заявки на несколько номеров (--multi) ──────────────────────────────────────
+  // Всё, что считает заявки, а не номера, — на фикстуре заявок; номера считают занятость.
+
+  const requests = multiFixture && {
+    fixture: multiFixture,
+    list: (() => {
+      const result = findBookings({ query: MULTI_PHONE }, { limit: 50, offset: 0 });
+      return { total: result.total, ids: result.bookings.map((b) => b.id) };
+    })(),
+    filters: (["pending", "confirmed"] as BookingStatus[]).map((status) => ({
+      status,
+      total: findBookings({ statuses: [status], query: MULTI_PHONE }, { limit: 50, offset: 0 }).total,
+    })),
+    dashboard: [42, 43, 44, 45, 46, 47].map((offset) => {
+      const counts = getDashboardCounts(day(offset), now);
+      return {
+        date: day(offset),
+        arrivals: counts.arrivals,
+        departures: counts.departures,
+        newRequests: counts.newRequests,
+        occupiedByRoom: Object.fromEntries(Object.entries(counts.occupiedByRoom).sort()),
+      };
+    }),
+    latestPendingId: latestPendingId(),
+    recentPending: recentPendingSummaries(20)
+      .map((r) => r.id)
+      .filter((id) => id >= 9100),
+    guest: (() => {
+      const guest = getGuestById(MULTI_GUEST, today);
+      return guest && {
+        bookingsCount: guest.bookingsCount,
+        staysCount: guest.staysCount,
+        revenue: guest.revenue,
+        nextCheckIn: guest.nextCheckIn,
+        history: findBookingsByGuest(MULTI_GUEST).map((b) => b.id),
+      };
+    })(),
+    freeUnits: getRooms().map((room) => ({
+      roomId: room.id,
+      nights42to44: freeUnitsForStay(getBookedRanges(room.id, { now }), room.unitsCount, day(42), day(44)),
+      nights45to47: freeUnitsForStay(getBookedRanges(room.id, { now }), room.unitsCount, day(45), day(47)),
+    })),
+    // Подтверждение новой заявки на три номера: без самой себя, отказ только по занятости
+    quoteSelf: (() => {
+      const rows = multiFixture.filter((row) => row.requestId === 9101);
+      const quote = quoteRequest(
+        { checkIn: day(42), checkOut: day(44), rooms: rows.map((row) => ({ roomId: row.roomId, guests: 1, upsellIds: [] })) },
+        { excludeRequestId: 9101, requireActive: false, now }
+      );
+      return quote.ok ? { ok: true, totalPrice: quote.totalPrice } : { ok: false, error: quote.error, roomId: quote.roomId };
+    })(),
+  };
+
   // ── Вывод ──────────────────────────────────────────────────────────────────────
 
   const snapshot = {
@@ -389,6 +502,8 @@ async function main() {
     quotes,
     guests,
     requestHold,
+    // Только с --multi: без флага ключа нет, и снимок побайтово прежний
+    ...(requests ? { requests } : {}),
   };
 
   const out = arg("out");

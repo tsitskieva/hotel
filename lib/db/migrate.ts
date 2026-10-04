@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { fromSqliteTimestamp, toSqliteTimestamp } from "@/lib/dates";
 import { DB_PATH } from "@/lib/db/path";
+import { repairRequestIntegrity } from "@/lib/db/requestIntegrity";
 import { upsertGuest } from "@/lib/db/upsertGuest";
 import { createGuestToken } from "@/lib/guestLink";
 import { computeRequestHold } from "@/lib/roomHold";
@@ -68,6 +69,10 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // пусто: её ставит переход витрины (lib/db/serviceShowcaseHandoff.ts) из конфига; код до
   // этапа 9 колонку не знает и вставляет связи без неё.
   { table: "service_media", column: "alt", ddl: "ALTER TABLE service_media ADD COLUMN alt TEXT" },
+  // Номер заявки и дети по номерам (задача 11). Заполнение request_id, индекс и триггер — в
+  // ensureRequestIds; children у старых строк пусто: сколько там было детей, база не знает.
+  { table: "bookings", column: "request_id", ddl: "ALTER TABLE bookings ADD COLUMN request_id INTEGER" },
+  { table: "bookings", column: "children", ddl: "ALTER TABLE bookings ADD COLUMN children INTEGER" },
 ];
 
 /**
@@ -281,6 +286,8 @@ const BOOKINGS_WITHOUT_CONTACT_TYPE = [
   "checked_out_at",
   "closed_at",
   "closed_from",
+  "request_id",
+  "children",
 ].join(", ");
 
 const GUESTS_WITHOUT_CONTACT_TYPE =
@@ -357,6 +364,36 @@ function backfillGuestTokens(db: Database.Database): void {
   }).immediate();
 }
 
+/**
+ * Задача 11: у каждой строки есть номер заявки. Три страховки от пустого request_id, потому что
+ * пустой номер выбросил бы строку из списков «по заявкам»:
+ * - бэкфилл при каждом запуске — старые записи становятся заявками из одного номера;
+ * - триггер на вставку — строки, вставленные старым кодом после отката (он колонки не знает)
+ *   или сырым INSERT проверочного скрипта, сразу получают request_id = id. Старый код таблицу
+ *   на мигрированной базе не пересобирает, поэтому триггер переживает откат;
+ * - исключение своей заявки из занятости — `request_id IS NOT ?`, а не `!=`.
+ *
+ * Идёт после rebuildTables: пересборка удаляет таблицу вместе с её индексами и триггерами.
+ */
+function ensureRequestIds(db: Database.Database): void {
+  db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_request ON bookings(request_id)");
+  db.exec(
+    `CREATE TRIGGER IF NOT EXISTS trg_bookings_request_id AFTER INSERT ON bookings
+     FOR EACH ROW WHEN NEW.request_id IS NULL
+     BEGIN
+       UPDATE bookings SET request_id = NEW.id WHERE id = NEW.id;
+     END`
+  );
+
+  const empty = () =>
+    (db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE request_id IS NULL").get() as { n: number }).n;
+  if (empty() === 0) return;
+
+  db.transaction(() => {
+    db.prepare("UPDATE bookings SET request_id = id WHERE request_id IS NULL").run();
+  }).immediate();
+}
+
 export function runMigrations(db: Database.Database, schemaSql: string): void {
   // До стража: испорченная ссылка guest_emails (см. repairGuestEmailsReference) ломает
   // и запись истории писем, и удаление заявок. Если сначала остановиться на Telegram-записях,
@@ -403,6 +440,10 @@ export function runMigrations(db: Database.Database, schemaSql: string): void {
   // После addMissingColumns: заполнять колонки можно только когда они уже есть
   backfillRequestHolds(db);
   backfillGuestTokens(db);
+
+  ensureRequestIds(db);
+  // Последним: разделение разошедшихся заявок опирается на заполненный request_id
+  repairRequestIntegrity(db, (message) => console.warn(`[db migrate] ${message}`));
 }
 
 function rebuildTables(db: Database.Database, schemaSql: string): void {

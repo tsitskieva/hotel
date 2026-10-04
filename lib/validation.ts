@@ -7,6 +7,8 @@ import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGrou
 import { ROOM_FEATURE_LIMITS, ROOM_LIMITS } from "@/lib/roomCategoryFields";
 import { CARD_STATUSES, SERVICE_LIMITS, SERVICE_UNITS } from "@/lib/serviceFields";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
+import type { RequestEditVersion } from "@/lib/requestEditVersion";
+import type { RequestInput, RequestRoom } from "@/types";
 
 /** ГГГГ-ММ-ДД и существующая календарная дата: «2026-02-30» не пройдёт */
 const dateString = z
@@ -73,6 +75,150 @@ export const guestBookingInputSchema = bookingInputSchema.refine(
 
 export type BookingInputParsed = z.infer<typeof bookingInputSchema>;
 
+// ── Заявка на несколько номеров (задача 11) ────────────────────────────────────
+//
+// Новое тело: общие даты и контакты, номера списком — `rooms: [{ roomId, adults, children,
+// upsellIds }]`. Прежнее тело (один номер, `roomId` и `guests`) сервер принимает навсегда: вкладка,
+// открытая до выкладки, отправит именно его. Какая схема, решает наличие поля `rooms` — поэтому
+// ошибки прежнего тела остаются прежними (форма ставит ошибку телефона у своего поля).
+
+/**
+ * Сколько номеров принимает заявка с сайта. До этапа 5 задачи 11 — ровно один: многономерную
+ * заявку можно создать только тем путём, который уже умеет её показать и разобрать.
+ */
+const MAX_GUEST_ROOMS = 1;
+
+/**
+ * Потолок номеров в теле запроса администратора — только от мусорных запросов. Настоящий предел
+ * у администратора — свободные номера (решение по задаче 11), его проверяет quoteRequest.
+ */
+const MAX_ADMIN_ROOMS = 100;
+
+const roomFields = (minAdults: number) => ({
+  roomId: z.string().min(1),
+  adults: z.number().int().min(minAdults).max(50),
+  children: z.number().int().min(0).max(50),
+  upsellIds: z
+    .array(z.string())
+    .default([])
+    .transform((ids) => [...new Set(ids)]),
+});
+
+const guestsInRoom = (room: { adults: number; children: number | null }) => room.adults + (room.children ?? 0);
+const roomGuestsOk = (room: { adults: number; children: number | null }) =>
+  guestsInRoom(room) >= 1 && guestsInRoom(room) <= 50;
+const ROOM_GUESTS_ERROR = { message: "В номере от 1 до 50 гостей", path: ["adults"] };
+
+const roomItem = (minAdults: number) => z.object(roomFields(minAdults)).refine(roomGuestsOk, ROOM_GUESTS_ERROR);
+
+/**
+ * Номер в правке заявки администратором (задача 11, этап 3). `rowId` — строка заявки, из которой
+ * номер пришёл (у добавленного его нет). `children: null` — «не записано»: номер принят прежним
+ * телом, где было только общее число гостей, и администратор взрослых и детей не трогал. У
+ * добавленного номера так не бывает: его взрослых и детей администратор задаёт сам.
+ */
+const editedRoomItem = z
+  .object({
+    ...roomFields(0),
+    children: z.number().int().min(0).max(50).nullable(),
+    rowId: z.number().int().positive().optional(),
+  })
+  .refine(roomGuestsOk, ROOM_GUESTS_ERROR)
+  .refine((room) => room.children !== null || room.rowId !== undefined, {
+    message: "У добавленного номера укажите число детей",
+    path: ["children"],
+  });
+
+/**
+ * Отпечаток заявки, из которой открыта форма (lib/requestEditVersion.ts). Границы — те же, что у
+ * самой правки: номеров не больше MAX_ADMIN_ROOMS, у строк и списка услуг предела длины нет —
+ * отпечаток любой заявки, которую можно править, в схему помещается. Лишние поля отбрасываются.
+ */
+const editVersionSchema: z.ZodType<RequestEditVersion> = z.object({
+  request: z.object({
+    checkIn: z.string(),
+    checkOut: z.string(),
+    guestName: z.string(),
+    contact: z.string(),
+    contactEmail: z.string().nullable(),
+  }),
+  rooms: z
+    .array(
+      z.object({
+        rowId: z.number().int().positive(),
+        roomId: z.string(),
+        guests: z.number().int(),
+        children: z.number().int().nullable(),
+        upsellIds: z.array(z.string()),
+      })
+    )
+    .min(1)
+    .max(MAX_ADMIN_ROOMS),
+});
+
+const requestFields = bookingInputSchema.omit({ roomId: true, guests: true, upsellIds: true });
+
+/** Взрослый в каждом номере обязателен на сайте; администратор, говоривший с гостем, решает сам */
+const guestRequestSchema = requestFields
+  .extend({ rooms: z.array(roomItem(1)).min(1).max(MAX_GUEST_ROOMS) })
+  .refine((input) => !siteConfig.booking.guestEmail.required || Boolean(input.contactEmail), {
+    path: ["contactEmail"],
+    message: "Укажите электронную почту",
+  });
+
+const adminRequestFields = requestFields.extend({ rooms: z.array(roomItem(0)).min(1).max(MAX_ADMIN_ROOMS) });
+
+type RoomItem = { roomId: string; adults: number; children: number | null; upsellIds: string[]; rowId?: number };
+type LegacyStay = Pick<BookingInputParsed, "roomId" | "guests" | "upsellIds">;
+
+/** Номера из тела запроса в виде строк заявки; прежнее тело знает только общее число гостей */
+function roomsOf(input: { rooms: RoomItem[] } | LegacyStay): RequestRoom[] {
+  if ("rooms" in input) {
+    return input.rooms.map((room) => ({
+      roomId: room.roomId,
+      guests: guestsInRoom(room),
+      children: room.children,
+      upsellIds: room.upsellIds,
+    }));
+  }
+  return [{ roomId: input.roomId, guests: input.guests, children: null, upsellIds: input.upsellIds }];
+}
+
+function hasRooms(body: unknown): boolean {
+  return typeof body === "object" && body !== null && "rooms" in body;
+}
+
+/** Результат разбора в духе safeParse: ошибка — как у zod, чтобы ручки отвечали по-прежнему */
+type Parsed<T> = { success: true; data: T } | { success: false; error: z.ZodError };
+
+function parseRequestBody<L, N, T>(
+  body: unknown,
+  legacy: z.ZodType<L>,
+  current: z.ZodType<N>,
+  normalize: (value: L | N) => T
+): Parsed<T> {
+  const parsed = hasRooms(body) ? current.safeParse(body) : legacy.safeParse(body);
+  return parsed.success ? { success: true, data: normalize(parsed.data) } : { success: false, error: parsed.error };
+}
+
+type ContactFields = Pick<BookingInputParsed, "guestName" | "contact" | "contactEmail">;
+
+function requestOf(input: ContactFields & { checkIn: string; checkOut: string } & ({ rooms: RoomItem[] } | LegacyStay)): RequestInput {
+  return {
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    rooms: roomsOf(input),
+    guestName: input.guestName,
+    contact: input.contact,
+    contactEmail: input.contactEmail,
+  };
+}
+
+/** Заявка с сайта: прежнее тело или новое с `rooms` */
+export function parseGuestRequest(body: unknown): Parsed<RequestInput> {
+  return parseRequestBody(body, guestBookingInputSchema, guestRequestSchema, requestOf);
+}
+
 const internalNote = z.string().trim().max(2000, "Заметка длиннее 2000 символов");
 
 /** Ручное создание брони администратором: звонок или гость без записи */
@@ -80,6 +226,25 @@ export const adminBookingCreateSchema = bookingInputSchema.extend({
   status: z.enum(ADMIN_CREATE_STATUSES),
   internalNote: internalNote.default(""),
 });
+
+const adminRequestCreateSchema = adminRequestFields.extend({
+  status: z.enum(ADMIN_CREATE_STATUSES),
+  internalNote: internalNote.default(""),
+});
+
+export type AdminRequestCreate = RequestInput & {
+  status: (typeof ADMIN_CREATE_STATUSES)[number];
+  internalNote: string;
+};
+
+/** Ручное создание: прежнее тело или новое с `rooms` */
+export function parseAdminRequestCreate(body: unknown): Parsed<AdminRequestCreate> {
+  return parseRequestBody(body, adminBookingCreateSchema, adminRequestCreateSchema, (input) => ({
+    ...requestOf(input),
+    status: input.status,
+    internalNote: input.internalNote,
+  }));
+}
 
 /** Одно действие над бронью за запрос — у каждого свои правила на сервере */
 export const bookingPatchSchema = z.discriminatedUnion("type", [
@@ -96,6 +261,67 @@ export const bookingPatchSchema = z.discriminatedUnion("type", [
     expectedHoldUntil: z.string().nullable(),
   }),
 ]);
+
+const detailsRoomsSchema = requestFields.extend({
+  type: z.literal("details"),
+  expectedVersion: editVersionSchema,
+  rooms: z
+    .array(editedRoomItem)
+    .min(1)
+    .max(MAX_ADMIN_ROOMS)
+    // Одна строка заявки — один номер правки: иначе два номера формы легли бы в одну строку
+    .refine(
+      (rooms) => {
+        const ids = rooms.flatMap((room) => (room.rowId === undefined ? [] : [room.rowId]));
+        return new Set(ids).size === ids.length;
+      },
+      { message: "Номер заявки указан дважды" }
+    ),
+});
+
+type PatchParsed = z.infer<typeof bookingPatchSchema>;
+
+/** Правка заявки: номера по порядку, у каждого — строка, из которой он пришёл (у нового — нет) */
+export type RequestEditInput = Omit<RequestInput, "rooms"> & { rooms: (RequestRoom & { rowId?: number })[] };
+
+export type BookingPatch =
+  | Exclude<PatchParsed, { type: "details" }>
+  /**
+   * `legacy` — прежнее тело (один номер, без `rowId` и отпечатка) из вкладки, открытой до задачи
+   * 11; `expectedVersion` — отпечаток заявки, из которой открыта форма, у нового тела обязателен
+   */
+  | { type: "details"; edit: RequestEditInput; legacy: true }
+  | { type: "details"; edit: RequestEditInput; legacy: false; expectedVersion: RequestEditVersion };
+
+/**
+ * Действие над заявкой. Правка (`details`) — прежним телом или новым с `rooms` (задача 11); у
+ * остальных действий тело прежнее.
+ */
+export function parseBookingPatch(body: unknown): Parsed<BookingPatch> {
+  const details =
+    typeof body === "object" && body !== null && (body as { type?: unknown }).type === "details";
+  if (details && hasRooms(body)) {
+    const parsed = detailsRoomsSchema.safeParse(body);
+    if (!parsed.success) return { success: false, error: parsed.error };
+    const edit = requestOf(parsed.data);
+    return {
+      success: true,
+      data: {
+        type: "details",
+        legacy: false,
+        expectedVersion: parsed.data.expectedVersion,
+        edit: { ...edit, rooms: edit.rooms.map((room, index) => ({ ...room, rowId: parsed.data.rooms[index].rowId })) },
+      },
+    };
+  }
+  const parsed = bookingPatchSchema.safeParse(body);
+  if (!parsed.success) return { success: false, error: parsed.error };
+  const action = parsed.data;
+  return {
+    success: true,
+    data: action.type === "details" ? { type: "details", legacy: true, edit: requestOf(action) } : action,
+  };
+}
 
 /** Заметка о госте — единственное, что меняется в карточке гостя: контакты берутся из броней */
 export const guestNotesSchema = z.object({

@@ -9,7 +9,7 @@ import {
   guestsWord,
   nightsWord,
 } from "@/components/booking/formatting";
-import { getBookingByGuestToken } from "@/lib/db/bookings";
+import { getBookingByGuestToken, getRequestRows } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { guestLinkValid } from "@/lib/guestLink";
 import { guestStatusView } from "@/lib/guestStatus";
@@ -54,11 +54,11 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 /**
- * Названия услуг заявки. Услугу могли снять с предложения или удалить — в заявке гостя она
- * всё равно остаётся: он её заказывал, и молча убирать строку из его же заявки нельзя.
+ * Названия услуг одного номера заявки. Услугу могли снять с предложения или удалить — в заявке
+ * гостя она всё равно остаётся: он её заказывал, и молча убирать строку из его же заявки нельзя.
  */
-function serviceNames(booking: BookingRecord): string[] {
-  return booking.upsellIds.map((id) => getServiceById(id)?.name ?? "Дополнительная услуга");
+function serviceNames(room: Pick<BookingRecord, "upsellIds">): string[] {
+  return room.upsellIds.map((id) => getServiceById(id)?.name ?? "Дополнительная услуга");
 }
 
 export default async function GuestRequestPage({ params }: { params: Promise<{ token: string }> }) {
@@ -69,11 +69,18 @@ export default async function GuestRequestPage({ params }: { params: Promise<{ t
   // (not-found.tsx рядом). По ответу нельзя понять, существует ли такая заявка.
   if (!booking || !guestLinkValid(booking)) notFound();
 
-  const view = guestStatusView(booking);
+  // Все номера заявки (задача 11, этап 2) — токен мог принадлежать любой её строке, а не
+  // только якорю, но показывать нужно всю заявку целиком.
+  const rooms = getRequestRows(booking.requestId);
+  const isMultiRoom = rooms.length > 1;
+  const totalPriceSum = rooms.reduce((sum, room) => sum + room.totalPrice, 0);
+
+  const view = guestStatusView(booking, new Date(), rooms.length);
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
-  // Категорию берём даже снятую с продажи: гость забронировал именно её
-  const room = getRoomById(booking.roomId);
-  const services = serviceNames(booking);
+  // Только для одного номера — в многономерной ветке категория и услуги считаются на каждый
+  // номер отдельно, внутри списка ниже
+  const singleRoom = isMultiRoom ? null : getRoomById(booking.roomId);
+  const singleServices = isMultiRoom ? [] : serviceNames(booking);
 
   return (
     <>
@@ -83,28 +90,62 @@ export default async function GuestRequestPage({ params }: { params: Promise<{ t
         <div className="max-w-2xl mx-auto flex flex-col gap-4 md:gap-5">
           <StatusPanel status={booking.status} holdUntil={booking.holdUntil} view={view} />
 
-          <Card title="Что в заявке">
-            <dl className="text-sm divide-y divide-black/5">
-              {room && <Row label="Номер" value={room.name} />}
-              <Row
-                label="Даты"
-                value={`${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`}
-              />
-              <Row label="Гости" value={`${booking.guests} ${guestsWord(booking.guests)}`} />
-              {services.length > 0 && <Row label="Услуги" value={services.join(", ")} />}
-              <div className="flex justify-between gap-4 pt-3 mt-1.5">
+          {isMultiRoom ? (
+            <Card title="Что в заявке">
+              <dl className="text-sm">
+                <Row
+                  label="Даты"
+                  value={`${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`}
+                />
+              </dl>
+              <ul className="mt-3 flex flex-col divide-y divide-black/5">
+                {rooms.map((room, index) => {
+                  // Категорию берём даже снятую с продажи: гость забронировал именно её
+                  const roomInfo = getRoomById(room.roomId);
+                  const services = serviceNames(room);
+                  return (
+                    <li key={room.id} className="py-3 first:pt-0 last:pb-0">
+                      <p className="font-medium">
+                        Номер {index + 1} · {roomInfo?.name ?? room.roomId}
+                      </p>
+                      <p className="mt-1 text-sm opacity-65">
+                        {room.guests} {guestsWord(room.guests)}
+                        {services.length > 0 && ` · ${services.join(", ")}`}
+                      </p>
+                      <p className="mt-1 text-sm font-medium">{formatPrice(room.totalPrice)}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="flex justify-between gap-4 pt-3 mt-3 border-t border-black/5">
                 <dt className="opacity-65">Предварительная стоимость</dt>
-                <dd className="text-lg font-semibold whitespace-nowrap">
-                  {formatPrice(booking.totalPrice)}
-                </dd>
+                <dd className="text-lg font-semibold whitespace-nowrap">{formatPrice(totalPriceSum)}</dd>
               </div>
-            </dl>
-          </Card>
+            </Card>
+          ) : (
+            <Card title="Что в заявке">
+              <dl className="text-sm divide-y divide-black/5">
+                {singleRoom && <Row label="Номер" value={singleRoom.name} />}
+                <Row
+                  label="Даты"
+                  value={`${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`}
+                />
+                <Row label="Гости" value={`${booking.guests} ${guestsWord(booking.guests)}`} />
+                {singleServices.length > 0 && <Row label="Услуги" value={singleServices.join(", ")} />}
+                <div className="flex justify-between gap-4 pt-3 mt-1.5">
+                  <dt className="opacity-65">Предварительная стоимость</dt>
+                  <dd className="text-lg font-semibold whitespace-nowrap">
+                    {formatPrice(booking.totalPrice)}
+                  </dd>
+                </div>
+              </dl>
+            </Card>
+          )}
 
           <GuestContacts booking={booking} />
 
           <Card title="Номер заявки">
-            <p className="text-2xl font-semibold">№{booking.id}</p>
+            <p className="text-2xl font-semibold">№{booking.requestId}</p>
             <p className="mt-1 text-sm opacity-65">Назовите его, когда будете звонить в отель.</p>
           </Card>
 

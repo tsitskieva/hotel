@@ -26,5 +26,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     return new NextResponse(null, { status: 404 });
   }
 
-  return NextResponse.json({ id: booking.id });
+  // Номер заявки, а не строки: у заявки на несколько номеров токен есть у каждой строки (задача 11)
+  return NextResponse.json({ id: booking.requestId });
 }

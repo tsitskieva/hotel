@@ -2,16 +2,27 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatPrice, guestsWord } from "@/components/booking/formatting";
+import { formatPrice, guestsWord, roomsWord } from "@/components/booking/formatting";
 import { StatusBadge } from "@/components/admin/StatusBadge";
-import { useCatalog } from "@/components/catalog/CatalogProvider";
+import { useCatalog, type Catalog } from "@/components/catalog/CatalogProvider";
 import {
   holdLabel,
   roomName,
   stayLabel,
 } from "@/components/admin/bookings/bookingFormat";
 import { recordNoun } from "@/lib/bookingLifecycle";
-import type { BookingRecord } from "@/types";
+import type { BookingRecord, RequestSummary } from "@/types";
+
+/**
+ * «Номер» для строки списка/карточки: у обычной заявки — название категории, как раньше;
+ * у заявки на несколько номеров — «N номеров: Категория1, Категория2» (уникальные категории
+ * по порядку номеров, задача 11 этап 2). Один номер — видимых отличий от прежнего текста нет.
+ */
+function roomsSummary(catalog: Catalog, booking: RequestSummary): string {
+  if (booking.roomsCount === 1) return roomName(catalog, booking.roomId);
+  const names = [...new Set(booking.roomIds.map((id) => roomName(catalog, id)))];
+  return `${booking.roomsCount} ${roomsWord(booking.roomsCount)}: ${names.join(", ")}`;
+}
 
 /**
  * Список заявок и броней: от 1280px — таблица, уже — карточки. Таблица из семи колонок рядом с меню
@@ -40,7 +51,7 @@ export function BookingsTable({
   showGuest = true,
   nowIso,
 }: {
-  bookings: BookingRecord[];
+  bookings: RequestSummary[];
   showGuest?: boolean;
   nowIso: string;
 }) {
@@ -98,10 +109,10 @@ export function BookingsTable({
                     </p>
                   </td>
                 )}
-                <td className="px-4 py-3">{roomName(catalog, booking.roomId)}</td>
+                <td className="px-4 py-3">{roomsSummary(catalog, booking)}</td>
                 <td className="px-4 py-3">{stayLabel(booking.checkIn, booking.checkOut)}</td>
-                <td className="px-4 py-3">{booking.guests}</td>
-                <td className="px-4 py-3 whitespace-nowrap">{formatPrice(booking.totalPrice)}</td>
+                <td className="px-4 py-3">{booking.guestsTotal}</td>
+                <td className="px-4 py-3 whitespace-nowrap">{formatPrice(booking.totalPriceSum)}</td>
                 <td className="px-4 py-3">
                   <StatusBadge status={booking.status} />
                   <HoldNote booking={booking} now={now} />
@@ -136,11 +147,11 @@ export function BookingsTable({
                   переносится на две строки и сжимает имя гостя */}
               <HoldNote booking={booking} now={now} />
               <p className="mt-3 text-sm">
-                {roomName(catalog, booking.roomId)} · {booking.guests} {guestsWord(booking.guests)}
+                {roomsSummary(catalog, booking)} · {booking.guestsTotal} {guestsWord(booking.guestsTotal)}
               </p>
               <p className="text-sm opacity-80">{stayLabel(booking.checkIn, booking.checkOut)}</p>
               <p className="mt-2 text-sm font-medium">
-                {formatPrice(booking.totalPrice)}
+                {formatPrice(booking.totalPriceSum)}
                 {showGuest && <span className="opacity-50 font-normal"> · №{booking.id}</span>}
               </p>
             </Link>

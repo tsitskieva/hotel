@@ -2,8 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useRef, useState } from "react";
-import { formatDate, formatDateRange, formatPrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { Fragment, useRef, useState, useTransition } from "react";
+import {
+  adultsWord,
+  childrenWord,
+  formatDate,
+  formatDateRange,
+  formatPrice,
+  guestsWord,
+  nightsWord,
+  roomsWord,
+} from "@/components/booking/formatting";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { NoteEditor } from "@/components/admin/NoteEditor";
 import { CopyLinkButton } from "@/components/booking/CopyLinkButton";
@@ -21,7 +30,9 @@ import {
   formatTimestamp,
   guestEmailKindLabel,
   holdLabel,
+  occupancyRefusal,
   pricingLineLabel,
+  refusalDetails,
   roomName,
   serviceNames,
 } from "@/components/admin/bookings/bookingFormat";
@@ -55,7 +66,10 @@ function InfoBlock({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
-async function patchBooking(id: number, body: object): Promise<{ booking?: BookingRecord; error?: string; status: number }> {
+async function patchBooking(
+  id: number,
+  body: object
+): Promise<{ booking?: BookingRecord; error?: string; status: number } & Record<string, unknown>> {
   const res = await fetch(`/api/admin/bookings/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -67,12 +81,18 @@ async function patchBooking(id: number, body: object): Promise<{ booking?: Booki
 
 export function BookingCard({
   booking: initialBooking,
+  rooms,
   today,
   nowIso,
   guest,
   emails,
 }: {
   booking: BookingRecord;
+  /**
+   * Все номера заявки по порядку (задача 11, этап 2) — booking сам первый её элемент (якорь).
+   * У заявки из одного номера `rooms.length === 1`, и карточка выглядит ровно как раньше.
+   */
+  rooms: BookingRecord[];
   today: string;
   /** Момент, на который показан срок удержания. С сервера — не из часов браузера. */
   nowIso: string;
@@ -83,10 +103,49 @@ export function BookingCard({
 }) {
   const router = useRouter();
   const [booking, setBooking] = useState(initialBooking);
+  // Серверные данные страницы — источник истины. После router.refresh() Next присылает новый
+  // payload, и проп приходит новым объектом; без обновления страницы ссылка та же. Такой проп
+  // и принимаем — во время рендера, без смены key: карточка и её открытые диалоги не
+  // пересоздаются. updatedAt как признак свежести не годится: точность — секунда.
+  const [serverBooking, setServerBooking] = useState(initialBooking);
+  if (initialBooking !== serverBooking) {
+    setServerBooking(initialBooking);
+    setBooking(initialBooking);
+  }
   const [editing, setEditing] = useState(false);
+  /**
+   * Свежие данные с сервера ещё идут (задача 11, этап 3). router.refresh() ничего не возвращает;
+   * вызванный внутри нашего перехода, он входит в него, и переход заканчивается, когда роутер
+   * применил новый payload. Пока идёт — форму не открыть: она собралась бы из прежних данных.
+   */
+  const [refreshing, startRefresh] = useTransition();
+  /**
+   * Восстановление после отказа «Заявку изменили в другом окне»: payload, который был при
+   * нажатии «Обновить данные». Форма пересобирается, только когда переход закончился И пришёл
+   * другой payload — одного окончания перехода мало, если обновление не удалось.
+   */
+  const [conflictRefresh, setConflictRefresh] = useState<{ from: BookingRecord } | null>(null);
+  const [conflictRefreshFailed, setConflictRefreshFailed] = useState(false);
+  /** Пересборка формы из свежих данных — новым экземпляром, с пометкой «данные обновлены» */
+  const [formKey, setFormKey] = useState(0);
+  const [formRefreshed, setFormRefreshed] = useState(false);
+  if (conflictRefresh && !refreshing) {
+    setConflictRefresh(null);
+    if (initialBooking !== conflictRefresh.from) {
+      setFormKey((key) => key + 1);
+      setFormRefreshed(true);
+    } else {
+      setConflictRefreshFailed(true);
+    }
+  }
   const [confirming, setConfirming] = useState<Transition | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  /**
+   * Отказ подтверждения или продления по занятости — рядом «Изменить состав»: администратор
+   * меняет номера заявки, не уходя из карточки (задача 11, этап 3)
+   */
+  const [offerEdit, setOfferEdit] = useState(false);
   const [extending, setExtending] = useState(false);
   const [extendError, setExtendError] = useState<string | null>(null);
   /** «Удержание продлено до …» — подтверждение после сохранения, для глаз и скринридера */
@@ -111,41 +170,46 @@ export function BookingCard({
   const href = contactHref(booking.contact);
   const transitions = allowedTransitions(booking.status) as readonly Transition[];
   const hold = holdLabel(booking, new Date(nowIso));
-  const roomLabel = roomName(catalog, booking.roomId);
   const stayDates = formatDateRange(booking.checkIn, booking.checkOut);
+  // Заявка на несколько номеров (задача 11, этап 2): rooms[0] — тот же booking (якорь).
+  // У заявки из одного номера ветка ниже не задействуется вовсе.
+  const isMultiRoom = rooms.length > 1;
+  const totalPriceSum = rooms.reduce((sum, room) => sum + room.totalPrice, 0);
   // Продлевать можно только новую заявку и только если есть куда: срок не дальше конца дня
   // заезда (раздел 9.1, задача 6). Считается на момент с сервера, как и подпись срока.
   const extensionSuggestion =
     booking.status === "pending" ? suggestedHoldExtension(booking, new Date(nowIso)) : null;
 
   /**
-   * Почему подтвердить не вышло — словами, а не кодом ошибки. Просроченная заявка номер
-   * не держит (раздел 9.1), и за это время его могли занять: администратор должен понимать,
-   * что именно произошло, и что делать дальше.
+   * Почему подтвердить или продлить не вышло — словами, а не кодом ошибки. Просроченная заявка
+   * номера не держит (раздел 9.1), и за это время их могли занять: администратор должен понимать,
+   * что именно произошло, каких категорий не хватило и что делать дальше.
    */
-  function transitionErrorMessage(code: unknown): string {
-    if (code !== "room_taken") return apiErrorMessage(code);
-    if (hold?.expired) {
-      const since = hold.moment ? `истёк ${hold.moment}` : "не был задан";
-      return (
-        `Срок удержания ${since}, и за это время свободных номеров категории «${roomLabel}» ` +
-        `на ${stayDates} не осталось. Подтвердить заявку нельзя: предложите гостю другие даты ` +
-        `или другую категорию, либо отклоните заявку.`
-      );
-    }
-    return (
-      `Свободных номеров категории «${roomLabel}» на ${stayDates} не осталось, хотя заявка ещё держит номер. ` +
-      `Это перебронирование — разберитесь в шахматке, прежде чем подтверждать.`
-    );
+  function occupancyErrorMessage(action: "confirm" | "extend", data: unknown): string {
+    const refusal = refusalDetails(data);
+    if (refusal.error !== "room_taken") return apiErrorMessage(refusal.error);
+    return occupancyRefusal({
+      action,
+      catalog,
+      shortages: refusal.shortages,
+      roomsCount: rooms.length,
+      fallbackRoomId: booking.roomId,
+      stayDates,
+      expired: hold?.expired ? (hold.moment ? `истёк ${hold.moment}` : "не был задан") : null,
+    });
   }
 
   async function runTransition(to: Transition) {
     setBusy(true);
     setActionError(null);
+    setOfferEdit(false);
     try {
       const result = await patchBooking(booking.id, { type: "status", status: to });
       if (result.status === 401) return router.push("/admin/login");
-      if (!result.booking) return setActionError(transitionErrorMessage(result.error));
+      if (!result.booking) {
+        setOfferEdit(result.error === "room_taken" && isEditableStatus(booking.status));
+        return setActionError(occupancyErrorMessage("confirm", result));
+      }
       setBooking(result.booking);
       setConfirming(null);
       router.refresh();
@@ -154,22 +218,6 @@ export function BookingCard({
     } finally {
       setBusy(false);
     }
-  }
-
-  /** Отказ в продлении словами. Занятость — с той же развилкой, что у подтверждения. */
-  function extendErrorMessage(code: unknown): string {
-    if (code !== "room_taken") return apiErrorMessage(code);
-    if (hold?.expired) {
-      return (
-        `За время, пока заявка не держала номер, свободных номеров категории «${roomLabel}» ` +
-        `на ${stayDates} не осталось. Продлить удержание нельзя: предложите гостю другие даты ` +
-        `или другую категорию, либо отклоните заявку.`
-      );
-    }
-    return (
-      `Свободных номеров категории «${roomLabel}» на ${stayDates} не осталось, хотя заявка ещё держит номер. ` +
-      `Это перебронирование — разберитесь в шахматке, прежде чем продлевать.`
-    );
   }
 
   async function runExtension(date: string, time: string) {
@@ -183,7 +231,10 @@ export function BookingCard({
         expectedHoldUntil: booking.holdUntil,
       });
       if (result.status === 401) return router.push("/admin/login");
-      if (!result.booking) return setExtendError(extendErrorMessage(result.error));
+      if (!result.booking) {
+        setOfferEdit(result.error === "room_taken");
+        return setExtendError(occupancyErrorMessage("extend", result));
+      }
       setBooking(result.booking);
       returnFocusToExtend.current = true;
       setExtending(false);
@@ -195,6 +246,27 @@ export function BookingCard({
     } finally {
       setBusy(false);
     }
+  }
+
+  function refreshAfterConflict() {
+    setConflictRefreshFailed(false);
+    setConflictRefresh({ from: initialBooking });
+    startRefresh(() => router.refresh());
+  }
+
+  /** Форма правки: закрыть продление, убрать отказ и перевести фокус в форму */
+  function openEdit() {
+    setFormRefreshed(false);
+    setConflictRefreshFailed(false);
+    setExtending(false);
+    setExtendError(null);
+    setActionError(null);
+    setOfferEdit(false);
+    setEditing(true);
+    // Первое доступное поле: у заселённого гостя заезд заперт
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>("#booking-check-in:not(:disabled), #booking-check-out")?.focus()
+    );
   }
 
   async function saveNote(draft: string): Promise<string | null> {
@@ -217,6 +289,7 @@ export function BookingCard({
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold">
             {recordNoun(booking)} №{booking.id}
+            {isMultiRoom && ` · ${rooms.length} ${roomsWord(rooms.length)}`}
           </h1>
           <StatusBadge status={booking.status} />
         </div>
@@ -228,9 +301,10 @@ export function BookingCard({
       {hold?.expired && (
         <p role="status" className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-900">
           <span aria-hidden="true" className="mr-1">⌛</span>
-          {hold.moment ? `Срок удержания истёк ${hold.moment}.` : "Срок удержания не задан."} Номер снова
-          доступен другим гостям. Заявку нужно разобрать: подтвердить или продлить удержание, если номер
-          свободен, либо отклонить.
+          {hold.moment ? `Срок удержания истёк ${hold.moment}.` : "Срок удержания не задан."}{" "}
+          {isMultiRoom
+            ? "Номера снова доступны другим гостям. Заявку нужно разобрать: подтвердить или продлить удержание, если номера свободны, либо отклонить."
+            : "Номер снова доступен другим гостям. Заявку нужно разобрать: подтвердить или продлить удержание, если номер свободен, либо отклонить."}
         </p>
       )}
 
@@ -244,6 +318,7 @@ export function BookingCard({
               current={hold?.short ?? ""}
               busy={busy}
               error={extendError}
+              multiRoom={isMultiRoom}
               onSubmit={runExtension}
               onCancel={() => {
                 returnFocusToExtend.current = true;
@@ -256,7 +331,7 @@ export function BookingCard({
               <p className="text-sm font-medium">
                 {/* Переспрос появляется только после нажатия, в браузере, — «сейчас» здесь
                     настоящее, а не момент отрисовки страницы на сервере */}
-                {destructiveQuestion(booking, confirming, new Date())}
+                {destructiveQuestion(booking, confirming, new Date(), rooms.length)}
               </p>
               <div className="flex gap-2">
                 <button
@@ -360,18 +435,31 @@ export function BookingCard({
               {actionError}
             </p>
           )}
+          {offerEdit && (actionError || extendError) && !editing && (
+            <div>
+              <button type="button" onClick={openEdit} disabled={refreshing} className={secondaryButton}>
+                Изменить состав
+              </button>
+            </div>
+          )}
         </section>
       )}
 
       {editing ? (
         <BookingForm
+          key={formKey}
           mode="edit"
           booking={booking}
+          rooms={rooms}
           today={today}
+          refreshed={formRefreshed}
+          refresh={{ pending: refreshing, failed: conflictRefreshFailed, start: refreshAfterConflict }}
           onCancel={() => setEditing(false)}
           onSaved={(updated) => {
             setBooking(updated);
             setEditing(false);
+            // Пока свежие номера не пришли, «Изменить данные» недоступна (см. refreshing)
+            startRefresh(() => router.refresh());
           }}
         />
       ) : (
@@ -464,39 +552,86 @@ export function BookingCard({
               </div>
             </InfoBlock>
 
-            <InfoBlock title="Проживание">
-              <p className="text-lg font-medium">{roomName(catalog, booking.roomId)}</p>
-              <p className="mt-1 text-sm">
-                {formatDate(booking.checkIn)} — {formatDate(booking.checkOut)} · {nights} {nightsWord(nights)}
-              </p>
-              <p className="text-sm">
-                {booking.guests} {guestsWord(booking.guests)}
-              </p>
-              {booking.upsellIds.length > 0 && (
-                <p className="mt-2 text-sm opacity-80">Услуги: {serviceNames(catalog, booking.upsellIds).join(", ")}</p>
-              )}
-            </InfoBlock>
-
-            <InfoBlock title="Стоимость">
-              <dl className="flex flex-col gap-1.5 text-sm">
-                {breakdown.map((line) => (
-                  <div key={line.serviceId ?? "room"} className="flex justify-between gap-4">
-                    <dt className="opacity-80">{pricingLineLabel(catalog, line, booking, nights)}</dt>
-                    <dd className="whitespace-nowrap">{formatPrice(line.amount)}</dd>
-                  </div>
-                ))}
-                <div className="mt-2 pt-2 border-t border-black/10 flex justify-between gap-4 font-semibold">
-                  <dt>Сумма {recordNoun(booking, "gen")}</dt>
-                  <dd className="whitespace-nowrap">{formatPrice(booking.totalPrice)}</dd>
-                </div>
-              </dl>
-              {breakdownTotal !== booking.totalPrice && (
-                <p className="mt-2 text-xs opacity-60">
-                  Разбивка — по текущим ценам. Цены изменились позже, сумма {recordNoun(booking, "gen")}{" "}
-                  осталась прежней.
+            {isMultiRoom ? (
+              <InfoBlock title="Проживание">
+                <p className="text-sm">
+                  {formatDate(booking.checkIn)} — {formatDate(booking.checkOut)} · {nights} {nightsWord(nights)}
                 </p>
-              )}
-            </InfoBlock>
+                <ul className="mt-3 flex flex-col gap-3">
+                  {rooms.map((room, index) => {
+                    const childrenCount = room.children ?? 0;
+                    const adultsCount = room.guests - childrenCount;
+                    return (
+                      <li key={room.id} className="pt-3 first:pt-0 first:border-0 border-t border-black/10">
+                        <p className="text-sm font-medium">
+                          Номер {index + 1} · {roomName(catalog, room.roomId)}
+                        </p>
+                        <p className="text-sm opacity-80">
+                          {adultsCount} {adultsWord(adultsCount)}
+                          {childrenCount > 0 && `, ${childrenCount} ${childrenWord(childrenCount)}`}
+                        </p>
+                        {room.upsellIds.length > 0 && (
+                          <p className="mt-1 text-sm opacity-80">Услуги: {serviceNames(catalog, room.upsellIds).join(", ")}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </InfoBlock>
+            ) : (
+              <InfoBlock title="Проживание">
+                <p className="text-lg font-medium">{roomName(catalog, booking.roomId)}</p>
+                <p className="mt-1 text-sm">
+                  {formatDate(booking.checkIn)} — {formatDate(booking.checkOut)} · {nights} {nightsWord(nights)}
+                </p>
+                <p className="text-sm">
+                  {booking.guests} {guestsWord(booking.guests)}
+                </p>
+                {booking.upsellIds.length > 0 && (
+                  <p className="mt-2 text-sm opacity-80">Услуги: {serviceNames(catalog, booking.upsellIds).join(", ")}</p>
+                )}
+              </InfoBlock>
+            )}
+
+            {isMultiRoom ? (
+              <InfoBlock title="Стоимость">
+                <dl className="flex flex-col gap-1.5 text-sm">
+                  {rooms.map((room, index) => (
+                    <div key={room.id} className="flex justify-between gap-4">
+                      <dt className="opacity-80">
+                        Номер {index + 1} · {roomName(catalog, room.roomId)}
+                      </dt>
+                      <dd className="whitespace-nowrap">{formatPrice(room.totalPrice)}</dd>
+                    </div>
+                  ))}
+                  <div className="mt-2 pt-2 border-t border-black/10 flex justify-between gap-4 font-semibold">
+                    <dt>Сумма {recordNoun(booking, "gen")}</dt>
+                    <dd className="whitespace-nowrap">{formatPrice(totalPriceSum)}</dd>
+                  </div>
+                </dl>
+              </InfoBlock>
+            ) : (
+              <InfoBlock title="Стоимость">
+                <dl className="flex flex-col gap-1.5 text-sm">
+                  {breakdown.map((line) => (
+                    <div key={line.serviceId ?? "room"} className="flex justify-between gap-4">
+                      <dt className="opacity-80">{pricingLineLabel(catalog, line, booking, nights)}</dt>
+                      <dd className="whitespace-nowrap">{formatPrice(line.amount)}</dd>
+                    </div>
+                  ))}
+                  <div className="mt-2 pt-2 border-t border-black/10 flex justify-between gap-4 font-semibold">
+                    <dt>Сумма {recordNoun(booking, "gen")}</dt>
+                    <dd className="whitespace-nowrap">{formatPrice(booking.totalPrice)}</dd>
+                  </div>
+                </dl>
+                {breakdownTotal !== booking.totalPrice && (
+                  <p className="mt-2 text-xs opacity-60">
+                    Разбивка — по текущим ценам. Цены изменились позже, сумма {recordNoun(booking, "gen")}{" "}
+                    осталась прежней.
+                  </p>
+                )}
+              </InfoBlock>
+            )}
 
             {/* suppressHydrationWarning здесь больше не нужен: formatTimestamp печатает время
                 в поясе отеля, поэтому сервер и браузер дают одну и ту же строку. Если
@@ -557,13 +692,23 @@ export function BookingCard({
             </InfoBlock>
           </div>
 
-          {isEditableStatus(booking.status) ? (
+          {isEditableStatus(booking.status) && (
             <div>
-              <button type="button" onClick={() => setEditing(true)} className={secondaryButton}>
+              <button
+                type="button"
+                onClick={openEdit}
+                disabled={refreshing}
+                aria-describedby={refreshing ? "booking-refreshing" : undefined}
+                className={secondaryButton}
+              >
                 Изменить данные
               </button>
+              <span id="booking-refreshing" role="status" className="ml-3 text-sm opacity-70">
+                {refreshing ? "Обновляем данные…" : ""}
+              </span>
             </div>
-          ) : (
+          )}
+          {!isEditableStatus(booking.status) && (
             <p className="text-sm opacity-60">
               {recordNoun(booking)} в статусе «{STATUS_LABELS[booking.status]}» — данные больше не
               меняются, заметку можно дополнить.

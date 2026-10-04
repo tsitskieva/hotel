@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { BookingCard } from "@/components/admin/bookings/BookingCard";
 import { requireSession } from "@/lib/auth/requireSession";
-import { getBookingById } from "@/lib/db/bookings";
+import { getBookingById, getRequestRows, resolveRequestId } from "@/lib/db/bookings";
 import { findGuestEmails } from "@/lib/db/guestEmails";
 import { getGuestById } from "@/lib/db/guests";
 import { hotelToday } from "@/lib/dates";
@@ -20,7 +20,16 @@ export default async function AdminBookingPage({ params }: { params: Promise<{ i
 
   const { id } = await params;
   const bookingId = Number(id);
-  const booking = Number.isInteger(bookingId) ? getBookingById(bookingId) : undefined;
+  const requestId = Number.isInteger(bookingId) ? resolveRequestId(bookingId) : undefined;
+  if (requestId === undefined) {
+    notFound();
+  }
+  // Карточка — одна на заявку (задача 11): адрес любой её строки (ссылка из шахматки, старая
+  // ссылка) ведёт в карточку, открытую по первому номеру
+  if (requestId !== bookingId) {
+    redirect(`/admin/bookings/${requestId}`);
+  }
+  const booking = getBookingById(requestId);
   if (!booking) {
     notFound();
   }
@@ -30,15 +39,19 @@ export default async function AdminBookingPage({ params }: { params: Promise<{ i
   const now = new Date();
   const today = hotelToday(now);
   const guest = booking.guestId ? getGuestById(booking.guestId, today) : undefined;
+  // Все номера заявки (задача 11, этап 2) — карточка сама решает, показывать ли список
+  // по одному номеру или список из нескольких
+  const rooms = getRequestRows(booking.requestId);
 
   return (
     <BookingCard
       key={booking.id}
       booking={booking}
+      rooms={rooms}
       today={today}
       nowIso={now.toISOString()}
       guest={guest ? { id: guest.id, bookingsCount: guest.bookingsCount } : null}
-      emails={findGuestEmails(booking.id)}
+      emails={findGuestEmails(booking.requestId)}
     />
   );
 }

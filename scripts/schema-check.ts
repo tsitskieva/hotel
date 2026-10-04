@@ -49,7 +49,8 @@ import { siteConfig } from "@/config/site.config";
  *
  * Обязательна при правке lib/db/schema.sql, lib/db/migrate.ts и всего, что задача 20 добавит
  * в хранилище. Новая таблица хранилища — в STORE_TABLES, новая колонка существующей таблицы —
- * в ADDED_COLUMNS (у услуг — и в SERVICE_SHOWCASE_COLUMNS).
+ * в ADDED_COLUMNS (у услуг — и в SERVICE_SHOWCASE_COLUMNS). Колонки задачи 11 (bookings.request_id,
+ * children), индекс и триггер номера заявки сверяются у новой и обновлённой базы так же.
  */
 
 const STORE_TABLES = [
@@ -92,6 +93,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   services: ["display_name", "detail_description", "card_status", "schedule", "details", "note"],
   room_categories: ["sort_order"],
   service_media: ["alt"],
+  // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто
+  bookings: ["request_id", "children"],
 };
 
 /** Колонки витрины услуги и что в них лежит у существующей услуги сразу после обновления */
@@ -374,6 +377,7 @@ function checkUpdate(before: string, updated: string): boolean {
 
     const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
     check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
+    checkRequestIds(db, addedTo.bookings?.includes("request_id") ?? false);
 
     checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched);
     checkIntegrity(db);
@@ -513,6 +517,34 @@ function checkIntegrity(db: Database.Database): void {
   check("foreign_key_check", broken.length === 0, JSON.stringify(broken));
 }
 
+/**
+ * Задача 11: у каждой строки bookings есть номер заявки. Если колонку дописало это обновление,
+ * старые строки становятся заявками из одного номера (request_id = id), children пуст
+ */
+function checkRequestIds(db: Database.Database, addedNow: boolean): void {
+  check("у всех строк bookings есть request_id", count(db, "SELECT COUNT(*) AS n FROM bookings WHERE request_id IS NULL") === 0);
+  if (addedNow) {
+    check(
+      "бэкфилл: request_id = id, children пуст",
+      count(db, "SELECT COUNT(*) AS n FROM bookings WHERE request_id != id OR children IS NOT NULL") === 0
+    );
+  }
+}
+
+/** Структура без позиции колонок: определения по имени */
+function unordered(json: string): string {
+  const parsed = JSON.parse(json) as { cols: { cid?: number; name: string }[] };
+  const cols = parsed.cols.map((col) => ({ ...col, cid: undefined })).sort((x, y) => x.name.localeCompare(y.name));
+  return JSON.stringify({ ...parsed, cols });
+}
+
+/** Триггеры таблицы: имя и текст определения */
+function triggers(db: Database.Database, table: string): string {
+  return JSON.stringify(
+    db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name").all(table)
+  );
+}
+
 // ── 2. новая база ─────────────────────────────────────────────────────────────
 
 function checkFresh(): string | null {
@@ -526,6 +558,7 @@ function checkFresh(): string | null {
     check("администратор создан", count(db, "SELECT COUNT(*) AS n FROM users") === 1);
     check("услуги из конфига наполнены", count(db, "SELECT COUNT(*) AS n FROM services") > 0);
     checkStoreEmpty(db, STORE_TABLES);
+    checkRequestIds(db, false);
     checkIntegrity(db);
   });
   return fresh;
@@ -540,6 +573,16 @@ function checkSameStructure(fresh: string, updated: string): void {
     const b = open(updated, (db) => structure(db, table));
     check(table, a === b, `новая: ${a}\nобновлённая: ${b}`);
   }
+  // bookings (задача 11) — без позиции колонок: старые колонки дописывались миграциями до
+  // задачи 20 в другом порядке, чем в schema.sql. Сверяются определения колонок, индексы
+  // (в том числе idx_bookings_request) и триггер номера заявки
+  const a = open(fresh, (db) => unordered(structure(db, "bookings")) + triggers(db, "bookings"));
+  const b = open(updated, (db) => unordered(structure(db, "bookings")) + triggers(db, "bookings"));
+  check(
+    "bookings (колонки без порядка, индексы, триггеры)",
+    a === b && a.includes("idx_bookings_request") && a.includes("trg_bookings_request_id"),
+    `новая: ${a}\nобновлённая: ${b}`
+  );
 }
 
 // ── 2а. наполненное хранилище ─────────────────────────────────────────────────

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { stayLabel } from "@/components/admin/bookings/bookingFormat";
-import { newRequestsWord } from "@/components/booking/formatting";
+import { newRequestsWord, roomsWord } from "@/components/booking/formatting";
 import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
 /**
@@ -32,7 +32,10 @@ export function NewBookingToast() {
             {toast.count === 1 ? (
               <>
                 <p className="text-sm font-medium truncate">{toast.latest.guestName}</p>
-                <p className="text-sm opacity-70">{stayLabel(toast.latest.checkIn, toast.latest.checkOut)}</p>
+                <p className="text-sm opacity-70">
+                  {stayLabel(toast.latest.checkIn, toast.latest.checkOut)}
+                  {toast.latest.roomsCount > 1 && ` · ${toast.latest.roomsCount} ${roomsWord(toast.latest.roomsCount)}`}
+                </p>
                 <Link
                   href={`/admin/bookings/${toast.latest.id}`}
                   onClick={dismissToast}

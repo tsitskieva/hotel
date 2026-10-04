@@ -23,6 +23,7 @@ export function HoldExtensionForm({
   error,
   onSubmit,
   onCancel,
+  multiRoom = false,
 }: {
   /** Предложенный срок — поля открываются заполненными */
   suggestion: Date;
@@ -36,6 +37,8 @@ export function HoldExtensionForm({
   error: string | null;
   onSubmit: (date: string, time: string) => void;
   onCancel: () => void;
+  /** Заявка на несколько номеров (задача 11) — тексты во множественном числе */
+  multiRoom?: boolean;
 }) {
   const [date, setDate] = useState(() => hotelDateOf(suggestion));
   const [time, setTime] = useState(() => formatHoldTime(suggestion));
@@ -54,7 +57,7 @@ export function HoldExtensionForm({
       className="flex flex-col gap-4"
     >
       <div>
-        <p className="text-sm font-medium">Продлить удержание номера</p>
+        <p className="text-sm font-medium">{multiRoom ? "Продлить удержание номеров" : "Продлить удержание номера"}</p>
         <p className="mt-0.5 text-xs opacity-60">Сейчас: {current}</p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 sm:max-w-md">
@@ -91,8 +94,8 @@ export function HoldExtensionForm({
         </div>
       </div>
       <p id="hold-extension-hint" className="text-xs opacity-60">
-        Время отеля. Не позже конца дня заезда — {formatDate(checkIn)}. Номер проверим на занятость
-        при сохранении.
+        Время отеля. Не позже конца дня заезда — {formatDate(checkIn)}.{" "}
+        {multiRoom ? "Номера проверим на занятость при сохранении." : "Номер проверим на занятость при сохранении."}
       </p>
       {error && (
         <p role="alert" className="text-sm text-red-600">

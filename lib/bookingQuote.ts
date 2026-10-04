@@ -3,7 +3,7 @@ import { getBookedRanges } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getRoomById } from "@/lib/rooms";
-import type { DateRange, ResolvedRoom } from "@/types";
+import type { DateRange, RequestRoom, ResolvedRoom, ServiceRecord } from "@/types";
 
 export type StayError =
   | "unknown_room"
@@ -36,18 +36,25 @@ export { MAX_STAY_NIGHTS };
 /**
  * Можно ли принять проживание в эту категорию — всё, кроме услуг: продаётся ли категория,
  * даты, срок, прошлое, вместимость и свободные номера по каждой ночи. Одно правило для заявки
- * (quoteStay ниже) и для поиска ближайших свободных дат (lib/nearestStays.ts): второго
+ * (quoteRequest ниже) и для поиска ближайших свободных дат (lib/nearestStays.ts): второго
  * правила занятости нет.
  *
  * Занятость передаётся функцией и читается последней: запрос к базе нужен, только если все
  * остальные проверки прошли, — а поиск ближайших дат передаёт уже прочитанные брони, чтобы не
  * ходить в базу за каждым вариантом.
+ *
+ * `need` — сколько номеров этой категории нужно заявке (задача 11). Отказ по занятости — если
+ * в самую загруженную ночь свободно меньше; для одного номера это прежнее «свободно ноль».
  */
 export function stayBlocker(
   room: ResolvedRoom,
   stay: Pick<StayRequest, "checkIn" | "checkOut" | "guests">,
   bookedRanges: () => DateRange[],
-  { notBefore, requireActive = true }: { notBefore?: string; requireActive?: boolean } = {}
+  {
+    notBefore,
+    requireActive = true,
+    need = 1,
+  }: { notBefore?: string; requireActive?: boolean; need?: number } = {}
 ): StayError | null {
   if (requireActive && !room.isActive) return "room_inactive";
 
@@ -56,68 +63,183 @@ export function stayBlocker(
   if (notBefore && stay.checkIn < notBefore) return "past_date";
   if (stay.guests > room.capacity) return "too_many_guests";
 
-  if (freeUnitsForStay(bookedRanges(), room.unitsCount, stay.checkIn, stay.checkOut) === 0) {
+  if (freeUnitsForStay(bookedRanges(), room.unitsCount, stay.checkIn, stay.checkOut) < need) {
     return "unavailable";
   }
   return null;
 }
 
+export interface QuoteOptions {
+  notBefore?: string;
+  /**
+   * Заявка, строки которой не конкурируют с ней самой: подтверждение, продление и правка
+   * существующей заявки (задача 11 — номер заявки, а не строки).
+   */
+  excludeRequestId?: number;
+  /**
+   * Номер и услуги должны сейчас предлагаться. Правка заявки (задача 11, этап 3) передаёт у
+   * номера `existing` — каким он был: прежнюю категорию и прежние услуги могли снять с продажи
+   * уже после того, как гость их выбрал, и это не повод запретить правку дат; добавленный номер,
+   * новая категория и добавленная услуга обязаны быть в продаже. false — не проверять вовсе.
+   */
+  requireActive?: boolean;
+  /**
+   * Момент, на который проверяется занятость: заявка держит номер только до своего срока
+   * (lib/roomHold.ts). По умолчанию — сейчас; задаётся ради воспроизводимости снимка.
+   */
+  now?: Date;
+}
+
+/** Проверенный номер заявки: категория и сумма номера с его услугами */
+export interface QuotedRoom {
+  room: ResolvedRoom;
+  totalPrice: number;
+}
+
+/** Нехватка номеров категории на весь срок: сколько нужно заявке и сколько свободно */
+export interface Shortage {
+  roomId: string;
+  need: number;
+  free: number;
+}
+
+export type RequestQuote =
+  | { ok: true; rooms: QuotedRoom[]; totalPrice: number }
+  | {
+      ok: false;
+      error: StayError;
+      /** Какой по порядку номер заявки (с нуля) не прошёл; у занятости — первый номер категории */
+      roomIndex: number;
+      roomId: string;
+      /** Только у занятости: сколько номеров категории нужно и сколько свободно на весь срок */
+      need?: number;
+      free?: number;
+      /** Только у занятости: все категории, которых не хватило, по порядку появления в заявке */
+      shortages?: Shortage[];
+    };
+
+/** Номер заявки для проверки; `existing` — каким он был до правки (см. QuoteOptions.requireActive) */
+export type QuoteRoom = Pick<RequestRoom, "roomId" | "guests" | "upsellIds"> & {
+  existing?: { roomId: string; upsellIds: string[] };
+};
+
 /**
- * Серверная проверка и расчёт проживания — одна для формы на сайте, ручного создания и
- * редактирования брони в админке, поэтому правила у них не расходятся. Цена считается здесь
+ * Занятость заявки: каждая категория один раз на суммарное число её номеров, без своей заявки
+ * (`excludeRequestId`). Пусто — номеров хватает. Категория, которой нет в данных отеля,
+ * пропускается: номеров, которые можно было бы занять дважды, у неё нет.
+ *
+ * Отдельно от прочих проверок (задача 11, этап 3): подтверждение и продление смотрят только
+ * занятость, и отказ номера по другой причине — гостей больше вместимости, которую уменьшили
+ * после приёма, удалённая услуга — не должен её пропускать.
+ */
+export function requestShortages(
+  request: { checkIn: string; checkOut: string; rooms: Pick<RequestRoom, "roomId">[] },
+  { excludeRequestId, now }: Pick<QuoteOptions, "excludeRequestId" | "now"> = {}
+): Shortage[] {
+  const need = new Map<string, number>();
+  for (const { roomId } of request.rooms) need.set(roomId, (need.get(roomId) ?? 0) + 1);
+
+  const shortages: Shortage[] = [];
+  for (const [roomId, count] of need) {
+    const room = getRoomById(roomId);
+    if (!room) continue;
+    const ranges = getBookedRanges(roomId, { excludeRequestId, now });
+    const free = freeUnitsForStay(ranges, room.unitsCount, request.checkIn, request.checkOut);
+    if (free < count) shortages.push({ roomId, need: count, free });
+  }
+  return shortages;
+}
+
+/**
+ * Серверная проверка и расчёт заявки — одна для формы на сайте, ручного создания, подтверждения,
+ * продления и правки в админке, поэтому правила у них не расходятся. Цена считается здесь
  * заново, клиенту не доверяем.
  *
- * Проверка свободных номеров и последующая запись брони выполняются синхронно, без await между
- * ними: в одном процессе Node две брони не могут одновременно пройти проверку на последний номер.
+ * Заявка — «всё или ничего» (задача 11): не прошёл один номер — отказ всей заявке. Сначала
+ * каждый номер по порядку проходит те же проверки и в том же порядке, что раньше проходила
+ * бронь на один номер (категория, снята с продажи, услуги, даты, прошлое, вместимость); затем
+ * занятость — каждая категория один раз на суммарное число её номеров в заявке. Сумма каждого
+ * номера — прежней calculateTotal, сумма заявки — их сумма: второго расчёта нет.
+ *
+ * Проверку и запись вызывающий делает одним синхронным куском в транзакции
+ * (lib/requestWrites.ts): между ними не должно быть await.
  */
-export function quoteStay(
-  stay: StayRequest,
-  options: {
-    notBefore?: string;
-    excludeBookingId?: number;
-    /**
-     * Новая бронь: номер и услуги должны сейчас предлагаться. При редактировании старой брони —
-     * false: номер могли снять с продажи, а услугу убрать уже после того, как гость её выбрал,
-     * и это не повод запретить правку дат.
-     */
-     requireActive?: boolean;
-    /**
-     * Момент, на который проверяется занятость: заявка держит номер только до своего срока
-     * (lib/roomHold.ts). По умолчанию — сейчас; задаётся ради воспроизводимости снимка.
-     */
-    now?: Date;
-  } = {}
-): StayQuote {
+export function quoteRequest(
+  request: { checkIn: string; checkOut: string; rooms: QuoteRoom[] },
+  options: QuoteOptions = {}
+): RequestQuote {
   const requireActive = options.requireActive ?? true;
+  const quoted: (QuotedRoom & { services: ServiceRecord[] })[] = [];
 
-  // Цены берём из базы (lib/rooms.ts, lib/db/services.ts): администратор меняет их в админке,
-  // и расчёт обязан совпадать с тем, что видит гость на сайте.
-  const room = getRoomById(stay.roomId);
-  if (!room) return { ok: false, error: "unknown_room" };
-  // Снятая категория называется раньше ошибок услуг — порядок отказов тот же, что был
-  if (requireActive && !room.isActive) return { ok: false, error: "room_inactive" };
+  for (const [roomIndex, item] of request.rooms.entries()) {
+    const fail = (error: StayError): RequestQuote => ({ ok: false, error, roomIndex, roomId: item.roomId });
+    // Номер, оставшийся в своей категории при правке, может быть в снятой — остальные нет
+    const roomMustBeActive = requireActive && item.existing?.roomId !== item.roomId;
 
-  const services = [...new Set(stay.upsellIds)].map((id) => getServiceById(id));
-  if (services.some((service) => !service)) return { ok: false, error: "unknown_service" };
-  const selected = services.filter((service) => service !== undefined);
-  if (requireActive && selected.some((service) => !service.isActive)) {
-    return { ok: false, error: "service_inactive" };
+    // Цены берём из базы (lib/rooms.ts, lib/db/services.ts): администратор меняет их в админке,
+    // и расчёт обязан совпадать с тем, что видит гость на сайте.
+    const room = getRoomById(item.roomId);
+    if (!room) return fail("unknown_room");
+    // Снятая категория называется раньше ошибок услуг — порядок отказов тот же, что был
+    if (roomMustBeActive && !room.isActive) return fail("room_inactive");
+
+    const services = [...new Set(item.upsellIds)].map((id) => getServiceById(id));
+    if (services.some((service) => !service)) return fail("unknown_service");
+    const selected = services.filter((service) => service !== undefined);
+    const addedInactive = selected.some(
+      (service) => !service.isActive && !item.existing?.upsellIds.includes(service.id)
+    );
+    if (requireActive && addedInactive) return fail("service_inactive");
+
+    // Всё, кроме занятости: её категория проверяет ниже один раз на все свои номера
+    const blocker = stayBlocker(
+      room,
+      { checkIn: request.checkIn, checkOut: request.checkOut, guests: item.guests },
+      () => [],
+      { notBefore: options.notBefore, requireActive: roomMustBeActive }
+    );
+    if (blocker) return fail(blocker);
+
+    quoted.push({ room, services: selected, totalPrice: 0 });
   }
 
-  const blocker = stayBlocker(
+  // Занятость — по категориям в порядке первого появления в заявке. Отказ называет первую
+  // нехватку (номер и категорию) и все нехватки списком
+  const shortages = requestShortages(request, options);
+  if (shortages.length > 0) {
+    const [first] = shortages;
+    const roomIndex = request.rooms.findIndex((room) => room.roomId === first.roomId);
+    return { ok: false, error: "unavailable", roomIndex, roomId: first.roomId, need: first.need, free: first.free, shortages };
+  }
+
+  const nights = nightsBetween(request.checkIn, request.checkOut);
+  const rooms = quoted.map(({ room, services }, index) => ({
     room,
-    stay,
-    () => getBookedRanges(room.id, { excludeId: options.excludeBookingId, now: options.now }),
-    { notBefore: options.notBefore, requireActive }
+    totalPrice: calculateTotal({
+      pricePerNight: room.pricePerNight,
+      nights,
+      guests: request.rooms[index].guests,
+      services,
+    }),
+  }));
+  return { ok: true, rooms, totalPrice: rooms.reduce((sum, r) => sum + r.totalPrice, 0) };
+}
+
+/**
+ * Проверка и расчёт проживания в одном номере — quoteRequest на заявку из одного номера.
+ * Отдельного правила здесь нет; нужна там, где речь всегда об одном номере (сетка проверок,
+ * снимок занятости).
+ */
+export function quoteStay(stay: StayRequest, options: QuoteOptions = {}): StayQuote {
+  const quote = quoteRequest(
+    {
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
+      rooms: [{ roomId: stay.roomId, guests: stay.guests, upsellIds: stay.upsellIds }],
+    },
+    options
   );
-  if (blocker) return { ok: false, error: blocker };
-
-  const totalPrice = calculateTotal({
-    pricePerNight: room.pricePerNight,
-    nights: nightsBetween(stay.checkIn, stay.checkOut),
-    guests: stay.guests,
-    services: selected,
-  });
-
-  return { ok: true, room, totalPrice };
+  return quote.ok
+    ? { ok: true, room: quote.rooms[0].room, totalPrice: quote.totalPrice }
+    : { ok: false, error: quote.error };
 }

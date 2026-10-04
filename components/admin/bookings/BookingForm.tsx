@@ -2,20 +2,37 @@
 
 import { addDays, format, parseISO } from "date-fns";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { formatPrice, formatServicePrice, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { useEffect, useRef, useState } from "react";
+import {
+  formatDateRange,
+  formatPrice,
+  formatServicePrice,
+  guestsWord,
+  nightsWord,
+  roomsWord,
+} from "@/components/booking/formatting";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
-import { apiErrorMessage } from "@/components/admin/bookings/bookingFormat";
+import {
+  apiErrorMessage,
+  freeLabel,
+  freeOfLabel,
+  refusalDetails,
+  requestRefusal,
+} from "@/components/admin/bookings/bookingFormat";
 import { fieldErrors } from "@/lib/apiErrors";
 import { ADMIN_CREATE_STATUSES, STATUS_LABELS } from "@/lib/bookingLifecycle";
 import { usePhoneParser } from "@/lib/phoneClient";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
+import { requestEditVersion } from "@/lib/requestEditVersion";
 import { siteConfig } from "@/config/site.config";
 import type { BookingRecord } from "@/types";
 
 const fieldClass =
   "w-full rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent disabled:opacity-60";
+
+const secondaryButton =
+  "rounded-xl border border-black/10 px-4 py-2 text-sm hover:bg-accent-soft/60 transition disabled:opacity-50 disabled:hover:bg-transparent";
 
 function nextDay(isoDate: string): string {
   return format(addDays(parseISO(isoDate), 1), "yyyy-MM-dd");
@@ -36,7 +53,7 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5 min-w-0">
       <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
@@ -48,6 +65,58 @@ function Field({
       )}
       {hint && <p className="text-xs opacity-60">{hint}</p>}
     </div>
+  );
+}
+
+/**
+ * Услуги номера. При одном номере — как раньше, списком. При нескольких — свёрнуты под
+ * «Услуги этого номера · выбрано N»: иначе список услуг повторяется у каждого номера, и на
+ * телефоне форма растягивается на несколько экранов. Выбранные услуги — раскрыто сразу.
+ */
+function ServicesBlock({
+  id,
+  multi,
+  selected,
+  errorId,
+  children,
+}: {
+  /** Куда переводить фокус при отказе по услуге: у свёрнутого блока — заголовок, иначе — группа */
+  id: string;
+  multi: boolean;
+  selected: number;
+  /** Отказ по услуге этого номера: блок раскрывается, текст отказа описывает цель фокуса */
+  errorId?: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(selected > 0);
+  // Отказ по услуге — показываем сами услуги (состояние из свойства, а не из эффекта)
+  const [openedFor, setOpenedFor] = useState<string | undefined>(undefined);
+  if (openedFor !== errorId) {
+    setOpenedFor(errorId);
+    if (errorId) setOpen(true);
+  }
+  if (!multi) {
+    return (
+      <fieldset id={id} tabIndex={-1} aria-describedby={errorId} className="flex flex-col gap-2 min-w-0">
+        <legend className="text-sm font-medium mb-2">Дополнительные услуги</legend>
+        {children}
+      </fieldset>
+    );
+  }
+  return (
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="min-w-0">
+      <summary
+        id={id}
+        aria-describedby={errorId}
+        className="cursor-pointer text-sm font-medium rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        Услуги этого номера{selected > 0 ? ` · выбрано ${selected}` : ""}
+      </summary>
+      <fieldset className="mt-3 min-w-0">
+        <legend className="sr-only">Услуги этого номера</legend>
+        {children}
+      </fieldset>
+    </details>
   );
 }
 
@@ -65,6 +134,29 @@ const CREATE_STATUS_HINTS: Record<CreateStatus, string> = {
   checked_in: "Гость уже на месте — только для заезда сегодня",
 };
 
+/**
+ * Номер в форме (задача 11, этап 3). `rowId` — строка заявки, из которой он пришёл: по ней
+ * сервер понимает, какой номер оставили, какой изменили и какой добавили. `childrenUnknown` —
+ * строка принята прежним телом, где было только общее число гостей: пока администратор не
+ * тронул «Взрослые» и «Дети», форма отправляет «не записано», а не выдуманное «детей нет».
+ */
+interface RoomDraft {
+  key: number;
+  rowId?: number;
+  roomId: string;
+  adults: number;
+  children: number;
+  childrenUnknown: boolean;
+  upsellIds: string[];
+}
+
+/** Поле номера, к которому относится ошибка: туда уходит фокус, его описывает текст ошибки */
+type RoomErrorField = "room" | "adults" | "services";
+interface RoomError {
+  message: string;
+  field: RoomErrorField;
+}
+
 type Props =
   | {
       mode: "create";
@@ -76,24 +168,64 @@ type Props =
       mode: "edit";
       today: string;
       booking: BookingRecord;
+      /** Все номера заявки по порядку — booking первый из них (якорь) */
+      rooms: BookingRecord[];
+      /** Форма пересобрана из свежих данных после отказа «Заявку изменили в другом окне» */
+      refreshed?: boolean;
+      /**
+       * Обновление данных карточки после такого отказа: идёт ли оно, не удалось ли, как начать.
+       * Форма пересобирается карточкой, когда свежие данные пришли (BookingCard).
+       */
+      refresh?: { pending: boolean; failed: boolean; start: () => void };
       onCancel: () => void;
       onSaved: (booking: BookingRecord) => void;
     };
 
-/** Форма брони в админке: ручное создание (звонок, гость без записи) и изменение данных. */
+const sameServices = (a: string[], b: string[]) => [...a].sort().join(",") === [...b].sort().join(",");
+
+/**
+ * Форма заявки в админке: ручное создание (звонок, гость без записи) и изменение данных.
+ * Даты и гость — общие, номера — списком: у каждого своя категория, гости и услуги (задача 11).
+ */
 export function BookingForm(props: Props) {
   const router = useRouter();
-  const { rooms, services } = useCatalog();
+  const { rooms: catalogRooms, services } = useCatalog();
   const { today } = props;
-  const initial = props.mode === "edit" ? props.booking : null;
+  // Заявка и номера, из которых собрана форма, — снимок при открытии. Карточка принимает свежие
+  // данные с сервера, пока форма открыта, но поля, суммы «как было» и отпечаток обязаны
+  // относиться к одному и тому же состоянию; свежее — только новой формой
+  const [initial] = useState(props.mode === "edit" ? props.booking : null);
+  const [initialRows] = useState(props.mode === "edit" ? props.rooms : []);
   const knownGuest = props.mode === "create" ? props.initialGuest : undefined;
-  const checkInLocked = initial?.status === "checked_in";
+  const checkedIn = initial?.status === "checked_in";
+  const sourceRow = (rowId: number | undefined) => initialRows.find((row) => row.id === rowId);
 
-  const [roomId, setRoomId] = useState(initial?.roomId ?? rooms.find((r) => r.isActive)?.id ?? rooms[0]?.id ?? "");
+  // Ключи номеров: начальные — по порядку, новые — дальше счётчиком (только в обработчиках)
+  const nextKey = useRef(Math.max(initialRows.length, 1));
+  const [drafts, setDrafts] = useState<RoomDraft[]>(() =>
+    initialRows.length > 0
+      ? initialRows.map((row, index) => ({
+          key: index,
+          rowId: row.id,
+          roomId: row.roomId,
+          adults: row.guests - (row.children ?? 0),
+          children: row.children ?? 0,
+          childrenUnknown: row.children === null,
+          upsellIds: row.upsellIds,
+        }))
+      : [
+          {
+            key: 0,
+            roomId: catalogRooms.find((r) => r.isActive)?.id ?? catalogRooms[0]?.id ?? "",
+            adults: 1,
+            children: 0,
+            childrenUnknown: false,
+            upsellIds: [],
+          },
+        ]
+  );
   const [checkIn, setCheckIn] = useState(initial?.checkIn ?? today);
   const [checkOut, setCheckOut] = useState(initial?.checkOut ?? nextDay(today));
-  const [guests, setGuests] = useState(initial?.guests ?? 1);
-  const [upsellIds, setUpsellIds] = useState<string[]>(initial?.upsellIds ?? []);
   const [guestName, setGuestName] = useState(initial?.guestName ?? knownGuest?.guestName ?? "");
   const [contact, setContact] = useState(initial?.contact ?? knownGuest?.contact ?? "");
   const [contactError, setContactError] = useState<string | null>(null);
@@ -106,14 +238,44 @@ export function BookingForm(props: Props) {
   const [internalNote, setInternalNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Ошибка у конкретного номера — своя проверка или отказ сервера по этому номеру */
+  const [roomErrors, setRoomErrors] = useState<Record<number, RoomError>>({});
+  // Отпечаток заявки, из которой собраны поля формы, — один раз при открытии
+  // (lib/requestEditVersion.ts): сервер откажет, если с тех пор её изменило другое сохранение
+  const [expectedVersion] = useState(() => (initial ? requestEditVersion(initial, initialRows) : null));
+  /** Заявку изменили в другом окне: эту форму сохранить уже нельзя, только открыть заново */
+  const [conflict, setConflict] = useState(false);
+  const conflictButtonRef = useRef<HTMLButtonElement>(null);
+  const refreshedRef = useRef<HTMLParagraphElement>(null);
+  const refreshedForm = props.mode === "edit" && props.refreshed;
+  const refreshPending = props.mode === "edit" && Boolean(props.refresh?.pending);
+  /** Объявление для скринридера: номер добавлен или убран */
+  const [announcement, setAnnouncement] = useState("");
+  /** Куда перевести фокус после добавления или удаления номера — когда список отрисован */
+  const pendingFocus = useRef<string | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
 
-  const room = rooms.find((r) => r.id === roomId);
-  // Новую бронь оформляем только на то, что сейчас продаётся. У открытой брони номер или услугу
-  // могли снять с продажи позже — их оставляем в списке, иначе правка брони подменила бы её состав.
-  const bookableRooms = rooms.filter((r) => r.isActive || r.id === initial?.roomId);
-  const bookableServices = services.filter((s) => s.isActive || initial?.upsellIds.includes(s.id));
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    if (target === "add") addButtonRef.current?.focus();
+    else document.getElementById(target)?.focus();
+  }, [drafts]);
+
+  useEffect(() => {
+    if (conflict) conflictButtonRef.current?.focus();
+  }, [conflict]);
+
+  // Форма пересобрана из свежих данных — фокус на пометке об этом, дальше по полям
+  useEffect(() => {
+    if (refreshedForm) refreshedRef.current?.focus();
+  }, [refreshedForm]);
+
   const datesValid = /^\d{4}-\d{2}-\d{2}$/.test(checkIn) && /^\d{4}-\d{2}-\d{2}$/.test(checkOut) && checkIn < checkOut;
   const nights = datesValid ? nightsBetween(checkIn, checkOut) : 0;
+  const datesChanged = !initial || initial.checkIn !== checkIn || initial.checkOut !== checkOut;
+  const multi = drafts.length > 1;
 
   // Свободные номера на выбранные даты. Ответ хранится вместе с ключом запроса — пока ключ
   // не совпал с текущими датами, показываем «проверяем», а не устаревшие цифры.
@@ -127,6 +289,7 @@ export function BookingForm(props: Props) {
     if (!availabilityKey) return;
     const controller = new AbortController();
     const query = new URLSearchParams({ checkIn, checkOut });
+    // Правка: номера самой заявки с ней не конкурируют (сервер исключает всю заявку)
     if (initial) query.set("excludeId", String(initial.id));
 
     fetch(`/api/admin/availability?${query}`, { signal: controller.signal })
@@ -141,24 +304,105 @@ export function BookingForm(props: Props) {
 
   const roomsAvailability = availability.key === availabilityKey ? availability.rooms : undefined;
   const freeFor = (id: string) => roomsAvailability?.find((r) => r.roomId === id)?.free;
+  /** Сколько номеров категории уже взяли другие номера формы */
+  const takenByOthers = (id: string, key: number) =>
+    drafts.filter((d) => d.key !== key && d.roomId === id).length;
 
-  const stayChanged =
-    !initial ||
-    initial.roomId !== roomId ||
-    initial.checkIn !== checkIn ||
-    initial.checkOut !== checkOut ||
-    initial.guests !== guests ||
-    [...initial.upsellIds].sort().join(",") !== [...upsellIds].sort().join(",");
+  /** Номер не менялся — сумма прежняя; иначе — по текущим ценам (то же правило, что на сервере) */
+  function unchangedSource(draft: RoomDraft): BookingRecord | undefined {
+    const source = sourceRow(draft.rowId);
+    if (!source || datesChanged) return undefined;
+    return source.roomId === draft.roomId &&
+      source.guests === draft.adults + draft.children &&
+      sameServices(source.upsellIds, draft.upsellIds)
+      ? source
+      : undefined;
+  }
 
-  const total = useMemo(() => {
+  function draftTotal(draft: RoomDraft): number | null {
+    const room = catalogRooms.find((r) => r.id === draft.roomId);
     if (!room || nights <= 0) return null;
     return calculateTotal({
       pricePerNight: room.pricePerNight,
       nights,
-      guests,
-      services: services.filter((s) => upsellIds.includes(s.id)),
+      guests: draft.adults + draft.children,
+      services: services.filter((s) => draft.upsellIds.includes(s.id)),
     });
-  }, [room, nights, guests, upsellIds, services]);
+  }
+
+  const priced = drafts.map((draft) => {
+    const kept = unchangedSource(draft);
+    return { kept, total: kept ? kept.totalPrice : draftTotal(draft) };
+  });
+  // Номер без прежней суммы будет пересчитан; убранный номер суммы остальных не меняет
+  const needsReprice = priced.some((p) => p.kept === undefined);
+  const compositionChanged = !initial || drafts.length !== initialRows.length || needsReprice;
+  const grandTotal = priced.every((p) => p.total !== null)
+    ? priced.reduce((sum, p) => sum + (p.total ?? 0), 0)
+    : null;
+  const guestsTotal = drafts.reduce((sum, d) => sum + d.adults + d.children, 0);
+
+  // Номеров категории в форме больше, чем свободно на эти даты, — одной строкой на категорию
+  const shortages =
+    roomsAvailability == null
+      ? []
+      : [...new Set(drafts.map((d) => d.roomId))].flatMap((roomId) => {
+          const need = drafts.filter((d) => d.roomId === roomId).length;
+          const free = freeFor(roomId);
+          return free !== undefined && need > free ? [{ roomId, need, free }] : [];
+        });
+
+  /** «На эти даты свободен 1 из 3» под выбором категории — с учётом других номеров формы */
+  function freeHint(draft: RoomDraft): string | undefined {
+    const room = catalogRooms.find((r) => r.id === draft.roomId);
+    const free = freeFor(draft.roomId);
+    if (free === undefined || !room) return undefined;
+    const others = takenByOthers(draft.roomId, draft.key);
+    const left = free - others;
+    if (left <= 0) return "Свободных номеров этой категории на эти даты не осталось";
+    return `На эти даты ${freeOfLabel(left, room.unitsCount)}${others ? " с учётом других номеров формы" : ""}`;
+  }
+
+  function updateDraft(key: number, patch: Partial<RoomDraft>) {
+    setDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, ...patch } : d)));
+    // Прежний отказ сервера относился к прежнему составу
+    setError(null);
+    setRoomErrors((prev) => {
+      const index = drafts.findIndex((d) => d.key === key);
+      if (!(index in prev)) return prev;
+      const next = { ...prev };
+      delete next[index];
+      return next;
+    });
+  }
+
+  function addRoom() {
+    const key = nextKey.current++;
+    // Новый номер — в первой категории в продаже, где на эти даты ещё есть свободный
+    const active = catalogRooms.filter((r) => r.isActive);
+    const withFree = active.find((r) => {
+      const free = freeFor(r.id);
+      return free === undefined || free - drafts.filter((d) => d.roomId === r.id).length > 0;
+    });
+    const roomId = (withFree ?? active[0] ?? catalogRooms[0])?.id ?? "";
+    setDrafts((prev) => [...prev, { key, roomId, adults: 1, children: 0, childrenUnknown: false, upsellIds: [] }]);
+    setRoomErrors({});
+    setError(null);
+    setAnnouncement(`Добавлен номер ${drafts.length + 1}.`);
+    pendingFocus.current = `booking-room-${key}`;
+  }
+
+  function removeRoom(key: number) {
+    const index = drafts.findIndex((d) => d.key === key);
+    const rest = drafts.filter((d) => d.key !== key);
+    setDrafts(rest);
+    setRoomErrors({});
+    setError(null);
+    setAnnouncement(`Номер ${index + 1} убран. Осталось ${rest.length} ${roomsWord(rest.length)}.`);
+    // Фокус — на следующий номер, а если убрали последний — на «Добавить номер»
+    const next = rest[index];
+    pendingFocus.current = next ? `booking-room-${next.key}` : "add";
+  }
 
   function handleCheckInChange(value: string) {
     setCheckIn(value);
@@ -167,8 +411,18 @@ export function BookingForm(props: Props) {
     if (value !== today && status === "checked_in") setStatus("confirmed");
   }
 
-  function toggleService(id: string) {
-    setUpsellIds((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
+  /** Своя проверка номеров до отправки: хотя бы один гость и не больше вместимости */
+  function localRoomErrors(): Record<number, RoomError> {
+    const errors: Record<number, RoomError> = {};
+    drafts.forEach((draft, index) => {
+      const room = catalogRooms.find((r) => r.id === draft.roomId);
+      const guests = draft.adults + draft.children;
+      if (guests < 1) errors[index] = { message: "Укажите хотя бы одного гостя", field: "adults" };
+      else if (room && guests > room.capacity) {
+        errors[index] = { message: `В этот номер — не больше ${room.capacity}`, field: "adults" };
+      }
+    });
+    return errors;
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -186,19 +440,32 @@ export function BookingForm(props: Props) {
       }
     }
 
+    const local = localRoomErrors();
+    const firstBad = Object.keys(local).map(Number)[0];
+    if (firstBad !== undefined) {
+      setRoomErrors(local);
+      document.getElementById(`booking-adults-${drafts[firstBad].key}`)?.focus();
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
     setContactError(null);
+    setRoomErrors({});
 
-    const stay = {
-      roomId,
+    const body = {
       checkIn,
       checkOut,
-      guests,
-      upsellIds,
       guestName,
       contact,
       contactEmail,
+      rooms: drafts.map((d) => ({
+        ...(d.rowId !== undefined ? { rowId: d.rowId } : {}),
+        roomId: d.roomId,
+        adults: d.adults,
+        children: d.childrenUnknown ? null : d.children,
+        upsellIds: d.upsellIds,
+      })),
     };
 
     try {
@@ -207,12 +474,12 @@ export function BookingForm(props: Props) {
           ? await fetch("/api/admin/bookings", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ ...stay, status, internalNote }),
+              body: JSON.stringify({ ...body, status, internalNote }),
             })
           : await fetch(`/api/admin/bookings/${props.booking.id}`, {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ type: "details", ...stay }),
+              body: JSON.stringify({ type: "details", ...body, expectedVersion }),
             });
 
       if (res.status === 401) {
@@ -221,15 +488,41 @@ export function BookingForm(props: Props) {
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (data?.error === "edit_conflict") {
+          setConflict(true);
+          return;
+        }
         // Ошибку поля показываем у поля, а не общей строкой: «проверьте данные» не говорит,
-        // что именно исправить. Общая строка остаётся для всего остального.
+        // что именно исправить. Отказ по номеру — у этого номера. Общая строка остаётся для
+        // всего остального, в том числе нехватки номеров сразу нескольких категорий.
         const fields = fieldErrors(data);
         if (fields.contact) {
           setContactError(fields.contact);
           document.getElementById("booking-contact")?.focus();
           return;
         }
-        setError(apiErrorMessage(data.error));
+        const refusal = refusalDetails(data);
+        const message = requestRefusal(
+          { rooms: catalogRooms, services },
+          refusal,
+          drafts.length,
+          formatDateRange(checkIn, checkOut)
+        );
+        const index = refusal.roomIndex;
+        if (refusal.error !== "unavailable" && index !== undefined && drafts[index]) {
+          const key = drafts[index].key;
+          const byService = refusal.error === "service_inactive" || refusal.error === "unknown_service";
+          const field: RoomErrorField =
+            refusal.error === "too_many_guests"
+              ? "adults"
+              : byService && document.getElementById(`booking-services-${key}`)
+                ? "services"
+                : "room";
+          setRoomErrors({ [index]: { message, field } });
+          document.getElementById(`booking-${field}-${key}`)?.focus();
+          return;
+        }
+        setError(message);
         return;
       }
 
@@ -246,22 +539,29 @@ export function BookingForm(props: Props) {
     }
   }
 
-  const overCapacity = room ? guests > room.capacity : false;
-  const selectedRoomFree = freeFor(roomId);
-
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+      {refreshedForm && (
+        <p
+          ref={refreshedRef}
+          tabIndex={-1}
+          role="status"
+          className="rounded-xl bg-accent-soft/60 px-4 py-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Данные заявки обновлены: в форме — то, что сохранено сейчас. Повторите правку.
+        </p>
+      )}
       <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
         <h2 className="text-lg font-semibold">Проживание</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="booking-check-in" label="Заезд" hint={checkInLocked ? "Гость уже заехал — дата заезда не меняется" : undefined}>
+          <Field id="booking-check-in" label="Заезд" hint={checkedIn ? "Гость уже заехал — дата заезда не меняется" : undefined}>
             <input
               id="booking-check-in"
               type="date"
               required
               value={checkIn}
               min={props.mode === "create" ? today : undefined}
-              disabled={checkInLocked}
+              disabled={checkedIn}
               onChange={(e) => handleCheckInChange(e.target.value)}
               className={fieldClass}
             />
@@ -277,82 +577,227 @@ export function BookingForm(props: Props) {
               className={fieldClass}
             />
           </Field>
-
-          <Field
-            id="booking-room"
-            label="Номер"
-            hint={
-              !datesValid
-                ? "Выберите даты — покажем свободные номера"
-                : roomsAvailability === undefined
-                  ? "Проверяем свободные номера…"
-                  : roomsAvailability === null
-                    ? "Не удалось проверить свободные номера — сервер проверит при сохранении"
-                    : selectedRoomFree === 0
-                      ? "На эти даты свободных номеров этого типа нет"
-                      : undefined
-            }
-          >
-            <select id="booking-room" value={roomId} onChange={(e) => setRoomId(e.target.value)} className={fieldClass}>
-              {bookableRooms.map((r) => {
-                const free = freeFor(r.id);
-                return (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                    {free !== undefined ? ` — свободно ${free} из ${r.unitsCount}` : ""}
-                  </option>
-                );
-              })}
-            </select>
-          </Field>
-
-          <Field
-            id="booking-guests"
-            label="Гостей"
-            hint={room ? (overCapacity ? `В этот номер — не больше ${room.capacity}` : `До ${room.capacity} в этом номере`) : undefined}
-          >
-            <input
-              id="booking-guests"
-              type="number"
-              required
-              min={1}
-              max={room?.capacity ?? 50}
-              value={guests}
-              onChange={(e) => setGuests(Math.max(1, Number(e.target.value) || 1))}
-              className={fieldClass}
-              aria-invalid={overCapacity || undefined}
-            />
-          </Field>
         </div>
+        <p className="text-xs opacity-60" aria-live="polite">
+          {!datesValid
+            ? "Выберите даты — покажем свободные номера"
+            : roomsAvailability === undefined
+              ? "Проверяем свободные номера…"
+              : roomsAvailability === null
+                ? "Не удалось проверить свободные номера — сервер проверит при сохранении"
+                : null}
+        </p>
       </section>
 
-      {bookableServices.length > 0 && (
-        <fieldset className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-3">
-          <legend className="sr-only">Дополнительные услуги</legend>
-          <h2 className="text-lg font-semibold" aria-hidden="true">
-            Дополнительные услуги
-          </h2>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {bookableServices.map((service) => (
-              <label
-                key={service.id}
-                className="flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm cursor-pointer hover:bg-accent-soft/30 has-[:checked]:border-accent"
-              >
-                <input
-                  type="checkbox"
-                  checked={upsellIds.includes(service.id)}
-                  onChange={() => toggleService(service.id)}
-                  className="mt-0.5 accent-accent"
-                />
-                <span>
-                  <span className="block font-medium">{service.name}</span>
-                  <span className="block text-xs opacity-60">{formatServicePrice(service)}</span>
-                </span>
-              </label>
-            ))}
+      <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4" aria-labelledby="booking-rooms-title">
+        <h2 id="booking-rooms-title" className="text-lg font-semibold">
+          {multi ? `Номера · ${drafts.length}` : "Номер"}
+        </h2>
+
+        <ol className="flex flex-col gap-4">
+          {drafts.map((draft, index) => {
+            const room = catalogRooms.find((r) => r.id === draft.roomId);
+            const source = sourceRow(draft.rowId);
+            // Новую бронь оформляем только на то, что сейчас продаётся. У номера, пришедшего из
+            // заявки, категорию или услугу могли снять с продажи позже — их оставляем в списке,
+            // иначе правка подменила бы состав (сервер проверяет то же самое).
+            const bookableRooms = catalogRooms.filter((r) => r.isActive || r.id === source?.roomId);
+            const bookableServices = services.filter((s) => s.isActive || source?.upsellIds.includes(s.id));
+            const guests = draft.adults + draft.children;
+            const overCapacity = room ? guests > room.capacity : false;
+            const roomError = roomErrors[index];
+            const errorOn = (field: RoomErrorField) => roomError?.field === field;
+            const { kept, total } = priced[index];
+            const titleId = `booking-room-title-${draft.key}`;
+            const errorId = `booking-room-error-${draft.key}`;
+
+            return (
+              <li key={draft.key}>
+                <fieldset
+                  aria-labelledby={titleId}
+                  className={`flex flex-col gap-4 min-w-0 ${multi ? "rounded-xl border border-black/10 p-4" : ""}`}
+                >
+                  <div className={`flex flex-wrap items-center justify-between gap-2 ${multi ? "" : "sr-only"}`}>
+                    <h3 id={titleId} className="font-sans! text-base font-semibold break-words min-w-0">
+                      {multi ? `Номер ${index + 1}` : "Номер"}
+                    </h3>
+                    {multi && !checkedIn && (
+                      <button
+                        type="button"
+                        onClick={() => removeRoom(draft.key)}
+                        aria-label={`Убрать номер ${index + 1}`}
+                        className={`${secondaryButton} text-red-700`}
+                      >
+                        Убрать номер
+                      </button>
+                    )}
+                  </div>
+
+                  <Field
+                    id={`booking-room-${draft.key}`}
+                    label="Категория"
+                    // Выбор на узком экране обрезает подпись — число свободных повторено здесь
+                    hint={freeHint(draft)}
+                  >
+                    <select
+                      id={`booking-room-${draft.key}`}
+                      value={draft.roomId}
+                      onChange={(e) => updateDraft(draft.key, { roomId: e.target.value })}
+                      className={fieldClass}
+                      aria-invalid={errorOn("room") || undefined}
+                      aria-describedby={errorOn("room") ? errorId : undefined}
+                    >
+                      {bookableRooms.map((r) => {
+                        const free = freeFor(r.id);
+                        const left = free === undefined ? undefined : Math.max(0, free - takenByOthers(r.id, draft.key));
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                            {!r.isActive ? " (снята с продажи)" : ""}
+                            {left !== undefined ? ` — ${freeOfLabel(left, r.unitsCount)}` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </Field>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field id={`booking-adults-${draft.key}`} label="Взрослые">
+                      <input
+                        id={`booking-adults-${draft.key}`}
+                        type="number"
+                        inputMode="numeric"
+                        required
+                        min={0}
+                        max={50}
+                        value={draft.adults}
+                        onChange={(e) =>
+                          updateDraft(draft.key, {
+                            adults: Math.min(50, Math.max(0, Math.trunc(Number(e.target.value)) || 0)),
+                            childrenUnknown: false,
+                          })
+                        }
+                        className={fieldClass}
+                        aria-invalid={overCapacity || guests < 1 || undefined}
+                        aria-describedby={`booking-guests-hint-${draft.key}${errorOn("adults") ? ` ${errorId}` : ""}`}
+                      />
+                    </Field>
+                    <Field id={`booking-children-${draft.key}`} label="Дети">
+                      <input
+                        id={`booking-children-${draft.key}`}
+                        type="number"
+                        inputMode="numeric"
+                        required
+                        min={0}
+                        max={50}
+                        value={draft.children}
+                        onChange={(e) =>
+                          updateDraft(draft.key, {
+                            children: Math.min(50, Math.max(0, Math.trunc(Number(e.target.value)) || 0)),
+                            childrenUnknown: false,
+                          })
+                        }
+                        className={fieldClass}
+                        aria-invalid={overCapacity || guests < 1 || undefined}
+                        aria-describedby={`booking-guests-hint-${draft.key}`}
+                      />
+                    </Field>
+                  </div>
+                  <p id={`booking-guests-hint-${draft.key}`} className={`-mt-2 text-xs ${overCapacity ? "text-red-600" : "opacity-60"}`}>
+                    {room ? (overCapacity ? `В этот номер — не больше ${room.capacity}` : `До ${room.capacity} в этом номере`) : null}
+                    {draft.childrenUnknown && " · Сколько из гостей дети, при приёме не записано"}
+                  </p>
+
+                  {bookableServices.length > 0 && (
+                    <ServicesBlock
+                      id={`booking-services-${draft.key}`}
+                      multi={multi}
+                      selected={draft.upsellIds.length}
+                      errorId={errorOn("services") ? errorId : undefined}
+                    >
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {bookableServices.map((service) => (
+                          <label
+                            key={service.id}
+                            className="flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm cursor-pointer hover:bg-accent-soft/30 has-[:checked]:border-accent min-w-0"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={draft.upsellIds.includes(service.id)}
+                              onChange={() =>
+                                updateDraft(draft.key, {
+                                  upsellIds: draft.upsellIds.includes(service.id)
+                                    ? draft.upsellIds.filter((id) => id !== service.id)
+                                    : [...draft.upsellIds, service.id],
+                                })
+                              }
+                              className="mt-0.5 accent-accent"
+                            />
+                            <span className="min-w-0 break-words">
+                              <span className="block font-medium">
+                                {service.name}
+                                {!service.isActive ? " (снята с предложения)" : ""}
+                              </span>
+                              <span className="block text-xs opacity-60">{formatServicePrice(service)}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </ServicesBlock>
+                  )}
+
+                  {roomError && (
+                    <p id={errorId} role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {roomError.message}
+                    </p>
+                  )}
+
+                  {multi && (
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+                      <span className="opacity-70">Сумма номера</span>
+                      <span className="font-medium">
+                        {total !== null ? formatPrice(total) : "—"}
+                        {initial && !kept && total !== null && (
+                          <span className="block text-xs font-normal opacity-60 text-right">по текущим ценам</span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+                </fieldset>
+              </li>
+            );
+          })}
+        </ol>
+
+        {/* Сервер проверяет занятость только у нового или изменённого состава (или дат): правка
+            имени или телефона у заявки, чьи номера пока заняты другими, сохранится */}
+        {shortages.length > 0 && compositionChanged && (
+          <p className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-sm text-amber-900">
+            Не хватает номеров на эти даты:{" "}
+            {shortages
+              .map((s) => `«${catalogRooms.find((r) => r.id === s.roomId)?.name ?? s.roomId}» — в форме ${s.need}, ${freeLabel(s.free)}`)
+              .join("; ")}
+            . Сервер не сохранит {initial ? "заявку" : "бронь"} с таким составом.
+          </p>
+        )}
+
+        {!checkedIn ? (
+          <div>
+            <button type="button" ref={addButtonRef} onClick={addRoom} className={secondaryButton}>
+              + Добавить номер
+            </button>
           </div>
-        </fieldset>
-      )}
+        ) : (
+          initialRows.length > 1 && (
+            <p className="text-xs opacity-60">
+              Гость уже заехал — номера не добавляются и не убираются; категорию, гостей и услуги менять можно.
+            </p>
+          )
+        )}
+        <p className="sr-only" aria-live="polite">
+          {announcement}
+        </p>
+      </section>
 
       <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
         <h2 className="text-lg font-semibold">Гость</h2>
@@ -465,17 +910,44 @@ export function BookingForm(props: Props) {
         </p>
       )}
 
+      {conflict && props.mode === "edit" && (
+        <div role="alert" className="flex flex-col gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-1">
+            <p>{apiErrorMessage("edit_conflict")}</p>
+            {props.refresh?.failed && (
+              <p>Не удалось получить свежие данные. Попробуйте ещё раз или обновите страницу.</p>
+            )}
+          </div>
+          {/* Форма собрана из данных при открытии: свежие берёт карточка и сама пересобирает
+              форму, когда они пришли. До этого ни сохранить, ни закрыть и открыть заново */}
+          <button
+            type="button"
+            ref={conflictButtonRef}
+            onClick={() => props.refresh?.start()}
+            disabled={refreshPending}
+            aria-describedby="booking-conflict-refreshing"
+            className={`${secondaryButton} shrink-0 bg-white text-foreground`}
+          >
+            {refreshPending ? "Обновляем данные…" : "Обновить данные"}
+          </button>
+          <span id="booking-conflict-refreshing" role="status" className="sr-only">
+            {refreshPending ? "Обновляем данные заявки" : ""}
+          </span>
+        </div>
+      )}
+
       <div className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm opacity-60">
-            {initial && !stayChanged ? "Сумма брони" : "Итого"}
-            {nights > 0 && ` · ${nights} ${nightsWord(nights)}, ${guests} ${guestsWord(guests)}`}
+            {initial && !compositionChanged ? "Сумма брони" : "Итого"}
+            {nights > 0 &&
+              ` · ${nights} ${nightsWord(nights)}${multi ? `, ${drafts.length} ${roomsWord(drafts.length)}` : ""}, ${guestsTotal} ${guestsWord(guestsTotal)}`}
           </p>
-          <p className="text-2xl font-semibold font-heading">
-            {initial && !stayChanged ? formatPrice(initial.totalPrice) : total !== null ? formatPrice(total) : "—"}
-          </p>
-          {initial && stayChanged && (
-            <p className="text-xs opacity-60">Сумма будет пересчитана по текущим ценам</p>
+          <p className="text-2xl font-semibold font-heading">{grandTotal !== null ? formatPrice(grandTotal) : "—"}</p>
+          {initial && needsReprice && (
+            <p className="text-xs opacity-60">
+              {multi ? "Изменённые номера будут пересчитаны по текущим ценам" : "Сумма будет пересчитана по текущим ценам"}
+            </p>
           )}
         </div>
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
@@ -483,21 +955,21 @@ export function BookingForm(props: Props) {
             <button
               type="button"
               onClick={props.onCancel}
-              className="rounded-xl border border-black/10 px-5 py-2.5 text-sm hover:bg-accent-soft/60 transition"
+              disabled={refreshPending}
+              className="rounded-xl border border-black/10 px-5 py-2.5 text-sm hover:bg-accent-soft/60 transition disabled:opacity-50"
             >
               Отмена
             </button>
           )}
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || conflict}
             className="rounded-xl bg-accent text-white px-5 py-2.5 text-sm font-medium hover:brightness-110 transition disabled:opacity-60"
           >
             {submitting ? "Сохраняем…" : props.mode === "create" ? "Создать бронь" : "Сохранить изменения"}
           </button>
         </div>
       </div>
-
     </form>
   );
 }

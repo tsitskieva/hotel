@@ -1019,10 +1019,16 @@ export interface GuestRequestPage {
   expired: GuestStatusText;
   /** Заголовок и текст для каждого состояния заявки */
   status: {
-    /** Новая заявка, номер придержан, ответ ожидается в течение срока ответа */
+    /**
+     * Новая заявка, номер придержан, ответ ожидается в течение срока ответа.
+     *
+     * `roomsCount` — сколько номеров в заявке (задача 11, этап 2): 1 — «Номер придержан»,
+     * больше — «Номера придержаны». У заявки из одного номера текст не меняется.
+     */
     pendingHeld: (parts: {
       holdTime: string;
       holdDate: string;
+      roomsCount: number;
     }) => GuestStatusText;
     /**
      * То же, но администратор возьмётся за заявку только в следующем окне обработки —
@@ -1033,14 +1039,20 @@ export interface GuestRequestPage {
       windowStart: string;
       holdTime: string;
       holdDate: string;
+      roomsCount: number;
     }) => GuestStatusText;
     /**
      * Администратор продлил удержание (задача 6) и срок ещё не вышел. Обещание «свяжемся»
      * здесь не повторяется: продлевают обычно после разговора с гостем, и оно бы устарело.
      */
-    pendingExtended: (parts: { holdTime: string; holdDate: string; hotelPhone: string }) => GuestStatusText;
+    pendingExtended: (parts: {
+      holdTime: string;
+      holdDate: string;
+      hotelPhone: string;
+      roomsCount: number;
+    }) => GuestStatusText;
     /** Заявка всё ещё новая, но срок удержания истёк — номер могут занять другие */
-    pendingExpired: (parts: { hotelPhone: string }) => GuestStatusText;
+    pendingExpired: (parts: { hotelPhone: string; roomsCount: number }) => GuestStatusText;
     confirmed: (parts: { checkInDate: string; checkInPolicy: string }) => GuestStatusText;
     checkedIn: (parts: { hotelPhone: string }) => GuestStatusText;
     checkedOut: (parts: { hotelName: string }) => GuestStatusText;
@@ -1143,6 +1155,51 @@ export interface BookingRecord {
    * сам гость, это заявка, а не бронь. Пусто у открытых и у закрытых до задачи 10.
    */
   closedFrom: BookingStatus | null;
+  /**
+   * Номер заявки (задача 11): id первой строки заявки — «якоря». Строка — один номер, заявка —
+   * группа строк с общим requestId. Поля заявки (даты, статус, срок, гость, заметка, моменты)
+   * одинаковы во всех строках и читаются из якоря; своё у строки — категория, гости, дети,
+   * услуги, сумма номера. У заявки из одного номера requestId === id.
+   */
+  requestId: number;
+  /** Сколько из `guests` дети (задача 11). null — не записано: все записи до задачи 11 */
+  children: number | null;
+}
+
+/**
+ * Заявка для списков (список заявок, история гостя) — строка-якорь плюс агрегаты по всем её
+ * номерам (задача 11, этап 2). У заявки из одного номера все агрегаты совпадают с одиночными
+ * полями `BookingRecord` — видимых различий в списке нет.
+ */
+export interface RequestSummary extends BookingRecord {
+  /** Сколько номеров в заявке; 1 — обычная одиночная заявка */
+  roomsCount: number;
+  /** room_id каждого номера по порядку id — для «Стандарт, Люкс» в списке */
+  roomIds: string[];
+  /** Гостей по всей заявке (сумма номеров) — не то же самое, что guests строки-якоря */
+  guestsTotal: number;
+  /** Сумма total_price по всем номерам заявки — не то же самое, что totalPrice строки-якоря */
+  totalPriceSum: number;
+}
+
+/** Номер заявки — то, что у каждой строки своё (задача 11) */
+export interface RequestRoom {
+  roomId: string;
+  /** Всего гостей в номере, дети включительно */
+  guests: number;
+  /** Сколько из них дети; null — не записано (прежнее тело запроса знает только общее число) */
+  children: number | null;
+  upsellIds: string[];
+}
+
+/** Заявка целиком: общие даты и контакты, номера по порядку (номер 1 — строка-якорь) */
+export interface RequestInput {
+  checkIn: string;
+  checkOut: string;
+  rooms: RequestRoom[];
+  guestName: string;
+  contact: string;
+  contactEmail?: string | null;
 }
 
 /** Одно продление удержания. Моменты — UTC «ГГГГ-ММ-ДД ЧЧ:ММ:СС», как `holdUntil` */

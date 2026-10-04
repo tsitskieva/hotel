@@ -45,11 +45,16 @@ const UPCOMING_ARRIVAL_STATUSES: readonly BookingStatus[] = ["pending", "confirm
 /**
  * Сводка по броням гостя одним запросом: без загрузки броней в память.
  * Параметры позиционные — порядок групп статусов здесь и в statsParams обязан совпадать.
+ *
+ * «Обращений» и «Проживаний» — заявки, а не строки-номера (задача 11): заявка на два номера —
+ * одно обращение, иначе гость группы получил бы бейдж «Повторный гость». Статус у всех строк
+ * заявки один, поэтому DISTINCT request_id по условию на статус считает заявки. «Доход» — сумма
+ * строк: она и есть сумма заявок.
  */
 function statsSelect(): string {
   return `SELECT g.*,
-      COUNT(b.id) AS bookings_count,
-      SUM(CASE WHEN b.status IN (${placeholders(STAY_STATUSES)}) THEN 1 ELSE 0 END) AS stays_count,
+      COUNT(DISTINCT b.request_id) AS bookings_count,
+      COUNT(DISTINCT CASE WHEN b.status IN (${placeholders(STAY_STATUSES)}) THEN b.request_id END) AS stays_count,
       SUM(CASE WHEN b.status IN (${placeholders(REVENUE_STATUSES)}) THEN b.total_price ELSE 0 END) AS revenue,
       MAX(b.created_at) AS last_request_at,
       MIN(CASE WHEN b.status IN (${placeholders(UPCOMING_ARRIVAL_STATUSES)}) AND b.check_in >= ? THEN b.check_in END) AS next_check_in
@@ -94,7 +99,7 @@ export function findGuests(
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   // INNER JOIN: гость без единой брони (контакт в брони исправили) в списке не нужен
   const grouped = `${statsSelect()} JOIN bookings b ON b.guest_id = g.id ${where}
-    GROUP BY g.id HAVING COUNT(b.id) > ?`;
+    GROUP BY g.id HAVING COUNT(DISTINCT b.request_id) > ?`;
   const groupedParams = [...statsParams(today), ...params, filters.repeatOnly ? 1 : 0];
 
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${grouped})`).get(...groupedParams) as {

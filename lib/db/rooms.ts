@@ -333,6 +333,8 @@ export function createRoomCategoryDraft(name: string): { id: string } {
 /** Запись, мешающая правке категории: показывается владельцу списком со ссылками */
 export interface ConflictRecord {
   id: number;
+  /** Номер заявки (задача 11): строка — один номер, владельцу показывается номер заявки */
+  requestId: number;
   guestName: string;
   checkIn: string;
   checkOut: string;
@@ -373,7 +375,7 @@ const FEATURE_COLUMN: Record<keyof RoomFeatureFields, string> = {
   text: "feature_text",
 };
 
-const CONFLICT_COLUMNS = "id, guest_name AS guestName, check_in AS checkIn, check_out AS checkOut, guests, status";
+const CONFLICT_COLUMNS = "id, request_id AS requestId, guest_name AS guestName, check_in AS checkIn, check_out AS checkOut, guests, status";
 
 /**
  * Уменьшение числа номеров: сколько их нужно по записям, которые держат номер (правило — только

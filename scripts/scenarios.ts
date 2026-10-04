@@ -112,6 +112,7 @@ async function main() {
   const { hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { db } = await import("@/lib/db");
   const { createBooking, getBookedRanges } = await import("@/lib/db/bookings");
+  const { findRequestIntegrityIssues } = await import("@/lib/db/requestIntegrity");
   const { parseGuestPhone } = await import("@/lib/phone");
   const { calculateTotal, nightsBetween } = await import("@/lib/pricing");
   const { holdUntilForNewRecord, holdsRoom } = await import("@/lib/roomHold");
@@ -209,6 +210,17 @@ async function main() {
     console.log(`Пропущено (номер уже занят): ${skipped.join("; ")}`);
   }
   console.log("Убрать: npm run db:seed -- --reset");
+
+  // Задача 11: удаление по имени снимает записи сценариев целиком, но заявки на несколько номеров
+  // не должны при этом остаться без первого номера или разойтись по строкам
+  const integrity = findRequestIntegrityIssues(db);
+  if (integrity.issues.length > 0 || integrity.emptyRequestIds > 0) {
+    console.error(
+      `Согласованность заявок нарушена: ${integrity.issues.map((i) => `№${i.requestId} ${i.kind}`).join(", ")}; ` +
+        `строк без номера заявки ${integrity.emptyRequestIds}. Проверка: npm run check:requests`
+    );
+    process.exitCode = 1;
+  }
 }
 
 void main();

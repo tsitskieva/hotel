@@ -42,6 +42,13 @@ export interface ChessboardBar {
    * считать это по своим часам — иначе разметка после гидратации разойдётся с серверной.
    */
   holdExpired: boolean;
+  /**
+   * Позиция этой строки среди всех номеров её заявки и их общее число (задача 11, этап 2) —
+   * «номер 2 из 3» в подсказке и для скринридера. total === 1 у обычной одиночной заявки.
+   * Считается из уже полученных `bookings`: у всех строк заявки общие даты, поэтому период
+   * шахматки либо включает их все, либо ни одной — искать в базе отдельно не нужно.
+   */
+  roomPosition: { index: number; total: number };
 }
 
 export interface ChessboardRoomType {
@@ -89,12 +96,29 @@ export function buildChessboard(
   const first = days[0];
   const afterLast = days.length > 0 ? addDay(days[days.length - 1]) : first;
 
+  // Позиция «номер k из N» — по всем переданным строкам заявки разом, а не по одному типу
+  // номера: у заявки могут быть номера разных категорий, и её видно целиком независимо от
+  // фильтра по типу номера на странице (lib/db/bookings.ts возвращает все строки периода).
+  const byRequest = new Map<number, BookingRecord[]>();
+  for (const booking of bookings) {
+    const group = byRequest.get(booking.requestId);
+    if (group) group.push(booking);
+    else byRequest.set(booking.requestId, [booking]);
+  }
+  for (const group of byRequest.values()) group.sort((a, b) => a.id - b.id);
+
+  function roomPositionOf(booking: BookingRecord): { index: number; total: number } {
+    const group = byRequest.get(booking.requestId)!;
+    return { index: group.findIndex((b) => b.id === booking.id) + 1, total: group.length };
+  }
+
   const bars: ChessboardBar[] = bookings
     .filter((b) => CHESSBOARD_STATUSES.includes(b.status))
     .map((booking) => ({
       booking,
       ...effectiveRange(booking),
       holdExpired: requestHoldExpired(booking, now),
+      roomPosition: roomPositionOf(booking),
     }))
     .filter((bar) => bar.start < afterLast && bar.end > first)
     .sort((a, b) => (a.start === b.start ? a.booking.id - b.booking.id : a.start < b.start ? -1 : 1));

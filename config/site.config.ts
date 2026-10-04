@@ -1000,28 +1000,30 @@ export const siteConfig: SiteConfig = {
         body: "Если у вас есть вопросы по поездке, свяжитесь с отелем.",
       },
       status: {
-        pendingHeld: ({ holdTime, holdDate }) => ({
+        // roomsCount — сколько номеров в заявке (задача 11, этап 2): «Номер придержан» при
+        // одном, «Номера придержаны» при нескольких. У заявки из одного номера текст прежний.
+        pendingHeld: ({ holdTime, holdDate, roomsCount }) => ({
           heading: "Заявка на рассмотрении",
           body:
             "Администратор проверит наличие и свяжется с вами по телефону. " +
-            `Номер придержан за вами до ${holdTime}, ${holdDate}.`,
+            `${roomsCount > 1 ? "Номера придержаны" : "Номер придержан"} за вами до ${holdTime}, ${holdDate}.`,
         }),
-        pendingDeferred: ({ replyDate, windowStart, holdTime, holdDate }) => ({
+        pendingDeferred: ({ replyDate, windowStart, holdTime, holdDate, roomsCount }) => ({
           heading: "Заявка на рассмотрении",
           body:
             `Администратор проверит наличие и свяжется с вами по телефону ${replyDate} ` +
-            `после ${windowStart}. Номер придержан за вами до ${holdTime}, ${holdDate}.`,
+            `после ${windowStart}. ${roomsCount > 1 ? "Номера придержаны" : "Номер придержан"} за вами до ${holdTime}, ${holdDate}.`,
         }),
-        pendingExtended: ({ holdTime, holdDate, hotelPhone }) => ({
+        pendingExtended: ({ holdTime, holdDate, hotelPhone, roomsCount }) => ({
           heading: "Заявка на рассмотрении",
           body:
-            `Номер придержан за вами до ${holdTime}, ${holdDate}. ` +
+            `${roomsCount > 1 ? "Номера придержаны" : "Номер придержан"} за вами до ${holdTime}, ${holdDate}. ` +
             `Если решите раньше или появятся вопросы — позвоните нам: ${hotelPhone}.`,
         }),
-        pendingExpired: ({ hotelPhone }) => ({
+        pendingExpired: ({ hotelPhone, roomsCount }) => ({
           heading: "Заявка ещё на рассмотрении",
           body:
-            "Срок, на который номер был придержан за вами, истёк, и сейчас его могут занять " +
+            `Срок, на который ${roomsCount > 1 ? "номера были придержаны" : "номер был придержан"} за вами, истёк, и сейчас ${roomsCount > 1 ? "их" : "его"} могут занять ` +
             "другие гости. Администратор свяжется с вами, как только проверит наличие. " +
             `Если поездка срочная — позвоните нам: ${hotelPhone}.`,
         }),

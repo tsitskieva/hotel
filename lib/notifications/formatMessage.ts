@@ -1,26 +1,58 @@
 import { siteConfig } from "@/config/site.config";
 import { recordNoun } from "@/lib/bookingLifecycle";
+import { getRequestRows } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { fromSqliteTimestamp } from "@/lib/dates";
 import { formatHoldDate, formatHoldTime } from "@/lib/roomHold";
 import { getRoomById } from "@/lib/rooms";
 import type { BookingRecord } from "@/types";
 
-export function formatBookingMessage(booking: BookingRecord): string {
-  const room = getRoomById(booking.roomId);
-  const services = booking.upsellIds.map((id) => getServiceById(id)?.name).filter(Boolean);
+function serviceNamesOf(room: Pick<BookingRecord, "upsellIds">): string[] {
+  return room.upsellIds.map((id) => getServiceById(id)?.name).filter((name): name is string => Boolean(name));
+}
 
-  const lines = [
+/**
+ * Письмо администратору о новой заявке. У заявки из нескольких номеров (задача 11, этап 2) —
+ * строка на каждый номер плюс «Гостей всего» и общая сумма; у одного номера письмо не меняется.
+ */
+export function formatBookingMessage(booking: BookingRecord): string {
+  // Все номера заявки — у одного номера rooms.length === 1
+  const rooms = getRequestRows(booking.requestId);
+
+  const header = [
     `Новая ${recordNoun(booking).toLowerCase()} — ${siteConfig.business.name}`,
     `Гость: ${booking.guestName}`,
     `Телефон: ${booking.contact}`,
-    `Номер: ${room?.name ?? booking.roomId}`,
-    `Даты: ${booking.checkIn} — ${booking.checkOut}`,
-    `Гостей: ${booking.guests}`,
-    `Доп. услуги: ${services.length > 0 ? services.join(", ") : "нет"}`,
-    `Сумма: ${booking.totalPrice.toLocaleString("ru-RU")} ₽`,
-    `Статус: ${booking.status === "confirmed" ? "подтверждено" : "ожидает подтверждения"}`,
   ];
+
+  const lines =
+    rooms.length > 1
+      ? [
+          ...header,
+          `Даты: ${booking.checkIn} — ${booking.checkOut}`,
+          `Номера (${rooms.length}):`,
+          ...rooms.map((room, index) => {
+            const category = getRoomById(room.roomId);
+            const services = serviceNamesOf(room);
+            const servicesPart = services.length > 0 ? services.join(", ") : "нет";
+            return (
+              `  ${index + 1}. ${category?.name ?? room.roomId} — ${room.guests} гостей, ` +
+              `доп. услуги: ${servicesPart} — ${room.totalPrice.toLocaleString("ru-RU")} ₽`
+            );
+          }),
+          `Гостей всего: ${rooms.reduce((sum, room) => sum + room.guests, 0)}`,
+          `Сумма: ${rooms.reduce((sum, room) => sum + room.totalPrice, 0).toLocaleString("ru-RU")} ₽`,
+          `Статус: ${booking.status === "confirmed" ? "подтверждено" : "ожидает подтверждения"}`,
+        ]
+      : [
+          ...header,
+          `Номер: ${getRoomById(booking.roomId)?.name ?? booking.roomId}`,
+          `Даты: ${booking.checkIn} — ${booking.checkOut}`,
+          `Гостей: ${booking.guests}`,
+          `Доп. услуги: ${serviceNamesOf(booking).length > 0 ? serviceNamesOf(booking).join(", ") : "нет"}`,
+          `Сумма: ${booking.totalPrice.toLocaleString("ru-RU")} ₽`,
+          `Статус: ${booking.status === "confirmed" ? "подтверждено" : "ожидает подтверждения"}`,
+        ];
 
   // Срок удержания (раздел 9.1): администратор должен видеть, до какого момента заявка
   // держит номер, ещё до того, как откроет админку.

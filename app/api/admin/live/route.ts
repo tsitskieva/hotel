@@ -17,6 +17,7 @@ export async function GET() {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
+  // roomsCount — сколько номеров в заявке (задача 11, этап 2): тост называет их число
   const recentPending = recentPendingSummaries(RECENT_LIMIT);
   const newestPendingId = latestPendingId();
   const dashboard = getDashboardStats();

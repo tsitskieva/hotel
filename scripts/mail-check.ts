@@ -45,7 +45,7 @@ async function main() {
   process.env.DATABASE_PATH = COPY;
   process.env.MAIL_PREVIEW_DIR = PREVIEW_DIR;
 
-  const { createBooking } = await import("@/lib/db/bookings");
+  const { createBooking, insertRequestRows } = await import("@/lib/db/bookings");
   const { findGuestEmails } = await import("@/lib/db/guestEmails");
   const { hotelToday, shiftDays } = await import("@/lib/dates");
   const { holdUntilForNewRecord } = await import("@/lib/roomHold");
@@ -91,6 +91,57 @@ async function main() {
 
     console.log(`№${booking.id}  ${item.what}`);
     console.log(`   отправка: ${outcome ?? "письма нет"}, записей в истории: ${logged.length}\n`);
+  }
+
+  // Многономерные заявки (задача 11, этап 2) — сайт и админка пока не умеют их создавать,
+  // поэтому заводим напрямую слоем записи этапа 1 (insertRequestRows), в обход ручек.
+  // Категории без детей и услуг — шаблон проверки этого этапа.
+  const multiCategories = getActiveRooms();
+  if (multiCategories.length === 0) {
+    console.log("ПРЕДУПРЕЖДЕНИЕ: нет ни одной категории в продаже — многономерные случаи пропущены.\n");
+  } else {
+    const multiCheckIn = shiftDays(today, 40);
+    const multiCheckOut = shiftDays(multiCheckIn, 3);
+    const multiNights = nightsBetween(multiCheckIn, multiCheckOut);
+
+    function multiRoom(index: number) {
+      const category = multiCategories[index % multiCategories.length];
+      return {
+        roomId: category.id,
+        guests: 2,
+        children: null,
+        upsellIds: [],
+        totalPrice: calculateTotal({ pricePerNight: category.pricePerNight, nights: multiNights, guests: 2, services: [] }),
+      };
+    }
+
+    const multiCases = [
+      { what: "заявка принята — группа на 3 номера", status: "pending" as const, roomsCount: 3 },
+      { what: "бронирование подтверждено — группа на 2 номера", status: "confirmed" as const, roomsCount: 2 },
+    ];
+
+    for (const item of multiCases) {
+      const booking = insertRequestRows(
+        {
+          checkIn: multiCheckIn,
+          checkOut: multiCheckOut,
+          guestName: "Проверка писем — группа",
+          contact: "+7 900 000-00-96",
+          contactEmail: "guest@example.com",
+          status: item.status,
+          source: "admin",
+          internalNote: `Проверочная запись: ${item.what}`,
+          holdUntil: holdUntilForNewRecord(item.status),
+        },
+        Array.from({ length: item.roomsCount }, (_, index) => multiRoom(index))
+      );
+
+      const outcome = await notifyGuestEmail(booking, SITE_URL);
+      const logged = findGuestEmails(booking.requestId);
+
+      console.log(`№${booking.requestId}  ${item.what}`);
+      console.log(`   отправка: ${outcome ?? "письма нет"}, записей в истории: ${logged.length}\n`);
+    }
   }
 
   console.log("Откройте .html из папки писем в браузере — в том числе в мобильной ширине.");

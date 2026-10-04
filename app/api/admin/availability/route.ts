@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { freeUnitsForStay } from "@/lib/availability";
 import { MAX_STAY_NIGHTS } from "@/lib/bookingQuote";
-import { getBookedRanges } from "@/lib/db/bookings";
+import { getBookedRanges, resolveRequestId } from "@/lib/db/bookings";
 import { nightsBetween } from "@/lib/pricing";
 import { getRooms } from "@/lib/rooms";
 
@@ -32,13 +32,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "invalid_dates" }, { status: 400 });
   }
 
+  // Правка заявки: её номера не конкурируют с ней самой. excludeId — любая строка заявки
+  // (задача 11), из занятости исключается вся заявка
+  const excludeRequestId =
+    Number.isInteger(excludeId) && excludeId > 0 ? resolveRequestId(excludeId) : undefined;
+
   const rooms = getRooms().map((room) => ({
     roomId: room.id,
     unitsCount: room.unitsCount,
     free: freeUnitsForStay(
-      getBookedRanges(room.id, {
-        excludeId: Number.isInteger(excludeId) && excludeId > 0 ? excludeId : undefined,
-      }),
+      getBookedRanges(room.id, { excludeRequestId }),
       room.unitsCount,
       checkIn,
       checkOut

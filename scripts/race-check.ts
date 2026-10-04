@@ -8,6 +8,8 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { hashPassword } from "@/lib/auth/password";
 import { hotelToday, shiftDays } from "@/lib/dates";
+import { findRequestIntegrityIssues } from "@/lib/db/requestIntegrity";
+import { requestEditVersion } from "@/lib/requestEditVersion";
 import { roomHoldCondition } from "@/lib/roomHold";
 
 /**
@@ -54,6 +56,18 @@ import { roomHoldCondition } from "@/lib/roomHold";
  * Сервер проверки собирается в свою папку `tmp/race-check/next` (PANORAMA_CHECK_DIST_DIR,
  * next.config.ts): Next 16 не пускает второй `next dev` в ту же папку сборки, а так проверка
  * работает рядом с обычным `npm run dev` и его не трогает.
+ *
+ * Кроме перебронирования проверяется согласованность заявок (задача 11): после всех сценариев
+ * у каждой заявки строки одинаковы по статусу, датам и сроку, у каждой есть первый номер.
+ *
+ * Заявки на несколько номеров (задача 11, этап 3) — через ручки админки, новым телом: ручная
+ * заявка на последние номера, подтверждения и продления заявок, делящих номера, добавление
+ * номера, правка состава с задержанным телом, пара категорий, заявка сверх вместимости; правка
+ * несёт отпечаток заявки, из которой открыта форма, — две правки из одной формы и правка после
+ * чужой правки той же заявки обязаны получить 409 `edit_conflict`. Нужна
+ * категория в продаже с двумя номерами и больше (для пары — ещё одна категория); в данных отеля
+ * без такой сценарий печатает SKIP с причиной, а в конце — число пропусков. На демо-данных
+ * пропусков быть не должно.
  *
  * Параметры: --rounds=N — повторов каждого параллельного сценария (по умолчанию 10).
  */
@@ -220,6 +234,22 @@ function pickRoom(): { id: string; units: number } {
 
 let ROOM = { id: "", units: 0 };
 
+/** Категории в продаже, по возрастанию числа номеров — из room_categories, как читает сервер */
+function activeRooms(): { id: string; units: number; capacity: number }[] {
+  return db
+    .prepare(
+      `SELECT id, units_count AS units, capacity FROM room_categories
+       WHERE status = 'published' AND is_active = 1
+       ORDER BY units_count, sort_order, id`
+    )
+    .all() as { id: string; units: number; capacity: number }[];
+}
+
+/** Категория для заявок на несколько номеров: наименьшая, где номеров не меньше двух */
+let MULTI: { id: string; units: number } | null = null;
+/** Вторая категория для заявки из двух категорий */
+let PAIR: [{ id: string; units: number }, { id: string; units: number }] | null = null;
+
 /** Окна по две ночи через шесть лет, каждое — своё: сценарии не мешают друг другу */
 const BASE = shiftDays(hotelToday(), 6 * 365);
 let windowIndex = 0;
@@ -231,10 +261,10 @@ function nextWindow(): { checkIn: string; checkOut: string; nights: string[] } {
 type Window = ReturnType<typeof nextWindow>;
 
 let phoneSeq = 0;
-function stay(w: Window, name: string) {
+function stay(w: Window, name: string, roomId = ROOM.id) {
   phoneSeq = (phoneSeq + 1) % 100;
   return {
-    roomId: ROOM.id,
+    roomId,
     checkIn: w.checkIn,
     checkOut: w.checkOut,
     guests: 1,
@@ -264,31 +294,129 @@ async function expiredRequest(w: Window, name: string): Promise<number> {
   return id;
 }
 
-function holders(night: string): number {
+function holders(night: string, roomId = ROOM.id): number {
   const hold = roomHoldCondition(new Date());
   return (
     db
       .prepare(
         `SELECT COUNT(*) AS n FROM bookings WHERE room_id = ? AND check_in <= ? AND check_out > ? AND ${hold.sql}`
       )
-      .get(ROOM.id, night, night, ...hold.params) as { n: number }
+      .get(roomId, night, night, ...hold.params) as { n: number }
   ).n;
+}
+
+/** Тело заявки новым видом: номера списком (задача 11) */
+function roomsBody(w: Window, name: string, roomIds: string[]) {
+  const { checkIn, checkOut, guestName, contact } = stay(w, name);
+  return { checkIn, checkOut, guestName, contact, rooms: roomIds.map((roomId) => ({ roomId, adults: 1, children: 0, upsellIds: [] })) };
+}
+
+/** Ручная заявка на несколько номеров через ручку админки; id — номер заявки */
+async function createRequestOf(status: "pending" | "confirmed", w: Window, name: string, roomIds: string[]): Promise<number> {
+  const r = await request("POST", "/api/admin/bookings", { ...roomsBody(w, name, roomIds), status });
+  const booking = r.json.booking as { id: number } | undefined;
+  if (r.status !== 201 || !booking) {
+    throw new Error(`Подготовка: не создана заявка «${name}» (${r.status} ${JSON.stringify(r.json)})`);
+  }
+  return booking.id;
+}
+
+/** Занять `count` номеров категории в окне подтверждёнными бронями */
+async function fillCategory(w: Window, roomId: string, count: number): Promise<void> {
+  for (let i = 0; i < count; i++) {
+    const r = await request("POST", "/api/admin/bookings", { ...stay(w, `занято ${i + 1}`, roomId), status: "confirmed" });
+    if (r.status !== 201) throw new Error(`Подготовка: не занят номер ${roomId} (${r.status} ${JSON.stringify(r.json)})`);
+  }
+}
+
+/** Строки заявки по порядку: id и категория — для тела правки с rowId */
+function requestRows(requestId: number): { id: number; room_id: string }[] {
+  return db.prepare("SELECT id, room_id FROM bookings WHERE request_id = ? ORDER BY id").all(requestId) as {
+    id: number;
+    room_id: string;
+  }[];
+}
+
+/**
+ * Отпечаток заявки, как его берёт только что открытая форма «Изменить данные» (задача 11, этап 3):
+ * без него новое тело правки не пройдёт разбор, и сценарий молча стал бы пустым
+ */
+function editVersion(requestId: number) {
+  const rows = db
+    .prepare(
+      `SELECT id, room_id, guests, children, upsell_ids, check_in, check_out, guest_name, contact, contact_email
+       FROM bookings WHERE request_id = ? ORDER BY id`
+    )
+    .all(requestId) as {
+    id: number;
+    room_id: string;
+    guests: number;
+    children: number | null;
+    upsell_ids: string;
+    check_in: string;
+    check_out: string;
+    guest_name: string;
+    contact: string;
+    contact_email: string | null;
+  }[];
+  const [anchor] = rows;
+  return requestEditVersion(
+    {
+      checkIn: anchor.check_in,
+      checkOut: anchor.check_out,
+      guestName: anchor.guest_name,
+      contact: anchor.contact,
+      contactEmail: anchor.contact_email,
+    },
+    rows.map((row) => ({
+      id: row.id,
+      roomId: row.room_id,
+      guests: row.guests,
+      children: row.children,
+      upsellIds: JSON.parse(row.upsell_ids) as string[],
+    }))
+  );
+}
+
+/** Правка заявки новым телом: её номера как есть (по одному взрослому), отпечаток — сейчас */
+function compositionEdit(requestId: number, w: Window, guestName: string, extraRoomIds: string[] = []) {
+  return {
+    type: "details",
+    ...roomsBody(w, guestName, []),
+    expectedVersion: editVersion(requestId),
+    rooms: [
+      ...requestRows(requestId).map((row) => ({ rowId: row.id, roomId: row.room_id, adults: 1, children: 0, upsellIds: [] })),
+      ...extraRoomIds.map((roomId) => ({ roomId, adults: 1, children: 0, upsellIds: [] })),
+    ],
+  };
+}
+
+function expireRequest(requestId: number): void {
+  db.prepare("UPDATE bookings SET hold_until = ? WHERE request_id = ?").run(EXPIRED, requestId);
 }
 
 // ── Учёт результатов ──────────────────────────────────────────────────────────
 
 const failures: string[] = [];
 
-function checkWindow(scenario: string, w: Window): boolean {
+function checkWindow(scenario: string, w: Window, categories: { id: string; units: number }[] = [ROOM]): boolean {
   let ok = true;
-  for (const night of w.nights) {
-    const n = holders(night);
-    if (n > ROOM.units) {
-      ok = false;
-      failures.push(`${scenario}: в ночь ${night} номер держат ${n} записей при ${ROOM.units} номерах`);
+  for (const category of categories) {
+    for (const night of w.nights) {
+      const n = holders(night, category.id);
+      if (n > category.units) {
+        ok = false;
+        failures.push(`${scenario}: в ночь ${night} номера «${category.id}» держат ${n} записей при ${category.units} номерах`);
+      }
     }
   }
   return ok;
+}
+
+const skipped: string[] = [];
+function skip(name: string, reason: string): void {
+  skipped.push(name);
+  console.log(`  SKIP  ${name}: ${reason}`);
 }
 
 function expectStatus(scenario: string, what: string, r: Reply, status: number): void {
@@ -304,6 +432,11 @@ const extendBody = (expectedHoldUntil: string | null) => ({
   expectedHoldUntil,
 });
 const guestBody = (w: Window, name: string) => stay(w, name);
+/** То же самое новым телом (задача 11): номера списком, ровно один */
+function guestRoomsBody(w: Window, name: string) {
+  const { roomId, guests, upsellIds, ...rest } = stay(w, name);
+  return { ...rest, rooms: [{ roomId, adults: guests, children: 0, upsellIds }] };
+}
 
 // ── Сценарии ─────────────────────────────────────────────────────────────────
 
@@ -862,6 +995,246 @@ async function newCategoryAmenities(row: { id: string; slug: string }): Promise<
   console.log(`  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: создание ${created.status}, выбор ${chosen.status}, удаление выбранного ${blocked.status}, снятого ${removed.status}`);
 }
 
+interface Call {
+  method: string;
+  url: string;
+  body: unknown;
+}
+
+/**
+ * Как parallel, но окно готовит сам сценарий (занимает нужные категории) и проверка
+ * перебронирования — по его категориям. Ровно один победитель в каждом раунде: запросы
+ * сценариев вместе просят больше номеров, чем свободно.
+ *
+ * Запросы уходят заголовками заранее, тела — в одном такте, по очереди, в каждом втором раунде
+ * в обратном порядке. Иначе у ручек разная дорога до записи (ручка админки сначала проверяет
+ * сессию), и одна сторона выигрывала бы всегда — путь, где побеждает другая, не проверялся бы.
+ */
+async function parallelOwn(
+  name: string,
+  categories: { id: string; units: number }[],
+  round: (w: Window) => Promise<Call[]>,
+  /** Своя проверка раунда после ответов (в порядке сценария): текст провала или null */
+  verify?: (replies: Reply[]) => string | null
+): Promise<void> {
+  let ok = true;
+  let successes = 0;
+  const outcomes = new Map<string, number>();
+  for (let i = 0; i < ROUNDS; i++) {
+    const w = nextWindow();
+    const calls = (await round(w)).map((call) => delayedRequest(call.method, call.url, call.body));
+    await sleep(300);
+    // Каждый второй раунд тела уходят в обратном порядке; в сводке — статусы в порядке
+    // сценария, чтобы было видно, кто из них побеждал
+    const order = calls.map((_, index) => index);
+    if (i % 2) order.reverse();
+    const pending = order.map((index) => calls[index].send());
+    const sent = await Promise.all(pending);
+    const replies = calls.map((_, index) => sent[order.indexOf(index)]);
+    const won = replies.filter((r) => r.status < 300).length;
+    successes += won;
+    const key = replies.map((r) => r.status).join(" / ");
+    outcomes.set(key, (outcomes.get(key) ?? 0) + 1);
+    if (won !== 1) {
+      ok = false;
+      failures.push(`${name}: прошло запросов ${won} (${key}) — ожидался ровно один`);
+    }
+    if (!checkWindow(name, w, categories)) ok = false;
+    const problem = verify?.(replies);
+    if (problem) {
+      ok = false;
+      failures.push(`${name}: ${problem}`);
+    }
+  }
+  if (successes === 0) {
+    ok = false;
+    failures.push(`${name}: ни один запрос не прошёл — проверка пустая, подготовка сломана`);
+  }
+  const summary = [...outcomes].map(([k, n]) => `${n}×(${k})`).join(", ");
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: ${summary}`);
+}
+
+/**
+ * Правка состава, пока тело идёт по сети (задача 11, этап 3): форма открыта сейчас (отпечаток
+ * свежий) и переносит заявку на два номера на даты, где их пока ровно два свободных; пока тело
+ * идёт, один из них занимает другая бронь. Обязан быть отказ по занятости (`unavailable`), а не
+ * заявка поверх чужой брони: занятость проверяется после чтения тела, в одной транзакции с
+ * записью. Отпечаток здесь не мешает — заявку никто не менял, — поэтому проверяется именно
+ * занятость.
+ */
+async function stalledComposition(): Promise<void> {
+  const name = "Правка состава с задержанным телом";
+  if (!MULTI) return skip(name, "нет категории в продаже с двумя номерами и больше");
+  const M = MULTI;
+  const here = nextWindow();
+  const there = nextWindow();
+  const y = await createRequestOf("confirmed", here, "Y", [M.id, M.id]);
+  await fillCategory(there, M.id, M.units - 2);
+
+  const a = delayedRequest("PATCH", `/api/admin/bookings/${y}`, compositionEdit(y, there, "Y"));
+  await sleep(700);
+  expectStatus(
+    name,
+    "свободный номер другому",
+    await request("POST", "/api/admin/bookings", { ...roomsBody(there, "C", [M.id]), status: "confirmed" }),
+    201
+  );
+  const result = await a.send();
+  let ok = checkWindow(name, here, [M]) && checkWindow(name, there, [M]);
+  if (result.status !== 409 || result.json.error !== "unavailable") {
+    ok = false;
+    failures.push(`${name}: задержанная правка ответила ${result.status} ${String(result.json.error)}, ожидался 409 unavailable`);
+  }
+  const stayed = db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE request_id = ? AND check_in = ?").get(y, here.checkIn) as { n: number };
+  if (stayed.n !== 2) {
+    ok = false;
+    failures.push(`${name}: у заявки на прежних датах ${stayed.n} номеров из 2`);
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: ответ ${result.status}${result.json.error ? ` ${result.json.error}` : ""}`);
+}
+
+/**
+ * Правка из формы, открытой до чужой правки той же заявки, пока тело идёт по сети (задача 11,
+ * этап 3): отпечаток сверяется с тем, что лежит в базе к моменту записи, а не к моменту, когда
+ * пришли заголовки. Обязан быть 409 `edit_conflict`, и данные чужой правки целы.
+ */
+async function stalledStaleForm(): Promise<void> {
+  const name = "Правка из устаревшей формы с задержанным телом";
+  if (!MULTI) return skip(name, "нет категории в продаже с двумя номерами и больше");
+  const M = MULTI;
+  const w = nextWindow();
+  const y = await createRequestOf("confirmed", w, "Y", [M.id]);
+
+  const a = delayedRequest("PATCH", `/api/admin/bookings/${y}`, compositionEdit(y, w, "Y, имя из первого окна"));
+  await sleep(700);
+  expectStatus(name, "второе окно добавило номер", await request("PATCH", `/api/admin/bookings/${y}`, compositionEdit(y, w, "Y", [M.id])), 200);
+  const result = await a.send();
+  let ok = checkWindow(name, w, [M]);
+  if (result.status !== 409 || result.json.error !== "edit_conflict") {
+    ok = false;
+    failures.push(`${name}: задержанная правка ответила ${result.status} ${String(result.json.error)}, ожидался 409 edit_conflict`);
+  }
+  const rows = db.prepare("SELECT guest_name FROM bookings WHERE request_id = ?").all(y) as { guest_name: string }[];
+  if (rows.length !== 2 || rows.some((row) => row.guest_name.endsWith("Y, имя из первого окна"))) {
+    ok = false;
+    failures.push(`${name}: правка второго окна затёрта — номеров ${rows.length}, имена ${rows.map((r) => r.guest_name).join(", ")}`);
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: ответ ${result.status}${result.json.error ? ` ${result.json.error}` : ""}`);
+}
+
+async function multiRoomScenarios(): Promise<void> {
+  if (!MULTI) {
+    for (const name of [
+      "Ручная заявка на 2 номера ∥ заявка с сайта",
+      "Подтверждение двух заявок, делящих номера",
+      "Добавление номера ∥ заявка с сайта",
+      "Продление заявки на 2 номера ∥ подтверждение другой",
+      "Две правки из одной открытой формы",
+    ]) {
+      skip(name, "нет категории в продаже с двумя номерами и больше");
+    }
+  } else {
+    const M = MULTI;
+    await parallelOwn("Ручная заявка на 2 номера ∥ заявка с сайта", [M], async (w) => {
+      await fillCategory(w, M.id, M.units - 2);
+      return [
+        { method: "POST", url: "/api/admin/bookings", body: { ...roomsBody(w, "группа", [M.id, M.id]), status: "confirmed" } },
+        { method: "POST", url: "/api/bookings", body: stay(w, "гость", M.id) },
+      ];
+    });
+    await parallelOwn("Подтверждение двух заявок, делящих номера", [M], async (w) => {
+      await fillCategory(w, M.id, M.units - 2);
+      const a = await createRequestOf("pending", w, "A", [M.id, M.id]);
+      expireRequest(a);
+      const b = await createRequestOf("pending", w, "B", [M.id, M.id]);
+      expireRequest(b);
+      return [
+        { method: "PATCH", url: `/api/admin/bookings/${a}`, body: { type: "status", status: "confirmed" } },
+        { method: "PATCH", url: `/api/admin/bookings/${b}`, body: { type: "status", status: "confirmed" } },
+      ];
+    });
+    await parallelOwn("Добавление номера ∥ заявка с сайта", [M], async (w) => {
+      await fillCategory(w, M.id, M.units - 2);
+      const r = await createRequestOf("confirmed", w, "R", [M.id]);
+      return [
+        { method: "PATCH", url: `/api/admin/bookings/${r}`, body: compositionEdit(r, w, "R", [M.id]) },
+        { method: "POST", url: "/api/bookings", body: stay(w, "гость", M.id) },
+      ];
+    });
+    await parallelOwn("Продление заявки на 2 номера ∥ подтверждение другой", [M], async (w) => {
+      await fillCategory(w, M.id, M.units - 2);
+      const a = await createRequestOf("pending", w, "A", [M.id, M.id]);
+      expireRequest(a);
+      const b = await createRequestOf("pending", w, "B", [M.id, M.id]);
+      expireRequest(b);
+      return [
+        { method: "PATCH", url: `/api/admin/bookings/${a}`, body: extendBody(EXPIRED) },
+        { method: "PATCH", url: `/api/admin/bookings/${b}`, body: { type: "status", status: "confirmed" } },
+      ];
+    });
+  }
+
+  if (MULTI) {
+    // Два окна открыли форму одной заявки и сохраняют одновременно: одно добавляет номер,
+    // другое правит имя. Сохраниться обязано ровно одно; второе — 409 edit_conflict, и в базе
+    // ровно то, что сохранил победитель, а не смесь
+    const M = MULTI;
+    let y = 0;
+    await parallelOwn(
+      "Две правки из одной открытой формы",
+      [M],
+      async (w) => {
+        y = await createRequestOf("confirmed", w, "Y", [M.id]);
+        return [
+          { method: "PATCH", url: `/api/admin/bookings/${y}`, body: compositionEdit(y, w, "Y", [M.id]) },
+          { method: "PATCH", url: `/api/admin/bookings/${y}`, body: compositionEdit(y, w, "Y, имя поправлено") },
+        ];
+      },
+      (replies) => {
+        const loser = replies.find((r) => r.status >= 300);
+        if (loser && (loser.status !== 409 || loser.json.error !== "edit_conflict")) {
+          return `проигравшая правка ответила ${loser.status} ${String(loser.json.error)}, ожидался 409 edit_conflict`;
+        }
+        const rows = db.prepare("SELECT guest_name FROM bookings WHERE request_id = ?").all(y) as { guest_name: string }[];
+        const addWon = replies[0].status < 300;
+        // stay() приписывает к имени «Проверка гонки: »
+        const expected = addWon ? { n: 2, name: "Проверка гонки: Y" } : { n: 1, name: "Проверка гонки: Y, имя поправлено" };
+        return rows.length === expected.n && rows.every((row) => row.guest_name === expected.name)
+          ? null
+          : `в базе не то, что сохранил победитель: номеров ${rows.length}, имена ${rows.map((r) => r.guest_name).join(", ")}`;
+      }
+    );
+  }
+
+  const pairName = "Заявка из двух категорий на последние номера ∥ заявка с сайта";
+  if (!PAIR) {
+    skip(pairName, "в продаже меньше двух категорий");
+  } else {
+    const [P, Q] = PAIR;
+    await parallelOwn(pairName, [P, Q], async (w) => {
+      await fillCategory(w, P.id, P.units - 1);
+      await fillCategory(w, Q.id, Q.units - 1);
+      return [
+        { method: "POST", url: "/api/admin/bookings", body: { ...roomsBody(w, "пара", [P.id, Q.id]), status: "confirmed" } },
+        { method: "POST", url: "/api/bookings", body: stay(w, "гость", Q.id) },
+      ];
+    });
+  }
+
+  // Найдено на этапе 1: у заявки гостей больше, чем теперь вмещает категория, — подтверждение
+  // останавливалось на вместимости и занятость не проверяло
+  await parallelOwn("Подтверждение заявки сверх вместимости ∥ заявка с сайта", [ROOM], async (w) => {
+    await fillAllButOne(w);
+    const b = await expiredRequest(w, "B, гостей больше вместимости");
+    const capacity = activeRooms().find((r) => r.id === ROOM.id)!.capacity;
+    db.prepare("UPDATE bookings SET guests = ? WHERE request_id = ?").run(capacity + 1, b);
+    return [
+      { method: "POST", url: "/api/bookings", body: guestBody(w, "гость") },
+      { method: "PATCH", url: `/api/admin/bookings/${b}`, body: { type: "status", status: "confirmed" } },
+    ];
+  });
+}
+
 // ── Запуск ───────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -887,9 +1260,17 @@ async function main() {
     hashPassword(ADMIN.password)
   );
   ROOM = pickRoom();
+  const categories = activeRooms();
+  MULTI = categories.find((r) => r.units >= 2) ?? null;
+  const second = categories.find((r) => r.id !== MULTI?.id);
+  PAIR = MULTI && second ? [MULTI, second] : categories.length >= 2 ? [categories[0], categories[1]] : null;
 
   console.log(`Копия базы: ${COPY}`);
   console.log(`Категория: ${ROOM.id}, номеров: ${ROOM.units}; повторов параллельных сценариев: ${ROUNDS}`);
+  console.log(
+    `Несколько номеров: ${MULTI ? `${MULTI.id} (${MULTI.units})` : "нет категории с 2+ номерами"}; ` +
+      `пара: ${PAIR ? PAIR.map((r) => `${r.id} (${r.units})`).join(" + ") : "нет"}`
+  );
   console.log("Поднимаю сервер проверки…");
   await startServer();
 
@@ -907,6 +1288,8 @@ async function main() {
   await stalledConfirm();
   await stalledDetails();
   await stalledDecline();
+  await stalledComposition();
+  await stalledStaleForm();
 
   console.log("\nПараллельные запросы на последний номер:");
   await parallel("Продление ∥ подтверждение", async (w) => {
@@ -921,6 +1304,13 @@ async function main() {
     const b = await expiredRequest(w, "B");
     return [
       () => request("POST", "/api/bookings", guestBody(w, "гость")),
+      () => request("PATCH", `/api/admin/bookings/${b}`, { type: "status", status: "confirmed" }),
+    ];
+  });
+  await parallel("Заявка с сайта новым телом ∥ подтверждение", async (w) => {
+    const b = await expiredRequest(w, "B");
+    return [
+      () => request("POST", "/api/bookings", guestRoomsBody(w, "гость, новое тело")),
       () => request("PATCH", `/api/admin/bookings/${b}`, { type: "status", status: "confirmed" }),
     ];
   });
@@ -949,6 +1339,19 @@ async function main() {
   await serviceDeletion();
   await newServicePages();
 
+  console.log("\nЗаявки на несколько номеров через ручки админки:");
+  await multiRoomScenarios();
+
+  const integrity = findRequestIntegrityIssues(db);
+  const integrityOk = integrity.issues.length === 0 && integrity.emptyRequestIds === 0;
+  if (!integrityOk) {
+    failures.push(
+      `Согласованность заявок: нарушений ${integrity.issues.length}, строк без номера заявки ${integrity.emptyRequestIds}`
+    );
+  }
+  console.log(`\n  ${integrityOk ? "PASS" : "FAIL"}  Согласованность заявок`);
+
+  console.log(`\nПропущено сценариев: ${skipped.length}${skipped.length ? ` (${skipped.join("; ")})` : ""}`);
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ — ${failures.length}:`);
     for (const f of failures) console.log(`  • ${f}`);

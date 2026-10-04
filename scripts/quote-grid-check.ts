@@ -53,6 +53,16 @@ import path from "node:path";
  *
  * --withdraw=<roomId> снимает категорию с продажи в копии — чтобы сетка проверяла и отказ
  * `room_inactive`. Цену и описание категории не трогает.
+ *
+ * --multi (задача 11) дописывает после сетки заявки на несколько номеров — `quoteRequest`:
+ * - k номеров одной категории (k = 1…units+1) по тем же заездам и ночам, по одному гостю;
+ * - пары разных категорий по одному номеру — «всё или ничего».
+ * Эталон независим от проверки нескольких номеров: те же номера по одному, подряд — одиночная
+ * проверка (`quoteStay`, её доказывает сетка выше) и сырая вставка занятого номера в копию,
+ * после клетки откат. Заявка принимается ровно тогда, когда принялся бы каждый номер по очереди;
+ * сумма заявки = сумма одиночных расчётов; у одной категории совпадает и код отказа. Расхождение
+ * роняет скрипт (код 1), как и пустая проверка (нет ни одной принятой заявки на 2+ номера или ни
+ * одного отказа, когда свободно меньше, чем нужно, но больше нуля). Без флага вывод прежний.
  */
 
 function arg(name: string): string | undefined {
@@ -72,6 +82,7 @@ if (Number.isNaN(now.getTime())) {
 }
 
 const withdraw = arg("withdraw");
+const multi = process.argv.includes("--multi");
 
 // Путь считается здесь, а не берётся из lib/db/path.ts: тот читает DATABASE_PATH при загрузке,
 // а модули базы должны загрузиться уже с путём к копии
@@ -180,7 +191,7 @@ async function main() {
   process.env.DATABASE_PATH = COPY;
 
   // Модули базы — только после подмены пути: при загрузке lib/db открывает соединение
-  const { quoteStay } = await import("@/lib/bookingQuote");
+  const { quoteRequest, quoteStay } = await import("@/lib/bookingQuote");
   const { BOOKING_STATUSES } = await import("@/lib/bookingLifecycle");
   const { hotelDateOf, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
   const { db } = await import("@/lib/db");
@@ -291,6 +302,104 @@ async function main() {
             lines.push(`${room.id} ${checkIn} ${nights}n ${guests}g ${quote.ok ? `ok ${quote.totalPrice}` : kind}`);
           }
         }
+      }
+    }
+
+    // ── Заявки на несколько номеров (--multi) ─────────────────────────────────
+    if (multi) {
+      const holdRoom = db.prepare(
+        `INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact,
+           total_price, status, source, internal_note, guest_id, created_at, hold_until)
+         VALUES (?, ?, ?, 1, '[]', 'Эталон сетки', '+7 900 000-90-03', 1, 'confirmed', 'admin', '', NULL,
+           '2000-01-01 00:00:00', NULL)`
+      );
+      type Answer = { ok: true; total: number } | { ok: false; error: string };
+      /** Номера по одному, подряд: одиночная проверка и занятый номер в копии; после — откат */
+      const reference = (roomIds: string[], checkIn: string, checkOut: string): Answer => {
+        db.exec("SAVEPOINT reference");
+        try {
+          let total = 0;
+          for (const roomId of roomIds) {
+            const quote = quoteStay({ roomId, checkIn, checkOut, guests: 1, upsellIds: [] }, { notBefore: today, now });
+            if (!quote.ok) return { ok: false, error: quote.error };
+            total += quote.totalPrice;
+            holdRoom.run(roomId, checkIn, checkOut);
+          }
+          return { ok: true, total };
+        } finally {
+          db.exec("ROLLBACK TO reference; RELEASE reference");
+        }
+      };
+      const ask = (roomIds: string[], checkIn: string, checkOut: string): Answer => {
+        const quote = quoteRequest(
+          { checkIn, checkOut, rooms: roomIds.map((roomId) => ({ roomId, guests: 1, upsellIds: [] })) },
+          { notBefore: today, now }
+        );
+        return quote.ok ? { ok: true, total: quote.totalPrice } : { ok: false, error: quote.error };
+      };
+      const show = (answer: Answer) => (answer.ok ? `ok ${answer.total}` : answer.error);
+
+      const multiFailures: string[] = [];
+      let acceptedMulti = 0;
+      let partialRefusals = 0;
+      const eligible = rooms.filter((room) => room.unitsCount > 0);
+
+      for (const room of eligible) {
+        for (let offset = FIRST_OFFSET; offset <= LAST_OFFSET; offset++) {
+          const checkIn = day(offset);
+          for (const nights of NIGHTS) {
+            const checkOut = shiftDays(checkIn, nights);
+            for (let k = 1; k <= room.unitsCount + 1; k++) {
+              const ids = Array.from({ length: k }, () => room.id);
+              const got = ask(ids, checkIn, checkOut);
+              const want = reference(ids, checkIn, checkOut);
+              lines.push(`multi ${room.id}×${k} ${checkIn} ${nights}n ${show(got)}`);
+              if (show(got) !== show(want)) {
+                multiFailures.push(`${room.id}×${k} ${checkIn} ${nights}n: заявка ${show(got)}, по одному ${show(want)}`);
+              }
+              if (got.ok && k >= 2) acceptedMulti++;
+              if (!got.ok && got.error === "unavailable" && k >= 2 && reference(ids.slice(0, 1), checkIn, checkOut).ok) {
+                partialRefusals++;
+              }
+            }
+          }
+        }
+      }
+
+      for (const first of eligible) {
+        for (const second of eligible) {
+          if (first.id === second.id) continue;
+          for (let offset = FIRST_OFFSET; offset <= LAST_OFFSET; offset++) {
+            const checkIn = day(offset);
+            for (const nights of NIGHTS) {
+              const checkOut = shiftDays(checkIn, nights);
+              const ids = [first.id, second.id];
+              const got = ask(ids, checkIn, checkOut);
+              const want = reference(ids, checkIn, checkOut);
+              lines.push(`pair ${first.id}+${second.id} ${checkIn} ${nights}n ${show(got)}`);
+              // Код отказа у пары может отличаться законно: заявка сначала проверяет все номера
+              // без занятости, потом занятость; по одному — номер целиком. Сравниваются
+              // «принять или отказать» и сумма.
+              if (got.ok !== want.ok || (got.ok && want.ok && got.total !== want.total)) {
+                multiFailures.push(`${first.id}+${second.id} ${checkIn} ${nights}n: заявка ${show(got)}, по одному ${show(want)}`);
+              }
+            }
+          }
+        }
+      }
+
+      console.error(
+        `Заявки на несколько номеров: принятых на 2+ номера ${acceptedMulti}, ` +
+          `отказов «нужно больше, чем свободно» ${partialRefusals}, расхождений с эталоном ${multiFailures.length}.`
+      );
+      if (multiFailures.length > 0) {
+        console.error(`Заявки на несколько номеров расходятся с эталоном (${multiFailures.length}), первые:`);
+        for (const failure of multiFailures.slice(0, 20)) console.error(`  ${failure}`);
+        process.exitCode = 1;
+      }
+      if (rooms.some((room) => room.isActive && room.unitsCount >= 2) && (acceptedMulti === 0 || partialRefusals === 0)) {
+        console.error("Проверка нескольких номеров пустая: нет принятых заявок на 2+ номера или частичных отказов.");
+        process.exitCode = 1;
       }
     }
 

@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { siteConfig } from "@/config/site.config";
 import { getBookingMode } from "@/lib/bookingMode";
-import { quoteStay, stayErrorStatus } from "@/lib/bookingQuote";
+import { stayErrorStatus } from "@/lib/bookingQuote";
 import { responseTimeLabel } from "@/components/booking/formatting";
-import { createBooking } from "@/lib/db/bookings";
 import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
 import {
   RESPONSE_HOURS,
@@ -14,8 +13,9 @@ import {
 } from "@/lib/roomHold";
 import type { RequestHold } from "@/lib/roomHold";
 import { notifyGuestEmail, notifyNewBooking, withinGuestBudget } from "@/lib/notifications";
+import { createRequest } from "@/lib/requestWrites";
 import { resolveSiteUrl } from "@/lib/siteUrl";
-import { guestBookingInputSchema } from "@/lib/validation";
+import { parseGuestRequest } from "@/lib/validation";
 
 /**
  * Даты в сообщении гостю. `timeZone: "UTC"` обязателен: `new Date("2026-09-21")` — это
@@ -62,20 +62,15 @@ function requestMessage(hold: RequestHold, id: number, now: Date): string {
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const parsed = guestBookingInputSchema.safeParse(body);
+  // Прежнее тело (один номер) или новое с `rooms` — lib/validation.ts; на этапе 1 задачи 11
+  // номер в заявке ровно один
+  const parsed = parseGuestRequest(body);
 
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
 
   const input = parsed.data;
-
-  // Та же проверка, что при ручном создании брони в админке: номер, услуги, даты,
-  // вместимость номера и свободные номера типа по каждой ночи.
-  const quote = quoteStay(input, { notBefore: hotelToday() });
-  if (!quote.ok) {
-    return NextResponse.json({ error: quote.error }, { status: stayErrorStatus(quote.error) });
-  }
 
   const mode = getBookingMode();
   const status = mode === "instant" ? "confirmed" : "pending";
@@ -85,13 +80,22 @@ export async function POST(request: NextRequest) {
   const now = new Date();
   const hold = status === "pending" ? computeRequestHold(now) : null;
 
-  const booking = createBooking({
-    ...input,
-    totalPrice: quote.totalPrice,
-    status,
-    source: "guest",
-    holdUntil: hold ? toSqliteTimestamp(hold.until) : null,
-  });
+  // Та же проверка, что при ручном создании брони в админке: номер, услуги, даты,
+  // вместимость номера и свободные номера типа по каждой ночи — и запись, одним куском
+  // в транзакции (lib/requestWrites.ts).
+  const created = createRequest(
+    {
+      ...input,
+      status,
+      source: "guest",
+      holdUntil: hold ? toSqliteTimestamp(hold.until) : null,
+    },
+    { notBefore: hotelToday(now), now }
+  );
+  if (!created.ok) {
+    return NextResponse.json({ error: created.error }, { status: stayErrorStatus(created.error) });
+  }
+  const booking = created.booking;
 
   // Письмо гостю и письмо администратору уходят параллельно, и ответ ждёт только первое —
   // не дольше общего потолка (lib/notifications/index.ts). Заявка уже принята: гость не должен
@@ -111,7 +115,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({
     id: booking.id,
     status: booking.status,
-    total: quote.totalPrice,
+    total: created.totalPrice,
     message,
     // Токен своей заявки — по нему гость открывает её страницу. Адрес собирает клиент
     // через lib/guestLink.ts: форма ссылок описана там одним местом.

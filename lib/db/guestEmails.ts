@@ -45,10 +45,16 @@ export function logGuestEmail(entry: {
   ).run({ ...entry, createdAt: entry.createdAt ?? null });
 }
 
-/** Письма по заявке — в порядке отправки, как их читал бы гость */
-export function findGuestEmails(bookingId: number): GuestEmailLog[] {
+/**
+ * Письма по заявке — в порядке отправки, как их читал бы гость. Пишутся на якорь, но берутся со
+ * всех строк заявки (задача 11): после отката старый код мог отправить письмо по второй строке.
+ */
+export function findGuestEmails(requestId: number): GuestEmailLog[] {
   const rows = db
-    .prepare("SELECT * FROM guest_emails WHERE booking_id = ? ORDER BY id")
-    .all(bookingId) as GuestEmailRow[];
+    .prepare(
+      `SELECT * FROM guest_emails
+       WHERE booking_id IN (SELECT id FROM bookings WHERE request_id = ?) ORDER BY id`
+    )
+    .all(requestId) as GuestEmailRow[];
   return rows.map(rowToRecord);
 }

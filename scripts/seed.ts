@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { computeRequestHold, holdExtensionBlocker, holdUntilForNewRecord, holdsRoom } from "@/lib/roomHold";
 import { parseGuestPhone, phoneKey } from "@/lib/phone";
-import { createBooking } from "@/lib/db/bookings";
+import { insertRequestRows } from "@/lib/db/bookings";
 import { logGuestEmail } from "@/lib/db/guestEmails";
 import { hotelDayStart, hotelInstant, hotelToday, shiftDays, toSqliteTimestamp } from "@/lib/dates";
 import { listActiveServices } from "@/lib/db/services";
@@ -20,6 +20,16 @@ import type { BookingSource, BookingStatus, GuestEmailKind, HoldExtension } from
  * (unitsCount), пропускается — сид не создаёт перебронирование.
  */
 
+/** Номер заявки: позиция типа номера среди продающихся, гости, дети из них, услуги */
+interface SeedRoom {
+  room: number;
+  guests: number;
+  /** Сколько из гостей дети; не задано — «не записано», как у заявок до задачи 11 */
+  children?: number;
+  /** Позиции среди действующих услуг */
+  services: number[];
+}
+
 interface SeedBooking {
   /** Позиция типа номера среди продающихся */
   room: number;
@@ -27,8 +37,15 @@ interface SeedBooking {
   from: number;
   to: number;
   guests: number;
+  /** Сколько из гостей первого номера дети; не задано — «не записано», как до задачи 11 */
+  children?: number;
   /** Позиции среди действующих услуг */
   services: number[];
+  /**
+   * Номера 2, 3… заявки на несколько номеров (задача 11); первый номер — поля выше. Демо
+   * показывает такую заявку в списке, карточке, шахматке, на дашборде и странице гостя.
+   */
+  moreRooms?: SeedRoom[];
   guestName: string;
   contact: string;
   status: BookingStatus;
@@ -115,6 +132,9 @@ const SEED_BOOKINGS: SeedBooking[] = [
   { room: 0, from: 3, to: 5, guests: 1, services: [], guestName: "Павел Морозов", contact: "+7 900 000 00 10", status: "pending", requestedDaysAgo: 2 },
   { room: 1, from: 6, to: 9, guests: 2, services: [0], guestName: "Виктория Павлова", contact: "+7 900 000 00 13", status: "pending" },
   { room: 0, from: 10, to: 13, guests: 2, services: [3], guestName: "Анна Смирнова", contact: "+7 900 000 00 01", status: "confirmed", source: "admin" },
+  // Группы: заявка на два номера ждёт ответа, бронь на три номера двух категорий подтверждена
+  { room: 0, from: 14, to: 17, guests: 2, children: 0, services: [3], moreRooms: [{ room: 0, guests: 2, children: 1, services: [3] }], guestName: "Олег Андреев", contact: "+7 900 000 00 20", status: "pending", contactEmail: "oleg.andreev@example.com", note: "Две семьи едут вместе, номера рядом" },
+  { room: 1, from: 25, to: 28, guests: 2, children: 0, services: [], moreRooms: [{ room: 1, guests: 2, children: 0, services: [] }, { room: 2, guests: 3, children: 1, services: [0] }], guestName: "Светлана Громова", contact: "+7 900 000 00 21", status: "confirmed", source: "admin", note: "Позвонила сама: семья и друзья, семь человек" },
   { room: 2, from: 20, to: 23, guests: 2, services: [], guestName: "Кирилл Волков", contact: "+7 900 000 00 06", status: "pending", requestedDaysAgo: 2, holdExtendedDaysAgo: 1, contactEmail: "kirill.volkov@example.net", note: "Дозвонились, гость уточняет даты отпуска — удержание продлено" },
 
   // Закрытые: отказ отеля по заявке и отменённая бронь (задача 10)
@@ -174,10 +194,11 @@ function main() {
 
   const setTimestamps = db.prepare(
     `UPDATE bookings SET created_at = @createdAt, confirmed_at = @confirmedAt, checked_in_at = @checkedInAt,
-       checked_out_at = @checkedOutAt, closed_at = @closedAt, closed_from = @closedFrom WHERE id = @id`
+       checked_out_at = @checkedOutAt, closed_at = @closedAt, closed_from = @closedFrom WHERE request_id = @requestId`
   );
 
-  const setHoldExtensions = db.prepare("UPDATE bookings SET hold_extensions = ? WHERE id = ?");
+  // Поля заявки — во все её строки (задача 11): строки заявки не должны расходиться
+  const setHoldExtensions = db.prepare("UPDATE bookings SET hold_extensions = ? WHERE request_id = ?");
 
   const run = db.transaction(() => {
     if (reset) {
@@ -192,12 +213,21 @@ function main() {
     }
 
     for (const seed of SEED_BOOKINGS) {
+      const seedRooms: SeedRoom[] = [
+        { room: seed.room, guests: seed.guests, children: seed.children, services: seed.services },
+        ...(seed.moreRooms ?? []),
+      ];
       const room = rooms[seed.room % rooms.length];
       const checkIn = dayOffset(seed.from);
       const checkOut = dayOffset(seed.to);
-      const nights = Array.from({ length: seed.to - seed.from }, (_, i) =>
-        `${room.id}|${dayOffset(seed.from + i)}`
+      // Каждая ночь каждого номера заявки: у двух номеров одной категории — две записи
+      const nights = seedRooms.flatMap((seedRoom) =>
+        Array.from({ length: seed.to - seed.from }, (_, i) =>
+          `${rooms[seedRoom.room % rooms.length].id}|${dayOffset(seed.from + i)}`
+        )
       );
+      const need = new Map<string, number>();
+      for (const night of nights) need.set(night, (need.get(night) ?? 0) + 1);
 
       // Момент приёма заявки: от него считается срок удержания, и по нему же видно,
       // держит она ещё номер или уже отпустила.
@@ -219,43 +249,55 @@ function main() {
         }
       }
 
+      // «Всё или ничего», как у настоящей заявки: не хватает номеров хоть одной категории
+      // хоть в одну ночь — заявка пропускается целиком
       const blocksRoom = holdsRoom({ status: seed.status, holdUntil });
-      if (blocksRoom && nights.some((night) => (nightLoad.get(night) ?? 0) >= room.unitsCount)) {
+      const unitsOf = (night: string) => rooms.find((r) => r.id === night.slice(0, night.lastIndexOf("|")))!.unitsCount;
+      if (blocksRoom && [...need].some(([night, n]) => (nightLoad.get(night) ?? 0) + n > unitsOf(night))) {
         skipped.push(`${seed.guestName} (${room.name}, ${checkIn})`);
         continue;
       }
 
-      const selectedServices = [...new Set(seed.services)]
-        .filter((i) => i < services.length)
-        .map((i) => services[i]);
-      const guests = Math.min(seed.guests, room.capacity);
-
-      const booking = createBooking({
-        roomId: room.id,
-        checkIn,
-        checkOut,
-        guests,
-        upsellIds: selectedServices.map((s) => s.id),
-        guestName: seed.guestName,
-        // Через то же правило, что и заявка с сайта: демо-данные должны лежать в базе
-        // ровно в том виде, в каком туда попадает настоящий номер, — иначе вид в админке
-        // зависит от того, как номер записали руками в этом файле.
-        contact: demoPhone(seed.contact),
-        contactEmail: seed.contactEmail,
-        totalPrice: calculateTotal({
-          pricePerNight: room.pricePerNight,
-          nights: nightsBetween(checkIn, checkOut),
+      const pricedRooms = seedRooms.map((seedRoom) => {
+        const seedRoomType = rooms[seedRoom.room % rooms.length];
+        const selectedServices = [...new Set(seedRoom.services)]
+          .filter((i) => i < services.length)
+          .map((i) => services[i]);
+        const guests = Math.min(seedRoom.guests, seedRoomType.capacity);
+        return {
+          roomId: seedRoomType.id,
           guests,
-          services: selectedServices,
-        }),
-        status: seed.status,
-        source: seed.source ?? "guest",
-        internalNote: seed.note ?? "",
-        holdUntil,
+          children: seedRoom.children === undefined ? null : Math.min(seedRoom.children, guests - 1),
+          upsellIds: selectedServices.map((s) => s.id),
+          totalPrice: calculateTotal({
+            pricePerNight: seedRoomType.pricePerNight,
+            nights: nightsBetween(checkIn, checkOut),
+            guests,
+            services: selectedServices,
+          }),
+        };
       });
 
+      const booking = insertRequestRows(
+        {
+          checkIn,
+          checkOut,
+          guestName: seed.guestName,
+          // Через то же правило, что и заявка с сайта: демо-данные должны лежать в базе
+          // ровно в том виде, в каком туда попадает настоящий номер, — иначе вид в админке
+          // зависит от того, как номер записали руками в этом файле.
+          contact: demoPhone(seed.contact),
+          contactEmail: seed.contactEmail,
+          status: seed.status,
+          source: seed.source ?? "guest",
+          internalNote: seed.note ?? "",
+          holdUntil,
+        },
+        pricedRooms
+      );
+
       if (extension) {
-        setHoldExtensions.run(JSON.stringify([extension]), booking.id);
+        setHoldExtensions.run(JSON.stringify([extension]), booking.requestId);
       }
 
       const wasCheckedIn = seed.status === "checked_in" || seed.status === "checked_out";
@@ -265,7 +307,7 @@ function main() {
         seed.status === "pending" ? requestedAt : momentAt(Math.min(seed.from - 7, -1), 10);
       const closedAfter = CLOSED_AFTER_MS[seed.status];
       setTimestamps.run({
-        id: booking.id,
+        requestId: booking.requestId,
         createdAt: toSqliteTimestamp(bookingCreatedAt),
         confirmedAt: WAS_CONFIRMED.includes(seed.status)
           ? toSqliteTimestamp(new Date(bookingCreatedAt.getTime() + CONFIRMED_AFTER_MS))
@@ -303,7 +345,7 @@ function main() {
       }
 
       if (blocksRoom) {
-        for (const night of nights) nightLoad.set(night, (nightLoad.get(night) ?? 0) + 1);
+        for (const [night, n] of need) nightLoad.set(night, (nightLoad.get(night) ?? 0) + n);
       }
       created++;
     }

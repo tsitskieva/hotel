@@ -68,6 +68,7 @@ export async function sendJson(
 /** Запись, мешающая правке: из ответа ручки (lib/db/rooms.ts, ConflictRecord) */
 export interface ConflictRecord {
   id: number;
+  requestId: number;
   guestName: string;
   checkIn: string;
   checkOut: string;
@@ -124,24 +125,43 @@ function fieldList(fields: unknown): string {
   return keys.map((key) => `«${ROOM_FIELD_LABELS[key] ?? key}»`).join(", ");
 }
 
-/** Записи, из-за которых правку не сохранить, — со ссылками на карточки */
+/**
+ * Записи, из-за которых правку не сохранить, — со ссылками на карточки. Ручка отдаёт строку на
+ * номер категории; у заявки из нескольких номеров их несколько, поэтому показ сгруппирован по
+ * заявке (даты, гость и статус у строк заявки общие) с числом её номеров этой категории.
+ */
 export function ConflictList({ records }: { records: ConflictRecord[] }) {
   if (records.length === 0) return null;
+  const groups = new Map<number, ConflictRecord[]>();
+  for (const record of records) {
+    const group = groups.get(record.requestId);
+    if (group) group.push(record);
+    else groups.set(record.requestId, [record]);
+  }
   return (
     <ul className="mt-2 flex flex-col gap-1.5">
-      {records.map((record) => (
-        <li key={record.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <Link href={`/admin/bookings/${record.id}`} className="font-medium text-accent hover:underline">
-            №{record.id}
-          </Link>
-          <span>{record.guestName}</span>
-          <span className="opacity-70">{stayLabel(record.checkIn, record.checkOut)}</span>
-          <span className="opacity-70">
-            {record.guests} {guestsWord(record.guests)}
-          </span>
-          <StatusBadge status={record.status} />
-        </li>
-      ))}
+      {[...groups].map(([requestId, rows]) => {
+        const first = rows[0];
+        return (
+          <li key={requestId} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <Link href={`/admin/bookings/${requestId}`} className="font-medium text-accent hover:underline">
+              №{requestId}
+            </Link>
+            <span>{first.guestName}</span>
+            <span className="opacity-70">{stayLabel(first.checkIn, first.checkOut)}</span>
+            {rows.length === 1 ? (
+              <span className="opacity-70">
+                {first.guests} {guestsWord(first.guests)}
+              </span>
+            ) : (
+              <span className="opacity-70">
+                {rows.length} {roomsWord(rows.length)} этой категории, гостей: {rows.map((row) => row.guests).join(", ")}
+              </span>
+            )}
+            <StatusBadge status={first.status} />
+          </li>
+        );
+      })}
     </ul>
   );
 }

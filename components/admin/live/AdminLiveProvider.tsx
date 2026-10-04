@@ -8,6 +8,8 @@ export interface RecentPendingSummary {
   guestName: string;
   checkIn: string;
   checkOut: string;
+  /** Сколько номеров в заявке (задача 11, этап 2); 1 — обычная одиночная заявка */
+  roomsCount: number;
 }
 
 interface LiveDashboard {
