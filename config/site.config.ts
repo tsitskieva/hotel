@@ -931,6 +931,20 @@ export const siteConfig: SiteConfig = {
     },
     // Заявка с сайта — до 5 номеров, больше — по телефону (задача 11)
     maxRoomsPerRequest: 5,
+    calendar: {
+      stageCheckIn: "Выберите дату заезда",
+      stageCheckOut: ({ checkInLabel }) => `Заезд ${checkInLabel}. Выберите дату выезда`,
+      stageCheckOutFixed: ({ checkInLabel }) => `Заезд ${checkInLabel} не меняется. Выберите дату выезда`,
+      stageDone: ({ datesLabel, nightsLabel }) => `${datesLabel}, ${nightsLabel}`,
+      stepNames: { checkIn: "Заезд", checkOut: "Выезд" },
+      limitMaxNights: ({ dateLabel, nightsLabel }) =>
+        `Выезд — не позже ${dateLabel}: в одной заявке не больше ${nightsLabel}`,
+      limitHorizon: ({ dateLabel }) => `Выезд — не позже ${dateLabel}: на более поздние даты заявки пока не принимаем`,
+      previousMonth: "Предыдущий месяц",
+      nextMonth: "Следующий месяц",
+      todayPrefix: "Сегодня",
+      selectedSuffix: "выбрано",
+    },
     cta: {
       checkDates: "Проверить даты",
       changeDates: "Изменить даты",

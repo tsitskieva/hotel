@@ -214,10 +214,24 @@ export function DateCheckPanel({
     const popup = datesPopupRef.current;
     if (!datesOpen || !popup) return;
     const margin = 8;
+    // Над полем календарь открывается вверх, но с полосой состояния он высокий: если сверху
+    // не хватает места до шапки (она закреплена) — открываем вниз.
+    const anchor = datesRef.current;
     const fit = () => {
       popup.style.left = "0px";
       const overflow = popup.getBoundingClientRect().right - (document.documentElement.clientWidth - margin);
       if (overflow > 0) popup.style.left = `${-overflow}px`;
+      if (isBar || !anchor) return;
+      const field = anchor.getBoundingClientRect();
+      const height = popup.offsetHeight + margin;
+      const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-height")) || 0;
+      const roomAbove = field.top - headerHeight;
+      // Вниз страница прокручивается, а вверх за шапку — нет: поэтому «не помещается сверху» — повод перевернуть
+      const down = roomAbove < height;
+      popup.style.top = down ? "100%" : "auto";
+      popup.style.bottom = down ? "auto" : "100%";
+      popup.style.marginTop = down ? "0.5rem" : "0";
+      popup.style.marginBottom = down ? "0" : "0.5rem";
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -227,7 +241,7 @@ export function DateCheckPanel({
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [datesOpen]);
+  }, [datesOpen, isBar]);
 
   /* Кнопка держит состояние загрузки ровно столько, сколько реально идёт проверка
      занятости: искусственной задержки нет, и как только проверка завершилась,

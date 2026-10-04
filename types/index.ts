@@ -709,6 +709,31 @@ export interface SiteConfig {
      */
     maxRoomsPerRequest: number;
     /**
+     * Тексты общего календаря выбора дат (задача 11, этап 3): гостевые формы и форма заявки в
+     * админке. Даты и ночи приходят уже просклонёнными (components/booking/formatting.ts).
+     */
+    calendar: {
+      /** Заезда ещё нет */
+      stageCheckIn: string;
+      /** Заезд выбран, нужен выезд; `checkInLabel` — «12 ноября» */
+      stageCheckOut: (parts: { checkInLabel: string }) => string;
+      /** Заезд зафиксирован (гость уже заехал), нужен только выезд */
+      stageCheckOutFixed: (parts: { checkInLabel: string }) => string;
+      /** Оба края выбраны; `datesLabel` — «12–15 ноября 2026», `nightsLabel` — «3 ночи» */
+      stageDone: (parts: { datesLabel: string; nightsLabel: string }) => string;
+      /** Подписи двух этапов полосы прогресса */
+      stepNames: { checkIn: string; checkOut: string };
+      /** Выезд ограничен длиной проживания: `dateLabel` — «12 ноября 2027» */
+      limitMaxNights: (parts: { dateLabel: string; nightsLabel: string }) => string;
+      /** Выезд ограничен горизонтом бронирования */
+      limitHorizon: (parts: { dateLabel: string }) => string;
+      previousMonth: string;
+      nextMonth: string;
+      /** Подпись дня для скринридера: «Сегодня, …» и «…, выбрано» */
+      todayPrefix: string;
+      selectedSuffix: string;
+    };
+    /**
      * Подпись рядом с ценой в каталоге про обязательные сборы («включая налоги»,
      * «городской сбор при заселении»). У отеля без сборов сверх тарифа поля нет —
      * тогда подпись не рендерится. Расчёт в lib/pricing.ts налогов не знает,

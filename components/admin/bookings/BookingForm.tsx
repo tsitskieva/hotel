@@ -21,6 +21,7 @@ import {
 } from "@/components/admin/bookings/bookingFormat";
 import { fieldErrors } from "@/lib/apiErrors";
 import { ADMIN_CREATE_STATUSES, STATUS_LABELS } from "@/lib/bookingLifecycle";
+import { StayDatesField } from "@/components/admin/bookings/StayDatesField";
 import { usePhoneParser } from "@/lib/phoneClient";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
@@ -404,11 +405,11 @@ export function BookingForm(props: Props) {
     pendingFocus.current = next ? `booking-room-${next.key}` : "add";
   }
 
-  function handleCheckInChange(value: string) {
-    setCheckIn(value);
-    // Выезд не может оказаться раньше заезда — сдвигаем его на следующий день
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && checkOut <= value) setCheckOut(nextDay(value));
-    if (value !== today && status === "checked_in") setStatus("confirmed");
+  /** Календарь отдаёт даты только парой и сам не пропускает выезд раньше заезда */
+  function handleDatesChange(nextCheckIn: string, nextCheckOut: string) {
+    setCheckIn(nextCheckIn);
+    setCheckOut(nextCheckOut);
+    if (nextCheckIn !== today && status === "checked_in") setStatus("confirmed");
   }
 
   /** Своя проверка номеров до отправки: хотя бы один гость и не больше вместимости */
@@ -553,31 +554,14 @@ export function BookingForm(props: Props) {
       )}
       <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
         <h2 className="text-lg font-semibold">Проживание</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="booking-check-in" label="Заезд" hint={checkedIn ? "Гость уже заехал — дата заезда не меняется" : undefined}>
-            <input
-              id="booking-check-in"
-              type="date"
-              required
-              value={checkIn}
-              min={props.mode === "create" ? today : undefined}
-              disabled={checkedIn}
-              onChange={(e) => handleCheckInChange(e.target.value)}
-              className={fieldClass}
-            />
-          </Field>
-          <Field id="booking-check-out" label="Выезд" hint={nights > 0 ? `${nights} ${nightsWord(nights)}` : undefined}>
-            <input
-              id="booking-check-out"
-              type="date"
-              required
-              value={checkOut}
-              min={/^\d{4}-\d{2}-\d{2}$/.test(checkIn) ? nextDay(checkIn) : undefined}
-              onChange={(e) => setCheckOut(e.target.value)}
-              className={fieldClass}
-            />
-          </Field>
-        </div>
+        <StayDatesField
+          today={today}
+          checkIn={checkIn}
+          checkOut={checkOut}
+          checkInLocked={checkedIn}
+          keep={initial ? { checkIn: initial.checkIn, checkOut: initial.checkOut } : undefined}
+          onChange={handleDatesChange}
+        />
         <p className="text-xs opacity-60" aria-live="polite">
           {!datesValid
             ? "Выберите даты — покажем свободные номера"
