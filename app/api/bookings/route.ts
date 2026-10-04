@@ -3,7 +3,8 @@ import { siteConfig } from "@/config/site.config";
 import { getBookingMode } from "@/lib/bookingMode";
 import { stayErrorStatus } from "@/lib/bookingQuote";
 import { responseTimeLabel } from "@/components/booking/formatting";
-import { hotelToday, toSqliteTimestamp } from "@/lib/dates";
+import { bookingWindow } from "@/lib/availability";
+import { toSqliteTimestamp } from "@/lib/dates";
 import {
   RESPONSE_HOURS,
   computeRequestHold,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/roomHold";
 import type { RequestHold } from "@/lib/roomHold";
 import { notifyGuestEmail, notifyNewBooking, withinGuestBudget } from "@/lib/notifications";
-import { createRequest } from "@/lib/requestWrites";
+import { createRequest, failureDetails } from "@/lib/requestWrites";
 import { resolveSiteUrl } from "@/lib/siteUrl";
 import { parseGuestRequest } from "@/lib/validation";
 
@@ -39,7 +40,7 @@ function formatDatesLabel(checkIn: string, checkOut: string): string {
  * круглосуточном разборе перерыва нет, и гость должен увидеть обычный текст, хотя
  * номер при этом придержан до конца следующих суток.
  */
-function requestMessage(hold: RequestHold, id: number, now: Date): string {
+function requestMessage(hold: RequestHold, id: number, roomsCount: number, now: Date): string {
   const messages = siteConfig.booking.messages;
 
   if (hold.withinResponseTime) {
@@ -48,6 +49,7 @@ function requestMessage(hold: RequestHold, id: number, now: Date): string {
       // Та же подпись, что на шаге контактов (BookingSummaryCard) — «2 часа», не «2 ч»
       responseLabel: responseTimeLabel(RESPONSE_HOURS),
       holdLabel: formatHoldMoment(hold.until, now),
+      roomsCount,
     });
   }
 
@@ -57,13 +59,14 @@ function requestMessage(hold: RequestHold, id: number, now: Date): string {
     windowStart: formatHoldTime(hold.replyWindowStart),
     holdTime: formatHoldTime(hold.until),
     holdDate: formatHoldDate(hold.until),
+    roomsCount,
   });
 }
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  // Прежнее тело (один номер) или новое с `rooms` — lib/validation.ts; на этапе 1 задачи 11
-  // номер в заявке ровно один
+  // Прежнее тело (один номер) или новое с `rooms` — lib/validation.ts; номеров не больше
+  // предела из данных отеля (booking.maxRoomsPerRequest), в каждом — взрослый
   const parsed = parseGuestRequest(body);
 
   if (!parsed.success) {
@@ -82,7 +85,7 @@ export async function POST(request: NextRequest) {
 
   // Та же проверка, что при ручном создании брони в админке: номер, услуги, даты,
   // вместимость номера и свободные номера типа по каждой ночи — и запись, одним куском
-  // в транзакции (lib/requestWrites.ts).
+  // в транзакции (lib/requestWrites.ts). Прошлое и горизонт — общие с админкой (bookingWindow).
   const created = createRequest(
     {
       ...input,
@@ -90,10 +93,12 @@ export async function POST(request: NextRequest) {
       source: "guest",
       holdUntil: hold ? toSqliteTimestamp(hold.until) : null,
     },
-    { notBefore: hotelToday(now), now }
+    { ...bookingWindow(now), now }
   );
   if (!created.ok) {
-    return NextResponse.json({ error: created.error }, { status: stayErrorStatus(created.error) });
+    // «Всё или ничего»: не записано ничего. Кроме кода отказа — какой номер и какая категория
+    // не прошли, а у занятости все нехватки (`shortages`: сколько нужно и сколько свободно)
+    return NextResponse.json(failureDetails(created), { status: stayErrorStatus(created.error) });
   }
   const booking = created.booking;
 
@@ -109,13 +114,14 @@ export async function POST(request: NextRequest) {
   const emailOutcome = await withinGuestBudget(guestEmail);
 
   const message = hold
-    ? requestMessage(hold, booking.id, now)
+    ? requestMessage(hold, booking.id, input.rooms.length, now)
     : siteConfig.booking.messages.instant(formatDatesLabel(input.checkIn, input.checkOut));
 
   return NextResponse.json({
     id: booking.id,
     status: booking.status,
     total: created.totalPrice,
+    roomsCount: input.rooms.length,
     message,
     // Токен своей заявки — по нему гость открывает её страницу. Адрес собирает клиент
     // через lib/guestLink.ts: форма ссылок описана там одним местом.

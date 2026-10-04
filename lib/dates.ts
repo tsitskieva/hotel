@@ -161,6 +161,16 @@ export function shiftDays(isoDate: string, delta: number): string {
 }
 
 /**
+ * Та же календарная дата через `delta` лет. 29 февраля в невисокосный год становится 28-м:
+ * переход на 1 марта сдвинул бы границу на день дальше обещанных «двух лет».
+ */
+export function shiftYears(isoDate: string, delta: number): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year + delta, month, 0, 12)).getUTCDate();
+  return shiftDays(`${String(year + delta).padStart(4, "0")}-${pad(month)}-01`, Math.min(day, lastDay) - 1);
+}
+
+/**
  * Первый существующий момент этой календарной даты по часам отеля.
  *
  * Почти всегда это полночь. Но полночь — единственный опасный час (см. `hotelInstant`):

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { BOOKINGS_PAGE_SIZE, parseBookingQuery } from "@/lib/bookingFilters";
+import { bookingWindow } from "@/lib/availability";
 import { stayErrorStatus } from "@/lib/bookingQuote";
 import { findBookings } from "@/lib/db/bookings";
 import { hotelToday } from "@/lib/dates";
@@ -57,7 +58,8 @@ export async function POST(request: NextRequest) {
   // Проверка номеров и запись — одним куском в транзакции (lib/requestWrites.ts).
   const created = createRequest(
     { ...stay, status, source: "admin", internalNote, holdUntil: holdUntilForNewRecord(status, now) },
-    { notBefore: today, now }
+    // Прошлое и горизонт — общие с заявкой с сайта (bookingWindow)
+    { ...bookingWindow(now), now }
   );
   if (!created.ok) {
     // Какой номер не прошёл и, у занятости, каких категорий не хватило — форма называет их

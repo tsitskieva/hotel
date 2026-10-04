@@ -1,4 +1,4 @@
-import { shiftDays } from "@/lib/dates";
+import { hotelToday, shiftDays, shiftYears } from "@/lib/dates";
 import type { DateRange } from "@/types";
 
 /**
@@ -16,9 +16,33 @@ import type { DateRange } from "@/types";
 /**
  * Верхняя граница срока: проверка свободных номеров перебирает ночи, и запрос с выездом
  * «через сто лет» не должен заставлять сервер считать миллионы дат. Здесь, а не в
- * lib/bookingQuote.ts, потому что предел называет гостю и форма в браузере.
+ * lib/bookingQuote.ts, потому что предел называет гостю и форма в браузере. Одна для гостя и
+ * администратора (задача 11: год).
  */
-export const MAX_STAY_NIGHTS = 180;
+export const MAX_STAY_NIGHTS = 365;
+
+/**
+ * Горизонт бронирования (задача 11): все ночи проживания — не дальше двух лет от «сегодня»
+ * отеля, то есть выезд не позже той же даты через два года. Граница скользит вместе с
+ * «сегодня». Одна для заявки с сайта и для администратора (решение после ручной проверки
+ * этапа 2).
+ */
+export const BOOKING_HORIZON_YEARS = 2;
+
+/** Последний допустимый день выезда при «сегодня» отеля `today` */
+export function bookingHorizonEnd(today: string): string {
+  return shiftYears(today, BOOKING_HORIZON_YEARS);
+}
+
+/**
+ * Даты, в которых можно принять новое проживание: заезд не раньше `notBefore`, выезд не позже
+ * `notAfter`. Одна граница для заявки с сайта, ручной заявки администратора, наличия по
+ * категориям и ближайших дат; правка заявки проверяет те же границы у изменённых дат.
+ */
+export function bookingWindow(now: Date = new Date()): { notBefore: string; notAfter: string } {
+  const today = hotelToday(now);
+  return { notBefore: today, notAfter: bookingHorizonEnd(today) };
+}
 
 /** Следующий календарный день для даты ГГГГ-ММ-ДД */
 export function addDay(isoDate: string): string {

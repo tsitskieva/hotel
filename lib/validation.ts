@@ -83,10 +83,10 @@ export type BookingInputParsed = z.infer<typeof bookingInputSchema>;
 // ошибки прежнего тела остаются прежними (форма ставит ошибку телефона у своего поля).
 
 /**
- * Сколько номеров принимает заявка с сайта. До этапа 5 задачи 11 — ровно один: многономерную
- * заявку можно создать только тем путём, который уже умеет её показать и разобрать.
+ * Сколько номеров принимает заявка с сайта — предел из данных отеля (задача 11, этап 2); больше —
+ * по телефону. Прежнее тело — всегда один номер.
  */
-const MAX_GUEST_ROOMS = 1;
+const MAX_GUEST_ROOMS = siteConfig.booking.maxRoomsPerRequest;
 
 /**
  * Потолок номеров в теле запроса администратора — только от мусорных запросов. Настоящий предел
@@ -498,6 +498,12 @@ export const loginSchema = z.object({
   email: z.string().trim().min(1).max(200),
   password: z.string().min(1).max(200),
 });
+
+/**
+ * Наличие по категориям на даты (GET /api/availability/stay, задача 11). Срок, прошлое и
+ * горизонт ручка проверяет тем же stayDatesBlocker, что и заявка.
+ */
+export const stayAvailabilityQuerySchema = z.object({ checkIn: dateString, checkOut: dateString });
 
 /**
  * Запрос ближайших свободных дат (GET /api/availability/nearest). Браузер присылает только

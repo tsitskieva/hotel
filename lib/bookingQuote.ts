@@ -2,7 +2,7 @@ import { MAX_STAY_NIGHTS, freeUnitsForStay } from "@/lib/availability";
 import { getBookedRanges } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
-import { getRoomById } from "@/lib/rooms";
+import { getActiveRooms, getRoomById } from "@/lib/rooms";
 import type { DateRange, RequestRoom, ResolvedRoom, ServiceRecord } from "@/types";
 
 export type StayError =
@@ -10,6 +10,7 @@ export type StayError =
   | "unknown_service"
   | "invalid_dates"
   | "past_date"
+  | "beyond_horizon"
   | "too_many_guests"
   | "unavailable"
   | "room_inactive"
@@ -34,6 +35,24 @@ export type StayQuote = { ok: true; room: ResolvedRoom; totalPrice: number } | {
 export { MAX_STAY_NIGHTS };
 
 /**
+ * Даты проживания: порядок, срок не больше MAX_STAY_NIGHTS, заезд не раньше `notBefore`, выезд
+ * не позже `notAfter` (горизонт бронирования — bookingWindow в lib/availability.ts). Одна
+ * проверка для заявки и для наличия по категориям (GET /api/availability/stay): ручка не
+ * отвечает «свободно» на даты, которые заявка отклонит.
+ */
+export function stayDatesBlocker(
+  stay: Pick<StayRequest, "checkIn" | "checkOut">,
+  { notBefore, notAfter }: { notBefore?: string; notAfter?: string } = {}
+): Extract<StayError, "invalid_dates" | "past_date" | "beyond_horizon"> | null {
+  if (stay.checkIn >= stay.checkOut || nightsBetween(stay.checkIn, stay.checkOut) > MAX_STAY_NIGHTS) {
+    return "invalid_dates";
+  }
+  if (notBefore && stay.checkIn < notBefore) return "past_date";
+  if (notAfter && stay.checkOut > notAfter) return "beyond_horizon";
+  return null;
+}
+
+/**
  * Можно ли принять проживание в эту категорию — всё, кроме услуг: продаётся ли категория,
  * даты, срок, прошлое, вместимость и свободные номера по каждой ночи. Одно правило для заявки
  * (quoteRequest ниже) и для поиска ближайших свободных дат (lib/nearestStays.ts): второго
@@ -52,15 +71,15 @@ export function stayBlocker(
   bookedRanges: () => DateRange[],
   {
     notBefore,
+    notAfter,
     requireActive = true,
     need = 1,
-  }: { notBefore?: string; requireActive?: boolean; need?: number } = {}
+  }: { notBefore?: string; notAfter?: string; requireActive?: boolean; need?: number } = {}
 ): StayError | null {
   if (requireActive && !room.isActive) return "room_inactive";
 
-  const nights = nightsBetween(stay.checkIn, stay.checkOut);
-  if (stay.checkIn >= stay.checkOut || nights > MAX_STAY_NIGHTS) return "invalid_dates";
-  if (notBefore && stay.checkIn < notBefore) return "past_date";
+  const dates = stayDatesBlocker(stay, { notBefore, notAfter });
+  if (dates) return dates;
   if (stay.guests > room.capacity) return "too_many_guests";
 
   if (freeUnitsForStay(bookedRanges(), room.unitsCount, stay.checkIn, stay.checkOut) < need) {
@@ -71,6 +90,11 @@ export function stayBlocker(
 
 export interface QuoteOptions {
   notBefore?: string;
+  /**
+   * Последний допустимый день выезда — горизонт бронирования (bookingWindow), один для гостя и
+   * администратора. Правка заявки передаёт его только при изменённом выезде.
+   */
+  notAfter?: string;
   /**
    * Заявка, строки которой не конкурируют с ней самой: подтверждение, продление и правка
    * существующей заявки (задача 11 — номер заявки, а не строки).
@@ -124,6 +148,45 @@ export type QuoteRoom = Pick<RequestRoom, "roomId" | "guests" | "upsellIds"> & {
 };
 
 /**
+ * Сколько номеров категории свободно на весь срок — в самую загруженную ночь, по правилу
+ * удержания (getBookedRanges). Одна функция для проверки заявки (requestShortages) и наличия по
+ * категориям (categoryAvailability): число, которое видит гость, и граница, по которой заявку
+ * принимают, не могут разойтись.
+ */
+export function freeUnitsOf(
+  room: Pick<ResolvedRoom, "id" | "unitsCount">,
+  checkIn: string,
+  checkOut: string,
+  { excludeRequestId, now }: Pick<QuoteOptions, "excludeRequestId" | "now"> = {}
+): number {
+  return freeUnitsForStay(getBookedRanges(room.id, { excludeRequestId, now }), room.unitsCount, checkIn, checkOut);
+}
+
+/** Наличие категории на даты: всего номеров и сколько свободно на весь срок */
+export interface CategoryAvailability {
+  roomId: string;
+  units: number;
+  free: number;
+}
+
+/**
+ * Наличие каждой категории в продаже на даты (задача 11, страница заявки). Предварительное, как
+ * любое наличие до отправки: окончательно решает quoteRequest при записи. Даты вызывающий
+ * проверяет заранее (stayDatesBlocker).
+ */
+export function categoryAvailability(
+  checkIn: string,
+  checkOut: string,
+  { now }: Pick<QuoteOptions, "now"> = {}
+): CategoryAvailability[] {
+  return getActiveRooms().map((room) => ({
+    roomId: room.id,
+    units: room.unitsCount,
+    free: freeUnitsOf(room, checkIn, checkOut, { now }),
+  }));
+}
+
+/**
  * Занятость заявки: каждая категория один раз на суммарное число её номеров, без своей заявки
  * (`excludeRequestId`). Пусто — номеров хватает. Категория, которой нет в данных отеля,
  * пропускается: номеров, которые можно было бы занять дважды, у неё нет.
@@ -143,8 +206,7 @@ export function requestShortages(
   for (const [roomId, count] of need) {
     const room = getRoomById(roomId);
     if (!room) continue;
-    const ranges = getBookedRanges(roomId, { excludeRequestId, now });
-    const free = freeUnitsForStay(ranges, room.unitsCount, request.checkIn, request.checkOut);
+    const free = freeUnitsOf(room, request.checkIn, request.checkOut, { excludeRequestId, now });
     if (free < count) shortages.push({ roomId, need: count, free });
   }
   return shortages;
@@ -196,7 +258,7 @@ export function quoteRequest(
       room,
       { checkIn: request.checkIn, checkOut: request.checkOut, guests: item.guests },
       () => [],
-      { notBefore: options.notBefore, requireActive: roomMustBeActive }
+      { notBefore: options.notBefore, notAfter: options.notAfter, requireActive: roomMustBeActive }
     );
     if (blocker) return fail(blocker);
 

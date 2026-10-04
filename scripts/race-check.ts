@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { hashPassword } from "@/lib/auth/password";
+import { siteConfig } from "@/config/site.config";
+import { bookingWindow } from "@/lib/availability";
 import { hotelToday, shiftDays } from "@/lib/dates";
 import { findRequestIntegrityIssues } from "@/lib/db/requestIntegrity";
 import { requestEditVersion } from "@/lib/requestEditVersion";
@@ -47,7 +49,9 @@ import { roomHoldCondition } from "@/lib/roomHold";
  * РАБОЧАЯ БАЗА НЕ ТРОГАЕТСЯ. Копия снимается через `backup()` во временную папку ОС (источник —
  * DATABASE_PATH или data/hotel.db, открывается только на чтение); сервер `next dev` поднимается
  * на свободном порту против копии, с тестовым администратором и одноразовым секретом сессии.
- * Все записи проверки — на датах через шесть лет, чтобы не зависеть от данных копии.
+ * Все записи проверки — в окнах через неделю и дальше, внутри горизонта заявки с сайта (задача
+ * 11: заявка гостя на +6 лет теперь законно отклоняется). Чтобы не зависеть от данных копии,
+ * все записи копии с выездом позже начала окон отменяются до старта сервера (только в копии).
  *
  * ПИСЕМ НЕТ. `MAIL_PREVIEW_DIR` указывает во временную папку: sendMail в этом режиме пишет
  * письма в файлы и до SMTP не доходит. SMTP-переменные дополнительно заменены заведомо
@@ -69,7 +73,16 @@ import { roomHoldCondition } from "@/lib/roomHold";
  * без такой сценарий печатает SKIP с причиной, а в конце — число пропусков. На демо-данных
  * пропусков быть не должно.
  *
- * Параметры: --rounds=N — повторов каждого параллельного сценария (по умолчанию 10).
+ * Заявки на несколько номеров с сайта (задача 11, этап 2) — через POST /api/bookings новым телом:
+ * две многономерные заявки на последние номера и заявка из двух категорий против одиночной —
+ * проходит ровно одна, отказ — 409 с нехватками (`shortages`) в тех же числах, что и
+ * GET /api/availability/stay; удаление услуги ∥ многономерная заявка с сайта. Попутно через
+ * настоящие ручки: предел номеров гостя, взрослый в номере, горизонт у гостя и у администратора
+ * (ручная заявка и перенос дат правкой), ответ ручки наличия до и после заявки.
+ *
+ * Параметры: --rounds=N — повторов каждого параллельного сценария (по умолчанию 10). Окна должны
+ * поместиться в горизонт гостя (около 360 окон): при слишком большом N проверка останавливается
+ * с объяснением.
  */
 
 const ROUNDS = Number(process.argv.find((a) => a.startsWith("--rounds="))?.slice(9) ?? 10);
@@ -250,13 +263,23 @@ let MULTI: { id: string; units: number } | null = null;
 /** Вторая категория для заявки из двух категорий */
 let PAIR: [{ id: string; units: number }, { id: string; units: number }] | null = null;
 
-/** Окна по две ночи через шесть лет, каждое — своё: сценарии не мешают друг другу */
-const BASE = shiftDays(hotelToday(), 6 * 365);
+/**
+ * Окна по две ночи подряд, начиная через неделю, каждое — своё: сценарии не мешают друг другу
+ * (выезд одного окна — заезд следующего, общих ночей нет). Внутри горизонта заявки с сайта:
+ * за ним POST /api/bookings отвечает beyond_horizon, и сценарии с гостем стали бы пустыми.
+ * Неделя — запас для продления удержания (extendBody: +2 дня, не дальше дня заезда).
+ */
+const BASE = shiftDays(hotelToday(), 7);
+const HORIZON = bookingWindow().notAfter;
 let windowIndex = 0;
 function nextWindow(): { checkIn: string; checkOut: string; nights: string[] } {
-  const checkIn = shiftDays(BASE, windowIndex * 3);
+  const checkIn = shiftDays(BASE, windowIndex * 2);
   windowIndex++;
-  return { checkIn, checkOut: shiftDays(checkIn, 2), nights: [checkIn, shiftDays(checkIn, 1)] };
+  const checkOut = shiftDays(checkIn, 2);
+  if (checkOut > HORIZON) {
+    throw new Error(`Окна проверки вышли за горизонт заявки с сайта (${HORIZON}) — уменьшите --rounds.`);
+  }
+  return { checkIn, checkOut, nights: [checkIn, shiftDays(checkIn, 1)] };
 }
 type Window = ReturnType<typeof nextWindow>;
 
@@ -1235,6 +1258,195 @@ async function multiRoomScenarios(): Promise<void> {
   });
 }
 
+// ── Заявки на несколько номеров с сайта (задача 11, этап 2) ───────────────────
+
+/** Тело заявки с сайта новым видом: номера списком, по одному взрослому, услуги — у каждого */
+function guestRequestBody(w: Window, name: string, roomIds: string[], upsellIds: string[] = []) {
+  const body = roomsBody(w, name, roomIds);
+  return { ...body, rooms: body.rooms.map((room) => ({ ...room, upsellIds })) };
+}
+
+/** Отказ по занятости называет ровно эти нехватки — в числах ручки наличия */
+function expectShortages(reply: Reply | undefined, expected: { roomId: string; need: number; free: number }[]): string | null {
+  if (!reply) return null;
+  const got = JSON.stringify(reply.json.shortages ?? null);
+  return reply.status === 409 && reply.json.error === "unavailable" && got === JSON.stringify(expected)
+    ? null
+    : `отказ ${reply.status} ${String(reply.json.error)}, нехватки ${got} — ждали 409 unavailable ${JSON.stringify(expected)}`;
+}
+
+async function guestMultiRoomScenarios(): Promise<void> {
+  const twoName = "Две заявки с сайта на 2 номера на последние два";
+  if (!MULTI) {
+    skip(twoName, "нет категории в продаже с двумя номерами и больше");
+  } else {
+    const M = MULTI;
+    await parallelOwn(
+      twoName,
+      [M],
+      async (w) => {
+        await fillCategory(w, M.id, M.units - 2);
+        return [
+          { method: "POST", url: "/api/bookings", body: guestRequestBody(w, "группа 1", [M.id, M.id]) },
+          { method: "POST", url: "/api/bookings", body: guestRequestBody(w, "группа 2", [M.id, M.id]) },
+        ];
+      },
+      (replies) => expectShortages(replies.find((r) => r.status >= 300), [{ roomId: M.id, need: 2, free: 0 }])
+    );
+  }
+
+  const pairName = "Заявка с сайта из двух категорий ∥ заявка с сайта на последний номер";
+  if (!PAIR) {
+    skip(pairName, "в продаже меньше двух категорий");
+  } else {
+    const [P, Q] = PAIR;
+    await parallelOwn(
+      pairName,
+      [P, Q],
+      async (w) => {
+        await fillCategory(w, P.id, P.units - 1);
+        await fillCategory(w, Q.id, Q.units - 1);
+        return [
+          { method: "POST", url: "/api/bookings", body: guestRequestBody(w, "пара", [P.id, Q.id]) },
+          { method: "POST", url: "/api/bookings", body: guestRequestBody(w, "гость", [Q.id]) },
+        ];
+      },
+      // Проиграла пара — не хватило только Q; проиграл одиночный — тоже Q
+      (replies) => expectShortages(replies.find((r) => r.status >= 300), [{ roomId: Q.id, need: 1, free: 0 }])
+    );
+  }
+
+  await guestServiceDeletion();
+  await guestRequestLimits();
+}
+
+/** Удаление услуги ∥ многономерная заявка с сайта, где услуга выбрана в двух номерах */
+async function guestServiceDeletion(): Promise<void> {
+  const name = "Удаление услуги ∥ заявка с сайта на 2 номера";
+  const roomIds = MULTI ? [MULTI.id, MULTI.id] : PAIR ? PAIR.map((r) => r.id) : null;
+  if (!roomIds) {
+    skip(name, "нет двух свободных номеров: категории с двумя номерами или двух категорий");
+    return;
+  }
+  const before = new Set(danglingServiceRefs());
+  const won = { booking: 0, deleted: 0, both: 0 };
+  let ok = true;
+  for (let i = 0; i < ROUNDS; i++) {
+    const service = await bookableService(`Проверка гонки: услуга заявки ${i}`);
+    const body = guestRequestBody(nextWindow(), "группа с услугой", roomIds, [service]);
+    const offset = (i % 5) * 25;
+    let removedReply: Promise<Reply>;
+    let bookedReply: Promise<Reply>;
+    if (i % 2 === 0) {
+      removedReply = request("DELETE", `/api/admin/services/${service}`);
+      await sleep(offset);
+      bookedReply = request("POST", "/api/bookings", body);
+    } else {
+      bookedReply = request("POST", "/api/bookings", body);
+      await sleep(offset);
+      removedReply = request("DELETE", `/api/admin/services/${service}`);
+    }
+    const [booked, removed] = await Promise.all([bookedReply, removedReply]);
+    const isBooked = booked.status < 300;
+    const deleted = removed.status === 200;
+    if (isBooked && deleted) won.both++;
+    else if (deleted) won.deleted++;
+    else if (isBooked) won.booking++;
+    for (const [who, r, allowed] of [
+      ["заявка", booked, "unknown_service"],
+      ["удаление", removed, "has_history"],
+    ] as const) {
+      if (r.status >= 300 && r.json.error !== allowed) {
+        ok = false;
+        failures.push(`${name}: ${who} — ${r.status} ${JSON.stringify(r.json)}`);
+      }
+    }
+  }
+  const dangling = danglingServiceRefs().filter((id) => !before.has(id));
+  if (dangling.length > 0 || won.both > 0) {
+    ok = false;
+    failures.push(`${name}: записи со ссылкой на удалённую услугу: ${dangling.join(", ") || "—"}; заявка и удаление прошли оба ${won.both}×`);
+  }
+  if (won.booking + won.deleted === 0) {
+    ok = false;
+    failures.push(`${name}: ни одна сторона не прошла — проверка пустая, подготовка сломана`);
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: заявка ${won.booking}×, удаление ${won.deleted}×, оба ${won.both}×`);
+}
+
+/** Наличие по категориям как его видит сервер — тем же запросом, что страница заявки */
+async function stayAvailability(w: { checkIn: string; checkOut: string }): Promise<Reply> {
+  return request("GET", `/api/availability/stay?checkIn=${w.checkIn}&checkOut=${w.checkOut}`);
+}
+
+/**
+ * Не гонки, а границы через настоящие ручки: предел номеров и взрослый в номере у гостя, горизонт
+ * у гостя и администратора, ручка наличия до и после заявки.
+ */
+async function guestRequestLimits(): Promise<void> {
+  const name = "Границы заявки с сайта через ручки";
+  const problems: string[] = [];
+  const expect = (what: string, ok: boolean, r: Reply) => {
+    if (!ok) problems.push(`${what}: ${r.status} ${JSON.stringify(r.json)}`);
+  };
+  const max = siteConfig.booking.maxRoomsPerRequest;
+  const category = activeRooms().reduce((a, b) => (b.units > a.units ? b : a));
+
+  const w = nextWindow();
+  const ids = (n: number) => Array.from({ length: n }, () => category.id);
+  const six = await request("POST", "/api/bookings", guestRequestBody(w, "сверх предела", ids(max + 1)));
+  expect(`${max + 1} номеров с сайта — 400 invalid_input`, six.status === 400 && six.json.error === "invalid_input", six);
+  const childOnly = guestRequestBody(w, "без взрослого", [category.id]);
+  childOnly.rooms[0] = { ...childOnly.rooms[0], adults: 0, children: 1 };
+  const noAdult = await request("POST", "/api/bookings", childOnly);
+  expect("номер без взрослого с сайта — 400", noAdult.status === 400 && noAdult.json.error === "invalid_input", noAdult);
+  const adminNoAdult = await request("POST", "/api/admin/bookings", { ...childOnly, status: "confirmed" });
+  expect("номер без взрослого у администратора — принят", adminNoAdult.status === 201, adminNoAdult);
+
+  // Наличие до и после: заявка на min(свободно, предел) номеров уменьшает «свободно» ровно на столько
+  const v = nextWindow();
+  const before = await stayAvailability(v);
+  const listed = (before.json.rooms as { roomId: string; units: number; free: number }[] | undefined) ?? [];
+  const free = listed.find((r) => r.roomId === category.id)?.free;
+  expect(
+    "ручка наличия: все категории в продаже, свободно = всего",
+    before.status === 200 &&
+      JSON.stringify(listed.map((r) => r.roomId).sort()) === JSON.stringify(activeRooms().map((r) => r.id).sort()) &&
+      listed.every((r) => r.free === r.units),
+    before
+  );
+  const take = Math.min(free ?? 0, max);
+  const booked = await request("POST", "/api/bookings", guestRequestBody(v, "группа", ids(take)));
+  expect(`заявка с сайта на ${take} номеров — принята, roomsCount = ${take}`, booked.status === 200 && booked.json.roomsCount === take, booked);
+  const after = await stayAvailability(v);
+  const freeAfter = (after.json.rooms as { roomId: string; free: number }[] | undefined)?.find((r) => r.roomId === category.id)?.free;
+  expect(`после заявки свободно ${(free ?? 0) - take}`, freeAfter === (free ?? 0) - take, after);
+
+  // Горизонт: последний допустимый выезд проходит, на день дальше — отказ.
+  // Окна у горизонта своими записями копии не заняты: всё позже BASE отменено при подготовке
+  const edge = { checkIn: shiftDays(HORIZON, -2), checkOut: HORIZON };
+  const beyond = { checkIn: shiftDays(HORIZON, -1), checkOut: shiftDays(HORIZON, 1), nights: [] };
+  const edgeReply = await request("POST", "/api/bookings", { ...guestRequestBody({ ...edge, nights: [] }, "у горизонта", [category.id]) });
+  expect("выезд в последний день горизонта — принято", edgeReply.status === 200, edgeReply);
+  const beyondReply = await request("POST", "/api/bookings", guestRequestBody(beyond, "за горизонтом", [category.id]));
+  expect("выезд за горизонтом с сайта — 400 beyond_horizon", beyondReply.status === 400 && beyondReply.json.error === "beyond_horizon", beyondReply);
+  const beyondAvailability = await stayAvailability(beyond);
+  expect("ручка наличия за горизонтом — 400 beyond_horizon", beyondAvailability.status === 400 && beyondAvailability.json.error === "beyond_horizon", beyondAvailability);
+  // Горизонт один и для администратора: ручная заявка и перенос дат правкой — тот же отказ
+  const adminBeyond = await request("POST", "/api/admin/bookings", {
+    ...roomsBody(beyond, "администратор за горизонтом", [category.id]),
+    status: "confirmed",
+  });
+  expect("администратор за горизонтом — 400 beyond_horizon", adminBeyond.status === 400 && adminBeyond.json.error === "beyond_horizon", adminBeyond);
+  const movable = await createRequestOf("confirmed", nextWindow(), "перенос за горизонт", [category.id]);
+  const moved = await request("PATCH", `/api/admin/bookings/${movable}`, compositionEdit(movable, beyond, "перенос за горизонт"));
+  expect("администратор: перенос дат за горизонт — 400 beyond_horizon", moved.status === 400 && moved.json.error === "beyond_horizon", moved);
+
+  const ok = problems.length === 0;
+  if (!ok) for (const problem of problems) failures.push(`${name}: ${problem}`);
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `: ${problems.length} расхождений`}`);
+}
+
 // ── Запуск ───────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -1259,6 +1471,9 @@ async function main() {
     ADMIN.email,
     hashPassword(ADMIN.password)
   );
+  // Окна проверки — в ближайших двух годах, где у копии есть свои записи: они отменяются, иначе
+  // «занять все номера, кроме одного» не оставило бы последний номер. Только копия
+  db.prepare("UPDATE bookings SET status = 'cancelled' WHERE check_out > ? AND status <> 'cancelled'").run(BASE);
   ROOM = pickRoom();
   const categories = activeRooms();
   MULTI = categories.find((r) => r.units >= 2) ?? null;
@@ -1280,6 +1495,7 @@ async function main() {
   await request("PATCH", "/api/admin/bookings/0", { type: "note", internalNote: "" });
   await request("POST", "/api/admin/bookings", {});
   await request("POST", "/api/bookings", {});
+  await request("GET", "/api/availability/stay");
   await request("POST", "/api/admin/services", {});
   await request("PATCH", "/api/admin/services/warmup", {});
   await request("DELETE", "/api/admin/services/warmup");
@@ -1341,6 +1557,9 @@ async function main() {
 
   console.log("\nЗаявки на несколько номеров через ручки админки:");
   await multiRoomScenarios();
+
+  console.log("\nЗаявки на несколько номеров с сайта:");
+  await guestMultiRoomScenarios();
 
   const integrity = findRequestIntegrityIssues(db);
   const integrityOk = integrity.issues.length === 0 && integrity.emptyRequestIds === 0;

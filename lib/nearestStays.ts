@@ -1,6 +1,7 @@
 import { siteConfig } from "@/config/site.config";
 import { stayBlocker } from "@/lib/bookingQuote";
-import { hotelToday, shiftDays } from "@/lib/dates";
+import { bookingWindow } from "@/lib/availability";
+import { shiftDays } from "@/lib/dates";
 import { getBookedRanges } from "@/lib/db/bookings";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
@@ -75,7 +76,9 @@ export function findNearestStays({
   now?: Date;
   settings?: { searchDays: number; maxOptions: number };
 }): NearestStaysResult {
-  const today = hotelToday(now);
+  // Граница заявки с сайта: прошлое и горизонт (задача 11) — предложенные даты заявка примет
+  const window = bookingWindow(now);
+  const today = window.notBefore;
   const nights = nightsBetween(checkIn, checkOut);
   const rooms = getActiveRooms().filter((room) => !roomId || room.id === roomId);
 
@@ -90,7 +93,7 @@ export function findNearestStays({
     return ranges;
   };
   const fits = (room: ResolvedRoom, stay: NearestStay) =>
-    stayBlocker(room, { ...stay, guests }, rangesOf(room), { notBefore: today }) === null;
+    stayBlocker(room, { ...stay, guests }, rangesOf(room), window) === null;
 
   const requested = { checkIn, checkOut };
   const candidates = candidateCheckIns(checkIn, today, settings.searchDays).map((day) => ({
@@ -102,7 +105,7 @@ export function findNearestStays({
   for (const room of rooms) {
     // Другие даты помогают, только если причина — занятость: малой категории или снятой
     // с продажи они ничего не дадут
-    const reason = stayBlocker(room, { ...requested, guests }, rangesOf(room), { notBefore: today });
+    const reason = stayBlocker(room, { ...requested, guests }, rangesOf(room), window);
     if (reason !== "unavailable") continue;
 
     const found: NearestStay[] = [];

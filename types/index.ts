@@ -704,6 +704,11 @@ export interface SiteConfig {
       responseHours: number;
     };
     /**
+     * Сколько номеров гость может взять одной заявкой с сайта (задача 11). Больше — связь с
+     * отелем по телефону. У администратора этого предела нет: его предел — свободные номера.
+     */
+    maxRoomsPerRequest: number;
+    /**
      * Подпись рядом с ценой в каталоге про обязательные сборы («включая налоги»,
      * «городской сбор при заселении»). У отеля без сборов сверх тарифа поля нет —
      * тогда подпись не рендерится. Расчёт в lib/pricing.ts налогов не знает,
@@ -745,6 +750,8 @@ export interface SiteConfig {
         id: number;
         responseLabel: string;
         holdLabel: string;
+        /** Сколько номеров в заявке (задача 11): при нескольких — «номера придержаны» */
+        roomsCount: number;
       }) => string;
       /**
        * Администратор не работает в ближайший срок ответа: называем дату и час, когда
@@ -756,6 +763,7 @@ export interface SiteConfig {
         windowStart: string;
         holdTime: string;
         holdDate: string;
+        roomsCount: number;
       }) => string;
       /**
        * Строка про отправленное письмо на экране после отправки. Показывается только тогда,
@@ -944,6 +952,8 @@ export interface UnavailableTexts {
     tooManyGuests: (parts: { guestsLabel: string }) => string;
     pastDate: string;
     invalidDates: (parts: { nightsLabel: string }) => string;
+    /** Выезд позже горизонта заявки с сайта (задача 11); `lastDateLabel` — последний допустимый день */
+    beyondHorizon: (parts: { lastDateLabel: string }) => string;
     serviceInactive: string;
     /** Сервер не принял поле, которого нет в форме контактов (даты, гости, номер) */
     stayRejected: string;

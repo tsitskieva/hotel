@@ -24,8 +24,8 @@ import {
   searchOutcome,
 } from "@/components/booking/roomReasons";
 import { fieldErrors } from "@/lib/apiErrors";
-import { MAX_STAY_NIGHTS } from "@/lib/availability";
-import { guestsGenitiveLabel, nightsLabel } from "@/components/booking/formatting";
+import { MAX_STAY_NIGHTS, bookingWindow } from "@/lib/availability";
+import { formatDateLong, guestsGenitiveLabel, nightsLabel } from "@/components/booking/formatting";
 
 /** Поля формы контактов: ошибку сервера по ним показывает само поле */
 const CONTACT_FIELDS = ["guestName", "contact", "contactEmail"];
@@ -280,6 +280,11 @@ export function BookingWidget({
           case "invalid_dates":
             setError(texts.submit.invalidDates({ nightsLabel: nightsLabel(MAX_STAY_NIGHTS) }));
             return;
+          case "beyond_horizon": {
+            const { notAfter } = bookingWindow();
+            setError(texts.submit.beyondHorizon({ lastDateLabel: `${formatDateLong(notAfter)} ${notAfter.slice(0, 4)}` }));
+            return;
+          }
           case "service_inactive":
           case "unknown_service":
             setError(texts.submit.serviceInactive);

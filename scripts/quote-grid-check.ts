@@ -14,7 +14,7 @@ import path from "node:path";
  *
  * Сетка: все категории из getRooms() (включая снятые с продажи) × заезд от вчера до +60 дней
  * по «сегодня» отеля × 1, 2, 3, 7 ночей × 1–4 гостя. Запрос — как у гостя с сайта:
- * без услуг, `notBefore` = сегодня отеля, момент занятости = --now. Результат каждой клетки —
+ * без услуг, прошлое и горизонт — bookingWindow, момент занятости = --now. Результат каждой клетки —
  * `ok` с суммой или код ошибки. Сумма строже, чем «принять или отказать»: она же ловит
  * расхождение расчёта цены.
  *
@@ -30,6 +30,10 @@ import path from "node:path";
  * удержание на последний номер, отменённые и закрытые записи, которые номер не держат. Всё
  * отсчитано от --now и детерминировано: два прогона с одним --now на одной базе совпадают
  * побайтово. Перед сеткой печатается состав фикстуры.
+ *
+ * Контроль срока и горизонта (задача 11, этап 2; правило одно для гостя и администратора): у
+ * каждой категории в продаже — 365 ночей проходят, 366 нет, выезд в последний день горизонта
+ * проходит, на день дальше — `beyond_horizon`, вчерашний заезд — отказ. Ответы — в stderr, в файл сравнения не пишутся; расхождение роняет скрипт (код 1).
  *
  * Контрольные клетки (CONTROL): у каждой категории в продаже, по одному гостю, задан ожидаемый
  * ответ — «можно» или «занято». Расхождение печатается и роняет скрипт (код 1) сразу, без
@@ -194,6 +198,7 @@ async function main() {
   const { quoteRequest, quoteStay } = await import("@/lib/bookingQuote");
   const { BOOKING_STATUSES } = await import("@/lib/bookingLifecycle");
   const { hotelDateOf, shiftDays, toSqliteTimestamp } = await import("@/lib/dates");
+  const { bookingWindow } = await import("@/lib/availability");
   const { db } = await import("@/lib/db");
   const { getRooms } = await import("@/lib/rooms");
 
@@ -213,6 +218,8 @@ async function main() {
 
     const today = hotelDateOf(now);
     const day = (offset: number) => shiftDays(today, offset);
+    // Прошлое и горизонт — как у заявки с сайта и ручной заявки администратора (задача 11)
+    const guest = { ...bookingWindow(now), now };
     const holdValue: Record<Hold, string | null> = {
       expired: toSqliteTimestamp(new Date(now.getTime() - 60_000)),
       active: toSqliteTimestamp(new Date(now.getTime() + 60_000)),
@@ -273,7 +280,7 @@ async function main() {
       for (const control of CONTROL) {
         const quote = quoteStay(
           { roomId: room.id, checkIn: day(control.from), checkOut: day(control.to), guests: 1, upsellIds: [] },
-          { notBefore: today, now }
+          guest
         );
         const got = quote.ok ? "ok" : quote.error;
         if (got !== control.expect) {
@@ -283,6 +290,46 @@ async function main() {
         }
       }
     }
+
+    // ── Контроль срока и горизонта (задача 11) ────────────────────────────────
+    // В точке сохранения: все записи копии после окна фикстуры отменяются, чтобы длинные сроки
+    // упирались только в правило дат, а не в чужую занятость; после — откат, сетка видит копию
+    // прежней. В файл сравнения не пишется: сетка до и после правки обязана совпасть.
+    const horizon = guest.notAfter;
+    const afterFixture = day(FIXTURE_LAST + 1);
+    const DATE_CONTROL: { checkIn: string; checkOut: string; expect: string; why: string }[] = [
+      { checkIn: afterFixture, checkOut: shiftDays(afterFixture, 365), expect: "ok", why: "365 ночей" },
+      { checkIn: afterFixture, checkOut: shiftDays(afterFixture, 366), expect: "invalid_dates", why: "366 ночей" },
+      { checkIn: shiftDays(horizon, -365), checkOut: horizon, expect: "ok", why: "365 ночей с выездом в последний день горизонта" },
+      { checkIn: shiftDays(horizon, -3), checkOut: horizon, expect: "ok", why: "выезд в последний день горизонта" },
+      { checkIn: shiftDays(horizon, -2), checkOut: shiftDays(horizon, 1), expect: "beyond_horizon", why: "последняя ночь за горизонтом" },
+      { checkIn: horizon, checkOut: shiftDays(horizon, 1), expect: "beyond_horizon", why: "заезд в последний день горизонта" },
+      { checkIn: shiftDays(horizon, 30), checkOut: shiftDays(horizon, 395), expect: "beyond_horizon", why: "год за горизонтом" },
+      { checkIn: day(-1), checkOut: day(1), expect: "past_date", why: "заезд вчера" },
+    ];
+    let dateControls = 0;
+    db.exec("SAVEPOINT date_controls");
+    try {
+      db.prepare("UPDATE bookings SET status = 'cancelled' WHERE check_out > ?").run(afterFixture);
+      for (const room of rooms.filter((r) => r.isActive)) {
+        for (const control of DATE_CONTROL) {
+          const quote = quoteStay(
+            { roomId: room.id, checkIn: control.checkIn, checkOut: control.checkOut, guests: 1, upsellIds: [] },
+            guest
+          );
+          const got = quote.ok ? "ok" : quote.error;
+          dateControls++;
+          if (got !== control.expect) {
+            controlFailures.push(
+              `${room.id} ${control.checkIn}..${control.checkOut}: ждали ${control.expect}, получили ${got} — ${control.why}`
+            );
+          }
+        }
+      }
+    } finally {
+      db.exec("ROLLBACK TO date_controls; RELEASE date_controls");
+    }
+    console.error(`Контроль срока и горизонта: ${dateControls} клеток, горизонт — выезд не позже ${horizon}.`);
 
     // ── Сетка ─────────────────────────────────────────────────────────────────
     const tally = new Map<string, number>();
@@ -295,7 +342,7 @@ async function main() {
           for (const guests of GUESTS) {
             const quote = quoteStay(
               { roomId: room.id, checkIn, checkOut, guests, upsellIds: [] },
-              { notBefore: today, now }
+              guest
             );
             const kind = quote.ok ? "ok" : quote.error;
             tally.set(kind, (tally.get(kind) ?? 0) + 1);
@@ -320,7 +367,7 @@ async function main() {
         try {
           let total = 0;
           for (const roomId of roomIds) {
-            const quote = quoteStay({ roomId, checkIn, checkOut, guests: 1, upsellIds: [] }, { notBefore: today, now });
+            const quote = quoteStay({ roomId, checkIn, checkOut, guests: 1, upsellIds: [] }, guest);
             if (!quote.ok) return { ok: false, error: quote.error };
             total += quote.totalPrice;
             holdRoom.run(roomId, checkIn, checkOut);
@@ -333,7 +380,7 @@ async function main() {
       const ask = (roomIds: string[], checkIn: string, checkOut: string): Answer => {
         const quote = quoteRequest(
           { checkIn, checkOut, rooms: roomIds.map((roomId) => ({ roomId, guests: 1, upsellIds: [] })) },
-          { notBefore: today, now }
+          guest
         );
         return quote.ok ? { ok: true, total: quote.totalPrice } : { ok: false, error: quote.error };
       };

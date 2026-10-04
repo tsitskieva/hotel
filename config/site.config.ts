@@ -929,6 +929,8 @@ export const siteConfig: SiteConfig = {
       processingWindow: { start: "09:00", end: "21:00" },
       responseHours: 2,
     },
+    // Заявка с сайта — до 5 номеров, больше — по телефону (задача 11)
+    maxRoomsPerRequest: 5,
     cta: {
       checkDates: "Проверить даты",
       changeDates: "Изменить даты",
@@ -963,13 +965,14 @@ export const siteConfig: SiteConfig = {
       // Номер заявки — в заголовке экрана успеха (ConfirmationMessage.tsx), не здесь:
       // «Заявка №N отправлена» в заголовке и тот же текст первой строкой сообщения
       // повторяли друг друга.
-      request: ({ responseLabel, holdLabel }) =>
+      // roomsCount — сколько номеров в заявке (задача 11): при одном текст прежний
+      request: ({ responseLabel, holdLabel, roomsCount }) =>
         "Администратор проверит наличие и свяжется с вами по телефону " +
-        `в течение ${responseLabel}. Номер придержан за вами до ${holdLabel}. ` +
+        `в течение ${responseLabel}. ${roomsCount > 1 ? "Номера придержаны" : "Номер придержан"} за вами до ${holdLabel}. ` +
         `Бронирование считается подтверждённым после ответа администратора.`,
-      requestDeferred: ({ replyDate, windowStart, holdTime, holdDate }) =>
+      requestDeferred: ({ replyDate, windowStart, holdTime, holdDate, roomsCount }) =>
         "Администратор проверит наличие и свяжется с вами по телефону " +
-        `${replyDate} после ${windowStart}. Номер придержан за вами до ${holdTime}, ${holdDate}. ` +
+        `${replyDate} после ${windowStart}. ${roomsCount > 1 ? "Номера придержаны" : "Номер придержан"} за вами до ${holdTime}, ${holdDate}. ` +
         `Бронирование считается подтверждённым после ответа администратора.`,
       emailSent: (address) =>
         `Ссылку на заявку мы отправили на ${address}. Если письма нет — проверьте папку «Спам».`,
@@ -1170,6 +1173,9 @@ export const siteConfig: SiteConfig = {
         pastDate: "Дата заезда уже прошла — выберите новые даты.",
         invalidDates: ({ nightsLabel }) =>
           `Проверьте даты: выезд должен быть позже заезда, срок — не больше ${nightsLabel}.`,
+        // Горизонт заявки с сайта (задача 11): выезд не позже той же даты через два года
+        beyondHorizon: ({ lastDateLabel }) =>
+          `Заявку на сайте можно оставить на даты с выездом не позже ${lastDateLabel}. Выберите более ранние даты.`,
         serviceInactive:
           "Одна из выбранных услуг больше не предлагается. Снимите её и отправьте заявку ещё раз.",
         stayRejected:

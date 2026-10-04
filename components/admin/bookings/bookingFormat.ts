@@ -1,9 +1,10 @@
-import { formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { formatDateRange, guestsWord, nightsLabel, nightsWord } from "@/components/booking/formatting";
 import type { Catalog } from "@/components/catalog/CatalogProvider";
 import { HOTEL_TIME_ZONE, hotelToday } from "@/lib/dates";
 import { recordNoun, transitionLabel } from "@/lib/bookingLifecycle";
 import { holdsRoom, requestHoldExpired } from "@/lib/roomHold";
 import { nightsBetween, type PricingLine } from "@/lib/pricing";
+import { BOOKING_HORIZON_YEARS, MAX_STAY_NIGHTS } from "@/lib/availability";
 import type { BookingRecord, BookingStatus, GuestEmailKind, GuestEmailOutcome } from "@/types";
 
 /** Подписи и ссылки для броней в админке. Цены и даты — из components/booking/formatting.ts. */
@@ -132,8 +133,9 @@ export function holdLabel(
 const API_ERROR_MESSAGES: Record<string, string> = {
   unavailable: "На эти даты нет свободных номеров выбранного типа.",
   too_many_guests: "Столько гостей не поместится в выбранный номер.",
-  invalid_dates: "Проверьте даты: выезд должен быть позже заезда, срок — не больше 180 ночей.",
+  invalid_dates: `Проверьте даты: выезд должен быть позже заезда, срок — не больше ${nightsLabel(MAX_STAY_NIGHTS)}.`,
   past_date: "Дата заезда уже прошла.",
+  beyond_horizon: `Бронирование — не дальше чем на ${BOOKING_HORIZON_YEARS} года вперёд: выезд не позже той же даты через ${BOOKING_HORIZON_YEARS} года.`,
   unknown_room: "Такого типа номера нет.",
   unknown_service: "Одной из услуг больше нет.",
   room_inactive: "Этот тип номера снят с продажи — верните его в разделе «Номера и цены».",

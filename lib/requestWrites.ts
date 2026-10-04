@@ -1,3 +1,4 @@
+import { bookingHorizonEnd } from "@/lib/availability";
 import { isEditableStatus, transitionBlocker, type TransitionBlocker } from "@/lib/bookingLifecycle";
 import { quoteRequest, requestShortages, type RequestQuote, type Shortage, type StayError } from "@/lib/bookingQuote";
 import { db } from "@/lib/db";
@@ -51,10 +52,10 @@ export type CreateRequestResult = { ok: true; booking: BookingRecord; totalPrice
  */
 export function createRequest(
   input: RequestInput & Omit<NewRequestFields, keyof RequestInput>,
-  { notBefore, now = new Date() }: { notBefore?: string; now?: Date } = {}
+  { notBefore, notAfter, now = new Date() }: { notBefore?: string; notAfter?: string; now?: Date } = {}
 ): CreateRequestResult {
   const run = db.transaction((): CreateRequestResult => {
-    const quote = quoteRequest(input, { notBefore, now });
+    const quote = quoteRequest(input, { notBefore, notAfter, now });
     if (!quote.ok) return quote;
 
     const booking = insertRequestRows(
@@ -255,6 +256,9 @@ export function updateRequest(
         {
           excludeRequestId: requestId,
           notBefore: edit.checkIn !== anchor.checkIn ? today : undefined,
+          // Горизонт — только у изменённого выезда, как прошлое у изменённого заезда: заявку,
+          // принятую до правила, можно править, не трогая её даты
+          notAfter: edit.checkOut !== anchor.checkOut ? bookingHorizonEnd(today) : undefined,
           now,
         }
       );
