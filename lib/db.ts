@@ -7,6 +7,7 @@ import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
+import { handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
 
 declare global {
   var __hotelDb: Database.Database | undefined;
@@ -59,6 +60,9 @@ function prepareDatabase(database: Database.Database) {
   // «Главное в номере»: один раз — из конфига в колонки категории, дальше конфиг не читается
   // (этап 8). После категорий: блок — колонки их строк
   handoffRoomFeatures(database);
+  // Витрина услуг, возможности отеля и «Ключевые услуги»: один раз — из конфига в базу, дальше
+  // конфиг витрины не читается (этап 9). После услуг (ensureServicesSeeded) и категорий
+  handoffServiceShowcase(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

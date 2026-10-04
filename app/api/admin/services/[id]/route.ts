@@ -1,39 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { getServiceById, setServiceActive, updateService } from "@/lib/db/services";
+import { deleteService, getServiceForAdmin, updateService } from "@/lib/db/services";
 import { servicePatchSchema } from "@/lib/validation";
 
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+/**
+ * Правка услуги (этап 9): только присланные поля — ядро, «предлагать гостям», витрина, показ в
+ * «Ключевых услугах». Тело читается до обращения к базе: проверка и запись идут одним
+ * синхронным куском (lib/db/services.ts).
+ */
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const { id } = await params;
-  if (!getServiceById(id)) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
-
   const parsed = servicePatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const action = parsed.data;
-  // Услуга не удаляется физически: на неё ссылаются upsell_ids уже созданных броней,
-  // и их суммы должны оставаться объяснимыми.
-  const service =
-    action.type === "active"
-      ? setServiceActive(id, action.isActive)
-      : updateService(id, {
-          name: action.name,
-          description: action.description,
-          price: action.price,
-          unit: action.unit,
-        });
+  const result = updateService(id, parsed.data);
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: result.error === "not_found" ? 404 : 400 });
+  }
+  return NextResponse.json({ service: getServiceForAdmin(id) });
+}
 
-  return NextResponse.json({ service });
+/**
+ * Удаление насовсем — только если услуга не встречалась ни в одной записи и её не показывает блок,
+ * которым админка пока не управляет; иначе — «не предлагать гостям». Тело не читается: между
+ * проверкой и удалением нет await (гонка с заявкой — lib/db/services.ts, deleteService).
+ */
+export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const { id } = await params;
+  const result = deleteService(id);
+  if (result === "not_found") return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (result !== "ok") return NextResponse.json({ error: result }, { status: 409 });
+  return NextResponse.json({ ok: true });
 }

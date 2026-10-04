@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { contentDecisions } from "@/config/content-bootstrap";
 import { siteConfig } from "@/config/site.config";
 
 /**
@@ -21,12 +22,15 @@ import { siteConfig } from "@/config/site.config";
  *    (amenities, room_category_amenities) — удобствами конфига при своём переключении (этап 7),
  *    колонки feature_* категорий и строки media их фото — «Главным в номере» конфига при своём
  *    переключении (этап 8: только строки, на которые ссылается блок; прежние строки media не
- *    меняются) — и legacy_handoff; остальное хранилище не трогает. Источник, который уже обновлён (рабочая база после
+ *    меняются), витрину услуг, их фото со своей подписью (service_media.alt), возможности отеля
+ *    и строки «Ключевых услуг» — при переключении витрины (этап 9) — и legacy_handoff; размещения
+ *    списка и главной (этап 10) и фото категорий (этап 11) не трогает. Источник, который уже обновлён (рабочая база после
  *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
  *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
- * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров, их удобства и «Главное в
- *    номере» (со строками media его фото) из конфига, остальные таблицы хранилища пустые —
- *    наполняет их только явный перенос; услуги из конфига как раньше;
+ * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров, их удобства, «Главное в
+ *    номере» (со строками media его фото), витрина услуг, возможности отеля и «Ключевые услуги»
+ *    из конфига; фото категорий и размещения списка и главной пусты — их наполняет только явный
+ *    перенос; услуги из конфига как раньше;
  * 2а. наполненное хранилище: перенос на копии, затем обычная инициализация — ничего не меняется;
  * 3. структура хранилища (колонки, умолчания, NOT NULL, ключи, внешние ключи с ON DELETE,
  *    индексы с условием) у новой и обновлённой базы одинакова: schema.sql и ALTER в
@@ -65,13 +69,20 @@ const STORE_TABLES = [
  */
 const CATEGORY_TABLES = ["room_categories"];
 const AMENITY_TABLES = ["amenities", "room_category_amenities"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES];
+/**
+ * Переключение витрины (этап 9): фото карточек, возможности отеля и строки «Ключевых услуг».
+ * Размещения списка и главной (этап 10) инициализация не создаёт — это проверяется отдельно
+ */
+const SHOWCASE_TABLES = ["service_media", "hotel_amenities", "showcase_placements"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...SHOWCASE_TABLES];
 
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
+/** Строки media, которые создают переключения (этапы 8 и 9): фото блока, карточек услуг и возможностей */
+const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
 
 /** Метки переключений в legacy_handoff после инициализации */
-const HANDOFF_KEYS = "room_amenities,room_baseline,room_feature,room_overrides";
+const HANDOFF_KEYS = "room_amenities,room_baseline,room_feature,room_overrides,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -80,6 +91,7 @@ const HANDOFF_TABLES = ["legacy_handoff"];
 const ADDED_COLUMNS: Record<string, string[]> = {
   services: ["display_name", "detail_description", "card_status", "schedule", "details", "note"],
   room_categories: ["sort_order"],
+  service_media: ["alt"],
 };
 
 /** Колонки витрины услуги и что в них лежит у существующей услуги сразу после обновления */
@@ -270,6 +282,12 @@ function checkUpdate(before: string, updated: string): boolean {
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_amenities'") > 0,
     featureSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_feature'") > 0,
+    showcaseSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_showcase'") > 0,
+    // Без колонок витрины — то, что переход этапа 9 у services не меняет
+    serviceCore: tables(db).includes("services")
+      ? rowsDigest(db, "services", columns(db, "services").filter((c) => !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c)))
+      : null,
     // Без колонок блока и только прежние строки media — то, что переход этапа 8 не меняет
     featureFree: tables(db).includes("room_categories")
       ? rowsDigest(db, "room_categories", columns(db, "room_categories").filter((c) => !c.startsWith("feature_")))
@@ -282,7 +300,6 @@ function checkUpdate(before: string, updated: string): boolean {
   const addedTo = Object.fromEntries(
     Object.entries(ADDED_COLUMNS).map(([t, cols]) => [t, was.tables.includes(t) ? cols.filter((c) => !was.columns[t]!.includes(c)) : []])
   ) as Record<string, string[]>;
-  const addedColumns = addedTo.services!;
   const addedCount = Object.values(addedTo).reduce((n, cols) => n + cols.length, 0);
   console.log(
     addedTables.length + addedCount > 0
@@ -300,13 +317,15 @@ function checkUpdate(before: string, updated: string): boolean {
 
     for (const [table, cols] of Object.entries(addedTo)) {
       if (cols.length === 0) continue;
-      // ALTER TABLE ADD COLUMN дописывает определение колонки перед закрывающей скобкой
+      // ALTER TABLE ADD COLUMN дописывает определение колонки после последней колонки — перед
+      // табличными ограничениями (PRIMARY KEY (…) у service_media), если они есть. Без добавленных
+      // колонок определение должно совпасть с прежним
       const flat = (sql: string | null | undefined) => (sql ?? "").replace(/\s+/g, " ").trim();
-      const head = flat(was.objects.get(`table ${table}`)).replace(/\)$/, "").trim();
       const sql = flat(now.get(`table ${table}`));
+      const stripped = cols.reduce((text, c) => text.replace(new RegExp(`, ?"?${c}"? [^,]*?(?=,|\\)$)`), ""), sql);
       check(
         `определение ${table} только дописано колонками (${cols.join(", ")})`,
-        sql.startsWith(head) && cols.every((c) => sql.slice(head.length).includes(c)),
+        stripped === flat(was.objects.get(`table ${table}`)) && cols.every((c) => sql.includes(` ${c} `) || sql.includes(`"${c}"`)),
         sql
       );
     }
@@ -316,10 +335,15 @@ function checkUpdate(before: string, updated: string): boolean {
     // legacy_handoff, если удобства не переключены (этап 7). Переключённый — не меняется вовсе
     // «Главное в номере» (этап 8), если не переключён: колонки feature_* категорий, новые строки
     // media его фото и метка — прежние строки media и остальные колонки категорий не меняются
+    // Витрина (этап 9), если не переключена: фото карточек, возможности отеля, строки
+    // «Ключевых услуг», колонки витрины services, новые строки media и метка
     const rewritten = [
-      ...(was.switched ? [] : CATEGORY_TABLES),
-      ...(was.amenitiesSwitched ? [] : [...AMENITY_TABLES, ...(was.switched ? HANDOFF_TABLES : [])]),
-      ...(was.featureSwitched || !was.switched ? [] : HANDOFF_TABLES),
+      ...new Set([
+        ...(was.switched ? [] : CATEGORY_TABLES),
+        ...(was.amenitiesSwitched ? [] : [...AMENITY_TABLES, ...(was.switched ? HANDOFF_TABLES : [])]),
+        ...(was.featureSwitched || !was.switched ? [] : HANDOFF_TABLES),
+        ...(was.showcaseSwitched ? [] : [...SHOWCASE_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+      ]),
     ];
     let rows = 0;
     const differing: string[] = [];
@@ -330,7 +354,10 @@ function checkUpdate(before: string, updated: string): boolean {
       if (!was.featureSwitched && table === "room_categories" && was.featureFree) {
         before = { ...before, ...was.featureFree };
         after = rowsDigest(db, table, before.cols.filter((c) => !c.startsWith("feature_")));
-      } else if (!was.featureSwitched && table === "media") {
+      } else if (!was.showcaseSwitched && table === "services" && was.serviceCore) {
+        before = { ...before, ...was.serviceCore };
+        after = rowsDigest(db, table, before.cols.filter((c) => !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c)));
+      } else if ((!was.featureSwitched || !was.showcaseSwitched) && table === "media") {
         const ids = was.mediaIds.join(",") || "NULL";
         const list = before.cols.map((c) => `"${c}"`).join(", ");
         const kept = db.prepare(`SELECT ${list} FROM media WHERE id IN (${ids}) ORDER BY rowid`).raw().all();
@@ -347,16 +374,8 @@ function checkUpdate(before: string, updated: string): boolean {
 
     const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
     check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
-    const filled = addedColumns
-      .filter((c) => !missing.includes(c))
-      .filter((column) => {
-        const empty = SERVICE_SHOWCASE_COLUMNS[column];
-        const where = empty === null ? `"${column}" IS NOT NULL` : `"${column}" IS NOT '${empty}'`;
-        return count(db, `SELECT COUNT(*) AS n FROM services WHERE ${where}`) > 0;
-      });
-    check("у существующих услуг добавленные колонки витрины пустые", filled.length === 0, `заполнены: ${filled.join(", ")}`);
 
-    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched);
+    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched);
     checkIntegrity(db);
   });
   return true;
@@ -376,7 +395,8 @@ function checkStoreEmpty(
   created: string[],
   switchedBefore = false,
   amenitiesSwitchedBefore = false,
-  featureSwitchedBefore = false
+  featureSwitchedBefore = false,
+  showcaseSwitchedBefore = false
 ): void {
   const present = tables(db);
   const absent = [...STORE_TABLES, ...HANDOFF_TABLES].filter((t) => !present.includes(t));
@@ -385,13 +405,20 @@ function checkStoreEmpty(
   const filled = untouched.filter(
     (t) =>
       present.includes(t) &&
-      count(db, t === "media" ? `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${FEATURE_MEDIA})` : `SELECT COUNT(*) AS n FROM "${t}"`) > 0
+      count(db, t === "media" ? `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${HANDOFF_MEDIA})` : `SELECT COUNT(*) AS n FROM "${t}"`) > 0
   );
   check(
-    `инициализация не наполняет новые таблицы хранилища, кроме категорий, удобств и фото «Главного в номере» (${untouched.length})`,
+    `инициализация не наполняет новые таблицы хранилища, кроме категорий, удобств, витрины и их фото (${untouched.length})`,
     filled.length === 0,
     `есть строки: ${filled.join(", ")}`
   );
+  if (present.includes("showcase_placements") && created.includes("showcase_placements")) {
+    check(
+      "из размещений инициализация создаёт только «Ключевые услуги» (список и главная — этап 10)",
+      count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE block <> 'services_featured'") === 0
+    );
+  }
+  if (present.includes("showcase_placements") && !showcaseSwitchedBefore) checkShowcaseFromConfig(db);
   if (present.includes("room_categories") && !featureSwitchedBefore) {
     // «Главное в номере» конфига — у категорий из конфига, которые есть в базе
     const wrong = siteConfig.rooms.filter((room) => {
@@ -439,6 +466,45 @@ function checkStoreEmpty(
     const keys = (db.prepare("SELECT key FROM legacy_handoff ORDER BY key").all() as { key: string }[]).map((r) => r.key).join(",");
     check("метки переключений, снимок и исходные значения записаны", keys === HANDOFF_KEYS, keys);
   }
+}
+
+/**
+ * Витрина переключена из конфига (этап 9): «Ключевые услуги» — карточки конфига по порядку
+ * (услуги по id, возможности — по названию после сведения формулировок), у услуг с карточкой —
+ * заголовок, текст и фото с подписью карточки на связи; у остальных услуг витрины нет
+ */
+function checkShowcaseFromConfig(db: Database.Database): void {
+  const canonical = new Map(contentDecisions.hotelAmenityMerges.flatMap((m) => m.variants.map((v) => [v.text, m.name] as const)));
+  const cards = siteConfig.servicesPage?.featured?.items ?? [];
+  const want = cards.map((c) => (c.serviceId ? `service:${c.serviceId}` : `amenity:${canonical.get(c.title) ?? c.title}`)).join("|");
+  const got = (
+    db
+      .prepare(
+        `SELECT p.service_id, h.name FROM showcase_placements p LEFT JOIN hotel_amenities h ON h.id = p.hotel_amenity_id
+         WHERE p.block = 'services_featured' ORDER BY p.sort_order`
+      )
+      .all() as { service_id: string | null; name: string | null }[]
+  )
+    .map((r) => (r.service_id ? `service:${r.service_id}` : `amenity:${r.name}`))
+    .join("|");
+  check("«Ключевые услуги» переключены: карточки конфига по порядку", got === want, `в базе ${got}, в конфиге ${want}`);
+  const wrong = (db.prepare("SELECT id, display_name, detail_description FROM services").all() as {
+    id: string;
+    display_name: string | null;
+    detail_description: string | null;
+  }[]).filter((s) => {
+    const card = cards.find((c) => c.serviceId === s.id);
+    const link = db
+      .prepare("SELECT m.path, l.alt FROM service_media l JOIN media m ON m.id = l.media_id WHERE l.service_id = ? ORDER BY l.sort_order")
+      .all(s.id) as { path: string; alt: string | null }[];
+    const wantLink = card?.image ? [{ path: card.image.src, alt: card.image.alt }] : [];
+    return (
+      s.display_name !== (card?.title ?? null) ||
+      s.detail_description !== (card?.description ?? null) ||
+      JSON.stringify(link) !== JSON.stringify(wantLink)
+    );
+  });
+  check("витрина услуг и подписи фото на связи — из конфига", wrong.length === 0, `расходятся: ${wrong.map((s) => s.id).join(", ")}`);
 }
 
 function checkIntegrity(db: Database.Database): void {
@@ -517,8 +583,11 @@ function checkConstraints(fresh: string): void {
   const db = new Database(scratch);
   try {
     check("внешние ключи включены, как у сайта", db.pragma("foreign_keys", { simple: true }) === 1);
-    // Новая база уже с каталогом удобств из конфига (этап 7): ограничения проверяются на пустом
-    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities;");
+    // Новая база уже с каталогом удобств (этап 7) и витриной (этап 9) из конфига: ограничения
+    // проверяются на пустых таблицах
+    db.exec(
+      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;"
+    );
     const service = (db.prepare("SELECT id FROM services ORDER BY sort_order LIMIT 1").get() as { id: string }).id;
 
     expectAccepted(db, "черновик без полей принимается", "INSERT INTO room_categories (id) VALUES ('d1')");
@@ -556,6 +625,11 @@ function checkConstraints(fresh: string): void {
       INSERT INTO hotel_amenities (id, name, media_id) VALUES (1, 'Хранение багажа', 5);
     `);
     expectRejected(db, "повтор изображения в том же источнике отклоняется", "INSERT INTO media (source, path) VALUES ('static_demo', '/a.png')");
+    expectAccepted(
+      db,
+      "подпись фото услуги — на связи, у одного файла в разных местах своя (этап 9)",
+      `UPDATE service_media SET alt = 'Подпись карточки' WHERE media_id = 4; UPDATE media SET alt = 'Подпись файла' WHERE id = 4`
+    );
     expectRejected(db, "повтор названия удобства отклоняется", "INSERT INTO amenities (name, group_key) VALUES ('Wi-Fi', 'comfort')");
     expectRejected(db, "ссылка на несуществующее изображение отклоняется", "INSERT INTO room_category_media VALUES ('c1', 99, 2)");
     for (const [id, where] of [

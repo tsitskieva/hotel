@@ -1,0 +1,660 @@
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import Database from "better-sqlite3";
+import { contentDecisions } from "@/config/content-bootstrap";
+import { siteConfig } from "@/config/site.config";
+import type { ContentSources } from "@/lib/contentBootstrap/derive";
+import { configSources } from "@/lib/contentBootstrap/sources";
+import { runSync } from "@/lib/contentBootstrap/sync";
+import { ShowcaseHandoffRefusal, handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
+import type { FeaturedService } from "@/types";
+
+/**
+ * Услуги отеля (задача 20, этап 9): переход витрины на базу (lib/db/serviceShowcaseHandoff.ts),
+ * чтение «Ключевых услуг» сайтом (lib/showcase.ts) и записи админки (lib/db/services.ts).
+ *
+ *   npm run check:services                                # источник — data/hotel.db
+ *   DATABASE_PATH=/путь/base.db npm run check:services    # другая существующая база
+ *
+ * На копиях во временной папке ОС (РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ), писем нет. Сайт — настоящий
+ * код в дочернем процессе (`tsx`), база поднимается тем же `scripts/ensure-admin.ts`, что при
+ * выкладке. Ожидания — от конфига, а не от кода перехода: что показывала страница «Услуги» до
+ * этапа 9 (карточки конфига, цена из записи услуги), то и показывает после.
+ *
+ * Проверяет:
+ * 1. переход на трёх видах базы — источник (база этапа 8 после переноса этапа 4), «как на
+ *    сервере» (без витрины, возможностей и «Ключевых услуг») и новая: карточки как в конфиге,
+ *    подпись фото карточки услуги — на связи; ядро услуг, категории, «Главное в номере», фото
+ *    категорий и строки media блока не меняются; повторное открытие ничего не пишет;
+ * 2. владелец переименовал услуги до выкладки, назвал свою как возможность отеля — переход
+ *    проходит: услуги узнаются по id, названия владельца не меняются;
+ * 3. восемь открытий разом: переход один, без дублей;
+ * 4. отказ (услуги из карточки нет в базе, противоречивый конфиг) — без следов, без метки;
+ * 5. метка — единственный признак: после неё конфиг витрины не читается, правки и скрытие
+ *    владельца не возвращаются; сайт не читает витрину из конфига;
+ * 6. редактор: новая услуга выключена и без карточки; показ без текста — отказ без записи (и по
+ *    итоговому состоянию); «предлагать» и «показывать» независимы; снятая с предложения — карточка
+ *    без цены; оба порядка; отказ на устаревший список; возможности в блоке не правятся;
+ * 7. удаление: никогда не использованная — удаляется вместе с карточкой и связями фото, строка
+ *    media остаётся; встречавшаяся в заявке любого статуса — отказ; показанная в блоках этапа 10 —
+ *    отказ; заявка с удалённой услугой — `unknown_service`;
+ * 8. история: смена цены не меняет сумму прошлой заявки;
+ * 9. общие строки media: фото блока «Главное в номере» в карточке услуги со своей подписью —
+ *    строка блока не меняется, подпись карточки — своя; прогон `room_photos` строку не трогает.
+ *
+ * Падение — код 1. Обязательна при правке lib/db/services.ts, lib/showcase.ts,
+ * lib/db/serviceShowcaseHandoff.ts, lib/serviceFields.ts, /api/admin/services/**, страниц
+ * «Услуги» в админке и на сайте и всего, что пишет services, service_media, hotel_amenities,
+ * showcase_placements.
+ */
+
+const SOURCE = path.resolve(process.env.DATABASE_PATH ?? path.join("data", "hotel.db"));
+const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "panorama-services-check-"));
+const TSX = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+const CARDS: FeaturedService[] = siteConfig.servicesPage?.featured?.items ?? [];
+
+const failures: string[] = [];
+
+function check(name: string, ok: boolean, detail = ""): void {
+  console.log(`  ${ok ? "✓" : "✗"} ${name}${ok || !detail ? "" : ` — ${detail}`}`);
+  if (!ok) failures.push(detail ? `${name}: ${detail}` : name);
+}
+
+let copies = 0;
+function copy(from: string, label: string): string {
+  const to = path.join(WORK_DIR, `${String(++copies).padStart(2, "0")}-${label}.db`);
+  const db = new Database(from, { readonly: true, fileMustExist: true });
+  try {
+    fs.writeFileSync(to, db.serialize());
+  } finally {
+    db.close();
+  }
+  return to;
+}
+
+function withDb<T>(dbPath: string, work: (db: Database.Database) => T): T {
+  const db = new Database(dbPath, { fileMustExist: true });
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+
+const exec = (dbPath: string, sql: string) => withDb(dbPath, (db) => db.exec(sql));
+const scalar = <T>(dbPath: string, sql: string) => withDb(dbPath, (db) => (db.prepare(sql).pluck().get() as T));
+
+const initEnv = (dbPath: string) => ({
+  ...process.env,
+  DATABASE_PATH: dbPath,
+  ADMIN_EMAIL: "services-check@example.com",
+  ADMIN_PASSWORD: randomBytes(12).toString("hex"),
+});
+
+/** Поднять базу, как при выкладке (`db:ensure-admin`) */
+function init(dbPath: string): { code: number; out: string } {
+  const result = spawnSync(TSX, ["scripts/ensure-admin.ts"], { encoding: "utf-8", env: initEnv(dbPath) });
+  return { code: result.status ?? 1, out: `${result.stdout}${result.stderr}` };
+}
+
+/**
+ * Код сайта в дочернем процессе на этой базе. `body` — тело async-функции с модулями services
+ * (lib/db/services), showcase (lib/showcase), quote, db; что вернёт, приходит JSON'ом
+ */
+function site<T>(dbPath: string, body: string): T {
+  const code = `(async () => {
+    const services = await import("@/lib/db/services");
+    const showcase = await import("@/lib/showcase");
+    const quote = await import("@/lib/bookingQuote");
+    const { db } = await import("@/lib/db");
+    const result = await (async () => { ${body} })();
+    process.stdout.write("\\n@@" + JSON.stringify(result ?? null));
+  })().catch((e) => { console.error(e); process.exit(1); })`;
+  const result = spawnSync(TSX, ["-e", code], { encoding: "utf-8", env: { ...process.env, DATABASE_PATH: dbPath } });
+  if (result.status !== 0) throw new Error(`код сайта упал: ${result.stderr.slice(-800)}`);
+  return JSON.parse(result.stdout.slice(result.stdout.lastIndexOf("@@") + 2)) as T;
+}
+const call = <T>(dbPath: string, expr: string) => site<T>(dbPath, `return ${expr};`);
+
+/** Вся база: каждая строка каждой таблицы */
+function fingerprint(dbPath: string, except: string[] = []): string {
+  return withDb(dbPath, (db) => {
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[])
+      .map((t) => t.name)
+      .filter((t) => !except.includes(t));
+    return createHash("sha1")
+      .update(JSON.stringify(tables.map((t) => [t, db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).raw().all()])))
+      .digest("hex");
+  });
+}
+
+/**
+ * То, что переход витрины трогать не вправе: ядро услуг и заявки, а у базы, где категории уже
+ * переключены (этапы 5–8), — и категории с блоком, фото категорий, строки media блока и галереи,
+ * удобства. У непереключённой базы (как на сервере сейчас) их при открытии пишут переходы этапов 5–8
+ */
+function untouchable(dbPath: string, roomsSwitched = hasHandoff(dbPath, "room_overrides")): string {
+  return withDb(dbPath, (db) =>
+    createHash("sha1")
+      .update(
+        JSON.stringify([
+          db.prepare("SELECT id, name, description, price, unit, photo, is_active, sort_order, created_at, updated_at FROM services ORDER BY id").all(),
+          db.prepare("SELECT * FROM bookings ORDER BY id").all(),
+          ...(roomsSwitched ? roomTables(db) : []),
+        ])
+      )
+      .digest("hex")
+  );
+}
+
+function roomTables(db: Database.Database): unknown[] {
+  return [
+          db.prepare("SELECT * FROM room_categories ORDER BY id").all(),
+          db.prepare("SELECT * FROM room_category_media ORDER BY category_id, media_id").all(),
+          db
+            .prepare(
+              `SELECT * FROM media WHERE id IN (SELECT feature_media_id FROM room_categories UNION SELECT media_id FROM room_category_media) ORDER BY id`
+            )
+            .all(),
+          db.prepare("SELECT * FROM amenities ORDER BY id").all(),
+  ];
+}
+
+function hasHandoff(dbPath: string, key: string): boolean {
+  return withDb(dbPath, (db) =>
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'legacy_handoff'").get() !== undefined &&
+    db.prepare("SELECT 1 FROM legacy_handoff WHERE key = ?").get(key) !== undefined
+  );
+}
+
+/** Как до перехода витрины (на сервере до выкладки этапа 9): ни витрины, ни возможностей, ни размещений, ни метки */
+function beforeShowcase(dbPath: string): void {
+  exec(
+    dbPath,
+    `DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
+     UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL;
+     DELETE FROM media WHERE id NOT IN (SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL)
+       AND id NOT IN (SELECT media_id FROM room_category_media);
+     DELETE FROM legacy_handoff WHERE key = 'service_showcase';`
+  );
+}
+
+const marker = (dbPath: string) => (hasHandoff(dbPath, "service_showcase") ? 1 : 0);
+
+// ── ожидание от конфига ───────────────────────────────────────────────────────
+
+interface ShownCard {
+  title: string;
+  description: string;
+  image: { src: string; alt: string } | null;
+  status: string | null;
+  schedule: string | null;
+  details: string[];
+  note: string | null;
+  /** Строка цены есть — и какая */
+  price: { price: number; unit: string } | null;
+}
+
+/** Факты, которые решения переноса кладут в услугу дословно (решение 7б: «Ранний завтрак по запросу») */
+const storedDetails = (serviceId: string) =>
+  contentDecisions.serviceLinks.filter((l) => l.serviceId === serviceId && l.title && "store" in l.title && l.title.store === "details").map((l) => l.text);
+
+/**
+ * Что показывала страница «Услуги» до этапа 9 для этой базы: карточки конфига по порядку, цена —
+ * из записи услуги, если она предлагается. Плюс факты, которые решения владельца этапа 4 кладут
+ * в карточку (единственное утверждённое отличие)
+ */
+function expectedCards(dbPath: string, cards: FeaturedService[] = CARDS): ShownCard[] {
+  return cards.map((card) => {
+    const row = card.serviceId
+      ? withDb(dbPath, (db) => db.prepare("SELECT price, unit, is_active FROM services WHERE id = ?").get(card.serviceId) as
+          | { price: number; unit: string; is_active: number }
+          | undefined)
+      : undefined;
+    return {
+      title: card.title,
+      description: card.description,
+      image: card.image ? { src: card.image.src, alt: card.image.alt } : null,
+      status: card.status ?? null,
+      schedule: card.schedule ?? null,
+      details: [...(card.details ?? []), ...(card.serviceId ? storedDetails(card.serviceId) : [])],
+      note: card.note ?? null,
+      price: row?.is_active ? { price: row.price, unit: row.unit } : null,
+    };
+  });
+}
+
+/** Что показывает страница «Услуги» сейчас — тем же кодом, что у сайта */
+function shownCards(dbPath: string): ShownCard[] {
+  const cards = call<{ card: FeaturedService; price: { price: number; unit: string } | null }[]>(dbPath, "showcase.getFeaturedCards()");
+  return cards.map(({ card, price }) => ({
+    title: card.title,
+    description: card.description,
+    image: card.image ? { src: card.image.src, alt: card.image.alt } : null,
+    status: card.status ?? null,
+    schedule: card.schedule ?? null,
+    details: card.details ?? [],
+    note: card.note ?? null,
+    price,
+  }));
+}
+
+// ── 1. переход на трёх видах базы ─────────────────────────────────────────────
+
+function checkHandoff(label: string, start: string, opener: "init" | "fresh" = "init"): string {
+  const roomsSwitched = hasHandoff(start, "room_overrides");
+  const before = opener === "init" ? untouchable(start, roomsSwitched) : "";
+  const expected = opener === "init" ? expectedCards(start) : [];
+  const run = opener === "init" ? init(start) : { code: 0, out: "" };
+  if (opener === "fresh") expected.push(...expectedCards(start));
+  check(`${label}: открытие без ошибок, метка записана`, run.code === 0 && marker(start) === 1, run.out.slice(-400));
+  const shown = shownCards(start);
+  check(`${label}: «Ключевые услуги» — карточки конфига по порядку, цена из записи услуги`, isDeepStrictEqual(shown, expected), JSON.stringify(shown).slice(0, 600));
+  if (opener === "init") check(`${label}: ядро услуг и заявки (у переключённой — и категории, блок, фото, удобства) не изменились`, untouchable(start, roomsSwitched) === before);
+  const links = withDb(start, (db) =>
+    db.prepare("SELECT l.service_id AS id, m.path, l.alt, m.alt AS fileAlt FROM service_media l JOIN media m ON m.id = l.media_id ORDER BY l.service_id").all()
+  ) as { id: string; path: string; alt: string | null; fileAlt: string | null }[];
+  const wantLinks = CARDS.filter((c) => c.serviceId && c.image)
+    .map((c) => ({ id: c.serviceId!, path: c.image!.src, alt: c.image!.alt }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  check(
+    `${label}: фото карточек услуг — связь с подписью карточки (service_media.alt)`,
+    isDeepStrictEqual(links.map(({ id, path: p, alt }) => ({ id, path: p, alt })), wantLinks),
+    JSON.stringify(links)
+  );
+  const settled = fingerprint(start);
+  const again = init(start);
+  check(`${label}: повторное открытие ничего не пишет`, again.code === 0 && fingerprint(start) === settled && !again.out.includes("[showcase]"));
+  return start;
+}
+
+// ── 3. восемь открытий разом ──────────────────────────────────────────────────
+
+function initAsync(dbPath: string): Promise<{ code: number; out: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(TSX, ["scripts/ensure-admin.ts"], { env: initEnv(dbPath) });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    child.on("close", (code) => resolve({ code: code ?? 1, out }));
+  });
+}
+
+async function checkParallel(server: string): Promise<void> {
+  console.log("\n3. Восемь открытий разом (база «как на сервере»):");
+  const db = copy(server, "parallel");
+  const expected = expectedCards(db);
+  const runs = await Promise.all(Array.from({ length: 8 }, () => initAsync(db)));
+  const switched = runs.filter((r) => r.out.includes("[showcase] переключение")).length;
+  check("все восемь без ошибок", runs.every((r) => r.code === 0), runs.map((r) => r.out.slice(-200)).join(" | "));
+  check("переход выполнен ровно один раз", switched === 1, `сообщений о переходе: ${switched}`);
+  const counts = withDb(db, (x) => ({
+    featured: x.prepare("SELECT COUNT(*) FROM showcase_placements WHERE block = 'services_featured'").pluck().get(),
+    amenities: x.prepare("SELECT COUNT(*) FROM hotel_amenities").pluck().get(),
+    dupAmenities: x.prepare("SELECT COUNT(*) FROM (SELECT name FROM hotel_amenities GROUP BY name HAVING COUNT(*) > 1)").pluck().get(),
+    dupMedia: x.prepare("SELECT COUNT(*) FROM (SELECT path FROM media GROUP BY source, path HAVING COUNT(*) > 1)").pluck().get(),
+    markers: x.prepare("SELECT COUNT(*) FROM legacy_handoff WHERE key = 'service_showcase'").pluck().get(),
+  }));
+  check(
+    "без дублей: карточки, возможности, строки media, метка",
+    counts.featured === CARDS.length && counts.dupAmenities === 0 && counts.dupMedia === 0 && counts.markers === 1,
+    JSON.stringify(counts)
+  );
+  check("и страница та же", isDeepStrictEqual(shownCards(db), expected));
+}
+
+// ── 2, 4, 5. переименование, отказы, метка ────────────────────────────────────
+
+function checkOwnerRename(server: string): void {
+  console.log("\n2. Владелец переименовал услуги до выкладки:");
+  const db = copy(server, "renamed");
+  const amenityNames = ["Парковка для гостей", "На связи 24/7", "Лифт", "Детская кроватка"];
+  const ids = withDb(db, (x) => x.prepare("SELECT id FROM services ORDER BY sort_order, id").pluck().all() as string[]);
+  exec(
+    db,
+    ids.map((id, i) => `UPDATE services SET name = ${q(amenityNames[i % amenityNames.length]!)} WHERE id = ${q(id)};`).join("\n") +
+      `INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_owner', 'Хранение багажа', '', 300, 'once', 99);`
+  );
+  const names = () => withDb(db, (x) => x.prepare("SELECT id, name FROM services ORDER BY id").all());
+  const was = names();
+  const expected = expectedCards(db);
+  const run = init(db);
+  check(
+    "услуги названы как возможности отеля и своя услуга с таким названием — переход проходит (услуги узнаются по id)",
+    run.code === 0 && marker(db) === 1,
+    run.out.slice(-400)
+  );
+  check("карточки — как в конфиге, по id услуг", isDeepStrictEqual(shownCards(db), expected), JSON.stringify(shownCards(db)).slice(0, 400));
+  check("названия владельца не изменились", isDeepStrictEqual(names(), was));
+}
+
+const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+function checkRefusals(server: string): void {
+  console.log("\n4. Отказ — без следов:");
+  const cardService = CARDS.find((c) => c.serviceId)?.serviceId;
+  if (cardService) {
+    const db = copy(server, "refusal-missing");
+    exec(db, `DELETE FROM services WHERE id = ${q(cardService)}`);
+    const was = fingerprint(db);
+    const run = init(db);
+    check(
+      `услуги ${cardService} из карточки нет в базе — открытие падает, база не изменилась, метки нет`,
+      run.code !== 0 && run.out.includes("[showcase]") && fingerprint(db) === was && marker(db) === 0,
+      run.out.slice(-300)
+    );
+  }
+  const broken: [string, (s: ContentSources) => void][] = [
+    ["карточка ссылается на несуществующую услугу", (s) => (s.featured.find((c) => c.serviceId)!.serviceId = "nope")],
+    ["две карточки одной услуги", (s) => s.featured.push(structuredClone(s.featured.find((c) => c.serviceId)!))],
+    ["пункт списка совпадает с названием услуги из конфига без решения", (s) => s.catalog[0]!.items.push(s.services.at(-1)!.name)],
+  ];
+  for (const [name, edit] of broken) {
+    const db = copy(server, "refusal");
+    init(db);
+    exec(db, "DELETE FROM legacy_handoff WHERE key = 'service_showcase'");
+    beforeShowcase(db);
+    const was = fingerprint(db);
+    const sources = structuredClone(configSources);
+    edit(sources);
+    let error: unknown;
+    try {
+      withDb(db, (x) => handoffServiceShowcase(x, sources));
+    } catch (e) {
+      error = e;
+    }
+    check(`${name} — отказ без записи и без метки`, error instanceof ShowcaseHandoffRefusal && fingerprint(db) === was && marker(db) === 0, String(error));
+  }
+}
+
+function checkMarker(switched: string): void {
+  console.log("\n5. Метка — единственный признак перехода:");
+  const db = copy(switched, "marker");
+  const was = fingerprint(db);
+  const other = structuredClone(configSources);
+  other.featured = [];
+  withDb(db, (x) => handoffServiceShowcase(x, other));
+  check("после метки переход с другим конфигом не меняет ничего", fingerprint(db) === was);
+
+  const transfer = CARDS.find((c) => c.serviceId && c.serviceId !== CARDS[0]?.serviceId)?.serviceId ?? CARDS.find((c) => c.serviceId)!.serviceId!;
+  const edit = call<{ ok: boolean }>(db, `services.updateService(${q(transfer)}, { featured: false, showcase: { detailDescription: "Текст владельца" } })`);
+  exec(db, "UPDATE service_media SET alt = 'Подпись владельца'");
+  const run = init(db);
+  const after = withDb(db, (x) => ({
+    featured: x.prepare("SELECT COUNT(*) FROM showcase_placements WHERE block = 'services_featured' AND service_id = ?").pluck().get(transfer),
+    text: x.prepare("SELECT detail_description FROM services WHERE id = ?").pluck().get(transfer),
+    alts: x.prepare("SELECT DISTINCT alt FROM service_media").pluck().all(),
+  }));
+  check(
+    "скрытая карточка, правка текста и подписи владельца после повторного открытия на месте",
+    edit.ok && run.code === 0 && after.featured === 0 && after.text === "Текст владельца" && isDeepStrictEqual(after.alts, ["Подпись владельца"]),
+    JSON.stringify(after)
+  );
+
+  const empty = copy(switched, "marker-empty");
+  exec(empty, "DELETE FROM showcase_placements WHERE block = 'services_featured'");
+  check("сайт не читает витрину из конфига: строк блока нет — карточек нет", shownCards(empty).length === 0);
+  init(empty);
+  check("и повторное открытие их не возвращает", shownCards(empty).length === 0);
+}
+
+// ── 6–8. редактор, удаление, история ──────────────────────────────────────────
+
+type Patch = { ok: boolean; error?: string };
+
+interface AdminService {
+  id: string;
+  name: string;
+  isActive: boolean;
+  featured: boolean;
+  usedInBookings: boolean;
+  inDeveloperBlocks: boolean;
+  showcase: { displayName: string | null; detailDescription: string | null; details: string[] };
+}
+
+function checkEditor(switched: string): void {
+  console.log("\n6. Редактор:");
+  const db = copy(switched, "editor");
+  const featuredKeys = () => call<{ key: string; kind: string }[]>(db, "services.listFeaturedForAdmin()");
+  const admin = (id: string) => call<AdminService | null>(db, `services.getServiceForAdmin(${q(id)})`);
+  const shownTitles = () => shownCards(db).map((c) => c.title);
+  const bookable = () => call<string[]>(db, "services.listActiveServices().map((s) => s.id)");
+
+  const created = call<{ id: string; isActive: boolean }>(db, `services.createService({ name: "Поздний выезд", description: "", price: 1500, unit: "once" })`);
+  const fresh = admin(created.id)!;
+  check(
+    "новая услуга — не предлагается и без карточки, в конце порядка формы",
+    !fresh.isActive && !fresh.featured && !bookable().includes(created.id) &&
+      call<string[]>(db, "services.listServices().map((s) => s.id)").at(-1) === created.id
+  );
+  const quoteNew = call<{ ok: boolean; error?: string }>(
+    db,
+    `quote.quoteStay({ roomId: ${q(siteConfig.rooms[0]!.id)}, checkIn: "2099-01-10", checkOut: "2099-01-11", guests: 1, upsellIds: [${q(created.id)}] })`
+  );
+  check("заявка с невключённой услугой — service_inactive", !quoteNew.ok && quoteNew.error === "service_inactive", JSON.stringify(quoteNew));
+
+  const was = fingerprint(db);
+  const refused = call<Patch>(db, `services.updateService(${q(created.id)}, { featured: true, name: "Не должно записаться", isActive: true })`);
+  check("показ без текста карточки — отказ showcase_incomplete, не записано ничего (и остальные поля той же правки)", !refused.ok && refused.error === "showcase_incomplete" && fingerprint(db) === was);
+
+  const shown = call<Patch>(db, `services.updateService(${q(created.id)}, { featured: true, showcase: { detailDescription: "Освободим номер позже — по запросу." } })`);
+  check(
+    "текст и показ — карточка в конце блока, без цены (услуга не предлагается), без фото",
+    shown.ok && featuredKeys().at(-1)?.key === `service:${created.id}` &&
+      isDeepStrictEqual(shownCards(db).at(-1), {
+        title: "Поздний выезд", description: "Освободим номер позже — по запросу.", image: null, status: null, schedule: null, details: [], note: null, price: null,
+      }),
+    JSON.stringify(shownCards(db).at(-1))
+  );
+  const cleared = call<Patch>(db, `services.updateService(${q(created.id)}, { showcase: { detailDescription: null } })`);
+  check("очистить текст показываемой карточки — отказ", !cleared.ok && cleared.error === "showcase_incomplete");
+
+  const offered = call<Patch>(db, `services.updateService(${q(created.id)}, { isActive: true, showcase: { displayName: "Выезд до 18:00" } })`);
+  check(
+    "«предлагать» и «показывать» независимы: включённая — в форме заявки, карточка с ценой и заголовком карточки",
+    offered.ok && bookable().includes(created.id) && shownCards(db).at(-1)?.price?.price === 1500 && shownTitles().at(-1) === "Выезд до 18:00"
+  );
+  const hidden = call<Patch>(db, `services.updateService(${q(created.id)}, { featured: false })`);
+  check(
+    "скрыть карточку: с сайта ушла, тексты сохранены, в форме заявки осталась",
+    hidden.ok && !shownTitles().includes("Выезд до 18:00") && admin(created.id)!.showcase.detailDescription === "Освободим номер позже — по запросу." && bookable().includes(created.id)
+  );
+  const withdrawn = CARDS.find((c) => c.serviceId)!.serviceId!;
+  call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: false })`);
+  const withdrawnCard = shownCards(db).find((c) => c.title === CARDS.find((x) => x.serviceId === withdrawn)!.title);
+  check("снятая с предложения услуга — карточка на месте, без цены", withdrawnCard !== undefined && withdrawnCard.price === null && !bookable().includes(withdrawn));
+  call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: true })`);
+
+  // Порядки
+  const ids = call<string[]>(db, "services.listServices().map((s) => s.id)");
+  const reversed = [...ids].reverse();
+  check(
+    "порядок формы заявки: весь список, новая позиция у всех",
+    call<string>(db, `services.reorderServices(${JSON.stringify(reversed)})`) === "ok" &&
+      isDeepStrictEqual(call<string[]>(db, "services.listServices().map((s) => s.id)"), reversed) &&
+      isDeepStrictEqual(bookable(), reversed.filter((id) => bookable().includes(id)))
+  );
+  check("порядок формы: устаревший состав — stale", call<string>(db, `services.reorderServices(${JSON.stringify(reversed.slice(1))})`) === "stale");
+  const keys = featuredKeys().map((k) => k.key);
+  const moved = [...keys.slice(1), keys[0]!];
+  check(
+    "порядок «Ключевых услуг» общий у услуг и возможностей: первая карточка (и возможность) уходит в конец",
+    call<string>(db, `services.reorderFeatured(${JSON.stringify(moved)})`) === "ok" && isDeepStrictEqual(featuredKeys().map((k) => k.key), moved) &&
+      shownTitles()[shownTitles().length - 1] === CARDS[0]!.title
+  );
+  check("порядок блока: устаревший состав — stale", call<string>(db, `services.reorderFeatured(${JSON.stringify(moved.slice(1))})`) === "stale");
+  check("возможность отеля в блоке — только переставить: правки возможностей в админке услуг нет", featuredKeys().some((k) => k.kind === "amenity"));
+
+  console.log("\n7. Удаление:");
+  const linksOf = (id: string) => scalar<number>(db, `SELECT COUNT(*) FROM service_media WHERE service_id = ${q(id)}`);
+  call<Patch>(db, `services.updateService(${q(created.id)}, { featured: true })`);
+  const mediaBefore = scalar<number>(db, "SELECT COUNT(*) FROM media");
+  check(
+    "никогда не использованная — удаляется вместе с карточкой, строки media остаются",
+    call<string>(db, `services.deleteService(${q(created.id)})`) === "ok" && admin(created.id) === null &&
+      !featuredKeys().some((k) => k.key === `service:${created.id}`) && scalar<number>(db, "SELECT COUNT(*) FROM media") === mediaBefore
+  );
+  const deletedQuote = call<{ ok: boolean; error?: string }>(
+    db,
+    `quote.quoteStay({ roomId: ${q(siteConfig.rooms[0]!.id)}, checkIn: "2099-01-10", checkOut: "2099-01-11", guests: 1, upsellIds: [${q(created.id)}] })`
+  );
+  check("заявка с удалённой услугой — unknown_service", !deletedQuote.ok && deletedQuote.error === "unknown_service");
+
+  // История в любом статусе. Фикстура — своя услуга, чтобы не зависеть от заявок источника
+  for (const status of ["pending", "confirmed", "checked_in", "checked_out", "cancelled", "declined", "no_show"]) {
+    const s = call<{ id: string }>(db, `services.createService({ name: "История ${status}", description: "", price: 100, unit: "once" })`);
+    exec(
+      db,
+      `INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact, total_price, status)
+       VALUES (${q(siteConfig.rooms[0]!.id)}, '2099-02-01', '2099-02-02', 1, '["other",${JSON.stringify(s.id)}]', 'Проверка услуг', '+79990000000', 100, ${q(status)})`
+    );
+    const result = call<string>(db, `services.deleteService(${q(s.id)})`);
+    check(`встречалась в заявке со статусом ${status} — отказ has_history`, result === "has_history" && admin(s.id)?.usedInBookings === true, result);
+  }
+  // Подстрока — не ссылка: id, который лишь входит в другой, удалению не мешает
+  const prefix = call<{ id: string }>(db, `services.createService({ name: "Без истории", description: "", price: 100, unit: "once" })`);
+  exec(
+    db,
+    `INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact, total_price, status)
+     VALUES (${q(siteConfig.rooms[0]!.id)}, '2099-03-01', '2099-03-02', 1, '["${prefix.id}x"]', 'Проверка услуг', '+79990000000', 100, 'confirmed')`
+  );
+  check("сравнение — точное по элементу списка, не подстрокой", call<string>(db, `services.deleteService(${q(prefix.id)})`) === "ok");
+
+  const linked = contentDecisions.serviceLinks[0]?.serviceId;
+  if (linked) {
+    // Без истории — чтобы отказ был именно из-за блоков (письма по заявкам — вместе с ними)
+    const used = `SELECT id FROM bookings WHERE EXISTS (SELECT 1 FROM json_each(bookings.upsell_ids) j WHERE j.value = ${q(linked)})`;
+    exec(db, `DELETE FROM guest_emails WHERE booking_id IN (${used}); DELETE FROM bookings WHERE id IN (${used});`);
+    check(
+      `услуга, которую упоминают «Ещё для вашего комфорта» / «Сервис и забота» (${linked}), — отказ in_developer_blocks, связи фото на месте`,
+      call<string>(db, `services.deleteService(${q(linked)})`) === "in_developer_blocks" && admin(linked) !== null &&
+        linksOf(linked) === (CARDS.some((c) => c.serviceId === linked && c.image) ? 1 : 0)
+    );
+  }
+
+  console.log("\n8. История заявок:");
+  const priced = CARDS.find((c) => c.serviceId)!.serviceId!;
+  exec(
+    db,
+    `INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact, total_price, status)
+     VALUES (${q(siteConfig.rooms[0]!.id)}, '2099-04-01', '2099-04-03', 2, '["${priced}"]', 'Проверка цены', '+79990000000', 12345, 'confirmed')`
+  );
+  call<Patch>(db, `services.updateService(${q(priced)}, { price: 99999, unit: "once", name: "Переименована" })`);
+  check(
+    "смена цены, способа расчёта и названия услуги не меняет сумму прошлой заявки",
+    scalar<number>(db, "SELECT total_price FROM bookings WHERE guest_name = 'Проверка цены'") === 12345
+  );
+}
+
+// ── 9. общие строки media ─────────────────────────────────────────────────────
+
+function checkSharedMedia(server: string): void {
+  console.log("\n9. Общие строки media (блок «Главное в номере» и карточка услуги):");
+  const featureRoom = siteConfig.rooms.find((r) => r.feature?.image);
+  const card = configSources.featured.find((c) => c.serviceId && c.image);
+  if (!featureRoom || !card) {
+    console.log("  (в конфиге нет блока с фото или карточки услуги с фото — проверка на демо не применима)");
+    return;
+  }
+  const shared = featureRoom.feature!.image!;
+  const db = copy(server, "shared");
+  init(db);
+  exec(db, "DELETE FROM legacy_handoff WHERE key = 'service_showcase'");
+  beforeShowcase(db);
+  const featureRow = () =>
+    withDb(db, (x) => x.prepare("SELECT m.id, m.path, m.alt, m.focal FROM room_categories rc JOIN media m ON m.id = rc.feature_media_id WHERE rc.id = ?").get(featureRoom.id));
+  const wasRow = featureRow();
+  const sources = structuredClone(configSources);
+  sources.featured.find((c) => c.serviceId === card.serviceId)!.image = { src: shared, alt: "Подпись карточки услуги" };
+  withDb(db, (x) => handoffServiceShowcase(x, sources));
+  const link = withDb(db, (x) => x.prepare("SELECT media_id, alt FROM service_media WHERE service_id = ?").get(card.serviceId)) as
+    | { media_id: number; alt: string }
+    | undefined;
+  check(
+    "карточка держит ту же строку media, что и блок, со своей подписью; строка блока не изменилась",
+    isDeepStrictEqual(featureRow(), wasRow) && link?.media_id === (wasRow as { id: number }).id && link.alt === "Подпись карточки услуги",
+    JSON.stringify({ link, row: featureRow() })
+  );
+  const shown = shownCards(db).find((c) => c.image?.src === shared);
+  check("на сайте у карточки — её подпись", shown?.image?.alt === "Подпись карточки услуги", JSON.stringify(shown?.image));
+  withDb(db, (x) => runSync(x, configSources, ["room_photos"]));
+  check(
+    "прогон room_photos строку не меняет и не удаляет, связь карточки цела",
+    isDeepStrictEqual(featureRow(), wasRow) && scalar<number>(db, `SELECT COUNT(*) FROM service_media WHERE service_id = ${q(card.serviceId!)}`) === 1
+  );
+
+  // Фото только карточки (его нет ни в галереях, ни в блоках): прогон room_photos, который
+  // удаляет ничьи демо-строки, его не трогает — держит связь карточки
+  const own = "/images/rooms/shared/room-bed-detail.png";
+  const solo = copy(serverBefore(db), "shared-solo");
+  const soloSources = structuredClone(configSources);
+  soloSources.featured.find((c) => c.serviceId === card.serviceId)!.image = { src: own, alt: "Только карточка" };
+  withDb(solo, (x) => handoffServiceShowcase(x, soloSources));
+  const row = () => withDb(solo, (x) => x.prepare("SELECT id, alt, focal FROM media WHERE path = ?").get(own));
+  const soloRow = row();
+  withDb(solo, (x) => runSync(x, configSources, ["room_photos"]));
+  check(
+    "строку, которую держит только карточка услуги, прогон room_photos не удаляет и не переподписывает",
+    soloRow !== undefined && isDeepStrictEqual(row(), soloRow),
+    JSON.stringify(row())
+  );
+}
+
+/** Копия базы с той же витриной, но до перехода: для повторного перехода с другим конфигом */
+function serverBefore(from: string): string {
+  const db = copy(from, "pre");
+  beforeShowcase(db);
+  return db;
+}
+
+// ── запуск ────────────────────────────────────────────────────────────────────
+
+async function main() {
+  if (!fs.existsSync(SOURCE)) {
+    console.error(`Нет базы ${SOURCE}. Нужна существующая база: npm run db:seed или DATABASE_PATH на неё.`);
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log("\n1. Переход витрины на базу:");
+  const source = copy(SOURCE, "source");
+  const sourceSwitched = marker(source) === 1;
+  if (sourceSwitched) console.log("  (источник уже переключён — сверяется как есть, переход повторно не идёт)");
+  const local = checkHandoff(sourceSwitched ? "источник (уже переключён)" : "источник", source);
+  // Как на сервере: этап 8 без витрины, возможностей и «Ключевых услуг»
+  const server = copy(local, "server");
+  beforeShowcase(server);
+  const serverBefore = copy(server, "server-before");
+  checkHandoff("база «как на сервере»", server);
+  const freshPath = path.join(WORK_DIR, "fresh", "data", "hotel.db");
+  const made = init(freshPath);
+  check("новая база: первый запуск без ошибок", made.code === 0, made.out.slice(-300));
+  checkHandoff("новая база", freshPath, "fresh");
+
+  checkOwnerRename(serverBefore);
+  await checkParallel(serverBefore);
+  checkRefusals(serverBefore);
+  checkMarker(server);
+  checkEditor(server);
+  checkSharedMedia(serverBefore);
+
+  if (failures.length > 0) {
+    console.log(`\nПРОВАЛ (${failures.length}). Временная папка оставлена: ${WORK_DIR}`);
+    process.exitCode = 1;
+  } else {
+    console.log("\nВсё в порядке.");
+  }
+}
+
+void main()
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    if (process.exitCode !== 1) fs.rmSync(WORK_DIR, { recursive: true, force: true });
+  });

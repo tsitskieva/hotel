@@ -4,18 +4,17 @@ import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { ContactCta } from "@/components/layout/ContactCta";
 import { formatServicePrice } from "@/components/booking/formatting";
-import { getServiceById } from "@/lib/db/services";
+import { getFeaturedCards } from "@/lib/showcase";
 import { ServicesHero } from "@/components/services/ServicesHero";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
 import { FeatureTeaser } from "@/components/services/FeatureTeaser";
 import { BookingCta } from "@/components/services/BookingCta";
 import type { ServiceCardData } from "@/components/services/ServiceCard";
-import type { FeaturedService } from "@/types";
 
 const page = siteConfig.servicesPage;
 
-// Цены услуг редактируются в админке — страница собирается на каждый запрос
+// «Ключевые услуги» и цены редактируются в админке — страница собирается на каждый запрос
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -24,20 +23,12 @@ export const metadata: Metadata = {
 };
 
 /**
- * Цена карточки берётся из той же записи услуги, по которой считают форма бронирования и сервер,
- * — теперь из БД, где её меняет администратор. Услугу могли снять с предложения или удалить
- * опечаткой в serviceId: тогда карточка остаётся без цены, а не роняет всю страницу услуг.
+ * Карточки «Ключевых услуг» — из базы (задача 20, этап 9, lib/showcase.ts). Цена — из той же
+ * записи услуги, по которой считают форма бронирования и сервер; у услуги, снятой с предложения,
+ * карточка без цены. Заголовок и подпись секции — тексты страницы в конфиге.
  */
-function withPrice(service: FeaturedService): ServiceCardData {
-  if (!service.serviceId) return service;
-  const source = getServiceById(service.serviceId);
-  if (!source || !source.isActive) {
-    console.warn(
-      `servicesPage.featured: услуга "${service.serviceId}" не найдена или снята с предложения — карточка "${service.id}" покажется без цены`
-    );
-    return service;
-  }
-  return { ...service, priceLabel: formatServicePrice(source) };
+function featuredItems(): ServiceCardData[] {
+  return getFeaturedCards().map(({ card, price }) => (price ? { ...card, priceLabel: formatServicePrice(price) } : card));
 }
 
 /**
@@ -46,7 +37,7 @@ function withPrice(service: FeaturedService): ServiceCardData {
  * отступ у каждой секции только сверху, нижний держит обёртка.
  */
 export default function ServicesPage() {
-  const featuredItems = page?.featured?.items.map(withPrice) ?? [];
+  const items = page?.featured ? featuredItems() : [];
   const hasSupportBlocks = Boolean(page?.teaser || page?.help);
 
   return (
@@ -67,7 +58,7 @@ export default function ServicesPage() {
           <FeaturedServices
             heading={page.featured.heading}
             caption={page.featured.caption}
-            items={featuredItems}
+            items={items}
             statusLabels={page.statusLabels}
           />
         )}

@@ -748,10 +748,21 @@ function checkStage6(fresh: string, switched: string): void {
     const switchedSource = withDb(working, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'legacy_handoff'").get() !== undefined) &&
       handoff(working, "room_overrides") !== undefined;
     if (switchedSource) {
-      // Однократные переходы удобств (этап 7) и «Главного в номере» (этап 8) — единственное, что
-      // новый код может записать в рабочую базу, и только если она их ещё не прошла; всё
-      // остальное не меняется. Переход блока пишет колонки feature_* и новые строки media его фото
-      const handoffTables = ["amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media"];
+      // Однократные переходы удобств (этап 7), «Главного в номере» (этап 8) и витрины услуг (этап 9)
+      // — единственное, что новый код может записать в рабочую базу, и только если она их ещё не
+      // прошла; всё остальное не меняется. Переход блока пишет колонки feature_* и новые строки
+      // media его фото; переход витрины — колонки витрины services, связи фото с подписью,
+      // возможности отеля, «Ключевые услуги» и новые строки media (ядро услуг — нет, см. ниже)
+      const showcaseSwitchedBefore = handoff(working, "service_showcase") !== undefined;
+      const handoffTables = [
+        "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
+        ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
+      ];
+      const serviceCore = () =>
+        withDb(working, (x) =>
+          JSON.stringify(x.prepare("SELECT id, name, description, price, unit, photo, is_active, sort_order, created_at, updated_at FROM services ORDER BY id").all())
+        );
+      const serviceCoreBefore = serviceCore();
       const categories = (withFeature: boolean) =>
         withDb(working, (x) => {
           const cols = (x.prepare("PRAGMA table_info(room_categories)").all() as { name: string }[])
@@ -770,12 +781,13 @@ function checkStage6(fresh: string, switched: string): void {
       // Переход блока может только дописать колонки feature_* и новые строки media; прошедшая его
       // база не меняется совсем
       const mediaAfter = mediaRows();
-      const featureOnly = featureSwitchedBefore
-        ? categories(true) === wasCategories[0] && isDeepStrictEqual(mediaAfter, mediaBefore)
-        : categories(false) === wasCategories[1] && isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
+      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore
+        ? isDeepStrictEqual(mediaAfter, mediaBefore)
+        : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
+      const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств и «Главного в номере»`,
-        fingerprint(working, handoffTables) === was && rows > 0 && featureOnly
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере» и витрины услуг`,
+        fingerprint(working, handoffTables) === was && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);
       init(working);

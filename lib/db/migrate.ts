@@ -64,6 +64,10 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     column: "sort_order",
     ddl: "ALTER TABLE room_categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
   },
+  // Подпись фото в карточке услуги (этап 9) — на связи, а не на файле. У существующих связей
+  // пусто: её ставит переход витрины (lib/db/serviceShowcaseHandoff.ts) из конфига; код до
+  // этапа 9 колонку не знает и вставляет связи без неё.
+  { table: "service_media", column: "alt", ddl: "ALTER TABLE service_media ADD COLUMN alt TEXT" },
 ];
 
 /**

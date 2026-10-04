@@ -17,6 +17,7 @@
     "check:race": "tsx scripts/race-check.ts",
     "check:first-run": "tsx scripts/first-run-check.ts",
     "check:schema": "tsx scripts/schema-check.ts",
+    "check:services": "tsx scripts/services-check.ts",
     "check:content": "tsx scripts/content-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
     "deploy": "bash scripts/deploy.sh",

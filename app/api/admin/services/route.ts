@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { createService, listServices } from "@/lib/db/services";
+import { createService, getServiceForAdmin, listServicesForAdmin } from "@/lib/db/services";
 import { serviceCreateSchema } from "@/lib/validation";
 
 export async function GET() {
@@ -8,9 +8,13 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  return NextResponse.json({ services: listServices() });
+  return NextResponse.json({ services: listServicesForAdmin() });
 }
 
+/**
+ * «Добавить услугу» (этап 9): создаётся выключенной — не предлагается в форме заявки и не
+ * показывается в «Ключевых услугах», пока владелец сам не включит
+ */
 export async function POST(request: NextRequest) {
   const session = await requireSession();
   if (!session) {
@@ -22,5 +26,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  return NextResponse.json({ service: createService(parsed.data) }, { status: 201 });
+  const { id } = createService(parsed.data);
+  return NextResponse.json({ service: getServiceForAdmin(id) }, { status: 201 });
 }

@@ -30,6 +30,13 @@ import { roomHoldCondition } from "@/lib/roomHold";
  * PATCH /api/admin/rooms/[id] (без фото, без надзаголовка, скрыт). Обязательна и при правке lib/rooms.ts и компонентов
  * страницы номера и каталога (components/rooms/**, components/rooms-catalog/**).
  *
+ * Удаление услуги (задача 20, этап 9): у bookings.upsell_ids нет внешнего ключа на services, и
+ * целостность держит только порядок — проверка и удаление услуги одним синхронным куском против
+ * проверки услуги и записи заявки. Заявка с сайта и ручная бронь параллельно с удалением, заявка
+ * с задержанным телом: ни одна запись не ссылается на удалённую услугу, и хоть одна сторона
+ * проходит. Попутно — новая услуга без конфига через настоящие ручки /api/admin/services: в
+ * форме заявки и карточкой на /services; без входа ручки услуг — 401.
+ *
  * Зачем сервер, а не прямые вызовы. Гонка живёт между `await` внутри ручки: в задаче 6 запись
  * читалась до `await request.json()`, и пока тело запроса шло по сети, два других запроса
  * успевали перенести бронь и занять освободившийся номер. Прямой вызов функций этого окна
@@ -523,6 +530,149 @@ async function unitsReduction(): Promise<void> {
   await reset(v);
 }
 
+/** Записи, которые ссылаются на услугу, которой нет */
+function danglingServiceRefs(): number[] {
+  return (
+    db
+      .prepare(
+        `SELECT DISTINCT b.id FROM bookings b, json_each(b.upsell_ids) AS j
+         WHERE j.value NOT IN (SELECT id FROM services)`
+      )
+      .all() as { id: number }[]
+  ).map((r) => r.id);
+}
+
+/** Услуга, которую можно удалить: новая, включённая в форму заявки, без истории */
+async function bookableService(name: string): Promise<string> {
+  const created = await request("POST", "/api/admin/services", { name, price: 100, unit: "once" });
+  const id = (created.json.service as { id: string } | undefined)?.id;
+  if (created.status !== 201 || !id) throw new Error(`Подготовка: услуга не создана (${created.status} ${JSON.stringify(created.json)})`);
+  const on = await request("PATCH", `/api/admin/services/${id}`, { isActive: true });
+  if (on.status !== 200) throw new Error(`Подготовка: услуга не включена (${on.status} ${JSON.stringify(on.json)})`);
+  return id;
+}
+
+async function serviceDeletion(): Promise<void> {
+  const before = new Set(danglingServiceRefs());
+  const name = "Удаление услуги ∥ заявка с сайта ∥ ручная бронь";
+  const won = { bookings: 0, deleted: 0, both: 0 };
+  let ok = true;
+  for (let i = 0; i < ROUNDS; i++) {
+    const service = await bookableService(`Проверка гонки: услуга ${i}`);
+    const w = nextWindow();
+    const book = () =>
+      Promise.all([
+        request("POST", "/api/bookings", { ...stay(w, "гость"), upsellIds: [service] }),
+        request("POST", "/api/admin/bookings", { ...stay(nextWindow(), "ручная"), upsellIds: [service], status: "confirmed" }),
+      ]);
+    // Кто стартует первым и с каким сдвигом — по кругу: записи приходят и до, и во время, и
+    // после удаления. Окно, которое ловит проверка, — запись, пришедшая, пока удаление между
+    // своей проверкой истории и самим удалением
+    const offset = (i % 5) * 25;
+    let removedReply: Promise<Reply>;
+    let bookings: Promise<Reply[]>;
+    if (i % 2 === 0) {
+      removedReply = request("DELETE", `/api/admin/services/${service}`);
+      await sleep(offset);
+      bookings = book();
+    } else {
+      bookings = book();
+      await sleep(offset);
+      removedReply = request("DELETE", `/api/admin/services/${service}`);
+    }
+    const [[guest, manual], removed] = await Promise.all([bookings, removedReply]);
+    const booked = (guest.status < 300 ? 1 : 0) + (manual.status < 300 ? 1 : 0);
+    const deleted = removed.status === 200;
+    if (booked > 0 && deleted) won.both++;
+    else if (deleted) won.deleted++;
+    else if (booked > 0) won.bookings++;
+    // Отказы — только названные: удалить нельзя из-за истории, заявке — услуги нет
+    for (const [who, r, allowed] of [
+      ["заявка", guest, "unknown_service"],
+      ["бронь", manual, "unknown_service"],
+      ["удаление", removed, "has_history"],
+    ] as const) {
+      if (r.status >= 300 && r.json.error !== allowed) {
+        ok = false;
+        failures.push(`${name}: ${who} — ${r.status} ${JSON.stringify(r.json)}`);
+      }
+    }
+  }
+  const dangling = danglingServiceRefs().filter((id) => !before.has(id));
+  if (dangling.length > 0 || won.both > 0) {
+    ok = false;
+    failures.push(`${name}: записи со ссылкой на удалённую услугу: ${dangling.join(", ") || "—"}; заявка и удаление прошли оба ${won.both}×`);
+  }
+  if (won.bookings + won.deleted === 0) {
+    ok = false;
+    failures.push(`${name}: ни одна сторона не прошла — проверка пустая, подготовка сломана`);
+  }
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}: записи ${won.bookings}×, удаление ${won.deleted}×, оба ${won.both}×`);
+
+  // Заявка ждёт тело, пока услугу удаляют: проверка услуги — после чтения тела, услуги уже нет
+  const stalledName = "Заявка с задержанным телом ∥ удаление услуги";
+  const service = await bookableService("Проверка гонки: услуга с задержкой");
+  const waiting = delayedRequest("POST", "/api/bookings", { ...stay(nextWindow(), "гость"), upsellIds: [service] });
+  await sleep(300);
+  const removed = await request("DELETE", `/api/admin/services/${service}`);
+  const late = await waiting.send();
+  const stalledOk = removed.status === 200 && late.status === 400 && late.json.error === "unknown_service" && danglingServiceRefs().every((id) => before.has(id));
+  if (!stalledOk) failures.push(`${stalledName}: удаление ${removed.status}, заявка ${late.status} ${JSON.stringify(late.json)}`);
+  console.log(`  ${stalledOk ? "PASS" : "FAIL"}  ${stalledName}: удаление ${removed.status}, заявка ${late.status}`);
+
+  // Зеркально: удаление после записанной заявки — отказ, история цела
+  const mirrorName = "Заявка ∥ удаление с опозданием";
+  const kept = await bookableService("Проверка гонки: услуга в заявке");
+  const booked = await request("POST", "/api/bookings", { ...stay(nextWindow(), "гость"), upsellIds: [kept] });
+  const refused = await request("DELETE", `/api/admin/services/${kept}`);
+  const mirrorOk = booked.status === 200 && refused.status === 409 && refused.json.error === "has_history";
+  if (!mirrorOk) failures.push(`${mirrorName}: заявка ${booked.status}, удаление ${refused.status} ${JSON.stringify(refused.json)}`);
+  console.log(`  ${mirrorOk ? "PASS" : "FAIL"}  ${mirrorName}: заявка ${booked.status}, удаление ${refused.status}`);
+}
+
+/** Новая услуга без конфига через настоящие ручки: форма заявки и карточка на /services; без входа — 401 */
+async function newServicePages(): Promise<void> {
+  const name = "Новая услуга без конфига";
+  const title = "Проверка гонки: поздний выезд";
+  const id = await bookableService(title);
+  const text = "Освободим номер позже — по предварительной договорённости.";
+  const shown = await request("PATCH", `/api/admin/services/${id}`, {
+    featured: true,
+    showcase: { displayName: "Поздний выезд для проверки", detailDescription: text, cardStatus: "on_request" },
+  });
+  const noText = await request("PATCH", `/api/admin/services/${id}`, { showcase: { detailDescription: null } });
+  const services = await page("/services");
+  const home = await page("/");
+  const problems: string[] = [];
+  if (shown.status !== 200) problems.push(`показ ${shown.status} ${JSON.stringify(shown.json)}`);
+  if (noText.status !== 400 || noText.json.error !== "showcase_incomplete") problems.push(`очистка текста: ${noText.status} ${JSON.stringify(noText.json)}`);
+  if (services.status !== 200 || !services.html.includes("Поздний выезд для проверки") || !services.html.includes(text)) {
+    problems.push(`/services ${services.status}: карточки нет`);
+  }
+  if (home.status !== 200 || !home.html.includes(title)) problems.push(`главная ${home.status}: услуги нет в форме заявки`);
+
+  // Без входа — 401 у каждой ручки услуг
+  const saved = cookie;
+  cookie = "";
+  try {
+    for (const [method, url, body] of [
+      ["GET", "/api/admin/services", undefined],
+      ["POST", "/api/admin/services", { name: "x", price: 1, unit: "once" }],
+      ["PATCH", `/api/admin/services/${id}`, { isActive: false }],
+      ["DELETE", `/api/admin/services/${id}`, undefined],
+      ["PUT", "/api/admin/services/order", { ids: [] }],
+      ["PUT", "/api/admin/services/featured-order", { keys: [] }],
+    ] as const) {
+      const r = await request(method, url, body);
+      if (r.status !== 401) problems.push(`${method} ${url} без входа — ${r.status}`);
+    }
+  } finally {
+    cookie = saved;
+  }
+  if (problems.length > 0) failures.push(`${name}: ${problems.join("; ")}`);
+  console.log(`  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: в форме заявки и карточкой на /services; без входа — 401`);
+}
+
 /** Страница целиком: статус и HTML (request() разбирает ответ как JSON) */
 function page(url: string): Promise<{ status: number; html: string }> {
   return new Promise((resolve, reject) => {
@@ -749,6 +899,9 @@ async function main() {
   await request("PATCH", "/api/admin/bookings/0", { type: "note", internalNote: "" });
   await request("POST", "/api/admin/bookings", {});
   await request("POST", "/api/bookings", {});
+  await request("POST", "/api/admin/services", {});
+  await request("PATCH", "/api/admin/services/warmup", {});
+  await request("DELETE", "/api/admin/services/warmup");
 
   console.log("\nРазрезанные запросы:");
   await stalledConfirm();
@@ -791,6 +944,10 @@ async function main() {
 
   console.log("\nКатегория, созданная в админке:");
   await newCategoryPages();
+
+  console.log("\nУслуги:");
+  await serviceDeletion();
+  await newServicePages();
 
   if (failures.length > 0) {
     console.log(`\nПРОВАЛ — ${failures.length}:`);

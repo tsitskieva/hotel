@@ -84,7 +84,8 @@ function readDb<T>(dbPath: string, read: (db: Database.Database) => T): T {
 /**
  * Категории номеров после первого запуска: из конфига, по порядку, и база переключена (этап 5);
  * удобства категорий — из конфига в каталоге, переход отмечен (этап 7); «Главное в номере» — из
- * конфига в колонках категорий, фото — строкой media, переход отмечен (этап 8)
+ * конфига в колонках категорий, фото — строкой media, переход отмечен (этап 8); «Ключевые
+ * услуги» — карточки конфига, витрина услуг с подписью фото на связи, переход отмечен (этап 9)
  */
 function checkRoomCategories(dbPath: string): void {
   const state = readDb(dbPath, (db) => ({
@@ -104,6 +105,19 @@ function checkRoomCategories(dbPath: string): void {
          FROM room_categories rc LEFT JOIN media m ON m.id = rc.feature_media_id ORDER BY rc.sort_order, rc.id`
       )
       .all() as { id: string; enabled: number; heading: string | null; image: string | null }[],
+    featured: (
+      db
+        .prepare(
+          `SELECT COALESCE('service:' || p.service_id, 'amenity') AS ref FROM showcase_placements p
+           WHERE p.block = 'services_featured' ORDER BY p.sort_order`
+        )
+        .all() as { ref: string }[]
+    ).map((r) => r.ref),
+    serviceLinks: (
+      db
+        .prepare("SELECT l.service_id || ':' || m.path || ':' || COALESCE(l.alt, '') AS link FROM service_media l JOIN media m ON m.id = l.media_id ORDER BY l.service_id")
+        .all() as { link: string }[]
+    ).map((r) => r.link),
   }));
   const expected = siteConfig.rooms.map((r) => `${r.id}:${r.unitsCount}`).join(" ");
   const actual = state.rows.map((r) => `${r.id}:${r.units_count}`).join(" ");
@@ -114,8 +128,8 @@ function checkRoomCategories(dbPath: string): void {
     JSON.stringify(state.rows)
   );
   check(
-    "база переключена (снимок, исходные значения, метки переходов удобств и «Главного в номере»)",
-    state.handoff.join(",") === "room_amenities,room_baseline,room_feature,room_overrides",
+    "база переключена (снимок, исходные значения, метки переходов удобств, «Главного в номере» и витрины)",
+    state.handoff.join(",") === "room_amenities,room_baseline,room_feature,room_overrides,service_showcase",
     state.handoff.join(",")
   );
   const names = new Set(siteConfig.rooms.flatMap((r) => r.amenityCategories.flatMap((g) => g.items)));
@@ -135,6 +149,16 @@ function checkRoomCategories(dbPath: string): void {
     `«Главное в номере» из конфига в категориях, с фото (${siteConfig.rooms.filter((r) => r.feature).length})`,
     JSON.stringify(state.features) === JSON.stringify(wantFeatures),
     JSON.stringify(state.features)
+  );
+  const cards = siteConfig.servicesPage?.featured?.items ?? [];
+  const wantFeatured = cards.map((c) => (c.serviceId ? `service:${c.serviceId}` : "amenity"));
+  const wantLinks = cards
+    .flatMap((c) => (c.serviceId && c.image ? [`${c.serviceId}:${c.image.src}:${c.image.alt}`] : []))
+    .sort();
+  check(
+    `«Ключевые услуги» из конфига по порядку, фото карточек услуг с подписью (${cards.length})`,
+    JSON.stringify(state.featured) === JSON.stringify(wantFeatured) && JSON.stringify(state.serviceLinks) === JSON.stringify(wantLinks),
+    `${JSON.stringify(state.featured)} ${JSON.stringify(state.serviceLinks)}`
   );
 }
 

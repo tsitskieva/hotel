@@ -53,14 +53,13 @@ export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay
       custom={delay}
       className="@container h-full"
     >
-      {/* Без фото карточка получает мягкую подложку на всю высоту ячейки: в паре с карточкой
-          с фото три строки текста иначе висят над пустотой. Бейдж — сверху, текст — снизу,
-          на одном уровне с текстом соседней карточки. */}
+      {/* Без фото — та же карточка без изображения: текст прямо на фоне страницы, как у карточек
+          с фото, без своей подложки и без пустого места под фото. Бейдж — над заголовком. */}
       <div
         className={
           image
             ? "flex flex-col @min-[46rem]:flex-row @min-[46rem]:items-center gap-5 @min-[46rem]:gap-10"
-            : "h-full flex flex-col rounded-2xl bg-accent-soft/45 p-6 md:p-8 @min-[46rem]:p-10"
+            : "flex flex-col"
         }
       >
         {image && (
@@ -77,18 +76,14 @@ export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay
           </div>
         )}
 
-        <div className={image ? "min-w-0 flex-1" : "min-w-0 flex-1 flex flex-col"}>
+        <div className="min-w-0 flex-1">
           {!image && statusLabel && (
             <div className="mb-4">
               <Badge label={statusLabel} onPhoto={false} />
             </div>
           )}
 
-          <h3
-            className={`text-2xl @min-[28rem]:text-[28px] font-semibold leading-snug text-balance break-words ${
-              image ? "" : "mt-auto pt-8"
-            }`}
-          >
+          <h3 className="text-2xl @min-[28rem]:text-[28px] font-semibold leading-snug text-balance break-words">
             {title}
           </h3>
           <p className="mt-3 text-base opacity-75 leading-relaxed max-w-[34rem]">{description}</p>

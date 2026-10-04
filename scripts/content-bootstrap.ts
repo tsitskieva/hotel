@@ -9,13 +9,15 @@ import { parseParts, runSync, type SyncResult } from "@/lib/contentBootstrap/syn
 /**
  * Перенос текущего отеля в новую модель (задача 20, этап 4). Ядро категорий номеров сайт читает
  * из базы с этапа 5, и части `rooms` у команды больше нет: категории создаёт и переключает
- * открытие базы (lib/db/roomCategoriesHandoff.ts). Остальные части пишут то, что сайт пока
- * берёт из конфига и services: фото, удобства, «Главное в номере», витрину.
+ * открытие базы (lib/db/roomCategoriesHandoff.ts). Так же с этапов 7–9 открытие базы переносит
+ * удобства, «Главное в номере», витрину услуг, возможности отеля и «Ключевые услуги». Оставшиеся
+ * части пишут то, что сайт пока берёт из конфига: фото категорий, списки «Ещё для вашего
+ * комфорта» и «Сервис и забота».
  *
  *   npm run content:bootstrap                    # проверка: что изменилось бы; ничего не пишет
  *   npm run content:bootstrap -- --apply         # записать
  *   npm run content:bootstrap -- --report        # показать новую модель и куда попал каждый текст
- *   npm run content:bootstrap -- --part=room_photos,service_showcase   # только эти части
+ *   npm run content:bootstrap -- --part=room_photos,placements_home   # только эти части
  *   npm run content:bootstrap -- --db=/путь/копия.db        # другая база (по умолчанию DATABASE_PATH)
  *
  * Коды: 0 — модель совпадает с источниками (или записана); 1 — проверка нашла расхождения;
@@ -87,16 +89,16 @@ function printReport(db: Database.Database, result: SyncResult): void {
     );
     console.log(`    фото: ${c.photos.join(", ") || "нет"}`);
   }
-  console.log("\nВитрина услуг:");
+  console.log("\nВитрина услуг (ведёт админка с этапа 9, команда не пишет):");
   for (const s of model.services) {
     if (!s.display_name && s.media.length === 0) {
       console.log(`  ${s.id}: витрины нет`);
       continue;
     }
     console.log(`  ${s.id}: «${s.display_name}», ${s.card_status ?? "без бейджа"}, расписание ${s.schedule ?? "—"}`);
-    console.log(`    факты: ${s.details.join(" · ") || "—"}; фото: ${s.media.join(", ") || "нет"}`);
+    console.log(`    факты: ${s.details.join(" · ") || "—"}; фото: ${s.media.map((m) => m.path).join(", ") || "нет"}`);
   }
-  console.log(`\nВозможности отеля (${model.hotelAmenities.length}):`);
+  console.log(`\nВозможности отеля (${model.hotelAmenities.length}; переносит открытие базы с этапа 9, команда не пишет):`);
   for (const h of model.hotelAmenities) {
     console.log(`  «${h.name}»${h.description ? ` — ${h.description}` : ""}${h.media ? ` [фото ${h.media}]` : ""}`);
     if (h.detail_description) console.log(`    полный текст: ${h.detail_description}`);

@@ -5,8 +5,9 @@ import type { PlacementRef } from "@/lib/contentBootstrap/derive";
  * Новая модель как она лежит в базе — без внутренних числовых id (media, hotel_amenities,
  * placements): ссылки заменены путями, названиями и id услуг и категорий. Каталога удобств номеров
  * здесь нет: с этапа 7 его ведёт админка, а не перенос.
- * «Главное в номере» (feature) с этапа 8 перенос не пишет — его ведёт админка; в слепке он
- * остаётся, чтобы проверка видела, что прогон его не трогает.
+ * «Главное в номере» (feature) с этапа 8, витрина услуг, возможности отеля и «Ключевые услуги» с
+ * этапа 9 команда не пишет — их переносит открытие базы, дальше ведёт админка; в слепке они
+ * остаются: по ним проверяется и переход, и то, что прогон их не трогает.
  * Два состояния с одинаковым слепком — одно и то же содержимое, как бы ни расходились автономера.
  * Нужен команде для отчёта и проверке — для сравнения прогонов.
  */
@@ -26,7 +27,8 @@ export interface ModelDump {
     schedule: string | null;
     details: string[];
     note: string | null;
-    media: string[];
+    /** Фото карточки по порядку и подпись на связи (этап 9) */
+    media: { path: string; alt: string | null }[];
   }[];
   hotelAmenities: {
     name: string;
@@ -97,10 +99,11 @@ export function dumpModel(db: Database.Database): ModelDump {
     ...(row as Omit<ModelDump["services"][number], "details" | "media">),
     details: JSON.parse(row.details as string) as string[],
     media: (
-      db.prepare("SELECT media_id FROM service_media WHERE service_id = ? ORDER BY sort_order, media_id").all(row.id) as {
+      db.prepare("SELECT media_id, alt FROM service_media WHERE service_id = ? ORDER BY sort_order, media_id").all(row.id) as {
         media_id: number;
+        alt: string | null;
       }[]
-    ).map((r) => pathOf(r.media_id)!),
+    ).map((r) => ({ path: pathOf(r.media_id)!, alt: r.alt })),
   }));
 
   const hotelAmenities = (db.prepare("SELECT * FROM hotel_amenities ORDER BY name, id").all() as Row[]).map((row) => ({

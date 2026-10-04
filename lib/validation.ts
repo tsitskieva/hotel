@@ -5,6 +5,7 @@ import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGroups";
 import { ROOM_FEATURE_LIMITS, ROOM_LIMITS } from "@/lib/roomCategoryFields";
+import { CARD_STATUSES, SERVICE_LIMITS, SERVICE_UNITS } from "@/lib/serviceFields";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 
 /** ГГГГ-ММ-ДД и существующая календарная дата: «2026-02-30» не пройдёт */
@@ -213,20 +214,59 @@ export const roomCategoryOrderSchema = z.object({
   ids: z.array(z.string().min(1).max(64)).max(500),
 });
 
-const serviceFields = {
-  name: z.string().trim().min(1, "Укажите название").max(120),
-  description: z.string().trim().max(500, "Описание длиннее 500 символов").default(""),
-  price: z.number().int().min(0, "Цена не может быть отрицательной").max(10_000_000),
-  unit: z.enum(["once", "per_night", "per_person", "per_person_per_night"]),
-};
+const serviceName = z.string().trim().min(1, "Укажите название").max(SERVICE_LIMITS.name);
+const serviceDescription = z.string().trim().max(SERVICE_LIMITS.description, `Описание длиннее ${SERVICE_LIMITS.description} символов`);
+const servicePrice = z.number().int().min(0, "Цена не может быть отрицательной").max(SERVICE_LIMITS.price);
+const serviceUnit = z.enum(SERVICE_UNITS);
 
-export const serviceCreateSchema = z.object(serviceFields);
+/** Новая услуга (этап 9): создаётся выключенной — не предлагается и не показывается */
+export const serviceCreateSchema = z
+  .object({ name: serviceName, description: serviceDescription.default(""), price: servicePrice, unit: serviceUnit })
+  .strict();
 
-/** Одно действие за запрос: правка данных услуги либо снятие с предложения и возврат */
-export const servicePatchSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("details"), ...serviceFields }),
-  z.object({ type: z.literal("active"), isActive: z.boolean() }),
-]);
+/** Текст витрины: обрезан по краям, пустой — «нет» (null) */
+const showcaseText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .transform((value) => (value === null || value === "" ? null : value));
+
+/**
+ * Правка услуги (этап 9): только присланные поля — ядро, «предлагать гостям», витрина и показ
+ * в «Ключевых услугах». Показ без текста карточки отклоняет запись (lib/db/services.ts).
+ */
+export const servicePatchSchema = z
+  .object({
+    name: serviceName.optional(),
+    description: serviceDescription.optional(),
+    price: servicePrice.optional(),
+    unit: serviceUnit.optional(),
+    isActive: z.boolean().optional(),
+    featured: z.boolean().optional(),
+    showcase: z
+      .object({
+        displayName: showcaseText(SERVICE_LIMITS.displayName).optional(),
+        detailDescription: showcaseText(SERVICE_LIMITS.detailDescription).optional(),
+        cardStatus: z.enum(CARD_STATUSES).nullable().optional(),
+        schedule: showcaseText(SERVICE_LIMITS.schedule).optional(),
+        details: z.array(z.string().trim().min(1).max(SERVICE_LIMITS.detail)).max(SERVICE_LIMITS.details).optional(),
+        note: showcaseText(SERVICE_LIMITS.note).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), "Нечего менять");
+
+/** Порядок услуг в форме заявки — весь список */
+export const serviceOrderSchema = z.object({ ids: z.array(z.string().min(1).max(64)).max(500) }).strict();
+
+/** Порядок «Ключевых услуг» — весь блок: `service:<id>` или `amenity:<id>` */
+export const featuredOrderSchema = z
+  .object({ keys: z.array(z.string().regex(/^(service:.{1,64}|amenity:\d{1,12})$/)).max(500) })
+  .strict();
 
 export const loginSchema = z.object({
   email: z.string().trim().min(1).max(200),

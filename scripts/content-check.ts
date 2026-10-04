@@ -13,6 +13,7 @@ import type { ContentDecisions, CoverField, TextFate } from "@/lib/contentBootst
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
+import { ShowcaseHandoffRefusal, handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
 /**
@@ -21,13 +22,17 @@ import type { ResolvedRoom, Room } from "@/types";
  *   npm run check:content                                # источник — data/hotel.db
  *   DATABASE_PATH=/путь/base.db npm run check:content    # другая существующая база
  *
- * Ядро категорий номеров с этапа 5, каталог удобств номеров с этапа 7 и «Главное в номере» с
- * этапа 8 не часть команды: их создаёт и переключает открытие базы
- * (lib/db/roomCategoriesHandoff.ts, lib/db/roomAmenitiesHandoff.ts, lib/db/roomFeatureHandoff.ts;
- * своя проверка — npm run check:rooms), дальше их ведёт админка. Здесь база «до переноса» —
- * переключённая база без данных частей (строки media фото блоков переход уже создал), а ядро
- * категорий с колонками блока, каталог удобств и строки media блока — то, что части обязаны не
- * трогать (раздел 11 — общие строки media у блока и галереи).
+ * Ядро категорий номеров с этапа 5, каталог удобств номеров с этапа 7, «Главное в номере» с
+ * этапа 8, витрина услуг, возможности отеля и «Ключевые услуги» с этапа 9 не часть команды: их
+ * создаёт и переключает открытие базы (lib/db/roomCategoriesHandoff.ts,
+ * lib/db/roomAmenitiesHandoff.ts, lib/db/roomFeatureHandoff.ts — своя проверка npm run
+ * check:rooms; lib/db/serviceShowcaseHandoff.ts — npm run check:services), дальше их ведёт
+ * админка. Здесь база «до переноса» — переключённая база без данных оставшихся частей (фото
+ * категорий, размещения списка и главной), а ядро категорий с колонками блока, каталог удобств,
+ * услуги целиком с витриной, их фото, возможности отеля, «Ключевые услуги» и строки media, на
+ * которые они ссылаются, — то, что части обязаны не трогать. Обратная сборка сверяет с конфигом
+ * всю модель — и то, что положил переход, и то, что команда. Отказы проверяются по всей цепочке
+ * «переход → команда»: противоречие останавливает её до первой записи.
  *
  * Проверяет, на копиях во временной папке ОС (РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ):
  * 1. обратная сборка: из новой модели собираются номера, «Ключевые услуги», список и «Сервис и
@@ -38,7 +43,8 @@ import type { ResolvedRoom, Room } from "@/types";
  *    удобств с выбором в категориях) не меняются, а runtime (номера, услуги) отвечает так же,
  *    как до переноса;
  * 3. повтор — ноль изменений; `--check`, `--report` и запуск без `--apply` ничего не пишут;
- *    частей `rooms` и `room_amenities` нет; правки владельца в каталоге удобств команда не трогает;
+ *    частей `rooms`, `room_amenities`, `room_feature`, `service_showcase`, `hotel_amenities`,
+ *    `placements_featured` нет; правки владельца в каталоге удобств и витрине команда не трогает;
  * 4. база с правками администратора: перенос их не трогает;
  * 5. новая база (db:ensure-admin на пустой папке);
  * 6. грязные состояния и частичный перенос сходятся к чистому результату;
@@ -57,16 +63,10 @@ import type { ResolvedRoom, Room } from "@/types";
  * и номеров в site.config.ts, пока команда существует.
  */
 
-/** Таблицы новой модели; от ссылаемых к ссылающимся (очистка — в обратном порядке) */
-const STORE_TABLES = [
-  "media",
-  "room_categories",
-  "room_category_media",
-  "service_media",
-  "hotel_amenities",
-  "showcase_placements",
-];
-const SERVICE_CORE = ["id", "name", "description", "price", "unit", "photo", "is_active", "sort_order", "created_at", "updated_at"];
+/** Таблицы, которые пишет команда (целиком или частью строк); остальное — переходы и админка */
+const PART_TABLES = ["media", "room_category_media", "showcase_placements"];
+/** Размещения, которые пишет команда; «Ключевые услуги» с этапа 9 — переход и админка */
+const PART_BLOCKS = "('services_catalog', 'home_care')";
 
 const SOURCE = path.resolve(process.env.DATABASE_PATH ?? path.join("data", "hotel.db"));
 const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "panorama-content-check-"));
@@ -133,21 +133,23 @@ const CATEGORY_CORE = [
 ];
 
 /**
- * Всё, что было до новой модели или ведётся не командой: прежние таблицы, основные колонки
- * services, ядро категорий, объекты схемы
+ * Всё, что ведётся не командой: прежние таблицы, ядро категорий, услуги целиком с витриной и
+ * фото карточек, возможности отеля, «Ключевые услуги», строки media, на которые ссылаются блок,
+ * карточки и возможности, объекты схемы
  */
 function legacyDigest(db: Database.Database): string {
   const parts: [string, string][] = [["room_categories", digestTable(db, "room_categories", CATEGORY_CORE)]];
   for (const table of tableNames(db)) {
-    if (STORE_TABLES.includes(table)) continue;
-    if (table === "services") parts.push([table, digestTable(db, table, SERVICE_CORE)]);
-    else if (table === "sqlite_sequence") {
+    if (table === "room_categories" || PART_TABLES.includes(table)) continue;
+    if (table === "sqlite_sequence") {
       const rows = (db.prepare("SELECT name, seq FROM sqlite_sequence ORDER BY name").all() as { name: string }[]).filter(
-        (r) => !STORE_TABLES.includes(r.name)
+        (r) => !PART_TABLES.includes(r.name)
       );
       parts.push([table, JSON.stringify(rows)]);
     } else parts.push([table, digestTable(db, table)]);
   }
+  parts.push(["showcase_placements", JSON.stringify(db.prepare(`SELECT * FROM showcase_placements WHERE block NOT IN ${PART_BLOCKS} ORDER BY id`).all())]);
+  parts.push(["media", JSON.stringify(db.prepare(`SELECT * FROM media WHERE id IN (${HANDOFF_MEDIA}) ORDER BY id`).all())]);
   const schema = db.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all();
   return createHash("sha1").update(JSON.stringify({ parts, schema })).digest("hex");
 }
@@ -263,28 +265,40 @@ function coreOf(d: ModelDump): unknown {
 }
 
 /**
- * Сбросить новую модель до состояния «переключено, частей нет»: ядро категорий и «Главное в
- * номере» остаются, из media — только строки, на которые ссылается блок (их создаёт переход этапа 8)
+ * Сбросить новую модель до состояния «переключено, оставшихся частей нет»: фото категорий и
+ * размещения списка и главной удаляются; всё, что положили переходы (ядро, удобства, блок,
+ * витрина, возможности, «Ключевые услуги» и их строки media), остаётся
  */
 function stripParts(db: Database.Database): void {
-  for (const t of [...STORE_TABLES].reverse()) {
-    if (t === "room_categories") continue;
-    if (t === "media") db.exec(`DELETE FROM media WHERE id NOT IN (${FEATURE_MEDIA})`);
-    else db.exec(`DELETE FROM ${t}`);
-  }
-  db.exec("UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL");
+  db.exec(`DELETE FROM room_category_media; DELETE FROM showcase_placements WHERE block IN ${PART_BLOCKS};
+           DELETE FROM media WHERE id NOT IN (${HANDOFF_MEDIA})`);
 }
 
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
+/** Строки media переходов: фото блока, карточек услуг и возможностей отеля */
+const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
 
-/** Новая база другого отеля: категории, удобства и «Главное» переключены из его конфига, частей нет */
-function switchedFor(dbPath: string, rooms: Room[]): void {
+/**
+ * Вернуть базу к состоянию до перехода витрины (этап 9): витрина, фото карточек, возможности,
+ * размещения и метка удалены — как на сервере до выкладки этапа 9
+ */
+function beforeShowcase(db: Database.Database): void {
+  db.exec(`DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
+    UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL;
+    DELETE FROM media WHERE id NOT IN (${FEATURE_MEDIA}) AND id NOT IN (SELECT media_id FROM room_category_media);
+    DELETE FROM legacy_handoff WHERE key = 'service_showcase';`);
+}
+
+/** Новая база другого отеля: всё, что ведут переходы, переключено из его конфига; частей нет */
+function switchedFor(dbPath: string, sources: ContentSources): void {
   withDb(dbPath, (db) => {
     stripParts(db);
+    beforeShowcase(db);
     db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM room_categories; DELETE FROM media; DELETE FROM legacy_handoff");
-    handoffRoomCategories(db, rooms);
-    handoffRoomAmenities(db, rooms);
-    handoffRoomFeatures(db, rooms);
+    handoffRoomCategories(db, sources.rooms);
+    handoffRoomAmenities(db, sources.rooms);
+    handoffRoomFeatures(db, sources.rooms);
+    handoffServiceShowcase(db, sources);
   });
 }
 
@@ -430,11 +444,14 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
     if (e.note !== (card.note ?? null)) fail(`${where}: примечание ${e.note}`);
     const facts = card.details ?? [];
     if (!isDeepStrictEqual((e.details ?? []).slice(0, facts.length), facts)) fail(`${where}: факты ${JSON.stringify(e.details)}`);
-    const cover = card.serviceId ? (e.media as string[])[0] ?? null : (e.media as string | null);
+    const link = card.serviceId ? (e.media as { path: string; alt: string | null }[])[0] : undefined;
+    const cover = card.serviceId ? (link?.path ?? null) : (e.media as string | null);
     if (cover !== (card.image?.src ?? null)) fail(`${where}: фото ${cover}`);
     if (card.image) {
       const m = media.get(card.image.src);
-      if (!m || m.alt !== card.image.alt || m.focal !== (card.image.focal ?? null)) fail(`${where}: подпись фото «${m?.alt}»`);
+      // Подпись карточки услуги — на связи (этап 9), возможности отеля — у файла
+      const alt = card.serviceId ? link?.alt : m?.alt;
+      if (!m || alt !== card.image.alt || m.focal !== (card.image.focal ?? null)) fail(`${where}: подпись фото «${alt}»`);
     }
   });
 
@@ -478,9 +495,11 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   // Сущности не дублируются
   const names = d.hotelAmenities.map((h) => h.name.trim().toLocaleLowerCase("ru-RU"));
   names.forEach((n, i) => names.indexOf(n) !== i && fail(`две возможности «${d.hotelAmenities[i]!.name}»`));
+  // Названия услуг — из конфига: владелец может назвать свою услугу как угодно (этап 9)
+  const configNames = new Map(sources.services.map((s) => [s.id, s.name]));
   for (const h of d.hotelAmenities) {
     const clash = d.services.find(
-      (s) => sameText(serviceNames.get(s.id) ?? "", h.name) || (s.display_name !== null && sameText(s.display_name, h.name))
+      (s) => sameText(configNames.get(s.id) ?? "", h.name) || (s.display_name !== null && sameText(s.display_name, h.name))
     );
     if (clash) fail(`возможность «${h.name}» дублирует услугу ${clash.id}`);
     const shown = Object.values(d.placements).some((g) => Object.values(g).some((refs) => refs.some((r) => "hotelAmenity" in r && r.hotelAmenity === h.name)));
@@ -510,7 +529,7 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   for (const m of d.media) {
     const used =
       d.categories.some((c) => c.photos.includes(m.path) || c.feature.media === m.path) ||
-      d.services.some((s) => s.media.includes(m.path)) ||
+      d.services.some((s) => s.media.some((x) => x.path === m.path)) ||
       d.hotelAmenities.some((h) => h.media === m.path);
     if (!used) fail(`изображение ${m.path} ни к чему не привязано`);
     if (m.source === "static_demo" && !fs.existsSync(path.join(PUBLIC, m.path))) fail(`файла ${m.path} нет в /public`);
@@ -541,29 +560,20 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 const SLICES: Record<Part, (d: ModelDump) => unknown> = {
   room_photos: (d) => d.categories.map((c) => [c.id, c.photos]),
-  service_showcase: (d) => d.services,
-  hotel_amenities: (d) => d.hotelAmenities,
-  placements_featured: (d) => d.placements.services_featured ?? {},
   placements_catalog: (d) => d.placements.services_catalog ?? {},
   placements_home: (d) => d.placements.home_care ?? {},
 };
 
+/** То, что с этапа 9 ведут переход и админка: витрина услуг, возможности, «Ключевые услуги» */
+const showcaseSlice = (d: ModelDump) => [d.services, d.hotelAmenities, d.placements.services_featured ?? {}];
+
 /** Порча данных части, которую должен исправить её прогон (выбор строк — по данным, не по демо) */
 function corrupt(part: Part, d: ModelDump): string {
   const cat = d.categories[d.categories.length - 1]!.id;
-  const ha = d.hotelAmenities[0]?.name ?? "";
-  const svc = d.services.find((s) => s.display_name !== null)?.id ?? d.services[0]!.id;
   switch (part) {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(cat)};
               DELETE FROM room_category_media WHERE category_id = ${q(cat)} AND sort_order = 100`;
-    case "service_showcase":
-      return `UPDATE services SET schedule = 'испорчено', details = '[]', display_name = NULL WHERE id = ${q(svc)};
-              DELETE FROM service_media WHERE service_id = ${q(svc)}`;
-    case "hotel_amenities":
-      return `UPDATE hotel_amenities SET description = 'испорчено', details = '["лишний факт"]' WHERE name = ${q(ha)}`;
-    case "placements_featured":
-      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_featured'`;
     case "placements_catalog":
       return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog';
               DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements WHERE block = 'services_catalog')`;
@@ -578,12 +588,6 @@ function ownerEdit(part: Part, d: ModelDump): string {
   switch (part) {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(first)}`;
-    case "service_showcase":
-      return `UPDATE services SET display_name = 'Своя витрина', details = '["свой факт"]', note = 'своё' WHERE id = (SELECT MIN(id) FROM services)`;
-    case "hotel_amenities":
-      return `UPDATE hotel_amenities SET description = 'Свой текст', note = 'своё' WHERE id = (SELECT MIN(id) FROM hotel_amenities)`;
-    case "placements_featured":
-      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_featured'`;
     case "placements_catalog":
       return `DELETE FROM showcase_placements WHERE id = (SELECT MAX(id) FROM showcase_placements WHERE block = 'services_catalog');
               UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog'`;
@@ -687,8 +691,9 @@ function refusals(): [string, ContentSources][] {
       group.items = group.items.filter((t) => t !== l.text);
     }),
     make("фото дважды в одной галерее", (s) => s.rooms[0]!.gallery.push(s.rooms[0]!.photo)),
-    make("одно фото с разными подписями", (s) => {
-      const c = s.featured.find((x) => x.image)!;
+    // Подпись возможности отеля — у файла (у карточки услуги — своя, на связи: это не отказ)
+    make("одно фото с разными подписями у номера и возможности отеля", (s) => {
+      const c = s.featured.find((x) => !x.serviceId && x.image)!;
       c.image = { src: s.rooms[0]!.photo, alt: "Своя подпись" };
     }),
     make("одна сущность дважды в одной группе", (s) => {
@@ -821,7 +826,7 @@ async function checkSharedFeatureMedia(base: string, fresh: string): Promise<voi
   withDb(a, (db) =>
     db.exec(`DELETE FROM legacy_handoff WHERE key = 'room_feature';
       UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL;
-      DELETE FROM media;`)
+      DELETE FROM media WHERE id NOT IN (SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL);`)
   );
   apply(a, configSources, ["room_photos"]);
   withDb(a, (db) => stage4Feature(db, configSources.rooms));
@@ -878,18 +883,11 @@ async function checkSharedFeatureMedia(base: string, fresh: string): Promise<voi
   const ownRow = () => withDb(solo, (db) => db.prepare("SELECT id, alt, focal FROM media WHERE path = ?").get(own) as { id: number; alt: string | null } | undefined);
   const soloBefore = ownRow();
   const soloState = withDb(solo, featureState);
-  const signed = structuredClone(configSources);
-  const card = signed.featured.find((c) => c.serviceId && c.image);
-  let warned = false;
-  if (card) {
-    card.image = { src: own, alt: "Подпись карточки" };
-    warned = apply(solo, signed, ["service_showcase"]).warnings.some((w) => w.includes(own) && w.includes("«Главное в номере»"));
-  }
   apply(solo, configSources, PARTS);
   check(
-    "строку только блока прогон всех частей не удаляет и не переподписывает (карточка с другой подписью — предупреждение)",
-    soloBefore !== undefined && isDeepStrictEqual(ownRow(), soloBefore) && withDb(solo, featureState) === soloState && (card ? warned : true),
-    `${JSON.stringify(ownRow())} предупреждение: ${warned}`
+    "строку только блока прогон всех частей не удаляет и не переподписывает",
+    soloBefore !== undefined && isDeepStrictEqual(ownRow(), soloBefore) && withDb(solo, featureState) === soloState,
+    JSON.stringify(ownRow())
   );
   exec(solo, `UPDATE room_categories SET feature_media_id = NULL WHERE id = ${q(rooms[0]!.id)}`);
   apply(solo, configSources, PARTS);
@@ -957,8 +955,16 @@ async function main() {
   check("проверка на ненаполненной базе — код 1 (есть что записать)", checkRun.code === 1, checkRun.out.slice(-400));
   const reportRun = cli([`--db=${untouched}`, "--report"]);
   check("отчёт — код 1, расхождения названы", reportRun.code === 1 && reportRun.out.includes("Совпадает с источниками: нет"), reportRun.out.slice(-400));
-  const partRun = cli([`--db=${untouched}`, "--part=room_photos,service_showcase"]);
+  const partRun = cli([`--db=${untouched}`, "--part=room_photos,placements_home"]);
   check("проверка выбранных частей — код 1", partRun.code === 1, partRun.out.slice(-400));
+  for (const removed of ["service_showcase", "hotel_amenities", "placements_featured"]) {
+    const run = cli([`--db=${untouched}`, `--part=${removed}`, "--apply"]);
+    check(
+      `части ${removed} больше нет (этап 9) — отказ, код 2`,
+      run.code === 2 && run.out.includes(`неизвестные части: ${removed}`),
+      run.out.slice(-400)
+    );
+  }
   const featureRun = cli([`--db=${untouched}`, "--part=room_feature", "--apply"]);
   check(
     "части room_feature больше нет (этап 8) — отказ, код 2",
@@ -977,8 +983,10 @@ async function main() {
   exec(unswitched, "DELETE FROM legacy_handoff");
   const unswitchedRun = cli([`--db=${unswitched}`, "--apply"]);
   check("непереключённая база — отказ, код 2", unswitchedRun.code === 2 && unswitchedRun.out.includes("не переключены"), unswitchedRun.out.slice(-400));
-  const orphanRun = cli([`--db=${untouched}`, "--part=placements_home"]);
-  check("размещения без возможностей отеля и без их части — отказ, код 2", orphanRun.code === 2, orphanRun.out.slice(-400));
+  const orphan = await clone(base, "orphan");
+  exec(orphan, "DELETE FROM showcase_placements; DELETE FROM hotel_amenities;");
+  const orphanRun = cli([`--db=${orphan}`, "--part=placements_home"]);
+  check("размещения без возможностей отеля (их создаёт переход) — отказ, код 2", orphanRun.code === 2, orphanRun.out.slice(-400));
   const badPart = cli([`--db=${untouched}`, "--part=nope", "--apply"]);
   check("неизвестная часть — отказ, код 2", badPart.code === 2, badPart.out.slice(-400));
   // Строгий разбор аргументов: непонятное — отказ до открытия любой базы (в том числе рабочей)
@@ -1025,7 +1033,7 @@ async function main() {
   const editedRuntime = runtime(await clone(edited, "runtime-edits"));
   apply(edited);
   verifyOk("обратная сборка совпадает с runtime (цена, описание, снятие с продажи)", edited, configSources, editedRuntime.rooms);
-  check("правки категорий и старые таблицы перенос не тронул", withDb(edited, legacyDigest) === editedLegacy);
+  check("правки категорий, услуг и старые таблицы перенос не тронул", withDb(edited, legacyDigest) === editedLegacy);
   const ed = dump(edited);
   check(
     "снятая и переименованная услуга сохранила витрину и размещения",
@@ -1048,12 +1056,14 @@ async function main() {
   const made = init(fresh, true);
   check("первый запуск без ошибок", made.code === 0 && made.stderr === "", made.stderr);
   const freshStore = withDb(fresh, (db) =>
-    STORE_TABLES.filter((t) => t !== "room_categories").map((t) =>
-      (db.prepare(t === "media" ? `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${FEATURE_MEDIA})` : `SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n
-    )
+    [
+      `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${HANDOFF_MEDIA})`,
+      "SELECT COUNT(*) AS n FROM room_category_media",
+      `SELECT COUNT(*) AS n FROM showcase_placements WHERE block IN ${PART_BLOCKS}`,
+    ].map((sql) => (db.prepare(sql).get() as { n: number }).n)
   );
   check(
-    "из хранилища частей первый запуск наполняет только категории и фото «Главного в номере» (каталог удобств и блок — не часть команды)",
+    "данных оставшихся частей первый запуск не создаёт (фото категорий, список, главная); остальное — переходы",
     freshStore.every((n) => n === 0),
     freshStore.join(",")
   );
@@ -1069,11 +1079,10 @@ async function main() {
   exec(dirty, PARTS.map((p) => corrupt(p, clean)).join(";\n"));
   exec(
     dirty,
-    `INSERT INTO hotel_amenities (name) VALUES (${q(clean.hotelAmenities[0]?.name ?? "x")});
-     INSERT INTO hotel_amenities (name) VALUES ('Лишняя возможность');
-     INSERT INTO showcase_placements (block, hotel_amenity_id, sort_order) SELECT 'home_care', id, 50 FROM hotel_amenities WHERE name = 'Лишняя возможность';
+    `INSERT INTO showcase_placements (block, service_id, sort_order) SELECT 'home_care', MIN(id), 50 FROM services
+       WHERE id NOT IN (SELECT service_id FROM showcase_placements WHERE block = 'home_care' AND service_id IS NOT NULL);
      INSERT INTO media (source, path, alt) VALUES ('static_demo', '/images/лишнее.png', 'x');
-     UPDATE media SET alt = 'испорчено' WHERE alt IS NOT NULL;`
+     UPDATE media SET alt = 'испорчено' WHERE id IN (SELECT media_id FROM room_category_media) AND id NOT IN (${HANDOFF_MEDIA});`
   );
   const healed = apply(dirty);
   check("грязная модель исправлена", healed.total > 0);
@@ -1082,8 +1091,8 @@ async function main() {
   verifyOk("обратная сборка после исправления", dirty, configSources, runtimeBefore.rooms);
 
   const partial = await clone(base, "partial");
-  apply(partial, configSources, ["room_photos", "service_showcase"]);
-  apply(partial, configSources, ["hotel_amenities", "placements_home"]);
+  apply(partial, configSources, ["room_photos"]);
+  apply(partial, configSources, ["placements_home"]);
   apply(partial);
   check("перенос по частям в несколько заходов даёт тот же результат", isDeepStrictEqual(dump(partial), clean));
 
@@ -1116,6 +1125,27 @@ async function main() {
     check(
       `${part} в одиночку исправляет своё и не трогает чужое и ядро категорий`,
       othersSame && isDeepStrictEqual(coreOf(after), coreOf(was)) && isDeepStrictEqual(SLICES[part](after), SLICES[part](clean))
+    );
+  }
+
+  {
+    // Витрина, возможности и «Ключевые услуги» с этапа 9 — не дело команды: правку владельца и
+    // даже порчу полный прогон не трогает
+    const db = await clone(applied, "showcase-owner");
+    exec(
+      db,
+      `UPDATE services SET display_name = 'Своя витрина', details = '["свой факт"]', note = 'своё' WHERE id = (SELECT MIN(id) FROM services);
+       UPDATE service_media SET alt = NULL; UPDATE hotel_amenities SET description = 'Свой текст', note = 'своё' WHERE id = (SELECT MIN(id) FROM hotel_amenities);
+       UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_featured';
+       DELETE FROM showcase_placements WHERE id = (SELECT MAX(id) FROM showcase_placements WHERE block = 'services_featured');`
+    );
+    const was = dump(db);
+    apply(db);
+    const run = cli([`--db=${db}`, "--apply"]);
+    check(
+      "витрину услуг, возможности и «Ключевые услуги» владельца полный прогон не трогает (функция и команда)",
+      run.code === 0 && isDeepStrictEqual(showcaseSlice(dump(db)), showcaseSlice(was)),
+      run.out.slice(-300)
     );
   }
 
@@ -1161,12 +1191,14 @@ async function main() {
   for (const [name, sources] of otherHotels()) {
     // Состав категорий задаёт переключение, не команда: «поверх текущего переноса» — только
     // когда категории те же
+    // и витрина (её с этапа 9 ведёт переход) та же
+    const sameShowcase = isDeepStrictEqual([sources.featured, sources.catalog, sources.care], [configSources.featured, configSources.catalog, configSources.care]);
     const starts: [string, string][] = [["новая база", freshBase]];
-    if (sources.rooms.map((r) => r.id).join(",") === currentIds) starts.push(["поверх текущего переноса", applied]);
+    if (sources.rooms.map((r) => r.id).join(",") === currentIds && sameShowcase) starts.push(["поверх текущего переноса", applied]);
     for (const [label, start] of starts) {
       const db = await clone(start, "hotel");
       try {
-        if (label === "новая база") switchedFor(db, sources.rooms);
+        if (label === "новая база") switchedFor(db, sources);
         apply(db, sources);
         const rooms = withDb(db, (x) => roomsOf(x, sources.rooms));
         const problems = withDb(db, (x) => verify(x, sources, rooms));
@@ -1178,18 +1210,30 @@ async function main() {
     }
   }
 
-  // 9. отказы
+  // 9. отказы: цепочка «переход витрины (этап 9) → команда» на базе до перехода, как на сервере.
+  // Отказывает тот, чьих данных касается противоречие, и до своей первой записи
   console.log("\nНедопустимые источники — отказ без записи:");
+  const preShowcase = await clone(base, "pre-showcase");
+  withDb(preShowcase, beforeShowcase);
   for (const [name, sources] of refusals()) {
-    const db = await clone(applied, "refusal");
+    const db = await clone(preShowcase, "refusal");
     const was = withDb(db, fullDigest);
-    let error: unknown;
+    let who = "";
+    let ok = false;
     try {
-      apply(db, sources);
+      withDb(db, (x) => handoffServiceShowcase(x, sources));
+      const afterHandoff = withDb(db, fullDigest);
+      try {
+        apply(db, sources);
+      } catch (e) {
+        who = String(e).split("\n")[1] ?? "";
+        ok = e instanceof BootstrapRefusal && withDb(db, fullDigest) === afterHandoff;
+      }
     } catch (e) {
-      error = e;
+      who = String(e).split("\n")[1] ?? "";
+      ok = e instanceof ShowcaseHandoffRefusal && withDb(db, fullDigest) === was;
     }
-    check(name, error instanceof BootstrapRefusal && withDb(db, fullDigest) === was, error ? String(error).split("\n")[1] ?? "" : "прошло без отказа");
+    check(name, ok, who || "прошло без отказа");
   }
   {
     const db = await clone(freshCopy, "refusal-parts");
@@ -1220,22 +1264,30 @@ async function main() {
     }
   };
   {
-    // Администратор завёл услугу с названием пункта списка (как будет с «Детской кроваткой» в задаче 12)
+    // Владелец завёл услугу с названием пункта списка (как будет с «Детской кроваткой» в задаче 12)
+    // или переименовал свою: названия услуг для разбора конфига — из конфига (этап 9), не отказ
     const listed = Object.values(clean.placements.services_catalog ?? {}).flat().find((r) => "hotelAmenity" in r) as
       | { hotelAmenity: string }
       | undefined;
     const db = await clone(applied, "scoped-service");
-    exec(db, `INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_scoped', ${q(listed!.hotelAmenity)}, '', 1, 'once', 99)`);
-    const rest = PARTS.filter((p) => p !== "hotel_amenities" && !p.startsWith("placements_"));
-    scoped("услуга с названием пункта списка", db, configSources, [
-      [PARTS, true],
-      [rest, false],
-      [["room_photos"], false],
-      [["hotel_amenities"], true],
-      [["placements_catalog"], true],
+    exec(
+      db,
+      `INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_scoped', ${q(listed!.hotelAmenity)}, '', 1, 'once', 99);
+       UPDATE services SET name = ${q(listed!.hotelAmenity + " ")} WHERE id = ${q(configSources.services[0]!.id)}`
+    );
+    scoped("услуга владельца с названием пункта списка и переименованная", db, configSources, [
+      [PARTS, false],
+      [["placements_catalog"], false],
     ]);
-    const run = cli([`--db=${db}`, "--part=room_photos"]);
-    check("та же база: команда --part=room_photos — код 0", run.code === 0, run.out.slice(-300));
+    const pre = await clone(db, "scoped-service-pre");
+    withDb(pre, beforeShowcase);
+    let error: unknown;
+    try {
+      withDb(pre, (x) => handoffServiceShowcase(x, configSources));
+    } catch (e) {
+      error = e;
+    }
+    check("та же база до перехода витрины: переход проходит", error === undefined, String(error).split("\n")[1] ?? "");
   }
   {
     const broken = structuredClone(configSources);
@@ -1244,20 +1296,26 @@ async function main() {
     scoped("фото дважды в галерее", db, broken, [
       [PARTS, true],
       [["room_photos"], true],
-      [["hotel_amenities"], false],
       [PARTS.filter((p) => !p.startsWith("room")), false],
     ]);
   }
   {
     const broken = structuredClone(configSources);
-    const card = broken.featured.find((c) => c.serviceId && c.image)!;
+    const card = broken.featured.find((c) => !c.serviceId && c.image)!;
     card.image = { src: broken.rooms[0]!.photo, alt: "Своя подпись" };
     const db = await clone(applied, "scoped-media");
-    scoped("одно фото у номера и у карточки услуги с разными подписями", db, broken, [
+    scoped("одно фото у номера и у возможности отеля с разными подписями", db, broken, [
       [["room_photos"], true],
-      [["service_showcase"], true],
-      [["hotel_amenities"], false],
+      [["placements_catalog", "placements_home"], false],
     ]);
+  }
+  {
+    // Подпись карточки услуги — на связи (этап 9): то же фото у номера с другой подписью — не отказ
+    const own = structuredClone(configSources);
+    const card = own.featured.find((c) => c.serviceId && c.image)!;
+    card.image = { src: own.rooms[0]!.photo, alt: "Своя подпись" };
+    const db = await clone(applied, "scoped-media-service");
+    scoped("одно фото у номера и у карточки услуги с разными подписями", db, own, [[PARTS, false]]);
   }
 
   // 10. чувствительность обратной сборки
@@ -1279,7 +1337,8 @@ async function main() {
     ["порядок размещений", `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog'`],
     ["пропавшее размещение", `DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements)`],
     ["дубль возможности", `INSERT INTO hotel_amenities (name) VALUES (${q(shownHa)})`],
-    ["подпись фото карточки", `UPDATE media SET alt = alt || '!' WHERE alt IS NOT NULL`],
+    ["подпись фото карточки услуги (на связи)", `UPDATE service_media SET alt = alt || '!' WHERE alt IS NOT NULL`],
+    ["подпись фото возможности отеля", `UPDATE media SET alt = alt || '!' WHERE id IN (SELECT media_id FROM hotel_amenities)`],
     // Категория вне конфига допустима (создана в админке), но перенос её не наполняет
     ["категория вне конфига с фото", `INSERT INTO room_categories (id) VALUES ('extra');
       INSERT INTO room_category_media (category_id, media_id, sort_order) VALUES ('extra', (SELECT MIN(id) FROM media), 0)`],

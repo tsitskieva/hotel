@@ -1,11 +1,11 @@
 import type Database from "better-sqlite3";
-import type { CareItem, FeaturedService, Room, ServiceCategory } from "@/types";
+import type { CareItem, FeaturedService, Room, Service, ServiceCategory } from "@/types";
 import {
   PARTS,
   type ContentDecisions,
   type CoverField,
   type MergeVariant,
-  type Part,
+  type ModelPart,
   type ServiceLink,
   type ShowcaseBlock,
   type TextFate,
@@ -16,7 +16,9 @@ import {
  * что сейчас лежит в старой таблице services. Ядро категорий (часть `rooms`) удалено на этапе 5:
  * категории создаёт и переключает lib/db/roomCategoriesHandoff.ts; удобства номеров (часть
  * `room_amenities`) — на этапе 7: каталог наполняет lib/db/roomAmenitiesHandoff.ts; «Главное в
- * номере» (часть `room_feature`) — на этапе 8: блок переносит lib/db/roomFeatureHandoff.ts. Чистая функция: ничего не
+ * номере» (часть `room_feature`) — на этапе 8: блок переносит lib/db/roomFeatureHandoff.ts. Витрину услуг,
+ * возможности отеля и «Ключевые услуги» (части `service_showcase`, `hotel_amenities`,
+ * `placements_featured`) с этапа 9 переносит lib/db/serviceShowcaseHandoff.ts тем же выводом модели. Чистая функция: ничего не
  * пишет, соединение только читает. Не импортирует `@/lib/db` — вызывать её можно и там, где
  * lib/db.ts ещё не готов (правило задачи 19).
  *
@@ -24,10 +26,10 @@ import {
  * Противоречие или неоднозначность — отказ со списком причин, а не догадка.
  */
 
-const ROOM_PARTS: readonly Part[] = ["room_photos"];
-const PLACEMENT_PARTS: readonly Part[] = ["placements_featured", "placements_catalog", "placements_home"];
-const SHOWCASE_PARTS: readonly Part[] = ["service_showcase", "hotel_amenities", ...PLACEMENT_PARTS];
-const PLACEMENT_PART: Record<ShowcaseBlock, Part> = {
+const ROOM_PARTS: readonly ModelPart[] = ["room_photos"];
+const PLACEMENT_PARTS: readonly ModelPart[] = ["placements_featured", "placements_catalog", "placements_home"];
+const SHOWCASE_PARTS: readonly ModelPart[] = ["service_showcase", "hotel_amenities", ...PLACEMENT_PARTS];
+const PLACEMENT_PART: Record<ShowcaseBlock, ModelPart> = {
   services_featured: "placements_featured",
   services_catalog: "placements_catalog",
   home_care: "placements_home",
@@ -39,8 +41,8 @@ const PLACEMENT_PART: Record<ShowcaseBlock, Part> = {
  * прогону номеров при их переключении (и наоборот). Полный прогон проверяет всё.
  */
 class Refusals {
-  readonly list: { parts: readonly Part[]; message: string }[] = [];
-  add(parts: readonly Part[], message: string): void {
+  readonly list: { parts: readonly ModelPart[]; message: string }[] = [];
+  add(parts: readonly ModelPart[], message: string): void {
     this.list.push({ parts, message });
   }
 }
@@ -53,6 +55,12 @@ export class BootstrapRefusal extends Error {
 
 export interface ContentSources {
   rooms: Room[];
+  /**
+   * Услуги из конфига — только их названия, чтобы узнать пункт витрины, который похож на услугу
+   * (этап 9). Не названия из базы: владелец меняет их в админке, и переименование не должно
+   * менять, как переход понимает конфиг. Существование услуги проверяется по id в базе.
+   */
+  services: Pick<Service, "id" | "name">[];
   featured: FeaturedService[];
   catalog: ServiceCategory[];
   care: CareItem[];
@@ -84,7 +92,8 @@ export interface DesiredServiceShowcase {
   schedule: string | null;
   details: string[];
   note: string | null;
-  mediaPaths: string[];
+  /** Фото карточки по порядку; подпись — своя у карточки (service_media.alt), не у файла */
+  images: { path: string; alt: string | null }[];
 }
 
 export interface DesiredHotelAmenity {
@@ -140,22 +149,33 @@ export function sameText(a: string, b: string): boolean {
 class MediaRegistry {
   readonly items = new Map<string, DesiredMedia>();
   /** Какие части ссылаются на изображение: расхождение подписи касается их всех */
-  private users = new Map<string, Set<Part>>();
+  private users = new Map<string, Set<ModelPart>>();
+  /** Пути, подпись которых задана тем, кто держит её в media.alt (фото номеров, возможности отеля) */
+  private altClaimed = new Set<string>();
   constructor(private reasons: Refusals) {}
 
-  add(path: string, alt: string | null, focal: string | null, where: string, part: Part): string {
+  /**
+   * `alt === undefined` — подпись этого показа хранится не на файле, а на связи (карточка услуги,
+   * этап 9: service_media.alt). Такой показ не спорит о подписи файла, только о кадрировании:
+   * оно пока у файла (media.focal) до этапа 11.
+   */
+  add(path: string, alt: string | null | undefined, focal: string | null, where: string, part: ModelPart): string {
     const existing = this.items.get(path);
-    const users = this.users.get(path) ?? new Set<Part>();
+    const users = this.users.get(path) ?? new Set<ModelPart>();
     users.add(part);
     this.users.set(path, users);
+    const claims = alt !== undefined;
     if (!existing) {
-      this.items.set(path, { path, alt, focal });
-    } else if (existing.alt !== alt || existing.focal !== focal) {
+      this.items.set(path, { path, alt: alt ?? null, focal });
+    } else if (existing.focal !== focal || (claims && this.altClaimed.has(path) && existing.alt !== alt)) {
       this.reasons.add(
         [...users],
         `изображение ${path} используется с разными подписями или кадрированием (${where}): одно изображение — одна подпись`
       );
+    } else if (claims && !this.altClaimed.has(path)) {
+      existing.alt = alt;
     }
+    if (claims) this.altClaimed.add(path);
     return path;
   }
 }
@@ -298,12 +318,15 @@ function deriveShowcase(sources: ContentSources, legacy: LegacySnapshot, media: 
         schedule: null,
         details: [],
         note: null,
-        mediaPaths: [],
+        images: [],
       },
     ])
   );
-  // Названия, под которыми услуга видна на витрине или в бронировании — для поиска совпадений
-  const serviceTexts = legacy.services.map((s) => ({ id: s.id, text: s.name }));
+  // Названия, под которыми услуга видна на витрине или в бронировании — для поиска совпадений.
+  // Из конфига, а не из базы: переименование в админке не должно менять, как понят конфиг
+  // (этап 9 — переход на сервере не падает от того, что владелец назвал услугу по-своему)
+  const configName = new Map(sources.services.map((s) => [s.id, s.name]));
+  const serviceTexts = sources.services.map((s) => ({ id: s.id, text: s.name }));
 
   for (const o of all) {
     const card = o.card;
@@ -319,7 +342,7 @@ function deriveShowcase(sources: ContentSources, legacy: LegacySnapshot, media: 
     if (target.display_name !== null) {
       reasons.add(["service_showcase", "placements_featured"], `услуга ${card.serviceId} — у двух карточек «Ключевых услуг»`);
     }
-    if (card.image) media.add(card.image.src, card.image.alt, card.image.focal ?? null, o.where, "service_showcase");
+    if (card.image) media.add(card.image.src, undefined, card.image.focal ?? null, o.where, "service_showcase");
     Object.assign(target, {
       // Карточка показывает свой заголовок независимо от названия услуги в БД — так и остаётся
       display_name: card.title,
@@ -328,7 +351,7 @@ function deriveShowcase(sources: ContentSources, legacy: LegacySnapshot, media: 
       schedule: card.schedule ?? null,
       details: [...(card.details ?? [])],
       note: card.note ?? null,
-      mediaPaths: card.image ? [card.image.src] : [],
+      images: card.image ? [{ path: card.image.src, alt: card.image.alt }] : [],
     });
     serviceTexts.push({ id: card.serviceId, text: card.title });
     ledger.push({ where: o.where, text: card.title, entity: `услуга ${card.serviceId}`, fate: "витринное название" });
@@ -343,7 +366,7 @@ function deriveShowcase(sources: ContentSources, legacy: LegacySnapshot, media: 
     fate: TextFate;
     where: string;
     text: string;
-    parts: readonly Part[];
+    parts: readonly ModelPart[];
   }[] = [];
   const counters = new Map<string, number>();
 
@@ -382,8 +405,12 @@ function deriveShowcase(sources: ContentSources, legacy: LegacySnapshot, media: 
       const service = servicesById.get(link.serviceId);
       const target = showcase.get(link.serviceId);
       if (!service || !target) continue;
-      // Текст пункта: совпадает с названием услуги — места не нужно; иначе решение обязательно
-      const named = sameText(o.title, service.name) || (target.display_name !== null && sameText(o.title, target.display_name));
+      // Текст пункта: совпадает с названием услуги — места не нужно; иначе решение обязательно.
+      // Название — из конфига (см. serviceTexts): правка владельца не делает пункт «чужим»
+      const ownName = configName.get(service.id);
+      const named =
+        (ownName !== undefined && sameText(o.title, ownName)) ||
+        (target.display_name !== null && sameText(o.title, target.display_name));
       if (link.title) {
         applyServiceFate(link.title, o.title, target, o.where, reasons, placementPart);
         coverChecks.push({
@@ -548,7 +575,7 @@ function applyServiceFate(
   target: DesiredServiceShowcase,
   where: string,
   reasons: Refusals,
-  placementPart: Part
+  placementPart: ModelPart
 ) {
   if (!("store" in fate)) return;
   if (fate.store === "description") {
@@ -566,7 +593,7 @@ function applyServiceFate(
  * Желаемая модель для частей `parts`. Отказывает только по причинам, которые касаются хотя бы
  * одной из них; данные остальных частей в модели при этом могут быть неполными — их и не пишут.
  */
-export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, parts: Iterable<Part> = PARTS): DesiredModel {
+export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, parts: Iterable<ModelPart> = PARTS): DesiredModel {
   const selected = new Set(parts);
   const reasons = new Refusals();
   const notes: string[] = [];
