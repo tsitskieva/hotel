@@ -734,6 +734,118 @@ export interface SiteConfig {
       selectedSuffix: string;
     };
     /**
+     * Тексты страницы заявки `/booking` (задача 11, этап 4а): выбор номеров и распределение гостей.
+     * Числа и слова приходят уже просклонёнными; метка `{phone}` в тексте — ссылка на телефон
+     * отеля (HotelContactText), нет телефона — фраза обрывается до метки.
+     */
+    flow: {
+      eyebrow: string;
+      steps: { rooms: string; guests: string; services: string; contacts: string; review: string };
+      /** Подпись шагов, которые ещё не подключены (этап 4б) */
+      stepSoon: string;
+      stepOf: (parts: { current: number; total: number; name: string }) => string;
+      rooms: { heading: string; intro: string; listLabel: string };
+      guests: { heading: string; intro: string };
+      stay: {
+        datesLabel: string;
+        guestsLabel: string;
+        noDates: string;
+        edit: string;
+        apply: string;
+        cancel: string;
+        adults: string;
+        children: string;
+        needBothDates: string;
+        /** Подпись сводки: «3 ночи» */
+        nights: (parts: { nightsLabel: string }) => string;
+      };
+      /** Состояние наличия над списком */
+      availability: {
+        checking: string;
+        failed: string;
+        retry: string;
+        noDates: string;
+      };
+      card: {
+        free: (parts: { free: number }) => string;
+        noFree: string;
+        checking: string;
+        perNight: string;
+        forStay: (parts: { nightsLabel: string }) => string;
+        capacity: (parts: { guestsLabel: string }) => string;
+        selected: (parts: { count: number }) => string;
+        decrease: (parts: { roomName: string }) => string;
+        increase: (parts: { roomName: string }) => string;
+        quantity: (parts: { roomName: string }) => string;
+        fromRoomPage: string;
+        /** Выбрано больше, чем свободно на новые даты */
+        overFree: (parts: { selected: number; free: number }) => string;
+      };
+      /** Причина, по которой «+» заблокирован */
+      addBlocked: {
+        noDates: string;
+        checking: string;
+        checkFailed: string;
+        /** Подробный текст про даты стоит над списком, на карточке — короткая причина */
+        datesRejected: string;
+        unknownCategory: string;
+        noFree: string;
+        freeLimit: (parts: { free: number; freeLabel: string }) => string;
+        maxRooms: (parts: { max: number }) => string;
+      };
+      /** Итог по вместимости и проблемы шага 1 */
+      summary: {
+        need: (parts: { guestsLabel: string }) => string;
+        pickRooms: string;
+        fits: (parts: { capacityLabel: string }) => string;
+        short: (parts: { missingLabel: string }) => string;
+        fewAdults: (parts: { adults: number; adultsLabel: string; roomsLabel: string }) => string;
+        tooManyRooms: (parts: { max: number }) => string;
+        groupTooBig: (parts: { guestsLabel: string; max: number }) => string;
+        cannotAddMore: string;
+        /** Ни в одной категории нет свободных номеров на эти даты */
+        allBusy: string;
+        selectedRooms: (parts: { roomsLabel: string }) => string;
+        capacityLine: (parts: { capacityLabel: string }) => string;
+        total: (parts: { priceLabel: string; nightsLabel: string }) => string;
+        totalNote: string;
+        changeParams: string;
+        toDates: string;
+      };
+      removed: {
+        notice: (parts: { roomName: string; guestsLabel: string }) => string;
+        restore: string;
+        dismiss: string;
+      };
+      actions: {
+        toGuests: string;
+        backToRooms: string;
+        next: string;
+        /** Следующий шаг пока не подключён — честная подпись, не обещание */
+        nextSoon: string;
+      };
+      distribute: {
+        roomTitle: (parts: { index: number }) => string;
+        adults: string;
+        children: string;
+        maxGuests: (parts: { guestsLabel: string }) => string;
+        remaining: (parts: { partsLabel: string }) => string;
+        excess: (parts: { partsLabel: string }) => string;
+        allDone: string;
+        singleRoom: string;
+        roomNoAdult: string;
+        roomOverCapacity: (parts: { guestsLabel: string }) => string;
+        allAdults: string;
+        allChildren: string;
+        roomFull: (parts: { guestsLabel: string }) => string;
+        technicalLimit: string;
+        increase: (parts: { kindLabel: string; roomIndex: number }) => string;
+        decrease: (parts: { kindLabel: string; roomIndex: number }) => string;
+        /** Параметры или наличие изменились, выбор номеров больше не подходит */
+        roomsInvalid: string;
+      };
+    };
+    /**
      * Подпись рядом с ценой в каталоге про обязательные сборы («включая налоги»,
      * «городской сбор при заселении»). У отеля без сборов сверх тарифа поля нет —
      * тогда подпись не рендерится. Расчёт в lib/pricing.ts налогов не знает,

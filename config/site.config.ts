@@ -945,6 +945,124 @@ export const siteConfig: SiteConfig = {
       todayPrefix: "Сегодня",
       selectedSuffix: "выбрано",
     },
+    // Страница заявки /booking (задача 11, этап 4а). Заявка и бронь не смешиваются: до ответа
+    // администратора страница говорит «заявка», цены — предварительные.
+    flow: {
+      eyebrow: "Бронирование",
+      steps: { rooms: "Номера", guests: "Гости", services: "Услуги", contacts: "Контакты", review: "Проверка" },
+      stepSoon: "скоро",
+      stepOf: ({ current, total, name }) => `Шаг ${current} из ${total}: ${name}`,
+      rooms: {
+        heading: "Выбор номеров",
+        intro:
+          "Выберите нужное количество номеров в каждой категории. Номера можно взять из одной категории " +
+          "или из разных — как вам удобно.",
+        listLabel: "Категории номеров",
+      },
+      guests: {
+        heading: "Распределите гостей по номерам",
+        intro:
+          "Укажите, кто будет жить в каждом номере. Всех гостей из заявки нужно распределить, " +
+          "в каждом номере — хотя бы один взрослый.",
+      },
+      stay: {
+        datesLabel: "Даты проживания",
+        guestsLabel: "Гости",
+        noDates: "Не выбраны",
+        edit: "Изменить параметры",
+        apply: "Применить",
+        cancel: "Отмена",
+        adults: "Взрослые",
+        children: "Дети",
+        needBothDates: "Выберите дату заезда и дату выезда",
+        nights: ({ nightsLabel }) => nightsLabel,
+      },
+      availability: {
+        checking: "Проверяем наличие номеров…",
+        failed: "Не удалось проверить наличие номеров.",
+        retry: "Повторить",
+        noDates: "Выберите даты — покажем, какие номера свободны.",
+      },
+      card: {
+        free: ({ free }) => `Свободно: ${free}`,
+        noFree: "Нет свободных номеров на эти даты",
+        checking: "Проверяем наличие…",
+        perNight: "за ночь",
+        forStay: ({ nightsLabel }) => `за ${nightsLabel}`,
+        capacity: ({ guestsLabel }) => `До ${guestsLabel}`,
+        selected: ({ count }) => `Выбрано: ${count}`,
+        decrease: ({ roomName }) => `Убрать номер «${roomName}»`,
+        increase: ({ roomName }) => `Добавить номер «${roomName}»`,
+        quantity: ({ roomName }) => `Количество номеров «${roomName}»`,
+        fromRoomPage: "Вы смотрели этот номер",
+        overFree: ({ selected, free }) =>
+          free === 0
+            ? `Выбрано ${selected}, а на эти даты свободных номеров нет. Уменьшите выбор или смените даты.`
+            : `Выбрано ${selected}, а свободно только ${free}. Уменьшите выбор или смените даты.`,
+      },
+      addBlocked: {
+        noDates: "Сначала выберите даты",
+        checking: "Проверяем наличие…",
+        checkFailed: "Наличие не проверено — повторите проверку",
+        datesRejected: "Выберите другие даты — подробности выше",
+        unknownCategory: "Категория больше не принимает заявки",
+        noFree: "На эти даты свободных номеров нет",
+        freeLimit: ({ freeLabel }) => `Больше нет: на эти даты свободно только ${freeLabel}, всё уже выбрано`,
+        maxRooms: ({ max }) => `Онлайн-заявка — до ${max} номеров. Больше — по телефону: {phone}`,
+      },
+      summary: {
+        need: ({ guestsLabel }) => `Нужно разместить ${guestsLabel}`,
+        pickRooms: "Выберите номера — подскажем, хватает ли мест.",
+        fits: ({ capacityLabel }) => `Все гости разместятся: вместимость до ${capacityLabel}`,
+        short: ({ missingLabel }) => `Не хватает ${missingLabel} — добавьте ещё номер`,
+        fewAdults: ({ adultsLabel, roomsLabel }) =>
+          `В каждом номере должен быть хотя бы один взрослый: сейчас ${adultsLabel}, а выбрано ${roomsLabel}. ` +
+          "Уберите лишние номера или измените число гостей.",
+        tooManyRooms: ({ max }) => `Онлайн-заявка — до ${max} номеров. Уберите лишние номера.`,
+        groupTooBig: ({ guestsLabel, max }) =>
+          `Онлайн можно оформить заявку до ${max} номеров. Для группы из ${guestsLabel} ` +
+          "свяжитесь с нами — подберём размещение: {phone}",
+        cannotAddMore:
+          "Добавить ещё номера не получится. Измените даты или число гостей — или свяжитесь с нами: {phone}",
+        allBusy: "На эти даты свободных номеров нет. Выберите другие даты — или свяжитесь с нами: {phone}",
+        selectedRooms: ({ roomsLabel }) => `Выбрано: ${roomsLabel}`,
+        capacityLine: ({ capacityLabel }) => `Вместимость: до ${capacityLabel}`,
+        total: ({ priceLabel, nightsLabel }) => `${priceLabel} за ${nightsLabel}`,
+        totalNote: "Предварительная стоимость номеров",
+        changeParams: "Изменить параметры",
+        toDates: "К датам и гостям",
+      },
+      removed: {
+        notice: ({ roomName, guestsLabel }) => `Номер «${roomName}» убран вместе с гостями (${guestsLabel}).`,
+        restore: "Вернуть",
+        dismiss: "Скрыть",
+      },
+      actions: {
+        toGuests: "Распределить гостей",
+        backToRooms: "Назад к выбору номеров",
+        next: "Далее: услуги",
+        nextSoon: "Следующий шаг пока не подключён.",
+      },
+      distribute: {
+        roomTitle: ({ index }) => `Номер ${index}`,
+        adults: "Взрослые",
+        children: "Дети",
+        maxGuests: ({ guestsLabel }) => `Максимум ${guestsLabel}`,
+        remaining: ({ partsLabel }) => `Осталось распределить: ${partsLabel}`,
+        excess: ({ partsLabel }) => `Распределено больше, чем гостей в заявке: уберите ${partsLabel}`,
+        allDone: "Все гости распределены",
+        singleRoom: "Выбран один номер — все гости размещены в нём.",
+        roomNoAdult: "Нужен хотя бы один взрослый",
+        roomOverCapacity: ({ guestsLabel }) => `В номере больше гостей, чем он вмещает (до ${guestsLabel})`,
+        allAdults: "Все взрослые уже распределены",
+        allChildren: "Все дети уже распределены",
+        roomFull: ({ guestsLabel }) => `Номер заполнен: максимум ${guestsLabel}`,
+        technicalLimit: "Больше добавить нельзя",
+        increase: ({ kindLabel, roomIndex }) => `Добавить: ${kindLabel}, номер ${roomIndex}`,
+        decrease: ({ kindLabel, roomIndex }) => `Убрать: ${kindLabel}, номер ${roomIndex}`,
+        roomsInvalid: "После изменения параметров выбор номеров больше не подходит. Вернитесь к выбору номеров.",
+      },
+    },
     cta: {
       checkDates: "Проверить даты",
       changeDates: "Изменить даты",

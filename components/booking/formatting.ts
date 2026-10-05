@@ -19,6 +19,8 @@ export const adultsWord = (n: number) => plural(n, "взрослый", "взро
 export const childrenWord = (n: number) => plural(n, "ребёнок", "ребёнка", "детей");
 export const guestsWord = (n: number) => plural(n, "гость", "гостя", "гостей");
 export const daysWord = (n: number) => plural(n, "день", "дня", "дней");
+/** «1 место», «3 места», «5 мест» — вместимость номеров (задача 11) */
+export const placesWord = (n: number) => plural(n, "место", "места", "мест");
 /** «1 номер», «3 номера», «5 номеров» — заявка на несколько номеров (задача 11) */
 export const roomsWord = (n: number) => plural(n, "номер", "номера", "номеров");
 
