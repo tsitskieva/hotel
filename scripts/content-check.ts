@@ -228,6 +228,15 @@ function readOverrides(db: Database.Database): Map<string, LegacyOverride> {
  * Что показывал сайт до этапа 5 для этого конфига и правок (выражение старого lib/rooms.ts) —
  * независимая сверка того, что переключение перенесло ядро без потерь
  */
+/**
+ * Номер без данных, которые сайт до этапа 5 не знал: характеристик и удобств карточки (задача 11)
+ * и старых полей, которые сайт больше не читает, — для сверки «то же, что показывал сайт»
+ */
+const NOT_PRE_STAGE5 = ["cardSpecs", "amenities", "area", "layoutDetail", "layoutLabel", "signature"];
+function preStage5View(rooms: ResolvedRoom[]): unknown[] {
+  return rooms.map((room) => Object.fromEntries(Object.entries(room).filter(([key]) => !NOT_PRE_STAGE5.includes(key))));
+}
+
 function legacyRooms(rooms: Room[], overrides: Map<string, LegacyOverride>): ResolvedRoom[] {
   return rooms.map((room) => {
     const o = overrides.get(room.id);
@@ -238,6 +247,9 @@ function legacyRooms(rooms: Room[], overrides: Map<string, LegacyOverride>): Res
       description: o?.description ?? room.description,
       isActive: o?.isActive ?? true,
       hasPhotos: true,
+      // Карточку номера перенос не читает: её данные — только из базы
+      cardSpecs: [],
+      amenities: [],
     };
   });
 }
@@ -255,6 +267,8 @@ function roomsOf(db: Database.Database, rooms: Room[]): ResolvedRoom[] {
       description: row?.description ?? room.description,
       isActive: row ? row.is_active === 1 : true,
       hasPhotos: true,
+      cardSpecs: [],
+      amenities: [],
     };
   });
 }
@@ -345,12 +359,10 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
       tagline: room.tagline,
       story_heading: room.storyHeading,
       capacity: room.capacity,
-      area: room.area,
-      layout_detail: room.layoutDetail,
-      layout_label: room.layoutLabel,
+      // Площадь, кровать / планировка и «особенность» сайт больше не читает (карточка номера,
+      // задача 11) — в runtime их нет; что перенос не меняет эти колонки, проверяет снимок ядра
+      // категорий (legacyDigest)
       highlight: room.highlight,
-      signature_value: room.signature.value,
-      signature_label: room.signature.label,
       context_label: room.contextLabel,
       catalog_group: room.group ?? null,
       sort_priority: room.sortPriority ?? null,
@@ -920,7 +932,7 @@ async function main() {
   if (!sourceSwitched) {
     check(
       "переключённые категории совпадают с тем, что показывал сайт до этапа 5",
-      isDeepStrictEqual(legacyRooms(configSources.rooms, rawOverrides), runtimeBefore.rooms)
+      isDeepStrictEqual(preStage5View(legacyRooms(configSources.rooms, rawOverrides)), preStage5View(runtimeBefore.rooms))
     );
   }
 
@@ -1170,7 +1182,7 @@ async function main() {
     exec(
       db,
       `INSERT INTO amenities (name, group_key, sort_order) VALUES ('Сейф владельца', 'comfort', 500);
-       INSERT INTO room_category_amenities SELECT ${q(firstId)}, id FROM amenities WHERE name = 'Сейф владельца';
+       INSERT INTO room_category_amenities (category_id, amenity_id) SELECT ${q(firstId)}, id FROM amenities WHERE name = 'Сейф владельца';
        UPDATE amenities SET name = name || ' (своё)' WHERE id = (SELECT MIN(id) FROM amenities);
        DELETE FROM room_category_amenities WHERE category_id = ${q(firstId)} AND amenity_id = (SELECT MIN(amenity_id) FROM room_category_amenities WHERE category_id = ${q(firstId)})`
     );

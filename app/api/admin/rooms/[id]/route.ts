@@ -22,7 +22,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const result = updateRoomCategory(id, parsed.data);
   if (!result.ok) {
     const { error, ...details } = result;
-    const status = error === "not_found" ? 404 : error === "slug_locked" || error === "required_missing" || error === "feature_incomplete" ? 400 : 409;
+    const status =
+      error === "not_found"
+        ? 404
+        : error === "slug_locked" || error === "required_missing" || error === "feature_incomplete" || error === "card_specs_invalid"
+          ? 400
+          : 409;
     return NextResponse.json({ error, ...details }, { status });
   }
   return NextResponse.json({ category: getRoomCategoryForAdmin(id) });

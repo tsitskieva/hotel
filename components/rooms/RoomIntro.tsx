@@ -4,9 +4,8 @@ import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { AreaIcon, BedIcon, CapacityIcon, SignatureIcon } from "@/components/rooms/RoomIcons";
-import { bedValueForDisplay } from "@/components/rooms/formatting";
-import type { Room } from "@/types";
+import { roomCardSpecIcons } from "@/components/room-card/RoomCardIcons";
+import type { ResolvedRoom } from "@/types";
 
 function SpecItem({ icon, value, label }: { icon: ReactNode; value: string; label: string }) {
   return (
@@ -20,7 +19,12 @@ function SpecItem({ icon, value, label }: { icon: ReactNode; value: string; labe
   );
 }
 
-export function RoomIntro({ room }: { room: Room }) {
+/**
+ * Шапка страницы номера. Характеристики — те же, что на карточке категории (характеристики первого
+ * уровня, выбор и порядок владельца); ни одной не выбрано — строки нет. Старые поля категории
+ * (площадь, кровать / планировка, «особенность») сюда больше не читаются.
+ */
+export function RoomIntro({ room }: { room: ResolvedRoom }) {
   const { requestDateFocus } = useBooking();
   const iconClassName = "w-[18px] h-[18px]";
 
@@ -28,36 +32,16 @@ export function RoomIntro({ room }: { room: Room }) {
     <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-8 md:mb-10">
       <div>
         <h1 className="text-3xl md:text-4xl font-semibold mb-2">{room.name}</h1>
-        {room.tagline ? (
-          <p className="text-base md:text-lg opacity-70 mb-5 max-w-xl">{room.tagline}</p>
-        ) : (
-          <div className="mb-5" />
-        )}
+        {room.tagline && <p className="text-base md:text-lg opacity-70 max-w-xl">{room.tagline}</p>}
 
-        <div className="flex flex-wrap gap-x-8 gap-y-3">
-          <SpecItem
-            icon={<AreaIcon className={iconClassName} />}
-            value={`${room.area} м²`}
-            label="Площадь"
-          />
-          <SpecItem
-            icon={<CapacityIcon className={iconClassName} />}
-            value={`До ${room.capacity} гостей`}
-            label="Вместимость"
-          />
-          <SpecItem
-            icon={<BedIcon className={iconClassName} />}
-            value={bedValueForDisplay(room.layoutDetail)}
-            label={room.layoutLabel}
-          />
-          {room.signature.value && (
-            <SpecItem
-              icon={<SignatureIcon className={iconClassName} />}
-              value={room.signature.value}
-              label={room.signature.label}
-            />
-          )}
-        </div>
+        {room.cardSpecs.length > 0 && (
+          <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3">
+            {room.cardSpecs.map((spec) => {
+              const Icon = roomCardSpecIcons[spec.key];
+              return <SpecItem key={spec.key} icon={<Icon aria-hidden className={iconClassName} />} value={spec.value} label={spec.label} />;
+            })}
+          </div>
+        )}
       </div>
 
       {/* Цена набрана крупно и не переносится по словам, кнопка тоже не ужимается — на узких

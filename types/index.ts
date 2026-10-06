@@ -1,4 +1,5 @@
 import type { CountryCode } from "libphonenumber-js";
+import type { RoomCardSpec } from "@/lib/roomCardSpecs";
 
 export type RoomAmenityIcon = "comfort" | "bathroom" | "tech" | "service";
 
@@ -93,17 +94,35 @@ export interface Room {
 }
 
 /**
+ * Старые поля категории, которые сайт больше не читает (задача 11, карточка номера): площадь,
+ * кровать / планировка с подписью и «особенность» шапки. Их заменили характеристики первого уровня
+ * (`cardSpecs`). В конфиге они остаются исходными данными, в базе — колонками (не удаляются ради
+ * отката), но публичный интерфейс и админка от них не зависят.
+ */
+export type LegacyRoomField = "area" | "layoutDetail" | "layoutLabel" | "signature";
+
+/**
  * Номер, каким его видят сайт и админка: категория из базы (room_categories), удобства — из
  * каталога в базе (этап 7), «Главное в номере» — из базы (этап 8), фото пока из конфига
  * (lib/rooms.ts). У категории, созданной в админке, записи в конфиге нет: вместо фото — заглушка.
  */
-export interface ResolvedRoom extends Room {
+export interface ResolvedRoom extends Omit<Room, LegacyRoomField> {
   /** Адрес страницы номера: /rooms/<slug>. Внутри сайта и в бронях категорию называет id */
   slug: string;
   /** Снят с продажи в админке — на сайте не показывается и забронировать нельзя */
   isActive: boolean;
   /** false — своих фото нет: `photo` — заглушка, `gallery` пуст (до этапа 11 задачи 20) */
   hasPhotos: boolean;
+  /**
+   * Характеристики первого уровня на карточке: 0–4, в выбранном владельцем порядке, значения
+   * готовы к показу (lib/roomCardSpecs.ts). Пусто — блока на карточке нет
+   */
+  cardSpecs: RoomCardSpec[];
+  /**
+   * Выбранные удобства плоским списком в порядке категории — карточка и полный список «Удобства
+   * номера». Тот же выбор, что `amenityCategories` страницы номера
+   */
+  amenities: string[];
 }
 
 export type ServiceUnit = "once" | "per_night" | "per_person" | "per_person_per_night";
@@ -778,6 +797,10 @@ export interface SiteConfig {
         increase: (parts: { roomName: string }) => string;
         quantity: (parts: { roomName: string }) => string;
         fromRoomPage: string;
+        /** Системная капсула карточки: на даты осталось 1–2 номера категории (ответ наличия) */
+        fewLeft: (params: { free: number }) => string;
+        /** Системная капсула карточки: на даты номеров категории нет */
+        noneLeft: string;
         /** Выбрано больше, чем свободно на новые даты */
         overFree: (parts: { selected: number; free: number }) => string;
       };

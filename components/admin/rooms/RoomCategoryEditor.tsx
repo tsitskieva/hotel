@@ -18,8 +18,8 @@ import {
   type ConflictRecord,
 } from "@/components/admin/rooms/roomAdmin";
 import { CategoryAmenitiesPicker, type PickerAmenity } from "@/components/admin/rooms/CategoryAmenitiesPicker";
+import { CardSpecsEditor, type CardSpecForm } from "@/components/admin/rooms/CardSpecsEditor";
 import {
-  LAYOUT_LABEL_OPTIONS,
   PUBLISH_RECOMMENDED_FIELDS,
   PUBLISH_REQUIRED_FIELDS,
   ROOM_FEATURE_DEFAULT_EYEBROW,
@@ -33,6 +33,13 @@ import {
   type RoomFeatureAdmin,
   type RoomFeatureFields,
 } from "@/lib/roomCategoryFields";
+import {
+  ROOM_CARD_CAPSULE_EXAMPLES,
+  ROOM_CARD_CAPSULE_MAX,
+  isAutoSpec,
+  type RoomCardSpecChoice,
+  type RoomCardSpecKey,
+} from "@/lib/roomCardSpecs";
 import { SLUG_PATTERN, slugify } from "@/lib/slug";
 
 /** Категория для редактора — из lib/db/rooms.ts (RoomCategoryAdmin) */
@@ -46,6 +53,8 @@ export interface EditableCategory {
   amenityIds: number[];
   /** «Главное в номере»: тексты, показ, фото (только для просмотра) */
   feature: RoomFeatureAdmin;
+  /** Характеристики карточки в выбранном порядке */
+  cardSpecs: RoomCardSpecChoice[];
 }
 
 /** Фото пока не редактируются: что о них сказать владельцу */
@@ -77,14 +86,18 @@ function featureValue(raw: string): string | null {
   return value === "" ? null : value;
 }
 
-/** Набор удобств в сравнимом виде */
-function sortedIds(ids: number[]): number[] {
-  return [...ids].sort((a, b) => a - b);
+function toSpecForm(specs: RoomCardSpecChoice[]): CardSpecForm[] {
+  return specs.map((spec) => ({ key: spec.key, value: spec.value ?? "" }));
+}
+
+/** Характеристики, как их хранит база: у автоматических значения нет, ручные обрезаны */
+function specChoices(specs: CardSpecForm[]): RoomCardSpecChoice[] {
+  return specs.map((spec) => ({ key: spec.key, value: isAutoSpec(spec.key) ? null : spec.value.trim() }));
 }
 
 type TextKey = Exclude<RoomCategoryFieldKey, "keyFeatures">;
-type NumberKey = "pricePerNight" | "capacity" | "unitsCount" | "area";
-const NUMBER_KEYS: readonly NumberKey[] = ["pricePerNight", "capacity", "unitsCount", "area"];
+type NumberKey = "pricePerNight" | "capacity" | "unitsCount";
+const NUMBER_KEYS: readonly NumberKey[] = ["pricePerNight", "capacity", "unitsCount"];
 
 type FormValues = Record<TextKey, string> & { keyFeatures: string[] };
 
@@ -110,11 +123,6 @@ function parsed(key: TextKey, raw: string): string | number | null {
 
 function numberProblem(key: NumberKey, value: number): string | null {
   if (Number.isNaN(value)) return "Введите число";
-  if (key === "area") {
-    if (value <= 0) return "Площадь больше нуля";
-    if (Math.abs(value * 10 - Math.round(value * 10)) > 1e-9) return "Не больше одного знака после запятой";
-    return value > ROOM_LIMITS.area ? `Не больше ${ROOM_LIMITS.area}` : null;
-  }
   if (!Number.isInteger(value)) return "Целое число";
   if (key === "pricePerNight") return value < 0 ? "Цена не может быть отрицательной" : value > ROOM_LIMITS.price ? "Слишком большая цена" : null;
   if (key === "capacity") return value < 1 ? "Хотя бы один гость" : value > ROOM_LIMITS.capacity ? `Не больше ${ROOM_LIMITS.capacity}` : null;
@@ -143,6 +151,7 @@ export function RoomCategoryEditor({
   const [saved, setSaved] = useState(category);
   const [values, setValues] = useState(() => toForm(category.fields));
   const [amenityIds, setAmenityIds] = useState(category.amenityIds);
+  const [specs, setSpecs] = useState(() => toSpecForm(category.cardSpecs));
   const [feature, setFeature] = useState(() => toFeatureForm(category.feature));
   // Поля блока раскрыты: у блока есть данные или владелец нажал «Заполнить блок»
   const [featureOpen, setFeatureOpen] = useState(() => hasFeatureData(category.feature));
@@ -172,13 +181,14 @@ export function RoomCategoryEditor({
     setSaved(category);
     setValues(toForm(category.fields));
     setAmenityIds(category.amenityIds);
+    setSpecs(toSpecForm(category.cardSpecs));
     setFeature(toFeatureForm(category.feature));
     setFeatureOpen(hasFeatureData(category.feature));
     setSlugEdited(false);
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
-  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds" | "feature", unknown>> = {};
+  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds" | "feature" | "cardSpecs", unknown>> = {};
   const problems: Partial<Record<RoomCategoryFieldKey, string>> = {};
   for (const key of Object.keys(values) as RoomCategoryFieldKey[]) {
     if (key === "keyFeatures") {
@@ -200,7 +210,14 @@ export function RoomCategoryEditor({
     }
     if (value !== category.fields[key]) patch[key] = key === "slug" && value === null ? "" : value;
   }
-  if (JSON.stringify(sortedIds(amenityIds)) !== JSON.stringify(sortedIds(category.amenityIds))) patch.amenityIds = sortedIds(amenityIds);
+  // Порядок удобств — часть выбора: перестановка тоже изменение
+  if (JSON.stringify(amenityIds) !== JSON.stringify(category.amenityIds)) patch.amenityIds = amenityIds;
+  // Характеристики карточки: весь набор; ручной нужно значение (проверит и сервер)
+  const specProblems: Partial<Record<RoomCardSpecKey, string>> = {};
+  for (const spec of specs) {
+    if (!isAutoSpec(spec.key) && spec.value.trim() === "") specProblems[spec.key] = "Введите значение или уберите характеристику";
+  }
+  if (JSON.stringify(specChoices(specs)) !== JSON.stringify(specChoices(toSpecForm(category.cardSpecs)))) patch.cardSpecs = specChoices(specs);
   // «Главное в номере»: только изменённые поля; показ требует заголовок и текст (проверит и сервер)
   const featurePatch: Partial<RoomFeatureFields> = {};
   const featureProblems: Partial<Record<FeatureTextKey, string>> = {};
@@ -212,7 +229,8 @@ export function RoomCategoryEditor({
   }
   if (Object.keys(featurePatch).length > 0) patch.feature = featurePatch;
   const changed = Object.keys(patch).length > 0;
-  const hasProblems = Object.keys(problems).length > 0 || Object.keys(featureProblems).length > 0;
+  const hasProblems =
+    Object.keys(problems).length > 0 || Object.keys(featureProblems).length > 0 || Object.keys(specProblems).length > 0;
   const unitsDecrease =
     typeof patch.unitsCount === "number" && category.fields.unitsCount !== null && patch.unitsCount < category.fields.unitsCount;
 
@@ -445,37 +463,59 @@ export function RoomCategoryEditor({
         <FieldGroup title="Размещение и цена">
           <div className="grid gap-4 sm:grid-cols-2">
             {field("pricePerNight", text("pricePerNight", { max: 9, inputMode: "numeric" }), "₽, целое число. Новая цена — для новых заявок; у созданных сумма не меняется.")}
-            {field("capacity", text("capacity", { max: 3, inputMode: "numeric" }), "Сколько гостей помещается в номер")}
+            {field("capacity", text("capacity", { max: 3, inputMode: "numeric" }), "Сколько гостей помещается в номер. Её же показывает характеристика «Вместимость» на карточке")}
             {field("unitsCount", text("unitsCount", { max: 3, inputMode: "numeric" }), "Сколько физических номеров этой категории. Чтобы временно не продавать, снимите с продажи — не ставьте 0.")}
-            {field("area", text("area", { max: 7, inputMode: "decimal" }), "м²")}
-            {field(
-              "layoutLabel",
-              <>
-                {text("layoutLabel", { max: 40, list: "room-layout-labels" })}
-                <datalist id="room-layout-labels">
-                  {LAYOUT_LABEL_OPTIONS.map((label) => (
-                    <option key={label} value={label} />
-                  ))}
-                </datalist>
-              </>,
-              "Подпись к строке ниже на сайте: «Кровать» или «Планировка»"
-            )}
-            {field("layoutDetail", text("layoutDetail", { max: 80 }), layoutDetailHint(values.layoutLabel))}
           </div>
+          <p className="text-xs opacity-60 max-w-3xl">
+            Площадь, спальные места, вид и другие параметры номера задаются характеристиками в разделе «Карточка номера» —
+            их показывают карточка и шапка страницы номера.
+          </p>
+        </FieldGroup>
+
+        <FieldGroup title="Карточка номера">
+          <p className="text-sm opacity-70 max-w-3xl">
+            Карточка категории в каталоге, в блоке «Другие номера» и при бронировании. Пустые необязательные поля на
+            карточке не показываются и места не занимают.
+          </p>
+          {field(
+            "contextLabel",
+            text("contextLabel", { max: ROOM_CARD_CAPSULE_MAX }),
+            <>
+              Необязательно. Короткая метка над названием, любой текст — лучше до 30 символов. Например:{" "}
+              {ROOM_CARD_CAPSULE_EXAMPLES.map((example) => `«${example}»`).join(", ")}. На странице бронирования её
+              временно заменяет остаток номеров на выбранные даты («Остался 1 номер»).
+            </>
+          )}
+          {field(
+            "description",
+            text("description", { max: 500, multiline: 2 }),
+            "Необязательно. Одна фраза под названием, например «Просторный номер с панорамным видом на город». Её же показывает карточка номера на главной."
+          )}
+          <CardSpecsEditor
+            specs={specs}
+            onChange={(next) => {
+              setSpecs(next);
+              setMessage(null);
+            }}
+            capacity={(() => {
+              const value = parsed("capacity", values.capacity);
+              return typeof value === "number" && !problems.capacity ? value : null;
+            })()}
+            problems={specProblems}
+          />
         </FieldGroup>
 
         <FieldGroup title="Тексты для сайта">
-          {field("description", text("description", { max: 500, multiline: 2 }), "Карточка номера на главной")}
-          {field("tagline", text("tagline", { max: 200 }), "Под названием на странице номера и в каталоге")}
+          {field("tagline", text("tagline", { max: 200 }), "Под названием на странице номера")}
           <div className="grid gap-4 sm:grid-cols-2">
-            {field("contextLabel", text("contextLabel", { max: 60 }), "Ярлык в каталоге, например «Для короткой поездки»")}
-            {field("highlight", text("highlight", { max: 120 }), "Строка в форме брони и в блоке «Другие номера»")}
-            {field("signatureValue", text("signatureValue", { max: 60 }), "Четвёртая характеристика, например «Вид на город»")}
-            {field("signatureLabel", text("signatureLabel", { max: 60 }), "Подпись под ней, например «Панорамное окно»")}
+            {field("highlight", text("highlight", { max: 120 }), "Строка в форме брони")}
           </div>
           <fieldset className="flex flex-col gap-1.5">
             <legend className="text-sm font-medium">{ROOM_FIELD_LABELS.keyFeatures}</legend>
-            <p className="text-xs opacity-60">До {ROOM_LIMITS.keyFeatures} коротких отличий — чипы в карточке каталога. Не полный список удобств.</p>
+            <p className="text-xs opacity-60">
+              До {ROOM_LIMITS.keyFeatures} коротких отличий — по ним работает фильтр «Особенности» в каталоге, когда категорий
+              5 и больше. На карточке не показываются: там удобства из раздела «Удобства».
+            </p>
             <div className="mt-1 grid gap-2 sm:grid-cols-2">
               {values.keyFeatures.map((feature, index) => (
                 <input
@@ -554,6 +594,7 @@ export function RoomCategoryEditor({
                   onClick={() => {
                     setValues(toForm(category.fields));
                     setAmenityIds(category.amenityIds);
+                    setSpecs(toSpecForm(category.cardSpecs));
                     setFeature(toFeatureForm(category.feature));
                     setFeatureOpen(hasFeatureData(category.feature));
                     setSlugEdited(false);
@@ -623,21 +664,6 @@ export function RoomCategoryEditor({
       </section>
     </div>
   );
-}
-
-/**
- * Подсказка к значению «Кровать / Планировка» по выбранной подписи: значение стоит в компактной
- * строке карточки номера, поэтому — коротко, а подробности планировки — в рассказе о номере
- */
-function layoutDetailHint(label: string): string {
-  const key = label.trim().toLocaleLowerCase("ru-RU");
-  if (key === "кровать") {
-    return "Укажите кратко тип кровати. Например: «Двуспальная кровать». Подробности — в «Рассказе о номере».";
-  }
-  if (key === "планировка") {
-    return "Укажите кратко количество комнат или тип. Например: «2 комнаты», «Студия». Подробности планировки — в «Рассказе о номере».";
-  }
-  return "Укажите кратко тип кровати или количество комнат. Например: «Двуспальная кровать», «2 комнаты», «Студия».";
 }
 
 function publishErrorText(data: Record<string, unknown>): string {

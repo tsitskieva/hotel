@@ -166,9 +166,12 @@ export function RoomOptionList() {
                   <span className="flex-1 min-w-0 md:flex md:items-center md:gap-3">
                     <span className="block md:flex-1 md:min-w-0">
                       <span className="block font-semibold leading-tight md:truncate">{room.name}</span>
-                      <span className="block mt-0.5 text-xs opacity-65 md:truncate">
-                        {room.area} м² · {room.layoutDetail}
-                      </span>
+                      {/* Характеристики первого уровня — те же, что на карточке; не выбраны — строки нет */}
+                      {room.cardSpecs.length > 0 && (
+                        <span className="block mt-0.5 text-xs opacity-65 md:truncate">
+                          {room.cardSpecs.map((spec) => spec.value).join(" · ")}
+                        </span>
+                      )}
                       {/* Причина встаёт на место описания — так же, как в каталоге: номер, куда
                           гости не помещаются, не выбирается, и строка говорит почему */}
                       {(reasonText ?? room.highlight) && (

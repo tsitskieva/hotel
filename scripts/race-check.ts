@@ -603,7 +603,8 @@ async function unitsReduction(): Promise<void> {
   const created = await request("POST", "/api/admin/rooms", { name: "Проверка гонки: номера" });
   const id = (created.json.category as { id: string } | undefined)?.id;
   if (created.status !== 201 || !id) throw new Error(`Подготовка: категория не создана (${created.status} ${JSON.stringify(created.json)})`);
-  const ready = { pricePerNight: 1000, capacity: 2, unitsCount: 2, area: 20, layoutDetail: "кровать" };
+  // Площадь и кровать с задачи 11 не поля категории, а характеристики карточки — для публикации не нужны
+  const ready = { pricePerNight: 1000, capacity: 2, unitsCount: 2 };
   expectStatus(name, "заполнить категорию", await request("PATCH", `/api/admin/rooms/${id}`, ready), 200);
   expectStatus(name, "опубликовать", await request("POST", `/api/admin/rooms/${id}/publish`), 200);
 

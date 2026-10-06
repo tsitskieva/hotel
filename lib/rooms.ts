@@ -1,7 +1,8 @@
 import { siteConfig } from "@/config/site.config";
-import { publishedAmenityGroups } from "@/lib/db/amenities";
-import { listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
-import type { ResolvedRoom, Room, RoomFeature } from "@/types";
+import { publishedCategoryAmenities } from "@/lib/db/amenities";
+import { cardSpecsByCategory, listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
+import { resolveRoomCardSpecs } from "@/lib/roomCardSpecs";
+import type { LegacyRoomField, ResolvedRoom, Room, RoomFeature } from "@/types";
 
 /**
  * Заглушка вместо фото у категории, для которой своих фото ещё нет (создана в админке; загрузка
@@ -13,9 +14,11 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  * Категории номеров для сайта, админки и бронирования.
  *
  * Источник — room_categories (задача 20, этапы 5–6): состав, порядок, тексты, вместимость,
- * площадь, число номеров, цена и продажа; удобства (`amenityCategories`) — каталог удобств в
+ * число номеров, цена и продажа (площадь и кровать — уже не поля, а характеристики `cardSpecs`); удобства (`amenityCategories`) — каталог удобств в
  * базе (этап 7, lib/db/amenities.ts): группы в фиксированном порядке, только непустые; нет
- * удобств — пустой список, и блока на странице нет. «Главное в номере» (`feature`) — колонки
+ * удобств — пустой список, и блока на странице нет; тот же выбор плоским списком в порядке
+ * категории (`amenities`) — для карточки номера. Характеристики карточки (`cardSpecs`) —
+ * room_category_specs, значение Вместимости — из системной вместимости категории. «Главное в номере» (`feature`) — колонки
  * feature_* категории (этап 8), и тексты, и фото (feature_media_id → media): есть, только если
  * показ включён и заполнены заголовок и текст; фото нет — блок без фото. Из конфига блок и его
  * фото не берутся никогда. Пока не переключены и берутся из config/site.config.ts по id
@@ -30,7 +33,8 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  */
 export function getRooms(): ResolvedRoom[] {
   const legacy = new Map(siteConfig.rooms.map((room) => [room.id, room]));
-  const amenities = publishedAmenityGroups();
+  const amenities = publishedCategoryAmenities();
+  const specs = cardSpecsByCategory();
 
   return listPublishedRoomCategories().flatMap((row) => {
     const core = coreFromRow(row);
@@ -45,7 +49,9 @@ export function getRooms(): ResolvedRoom[] {
     return [
       {
         ...core,
-        amenityCategories: amenities.get(row.id) ?? [],
+        amenityCategories: amenities.get(row.id)?.groups ?? [],
+        amenities: amenities.get(row.id)?.list ?? [],
+        cardSpecs: resolveRoomCardSpecs(specs.get(row.id) ?? [], core),
         ...featureFromRow(row),
         photo: parts?.photo ?? ROOM_PHOTO_PLACEHOLDER,
         gallery: parts?.gallery ?? [],
@@ -75,20 +81,16 @@ function featureFromRow(row: RoomCategoryRow): { feature?: RoomFeature } {
   };
 }
 
-type RoomCore = Omit<Room, "amenityCategories" | "feature" | "photo" | "gallery"> & { slug: string };
+type RoomCore = Omit<Room, "amenityCategories" | "feature" | "photo" | "gallery" | LegacyRoomField> & { slug: string };
 
-/** Поля строки в форме Room. Без обязательных для публикации полей — null */
+/**
+ * Поля строки в форме номера. Без обязательных для публикации полей — null. Старые колонки
+ * площади, кровати / планировки и «особенности» (area, layout_*, signature_*) не читаются: их
+ * заменили характеристики первого уровня (`cardSpecs`), и категория без них показывается
+ */
 function coreFromRow(row: RoomCategoryRow): RoomCore | null {
-  const { slug, name, capacity, units_count, price_per_night, area, layout_detail } = row;
-  if (
-    slug === null ||
-    name === null ||
-    capacity === null ||
-    units_count === null ||
-    price_per_night === null ||
-    area === null ||
-    layout_detail === null
-  ) {
+  const { slug, name, capacity, units_count, price_per_night } = row;
+  if (slug === null || name === null || capacity === null || units_count === null || price_per_night === null) {
     return null;
   }
   return {
@@ -101,11 +103,7 @@ function coreFromRow(row: RoomCategoryRow): RoomCore | null {
     tagline: row.tagline ?? "",
     storyHeading: row.story_heading ?? "",
     capacity,
-    area,
-    layoutDetail: layout_detail,
-    layoutLabel: row.layout_label ?? "",
     highlight: row.highlight ?? "",
-    signature: { value: row.signature_value ?? "", label: row.signature_label ?? "" },
     contextLabel: row.context_label ?? "",
     keyFeatures: JSON.parse(row.key_features) as string[],
     // Как в конфиге: необязательные поля отсутствуют, а не равны null

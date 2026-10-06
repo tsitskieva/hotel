@@ -49,9 +49,10 @@ export function RoomCollectionCard({
             {room.name}
           </Link>
         </h3>
-        <p className="mt-1 text-sm opacity-70">
-          {room.area} м² · до {room.capacity} гостей · {room.layoutDetail}
-        </p>
+        {/* Характеристики первого уровня — те же, что на карточке; не выбраны — строки нет */}
+        {room.cardSpecs.length > 0 && (
+          <p className="mt-1 text-sm opacity-70">{room.cardSpecs.map((spec) => spec.value).join(" · ")}</p>
+        )}
         {room.description && <p className="mt-1 opacity-70 leading-snug">{room.description}</p>}
 
         <div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 ${isFeatured ? "mt-2" : "mt-4"}`}>

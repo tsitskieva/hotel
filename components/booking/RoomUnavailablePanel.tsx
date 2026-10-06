@@ -14,7 +14,7 @@ import {
 } from "@/components/booking/formatting";
 import { freeAlternatives, type RoomBlockReason } from "@/components/booking/roomReasons";
 import { RoomNearestDates } from "@/components/booking/NearestDates";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 /** Сколько свободных категорий показывать списком; остальные — ссылкой в каталог */
 const ALTERNATIVES_SHOWN = 3;
@@ -36,7 +36,7 @@ export function RoomUnavailablePanel({
   onDatesPicked,
   onSwitched,
 }: {
-  room: Room;
+  room: ResolvedRoom;
   reason: RoomBlockReason;
   mode: "link" | "switch";
   onChangeDates: () => void;
@@ -44,7 +44,7 @@ export function RoomUnavailablePanel({
   /** Выбраны предложенные даты — блок исчезнет, фокус переводит вызывающая сторона */
   onDatesPicked?: () => void;
   /** В режиме switch категория сменилась на месте — то же самое */
-  onSwitched?: (room: Room) => void;
+  onSwitched?: (room: ResolvedRoom) => void;
 }) {
   const { rooms } = useCatalog();
   const { checkIn, checkOut, nights, guests, adults, children, availability, setSelectedRoomId } = useBooking();

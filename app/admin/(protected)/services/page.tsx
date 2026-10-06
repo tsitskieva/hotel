@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { ServicesAmenitiesTabs } from "@/components/admin/ServicesAmenitiesTabs";
 import { ServiceList } from "@/components/admin/services/ServiceList";
 import { requireSession } from "@/lib/auth/requireSession";
 import { listFeaturedForAdmin, listServicesForAdmin } from "@/lib/db/services";
@@ -24,6 +25,7 @@ export default async function AdminServicesPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <ServicesAmenitiesTabs current="services" />
       <div>
         <h1 className="text-3xl font-semibold">Услуги</h1>
         <p className="mt-1 text-sm opacity-60 max-w-3xl">

@@ -3,13 +3,13 @@
 import { motion } from "motion/react";
 import { roomAmenityIcons } from "@/components/rooms/RoomIcons";
 import { sectionRiseVariants } from "@/components/landing/motionVariants";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 /**
  * Удобства номера по группам из каталога (задача 20, этап 7; lib/rooms.ts). Пустые группы сюда не
  * приходят; не выбрано ни одного удобства — блока нет
  */
-export function RoomAmenities({ room }: { room: Room }) {
+export function RoomAmenities({ room }: { room: ResolvedRoom }) {
   if (room.amenityCategories.length === 0) return null;
 
   return (

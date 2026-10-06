@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { BookingWidget } from "@/components/booking/BookingWidget";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { useBookingAnchor } from "@/components/booking/bookingAnchor";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 /* Правая колонка держит id="booking" — цель кнопки "Проверить даты" в шапке и якорей на других
    страницах (см. Header.tsx, bookingAnchor.ts, футер, RoomOptionList.tsx). Sticky ограничен этой grid-строкой:
@@ -14,7 +14,7 @@ import type { Room } from "@/types";
    короче формы бронирования), и sticky физически некуда "ехать": позиция линейно повторяет
    скролл вместо того, чтобы задержаться. Запас даёт видимый эффект, не растягивая секцию
    на всю страницу. */
-export function RoomStory({ room }: { room: Room }) {
+export function RoomStory({ room }: { room: ResolvedRoom }) {
   useBookingAnchor();
 
   return (

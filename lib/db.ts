@@ -5,6 +5,7 @@ import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
+import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 import { handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
@@ -63,6 +64,9 @@ function prepareDatabase(database: Database.Database) {
   // Витрина услуг, возможности отеля и «Ключевые услуги»: один раз — из конфига в базу, дальше
   // конфиг витрины не читается (этап 9). После услуг (ensureServicesSeeded) и категорий
   handoffServiceShowcase(database);
+  // Характеристики карточки номера: один раз — Площадь и Вместимость существующим категориям.
+  // После категорий: значения строятся из их полей
+  handoffRoomCardSpecs(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

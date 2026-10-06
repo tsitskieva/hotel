@@ -1,7 +1,7 @@
 import { addDay } from "@/lib/availability";
 import { hotelDateOf } from "@/lib/dates";
 import { requestHoldExpired } from "@/lib/roomHold";
-import type { BookingRecord, BookingStatus, Room } from "@/types";
+import type { BookingRecord, BookingStatus, ResolvedRoom } from "@/types";
 
 /**
  * Шахматка: раскладка броней по «дорожкам» — местам внутри типа номера.
@@ -52,7 +52,7 @@ export interface ChessboardBar {
 }
 
 export interface ChessboardRoomType {
-  room: Room;
+  room: ResolvedRoom;
   /** unitsCount дорожек; пустая дорожка — свободное место на весь период */
   lanes: ChessboardBar[][];
   /** Брони сверх вместимости типа — тоже по дорожкам, чтобы пересекающиеся не накладывались */
@@ -88,7 +88,7 @@ export function effectiveRange(booking: BookingRecord): { start: string; end: st
  * @param now      момент, на который проверяются сроки удержания заявок
  */
 export function buildChessboard(
-  rooms: Room[],
+  rooms: ResolvedRoom[],
   bookings: BookingRecord[],
   days: string[],
   now: Date = new Date()

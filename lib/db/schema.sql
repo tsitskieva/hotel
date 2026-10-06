@@ -209,8 +209,10 @@ CREATE TABLE IF NOT EXISTS media (
 -- он сохранится, новым выдаётся непрозрачный room_<…>. slug — адрес страницы, отдельно от id;
 -- пустой у черновика. status: 'draft' → 'published' (навсегда); после публикации продажу
 -- включает и выключает is_active. Черновик хранится частично заполненным: всё, что нужно
--- публикации (name, slug, capacity, units_count, price_per_night, area, layout_detail),
--- допускает NULL, а полноту проверяет публикация.
+-- публикации (name, slug, capacity, units_count, price_per_night), допускает NULL, а полноту
+-- проверяет публикация. area, layout_detail, layout_label, signature_value, signature_label — с
+-- задачи 11 legacy: не обязательны, админка их не пишет, сайт не читает (их заменили
+-- характеристики карточки, room_category_specs); колонки остаются ради отката.
 CREATE TABLE IF NOT EXISTS room_categories (
   id               TEXT PRIMARY KEY,
   slug             TEXT,
@@ -286,10 +288,31 @@ CREATE TABLE IF NOT EXISTS amenities (
   updated_at TEXT
 );
 
+-- sort_order — порядок удобства в этой категории (карточка номера, полный список, порядок внутри
+-- групп на странице номера). NULL — порядок не задан: такие связи идут после упорядоченных, в
+-- порядке каталога (группа → amenities.sort_order). NULL бывает у связей, созданных до этой колонки,
+-- переходом этапа 7 и кодом до неё после отката; редактор категории пишет весь набор с позициями.
+-- Последней колонкой: на старой базе её добавляет lib/db/migrate.ts.
 CREATE TABLE IF NOT EXISTS room_category_amenities (
   category_id TEXT NOT NULL REFERENCES room_categories(id) ON DELETE CASCADE,
   amenity_id  INTEGER NOT NULL REFERENCES amenities(id) ON DELETE CASCADE,
+  sort_order  INTEGER,
   PRIMARY KEY (category_id, amenity_id)
+);
+
+-- Характеристики первого уровня на карточке категории: 0–4 типа из фиксированной библиотеки
+-- (lib/roomCardSpecs.ts) в выбранном порядке. value — значение ручного типа; у автоматического
+-- (capacity) NULL: значение строится из системной вместимости при чтении. Лимит 4 и непустое
+-- ручное значение держит запись (lib/db/rooms.ts). Существующие категории получают Площадь
+-- (значение из поля площади, один раз), Вместимость и кровать / планировку по стандартной подписи —
+-- lib/db/roomCardSpecsHandoff.ts, метки 'room_card_specs' и 'room_card_layout'. Колонки
+-- room_categories area, layout_*, signature_* с тех пор не читаются и не пишутся админкой.
+CREATE TABLE IF NOT EXISTS room_category_specs (
+  category_id TEXT NOT NULL REFERENCES room_categories(id) ON DELETE CASCADE,
+  spec_key    TEXT NOT NULL,
+  value       TEXT,
+  sort_order  INTEGER NOT NULL,
+  PRIMARY KEY (category_id, spec_key)
 );
 
 -- Фото услуги по порядку; первое — обложка карточки, остальные — для подробного показа.

@@ -39,10 +39,10 @@ export default async function AdminRoomsPage() {
           заявкам — у уже созданных сумма не меняется.
         </p>
         <p className="mt-3 text-sm">
-          <Link href="/admin/rooms/amenities" className="underline underline-offset-2 hover:no-underline">
+          <Link href="/admin/amenities" className="underline underline-offset-2 hover:no-underline">
             Удобства номеров
           </Link>
-          <span className="opacity-60"> — общий список удобств, из которого их выбирают в категориях</span>
+          <span className="opacity-60"> — общий список удобств, из которого их выбирают в категориях (раздел «Услуги и удобства»)</span>
         </p>
       </div>
 

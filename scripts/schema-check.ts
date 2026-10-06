@@ -23,7 +23,9 @@ import { siteConfig } from "@/config/site.config";
  *    колонки feature_* категорий и строки media их фото — «Главным в номере» конфига при своём
  *    переключении (этап 8: только строки, на которые ссылается блок; прежние строки media не
  *    меняются), витрину услуг, их фото со своей подписью (service_media.alt), возможности отеля
- *    и строки «Ключевых услуг» — при переключении витрины (этап 9) — и legacy_handoff; размещения
+ *    и строки «Ключевых услуг» — при переключении витрины (этап 9), характеристики карточки номера
+ *    (room_category_specs, задача 11: Площадь и Вместимость) — и legacy_handoff; room_category_amenities
+ *    дописана колонкой sort_order (у существующих связей пусто); размещения
  *    списка и главной (этап 10) и фото категорий (этап 11) не трогает. Источник, который уже обновлён (рабочая база после
  *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
  *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
@@ -59,6 +61,7 @@ const STORE_TABLES = [
   "room_category_media",
   "amenities",
   "room_category_amenities",
+  "room_category_specs",
   "service_media",
   "hotel_amenities",
   "showcase_placements",
@@ -75,7 +78,12 @@ const AMENITY_TABLES = ["amenities", "room_category_amenities"];
  * Размещения списка и главной (этап 10) инициализация не создаёт — это проверяется отдельно
  */
 const SHOWCASE_TABLES = ["service_media", "hotel_amenities", "showcase_placements"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...SHOWCASE_TABLES];
+/**
+ * Характеристики карточки номера (задача 11): переход один раз включает существующим категориям
+ * Площадь и Вместимость (lib/db/roomCardSpecsHandoff.ts)
+ */
+const CARD_SPECS_TABLES = ["room_category_specs"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES];
 
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
@@ -83,7 +91,7 @@ const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE featur
 const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
 
 /** Метки переключений в legacy_handoff после инициализации */
-const HANDOFF_KEYS = "room_amenities,room_baseline,room_feature,room_overrides,service_showcase";
+const HANDOFF_KEYS = "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -95,6 +103,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   service_media: ["alt"],
   // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто
   bookings: ["request_id", "children"],
+  // Задача 11, карточка номера: порядок удобств в категории. У существующих связей пусто
+  room_category_amenities: ["sort_order"],
 };
 
 /** Колонки витрины услуги и что в них лежит у существующей услуги сразу после обновления */
@@ -287,6 +297,9 @@ function checkUpdate(before: string, updated: string): boolean {
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_feature'") > 0,
     showcaseSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_showcase'") > 0,
+    cardSpecsSwitched:
+      tables(db).includes("legacy_handoff") &&
+      count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key IN ('room_card_specs', 'room_card_layout')") === 2,
     // Без колонок витрины — то, что переход этапа 9 у services не меняет
     serviceCore: tables(db).includes("services")
       ? rowsDigest(db, "services", columns(db, "services").filter((c) => !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c)))
@@ -346,6 +359,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.amenitiesSwitched ? [] : [...AMENITY_TABLES, ...(was.switched ? HANDOFF_TABLES : [])]),
         ...(was.featureSwitched || !was.switched ? [] : HANDOFF_TABLES),
         ...(was.showcaseSwitched ? [] : [...SHOWCASE_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+        // Характеристики карточки (задача 11), если не переключены: строки характеристик и метка
+        ...(was.cardSpecsSwitched ? [] : [...CARD_SPECS_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
       ]),
     ];
     let rows = 0;

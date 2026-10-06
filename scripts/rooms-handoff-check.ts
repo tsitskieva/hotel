@@ -548,7 +548,8 @@ const adminRow = (dbPath: string, id: string) =>
   );
 
 /** Полный набор обязательных полей для публикации */
-const READY = { pricePerNight: 9500, capacity: 4, unitsCount: 5, area: 31.5, layoutDetail: "две двуспальные кровати" };
+// Площадь и кровать с задачи 11 не поля категории, а характеристики карточки — для публикации не нужны
+const READY = { pricePerNight: 9500, capacity: 4, unitsCount: 5 };
 
 function checkStage6(fresh: string, switched: string): void {
   console.log("\n11. Черновик:");
@@ -586,7 +587,7 @@ function checkStage6(fresh: string, switched: string): void {
   const refused = call<{ ok: boolean; error?: string; fields?: string[] }>(db, `dbRooms.publishRoomCategory(${JSON.stringify(id)})`);
   check(
     "неготовый черновик не публикуется, ответ называет поля",
-    refused.error === "required_missing" && isDeepStrictEqual(refused.fields, ["pricePerNight", "unitsCount", "area", "layoutDetail"]),
+    refused.error === "required_missing" && isDeepStrictEqual(refused.fields, ["pricePerNight", "unitsCount"]),
     JSON.stringify(refused)
   );
   check("и остаётся черновиком", adminRow(db, id)?.status === "draft");
@@ -628,8 +629,8 @@ function checkStage6(fresh: string, switched: string): void {
   check("после публикации адрес не меняется", update(db, id, { slug: "drugoy" }).error === "slug_locked" && adminRow(db, id)?.fields.slug === "semeynyy-lyuks");
   update(db, id, { name: "Семейный номер" });
   check("переименование опубликованной не меняет адрес", adminRow(db, id)?.fields.slug === "semeynyy-lyuks" && adminRow(db, id)?.fields.name === "Семейный номер");
-  const cleared = update(db, id, { area: null });
-  check("обязательное поле опубликованной не очищается", cleared.error === "required_missing" && isDeepStrictEqual(cleared.fields, ["area"]) && adminRow(db, id)?.fields.area === READY.area);
+  const cleared = update(db, id, { capacity: null });
+  check("обязательное поле опубликованной не очищается", cleared.error === "required_missing" && isDeepStrictEqual(cleared.fields, ["capacity"]) && adminRow(db, id)?.fields.capacity === READY.capacity);
   update(db, id, { pricePerNight: 9900 });
   const mirrored = overridesOf(db).get(id);
   check("цена — с зеркалом и снимком для отката", mirrored?.pricePerNight === 9900 && isDeepStrictEqual(handoff<Record<string, unknown>>(db, "room_overrides")?.[id], mirrored), JSON.stringify(mirrored));
@@ -754,9 +755,13 @@ function checkStage6(fresh: string, switched: string): void {
       // media его фото; переход витрины — колонки витрины services, связи фото с подписью,
       // возможности отеля, «Ключевые услуги» и новые строки media (ядро услуг — нет, см. ниже)
       const showcaseSwitchedBefore = handoff(working, "service_showcase") !== undefined;
+      // Задача 11, карточка номера: однократный переход характеристик (Площадь и Вместимость)
+      const cardSpecsSwitchedBefore =
+        handoff(working, "room_card_specs") !== undefined && handoff(working, "room_card_layout") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
+        ...(cardSpecsSwitchedBefore ? [] : ["room_category_specs"]),
       ];
       const serviceCore = () =>
         withDb(working, (x) =>
@@ -786,7 +791,7 @@ function checkStage6(fresh: string, switched: string): void {
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере» и витрины услуг`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг и характеристик карточки`,
         fingerprint(working, handoffTables) === was && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);
@@ -995,6 +1000,7 @@ function checkAmenityCatalog(server: string): void {
     afterMove: (Groups | null)[];
     renameOnly: Groups | null;
     techOrder: string[];
+    beforeReorder: (Groups | null)[];
     afterReorder: (Groups | null)[];
     stale: string[];
     ties: number;
@@ -1014,6 +1020,7 @@ function checkAmenityCatalog(server: string): void {
     amenities.updateAmenity(id, { name: "Сейф" });
     const renameOnly = groups(${JSON.stringify(a)});
     const tech = amenities.listAmenityCatalog().filter((x) => x.group === "tech");
+    const beforeReorder = [groups(${JSON.stringify(a)}), groups(${JSON.stringify(b)})];
     const reversed = tech.map((x) => x.id).reverse();
     amenities.reorderAmenityGroup("tech", reversed);
     const techOrder = amenities.listAmenityCatalog().filter((x) => x.group === "tech").map((x) => x.name);
@@ -1025,7 +1032,7 @@ function checkAmenityCatalog(server: string): void {
       amenities.reorderAmenityGroup("comfort", reversed),
     ];
     const ties = db.prepare("SELECT COUNT(*) AS n FROM (SELECT group_key FROM amenities GROUP BY group_key HAVING COUNT(*) <> COUNT(DISTINCT sort_order))").get().n;
-    return { created, lastInComfort, assigned, both, afterRename, afterMove, renameOnly, techOrder, afterReorder, stale, ties };`);
+    return { created, lastInComfort, assigned, both, afterRename, afterMove, renameOnly, techOrder, beforeReorder, afterReorder, stale, ties };`);
   const items = (g: Groups | null, icon: string) => g?.find((x) => x.icon === icon)?.items ?? [];
   check("новое удобство — в конец своей группы", r.created.ok && r.lastInComfort);
   check(
@@ -1042,11 +1049,14 @@ function checkAmenityCatalog(server: string): void {
     r.afterMove.every((g) => items(g, "tech").at(-1) === "Сейф для ноутбука" && !items(g, "comfort").includes("Сейф для ноутбука"))
   );
   check("переименование без смены группы место не меняет", items(r.renameOnly, "tech").at(-1) === "Сейф");
+  // С задачи 11 у выбора категории свой порядок (карточка номера): категория, сохранённая
+  // редактором, держит его, и перестановка в каталоге меняет только каталог и категории без
+  // своего порядка (это проверяет npm run check:room-card)
   check(
-    "порядок внутри группы — один для всех категорий",
-    r.afterReorder.every((g) => isDeepStrictEqual(items(g, "tech"), r.techOrder.filter((n) => items(g, "tech").includes(n)))) &&
-      isDeepStrictEqual(r.techOrder.at(0), "Сейф"),
-    JSON.stringify(r.techOrder)
+    "перестановка в каталоге меняет порядок каталога, но не порядок категорий, сохранённый редактором",
+    isDeepStrictEqual(r.techOrder.at(0), "Сейф") &&
+      r.afterReorder.every((g, i) => isDeepStrictEqual(items(g, "tech"), items(r.beforeReorder[i], "tech"))),
+    JSON.stringify([r.techOrder, r.afterReorder.map((g) => items(g, "tech"))])
   );
   check("устаревший состав группы (без одного, с повтором, с чужим, из другой группы) — отказ", r.stale.every((x) => x === "stale"), r.stale.join(","));
   check("позиции в группе не повторяются", r.ties === 0);
@@ -1079,7 +1089,7 @@ function checkAmenityCatalog(server: string): void {
     const draft = dbRooms.createRoomCategoryDraft("Студия с удобствами").id;
     const saved = dbRooms.updateRoomCategory(draft, { amenityIds: [service, bathroom] }).ok;
     const draftIds = dbRooms.getRoomCategoryForAdmin(draft).amenityIds;
-    const hidden = { inRooms: rooms.getRooms().some((x) => x.id === draft), inGroups: amenities.publishedAmenityGroups().has(draft) };
+    const hidden = { inRooms: rooms.getRooms().some((x) => x.id === draft), inGroups: amenities.publishedCategoryAmenities().has(draft) };
     const blocked = amenities.deleteAmenity(bathroom);
     dbRooms.updateRoomCategory(draft, READY);
     dbRooms.publishRoomCategory(draft);

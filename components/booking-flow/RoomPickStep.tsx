@@ -15,7 +15,8 @@ import {
 } from "@/components/booking/formatting";
 import { FlowBar } from "@/components/booking-flow/FlowBar";
 import { QuantityStepper } from "@/components/booking-flow/QuantityStepper";
-import { KeyFeatures, RoomPhoto, RoomSpecs, type BookingRoom } from "@/components/booking-flow/RoomParts";
+import type { BookingRoom } from "@/components/booking-flow/RoomParts";
+import { RoomCard as RoomCardCore } from "@/components/room-card/RoomCard";
 import { AddBlockText, datesRejectedText, roomsIssueText } from "@/components/booking-flow/flowTexts";
 import {
   addBlock,
@@ -31,6 +32,7 @@ import {
   type DraftState,
 } from "@/lib/bookingDraft";
 import { calculateTotal } from "@/lib/pricing";
+import { roomCardCapsule } from "@/lib/roomCardSpecs";
 
 interface Props {
   rooms: BookingRoom[];
@@ -146,45 +148,37 @@ function RoomCard({
   const noFree = free === 0;
   const stayPrice = nights > 0 ? calculateTotal({ pricePerNight: room.pricePerNight, nights, guests: 1, services: [] }) : 0;
 
+  // Остаток на даты — тот же ответ наличия, что ограничивает «+»; 3 и больше — капсула владельца
+  const capsule = roomCardCapsule(free, room.contextLabel, texts);
+
   return (
-    <article
+    <RoomCardCore
       id={`booking-room-${room.id}`}
-      aria-labelledby={`booking-room-title-${room.id}`}
-      className={`scroll-mt-[calc(var(--header-height)+16px)] overflow-hidden rounded-2xl border bg-card transition-colors ${
+      room={room}
+      // Без ссылок на страницу номера: переход сбросил бы выбранные номера (как и до карточки)
+      capsule={capsule}
+      dimmed={noFree}
+      priority={priority}
+      aside={highlighted && <p className="text-xs font-medium uppercase tracking-wide text-accent-deep">{texts.fromRoomPage}</p>}
+      className={`scroll-mt-[calc(var(--header-height)+16px)] ${
         highlighted ? "border-accent ring-2 ring-accent/25" : count > 0 ? "border-accent/60" : "border-black/8"
       }`}
     >
-      <div className="grid md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[280px_minmax(0,1fr)_300px]">
-        <RoomPhoto room={room} dimmed={noFree} priority={priority} className="aspect-[16/10] md:aspect-auto md:min-h-[220px]" />
-
-        <div className="min-w-0 p-5 md:p-6">
-          {highlighted && <p className="mb-2 text-xs font-medium uppercase tracking-wide text-accent-deep">{texts.fromRoomPage}</p>}
-          <h3 id={`booking-room-title-${room.id}`} className="text-xl font-semibold leading-tight md:text-2xl">
-            {room.name}
-          </h3>
-          {room.tagline && <p className="mt-1.5 text-sm text-foreground/70">{room.tagline}</p>}
-          <div className="mt-4">
-            <RoomSpecs room={room} />
-          </div>
-          <div className="mt-4">
-            <KeyFeatures room={room} />
-          </div>
+      <div className="flex flex-col gap-3 border-t border-black/8 pt-4 @md:flex-row @md:flex-wrap @md:items-end @md:justify-between">
+        <div>
+          <p className="text-xl font-semibold tabular-nums">
+            {formatPrice(room.pricePerNight)}
+            <span className="text-sm font-normal text-foreground/65"> / {nightsWord(1)}</span>
+          </p>
+          {stayPrice > 0 && (
+            <p className="text-sm text-foreground/65">
+              {formatPrice(stayPrice)} {texts.forStay({ nightsLabel: nightsLabel(nights) })}
+            </p>
+          )}
+          {free !== null && free > 0 && <p className="mt-1 text-sm font-medium">{texts.free({ free })}</p>}
         </div>
 
-        <div className="flex flex-col gap-3 border-t border-black/8 p-5 md:col-span-2 md:px-6 lg:col-span-1 lg:border-l lg:border-t-0">
-          <div>
-            <p className="text-xl font-semibold tabular-nums">
-              {formatPrice(room.pricePerNight)}
-              <span className="text-sm font-normal text-foreground/65"> / {nightsWord(1)}</span>
-            </p>
-            {stayPrice > 0 && (
-              <p className="text-sm text-foreground/65">
-                {formatPrice(stayPrice)} {texts.forStay({ nightsLabel: nightsLabel(nights) })}
-              </p>
-            )}
-            {free !== null && free > 0 && <p className="mt-1 text-sm font-medium">{texts.free({ free })}</p>}
-          </div>
-
+        <div className="flex flex-col gap-2 @md:items-end">
           <QuantityStepper
             value={count}
             groupLabel={texts.quantity({ roomName: room.name })}
@@ -199,18 +193,19 @@ function RoomCard({
 
           {/* Причина стоит рядом со счётчиком всегда, пока «+» заблокирован */}
           {block && (
-            <p id={reasonId} className="text-sm text-foreground/75">
+            <p id={reasonId} className="max-w-xs text-sm text-foreground/75 @md:text-right">
               <AddBlockText block={block} short />
             </p>
           )}
-          {overFree && free !== null && (
-            <p role="alert" className={problemClass}>
-              {texts.overFree({ selected: count, free })}
-            </p>
-          )}
         </div>
+
+        {overFree && free !== null && (
+          <p role="alert" className={`${problemClass} @md:basis-full`}>
+            {texts.overFree({ selected: count, free })}
+          </p>
+        )}
       </div>
-    </article>
+    </RoomCardCore>
   );
 }
 

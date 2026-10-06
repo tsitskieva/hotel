@@ -25,7 +25,10 @@ import type { RoomAmenityCategory } from "@/types";
  *   только точное UNIQUE(name), поэтому правило держит запись: проверка и запись — одна
  *   транзакция BEGIN IMMEDIATE. Блокировка записи SQLite одна на файл базы, так что две записи
  *   идут строго по очереди даже из разных процессов, и вторая видит первую;
- * - удалить можно только удобство, не выбранное ни в одной категории, включая черновики.
+ * - удалить можно только удобство, не выбранное ни в одной категории, включая черновики;
+ * - у выбора категории свой порядок (room_category_amenities.sort_order): по нему идут карточка
+ *   номера, полный список удобств и порядок внутри групп на странице номера. Связи без порядка —
+ *   после упорядоченных, в порядке каталога.
  */
 
 export interface AmenityUsage {
@@ -59,39 +62,75 @@ const GROUP_RANK = new Map(ROOM_AMENITY_GROUPS.map((group, index) => [group.key 
 
 // ── Чтение ──────────────────────────────────────────────────────────────────────────────────
 
+/** Связь категории с удобством и всё, что нужно для её порядка */
+interface LinkRow {
+  categoryId: string;
+  id: number;
+  name: string;
+  groupKey: string;
+  /** Порядок в категории; NULL — не задан */
+  linkOrder: number | null;
+  /** Порядок в группе каталога */
+  amenityOrder: number;
+}
+
 /**
- * Удобства опубликованных категорий в форме блока страницы номера: группы в фиксированном
- * порядке, только непустые, внутри — по sort_order. Черновики не читаются.
+ * Порядок удобств категории: сначала заданный владельцем (room_category_amenities.sort_order),
+ * затем связи без порядка — как в каталоге (группа → порядок в группе). Так категория, которую
+ * ещё не упорядочивали, выглядит как до появления порядка.
  */
-export function publishedAmenityGroups(): Map<string, RoomAmenityCategory[]> {
-  const rows = db
-    .prepare(
-      `SELECT l.category_id AS categoryId, a.id, a.name, a.group_key AS groupKey
-       FROM room_category_amenities l
-       JOIN amenities a ON a.id = l.amenity_id
-       JOIN room_categories c ON c.id = l.category_id
-       WHERE c.status = 'published'
-       ORDER BY a.sort_order, a.id`
-    )
-    .all() as { categoryId: string; id: number; name: string; groupKey: string }[];
-
-  const byCategory = new Map<string, Map<RoomAmenityGroupKey, string[]>>();
-  for (const row of rows) {
-    if (!knownGroup(row)) continue;
-    const groups = byCategory.get(row.categoryId) ?? new Map<RoomAmenityGroupKey, string[]>();
-    byCategory.set(row.categoryId, groups);
-    groups.set(row.groupKey, [...(groups.get(row.groupKey) ?? []), row.name]);
+function compareLinks(a: LinkRow, b: LinkRow): number {
+  if (a.linkOrder !== b.linkOrder) {
+    if (a.linkOrder === null) return 1;
+    if (b.linkOrder === null) return -1;
+    return a.linkOrder - b.linkOrder;
   }
+  const group = (GROUP_RANK.get(a.groupKey) ?? 99) - (GROUP_RANK.get(b.groupKey) ?? 99);
+  return group || a.amenityOrder - b.amenityOrder || a.id - b.id;
+}
 
-  const result = new Map<string, RoomAmenityCategory[]>();
-  for (const [categoryId, groups] of byCategory) {
-    result.set(
-      categoryId,
-      ROOM_AMENITY_GROUPS.flatMap(({ key, title }) => {
-        const items = groups.get(key);
-        return items ? [{ icon: key, title, items }] : [];
-      })
-    );
+const LINK_COLUMNS = `l.category_id AS categoryId, a.id, a.name, a.group_key AS groupKey,
+  l.sort_order AS linkOrder, a.sort_order AS amenityOrder`;
+
+/** Связи, сгруппированные по категориям, каждая — в порядке категории */
+function linksByCategory(rows: LinkRow[]): Map<string, LinkRow[]> {
+  const result = new Map<string, LinkRow[]>();
+  for (const row of rows) result.set(row.categoryId, [...(result.get(row.categoryId) ?? []), row]);
+  for (const links of result.values()) links.sort(compareLinks);
+  return result;
+}
+
+/** Удобства опубликованной категории: один выбор — два представления */
+export interface PublishedCategoryAmenities {
+  /** Плоский список в порядке категории: карточка номера и полный список «Удобства номера» */
+  list: string[];
+  /** Блок страницы номера: группы в фиксированном порядке, только непустые, внутри — порядок категории */
+  groups: RoomAmenityCategory[];
+}
+
+/** Удобства опубликованных категорий. Черновики не читаются */
+export function publishedCategoryAmenities(): Map<string, PublishedCategoryAmenities> {
+  const rows = (
+    db
+      .prepare(
+        `SELECT ${LINK_COLUMNS}
+         FROM room_category_amenities l
+         JOIN amenities a ON a.id = l.amenity_id
+         JOIN room_categories c ON c.id = l.category_id
+         WHERE c.status = 'published'`
+      )
+      .all() as LinkRow[]
+  ).filter(knownGroup);
+
+  const result = new Map<string, PublishedCategoryAmenities>();
+  for (const [categoryId, links] of linksByCategory(rows)) {
+    result.set(categoryId, {
+      list: links.map((link) => link.name),
+      groups: ROOM_AMENITY_GROUPS.flatMap(({ key, title }) => {
+        const items = links.filter((link) => link.groupKey === key).map((link) => link.name);
+        return items.length > 0 ? [{ icon: key, title, items }] : [];
+      }),
+    });
   }
   return result;
 }
@@ -125,22 +164,21 @@ export function listAmenityCatalog(): CatalogAmenity[] {
     .map((row) => ({ id: row.id, name: row.name, group: row.groupKey, categories: byAmenity.get(row.id) ?? [] }));
 }
 
-/** Выбранные удобства категории (и черновика) */
+/** Выбранные удобства категории (и черновика) в порядке категории */
 export function categoryAmenityIds(categoryId: string): number[] {
-  return (
-    db.prepare("SELECT amenity_id AS id FROM room_category_amenities WHERE category_id = ? ORDER BY amenity_id").all(categoryId) as {
-      id: number;
-    }[]
-  ).map((row) => row.id);
+  return amenityIdsByCategory(categoryId).get(categoryId) ?? [];
 }
 
-/** Выбранные удобства всех категорий: id категории → id удобств */
-export function amenityIdsByCategory(): Map<string, number[]> {
+/** Выбранные удобства всех категорий (или одной): id категории → id удобств в порядке категории */
+export function amenityIdsByCategory(onlyCategoryId?: string): Map<string, number[]> {
   const rows = db
-    .prepare("SELECT category_id AS categoryId, amenity_id AS id FROM room_category_amenities ORDER BY amenity_id")
-    .all() as { categoryId: string; id: number }[];
+    .prepare(
+      `SELECT ${LINK_COLUMNS} FROM room_category_amenities l JOIN amenities a ON a.id = l.amenity_id
+       ${onlyCategoryId !== undefined ? "WHERE l.category_id = ?" : ""}`
+    )
+    .all(...(onlyCategoryId !== undefined ? [onlyCategoryId] : [])) as LinkRow[];
   const result = new Map<string, number[]>();
-  for (const row of rows) result.set(row.categoryId, [...(result.get(row.categoryId) ?? []), row.id]);
+  for (const [categoryId, links] of linksByCategory(rows)) result.set(categoryId, links.map((link) => link.id));
   return result;
 }
 
@@ -289,11 +327,12 @@ export function missingAmenities(ids: number[]): number[] {
 }
 
 /**
- * Набор удобств категории целиком. Вызывать в транзакции записи категории (lib/db/rooms.ts,
- * updateRoomCategory), после проверки `missingAmenities`.
+ * Набор удобств категории целиком, в присланном порядке: он и есть порядок категории (позиции
+ * 0…n-1). Вызывать в транзакции записи категории (lib/db/rooms.ts, updateRoomCategory), после
+ * проверки `missingAmenities`.
  */
 export function writeCategoryAmenities(categoryId: string, ids: number[]): void {
   db.prepare("DELETE FROM room_category_amenities WHERE category_id = ?").run(categoryId);
-  const insert = db.prepare("INSERT INTO room_category_amenities (category_id, amenity_id) VALUES (?, ?)");
-  for (const id of new Set(ids)) insert.run(categoryId, id);
+  const insert = db.prepare("INSERT INTO room_category_amenities (category_id, amenity_id, sort_order) VALUES (?, ?, ?)");
+  [...new Set(ids)].forEach((id, index) => insert.run(categoryId, id, index));
 }

@@ -11,6 +11,8 @@ interface NavItem {
   href: string;
   /** Раздел ещё не реализован — рендерится как неактивная подпись, без ссылки. */
   comingSoon?: boolean;
+  /** Другие адреса, на которых пункт тоже подсвечен (вкладки раздела) */
+  alsoActiveOn?: string[];
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -18,7 +20,8 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Заявки и брони", href: "/admin/bookings" },
   { label: "Шахматка", href: "/admin/chessboard" },
   { label: "Номера и цены", href: "/admin/rooms" },
-  { label: "Услуги", href: "/admin/services" },
+  // Услуги и удобства номеров — разные сущности, общая только навигация: две вкладки
+  { label: "Услуги и удобства", href: "/admin/services", alsoActiveOn: ["/admin/amenities"] },
   { label: "Гости", href: "/admin/guests" },
 ];
 
@@ -49,7 +52,10 @@ export function AdminNav() {
       <ul className="px-3 pb-4 md:pb-8 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible">
         {NAV_ITEMS.map((item) => {
           // Раздел подсвечен и на вложенных страницах: карточка заявки — это тоже «Заявки и брони»
-          const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
+          const active =
+            item.href === "/admin"
+              ? pathname === "/admin"
+              : [item.href, ...(item.alsoActiveOn ?? [])].some((prefix) => pathname.startsWith(prefix));
           // Заявки, ждущие ответа (задача 7) — только у пункта «Заявки и брони»
           const badge = item.href === "/admin/bookings" && newRequests > 0 ? newRequests : null;
           if (item.comingSoon) {

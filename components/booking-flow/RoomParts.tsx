@@ -1,26 +1,27 @@
 import Image from "next/image";
-import { guestsGenitive } from "@/components/booking/formatting";
-import { bedValueForDisplay } from "@/components/rooms/formatting";
-import { AreaIcon, BedIcon, CapacityIcon } from "@/components/rooms/RoomIcons";
 import type { ResolvedRoom } from "@/types";
 
-/** Что страница заявки знает о категории: ровно то, что нужно показать и посчитать */
+/**
+ * Что страница заявки знает о категории: карточка номера (components/room-card/RoomCard) и то,
+ * что нужно посчитать — вместимость, число номеров, цена
+ */
 export type BookingRoom = Pick<
   ResolvedRoom,
   | "id"
   | "slug"
   | "name"
-  | "tagline"
-  | "area"
+  | "contextLabel"
+  | "description"
   | "capacity"
-  | "layoutDetail"
-  | "layoutLabel"
-  | "keyFeatures"
   | "pricePerNight"
   | "unitsCount"
   | "photo"
+  | "gallery"
+  | "cardSpecs"
+  | "amenities"
 >;
 
+/** Фото категории в строке номера на шаге гостей — это не карточка категории, а строка заявки */
 export function RoomPhoto({
   room,
   dimmed = false,
@@ -41,43 +42,9 @@ export function RoomPhoto({
         fill
         unoptimized
         priority={priority}
-        sizes="(min-width: 1024px) 280px, (min-width: 768px) 260px, 100vw"
+        sizes="(min-width: 768px) 200px, 100vw"
         className={`object-cover ${dimmed ? "opacity-60" : ""}`}
       />
     </div>
-  );
-}
-
-/** Площадь, вместимость, кровать — строка значков, как в каталоге */
-export function RoomSpecs({ room }: { room: BookingRoom }) {
-  const iconClass = "h-4 w-4 shrink-0 text-accent";
-  return (
-    <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-      <li className="flex items-center gap-1.5">
-        <AreaIcon className={iconClass} aria-hidden />
-        {room.area} м²
-      </li>
-      <li className="flex items-center gap-1.5">
-        <CapacityIcon className={iconClass} aria-hidden />
-        До {room.capacity} {guestsGenitive(room.capacity)}
-      </li>
-      <li className="flex items-center gap-1.5">
-        <BedIcon className={iconClass} aria-hidden />
-        {bedValueForDisplay(room.layoutDetail)}
-      </li>
-    </ul>
-  );
-}
-
-export function KeyFeatures({ room }: { room: BookingRoom }) {
-  if (room.keyFeatures.length === 0) return null;
-  return (
-    <ul className="flex flex-wrap gap-2">
-      {room.keyFeatures.slice(0, 4).map((feature) => (
-        <li key={feature} className="rounded-full border border-black/10 px-3 py-1 text-xs">
-          {feature}
-        </li>
-      ))}
-    </ul>
   );
 }

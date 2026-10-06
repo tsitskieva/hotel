@@ -995,6 +995,8 @@ export const siteConfig: SiteConfig = {
         increase: ({ roomName }) => `Добавить номер «${roomName}»`,
         quantity: ({ roomName }) => `Количество номеров «${roomName}»`,
         fromRoomPage: "Вы смотрели этот номер",
+        fewLeft: ({ free }) => (free === 1 ? "Остался 1 номер" : `Осталось ${free} номера`),
+        noneLeft: "Нет мест на эти даты",
         overFree: ({ selected, free }) =>
           free === 0
             ? `Выбрано ${selected}, а на эти даты свободных номеров нет. Уменьшите выбор или смените даты.`

@@ -179,7 +179,7 @@ export function RoomsToolbar({
 
                     {controls.beds.length > 0 && (
                       <div>
-                        <p className="text-xs uppercase tracking-wide opacity-55 mb-2">Кровать</p>
+                        <p className="text-xs uppercase tracking-wide opacity-55 mb-2">Спальные места</p>
                         <div className="flex flex-wrap gap-2">
                           {controls.beds.map((bed) => (
                             <FilterChip

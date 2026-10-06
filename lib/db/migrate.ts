@@ -73,6 +73,13 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // ensureRequestIds; children у старых строк пусто: сколько там было детей, база не знает.
   { table: "bookings", column: "request_id", ddl: "ALTER TABLE bookings ADD COLUMN request_id INTEGER" },
   { table: "bookings", column: "children", ddl: "ALTER TABLE bookings ADD COLUMN children INTEGER" },
+  // Порядок удобств в категории (карточка номера). У существующих связей пусто — чтение ставит их
+  // в прежнем порядке каталога; код до этой колонки её не знает и вставляет связи без неё.
+  {
+    table: "room_category_amenities",
+    column: "sort_order",
+    ddl: "ALTER TABLE room_category_amenities ADD COLUMN sort_order INTEGER",
+  },
 ];
 
 /**

@@ -2,7 +2,7 @@ import { siteConfig } from "@/config/site.config";
 import { guestsGenitiveLabel } from "@/components/booking/formatting";
 import { calculateTotal } from "@/lib/pricing";
 import type { AvailabilityState } from "@/components/booking/useRoomAvailability";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 /**
  * Почему категорию сейчас нельзя выбрать — одно правило для главной, каталога, выдвижной
@@ -21,7 +21,7 @@ import type { Room } from "@/types";
 export type RoomBlockReason = "withdrawn" | "capacity" | "busy";
 
 export function roomBlockReason(
-  room: Pick<Room, "id" | "capacity">,
+  room: Pick<ResolvedRoom, "id" | "capacity">,
   { availability, guests }: { availability: AvailabilityState; guests: number }
 ): RoomBlockReason | null {
   if (availability.withdrawnRoomIds.includes(room.id)) return "withdrawn";
@@ -31,7 +31,7 @@ export function roomBlockReason(
 }
 
 /** Категории, которые ещё продаются: снятые после загрузки страницы не в счёт */
-export function roomsOnSale<T extends Pick<Room, "id">>(rooms: T[], availability: AvailabilityState): T[] {
+export function roomsOnSale<T extends Pick<ResolvedRoom, "id">>(rooms: T[], availability: AvailabilityState): T[] {
   return rooms.filter((room) => !availability.withdrawnRoomIds.includes(room.id));
 }
 
@@ -39,7 +39,7 @@ export function roomsOnSale<T extends Pick<Room, "id">>(rooms: T[], availability
  * Сколько гостей помещается в один номер — по категориям в продаже, а не по всему конфигу:
  * иначе снятый с продажи люкс обещал бы гостю место, которого нет.
  */
-export function maxRoomCapacity(rooms: Pick<Room, "capacity">[]): number {
+export function maxRoomCapacity(rooms: Pick<ResolvedRoom, "capacity">[]): number {
   return rooms.reduce((max, room) => Math.max(max, room.capacity), 0);
 }
 
@@ -57,7 +57,7 @@ export function maxRoomCapacity(rooms: Pick<Room, "capacity">[]): number {
 export type SearchOutcome = "group" | "idle" | "checking" | "error" | "available" | "allBusy" | "noneForGuests";
 
 export function searchOutcome(
-  rooms: Room[],
+  rooms: ResolvedRoom[],
   { availability, guests, hasDates }: { availability: AvailabilityState; guests: number; hasDates: boolean }
 ): SearchOutcome {
   const onSale = roomsOnSale(rooms, availability);
@@ -66,7 +66,7 @@ export function searchOutcome(
   if (availability.status === "loading" || availability.status === "idle") return "checking";
   if (availability.status === "error") return "error";
 
-  const busy = (room: Room) => availability.unavailableRoomIds.includes(room.id);
+  const busy = (room: ResolvedRoom) => availability.unavailableRoomIds.includes(room.id);
   if (onSale.some((room) => room.capacity >= guests && !busy(room))) return "available";
   if (onSale.every(busy)) return "allBusy";
   return "noneForGuests";
@@ -92,7 +92,7 @@ export function outcomeHeading(outcome: SearchOutcome, guests: number): string |
   }
 }
 
-export interface FreeAlternative<T extends Room = Room> {
+export interface FreeAlternative<T extends ResolvedRoom = ResolvedRoom> {
   /** Тот же объект, что пришёл на вход: у номера из каталога сайта есть slug для ссылки */
   room: T;
   /** Предварительная стоимость проживания без услуг — та же функция, что везде */
@@ -104,9 +104,9 @@ export interface FreeAlternative<T extends Room = Room> {
  * Отбираются ближайшие по цене за ночь к текущему номеру (гость уже выбрал уровень цены),
  * при равенстве — по порядку из данных; показываются по возрастанию цены.
  */
-export function freeAlternatives<T extends Room>(
+export function freeAlternatives<T extends ResolvedRoom>(
   rooms: T[],
-  current: Pick<Room, "id" | "pricePerNight">,
+  current: Pick<ResolvedRoom, "id" | "pricePerNight">,
   { availability, guests, nights, limit }: { availability: AvailabilityState; guests: number; nights: number; limit: number }
 ): { shown: FreeAlternative<T>[]; total: number } {
   if (availability.status !== "ready" || nights <= 0) return { shown: [], total: 0 };
@@ -135,7 +135,7 @@ export function freeAlternatives<T extends Room>(
 }
 
 /** Самая большая вместимость среди свободных, но малых категорий — для «остальные вмещают до N» */
-export function freeSmallCapacity(rooms: Room[], availability: AvailabilityState, guests: number): number {
+export function freeSmallCapacity(rooms: ResolvedRoom[], availability: AvailabilityState, guests: number): number {
   const small = roomsOnSale(rooms, availability).filter(
     (room) => room.capacity < guests && !availability.unavailableRoomIds.includes(room.id)
   );

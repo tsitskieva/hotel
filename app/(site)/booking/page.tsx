@@ -30,15 +30,15 @@ export default async function BookingPage({
     id: room.id,
     slug: room.slug,
     name: room.name,
-    tagline: room.tagline,
-    area: room.area,
+    contextLabel: room.contextLabel,
+    description: room.description,
     capacity: room.capacity,
-    layoutDetail: room.layoutDetail,
-    layoutLabel: room.layoutLabel,
-    keyFeatures: room.keyFeatures,
     pricePerNight: room.pricePerNight,
     unitsCount: room.unitsCount,
     photo: room.photo,
+    gallery: room.gallery,
+    cardSpecs: room.cardSpecs,
+    amenities: room.amenities,
   }));
 
   // `room=` с адресом чужой или снятой категории — просто без подсветки

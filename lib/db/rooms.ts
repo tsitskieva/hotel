@@ -12,6 +12,13 @@ import {
   type RoomFeatureAdmin,
   type RoomFeatureFields,
 } from "@/lib/roomCategoryFields";
+import {
+  isRoomCardSpecKey,
+  normalizeRoomCardSpecs,
+  roomCardSpecsProblem,
+  type RoomCardSpecChoice,
+  type RoomCardSpecsProblem,
+} from "@/lib/roomCardSpecs";
 import { roomHoldCondition } from "@/lib/roomHold";
 import { slugify, uniqueSlug } from "@/lib/slug";
 import {
@@ -28,7 +35,8 @@ import type { BookingStatus } from "@/types";
  * берутся из конфига (lib/rooms.ts). Выбор удобств категории (этап 7) и «Главное в номере»
  * (этап 8, колонки feature_*) пишутся здесь же, в транзакции правки; сам каталог удобств —
  * lib/db/amenities.ts. Фото блока (feature_media_id) админка не пишет: до этапа 11 его ставит
- * только перенос из конфига (lib/db/roomFeatureHandoff.ts).
+ * только перенос из конфига (lib/db/roomFeatureHandoff.ts). Характеристики карточки номера
+ * (room_category_specs, библиотека — lib/roomCardSpecs.ts) — тоже здесь, в транзакции правки.
  *
  * Жизненный цикл: черновик (`draft`, не продаётся, хранится частично заполненным) →
  * публикация (`published` навсегда, сразу в продаже) → продажа включается и выключается
@@ -55,12 +63,7 @@ export interface RoomCategoryRow {
   tagline: string | null;
   story_heading: string | null;
   capacity: number | null;
-  area: number | null;
-  layout_detail: string | null;
-  layout_label: string | null;
   highlight: string | null;
-  signature_value: string | null;
-  signature_label: string | null;
   context_label: string | null;
   key_features: string;
   catalog_group: string | null;
@@ -81,9 +84,10 @@ interface AdminCategoryRow extends RoomCategoryRow {
   sort_order: number;
 }
 
+// Колонки area, layout_detail, layout_label, signature_value, signature_label остаются в таблице
+// (откат, исходные данные), но не читаются: их заменили характеристики карточки (задача 11)
 const CORE_COLUMNS = `id, slug, is_active, name, description, long_description, additional_note, tagline,
-  story_heading, capacity, area, layout_detail, layout_label, highlight, signature_value,
-  signature_label, context_label, key_features, catalog_group, sort_priority,
+  story_heading, capacity, highlight, context_label, key_features, catalog_group, sort_priority,
   price_per_night, units_count, feature_enabled, feature_eyebrow, feature_heading, feature_text,
   (SELECT path FROM media WHERE media.id = room_categories.feature_media_id) AS feature_image`;
 
@@ -117,15 +121,10 @@ const COLUMN: Record<RoomCategoryFieldKey, keyof RoomCategoryRow> = {
   pricePerNight: "price_per_night",
   capacity: "capacity",
   unitsCount: "units_count",
-  area: "area",
-  layoutLabel: "layout_label",
-  layoutDetail: "layout_detail",
   description: "description",
   tagline: "tagline",
   contextLabel: "context_label",
   highlight: "highlight",
-  signatureValue: "signature_value",
-  signatureLabel: "signature_label",
   keyFeatures: "key_features",
   storyHeading: "story_heading",
   longDescription: "long_description",
@@ -149,6 +148,8 @@ export interface RoomCategoryAdmin {
   amenityIds: number[];
   /** «Главное в номере»: тексты, показ и фото (только для просмотра) */
   feature: RoomFeatureAdmin;
+  /** Характеристики карточки в выбранном порядке; у автоматических значения нет */
+  cardSpecs: RoomCardSpecChoice[];
 }
 
 function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
@@ -159,7 +160,12 @@ function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
   return fields as unknown as RoomCategoryFields;
 }
 
-function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>, amenityIds: number[]): RoomCategoryAdmin {
+function adminFromRow(
+  row: AdminCategoryRow,
+  withHistory: Set<string>,
+  amenityIds: number[],
+  cardSpecs: RoomCardSpecChoice[]
+): RoomCategoryAdmin {
   return {
     id: row.id,
     status: row.status === "published" ? "published" : "draft",
@@ -171,7 +177,37 @@ function adminFromRow(row: AdminCategoryRow, withHistory: Set<string>, amenityId
     fields: fieldsFromRow(row),
     amenityIds,
     feature: { ...featureFromRow(row), image: row.feature_image },
+    cardSpecs,
   };
+}
+
+// ── Характеристики карточки ─────────────────────────────────────────────────────────────────
+
+/**
+ * Выбранные характеристики всех категорий (или одной) в порядке категории. Ключ вне библиотеки
+ * (только ручная правка базы) пропускается.
+ */
+export function cardSpecsByCategory(onlyCategoryId?: string): Map<string, RoomCardSpecChoice[]> {
+  const rows = db
+    .prepare(
+      `SELECT category_id AS categoryId, spec_key AS key, value FROM room_category_specs
+       ${onlyCategoryId !== undefined ? "WHERE category_id = ?" : ""}
+       ORDER BY category_id, sort_order, spec_key`
+    )
+    .all(...(onlyCategoryId !== undefined ? [onlyCategoryId] : [])) as { categoryId: string; key: string; value: string | null }[];
+  const result = new Map<string, RoomCardSpecChoice[]>();
+  for (const row of rows) {
+    if (!isRoomCardSpecKey(row.key)) continue;
+    result.set(row.categoryId, [...(result.get(row.categoryId) ?? []), { key: row.key, value: row.value }]);
+  }
+  return result;
+}
+
+/** Набор характеристик целиком, в присланном порядке. Вызывать в транзакции после проверки */
+function writeCardSpecs(categoryId: string, specs: RoomCardSpecChoice[]): void {
+  db.prepare("DELETE FROM room_category_specs WHERE category_id = ?").run(categoryId);
+  const insert = db.prepare("INSERT INTO room_category_specs (category_id, spec_key, value, sort_order) VALUES (?, ?, ?, ?)");
+  normalizeRoomCardSpecs(specs).forEach((spec, index) => insert.run(categoryId, spec.key, spec.value, index));
 }
 
 function featureFromRow(row: RoomCategoryRow): RoomFeatureFields {
@@ -198,12 +234,15 @@ export function listRoomCategoriesForAdmin(): RoomCategoryAdmin[] {
     .all() as AdminCategoryRow[];
   const history = categoriesWithHistory();
   const amenities = amenityIdsByCategory();
-  return rows.map((row) => adminFromRow(row, history, amenities.get(row.id) ?? []));
+  const specs = cardSpecsByCategory();
+  return rows.map((row) => adminFromRow(row, history, amenities.get(row.id) ?? [], specs.get(row.id) ?? []));
 }
 
 export function getRoomCategoryForAdmin(id: string): RoomCategoryAdmin | undefined {
   const row = readAdminRow(id);
-  return row ? adminFromRow(row, categoriesWithHistory(), categoryAmenityIds(id)) : undefined;
+  return row
+    ? adminFromRow(row, categoriesWithHistory(), categoryAmenityIds(id), cardSpecsByCategory(id).get(id) ?? [])
+    : undefined;
 }
 
 function readAdminRow(id: string): AdminCategoryRow | undefined {
@@ -320,9 +359,12 @@ export function createRoomCategoryDraft(name: string): { id: string } {
         .prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM room_categories")
         .get() as { next: number };
       db.prepare(
-        `INSERT INTO room_categories (id, slug, status, is_active, name, layout_label, sort_order)
-         VALUES (?, ?, 'draft', 0, ?, ?, ?)`
-      ).run(id, autoSlug(name), name, "Кровать", next);
+        `INSERT INTO room_categories (id, slug, status, is_active, name, sort_order)
+         VALUES (?, ?, 'draft', 0, ?, ?)`
+      ).run(id, autoSlug(name), name, next);
+      // Карточка новой категории начинает с Вместимости (значение — из системной вместимости,
+      // появится с полем); владелец может её снять. Площадь — ручная, её добавляют со значением
+      writeCardSpecs(id, [{ key: "capacity", value: null }]);
       return { id };
     })
     .immediate();
@@ -357,15 +399,20 @@ export type RoomCategoryUpdateResult =
   /** Выбранного удобства уже нет в каталоге (удалили, пока форма была открыта) */
   | { ok: false; error: "amenity_missing" }
   /** Блок «Главное в номере» показывается, а заголовка или текста у него в итоге нет */
-  | { ok: false; error: "feature_incomplete"; fields: ("heading" | "text")[] };
+  | { ok: false; error: "feature_incomplete"; fields: ("heading" | "text")[] }
+  /** Характеристики карточки: больше 4, повтор типа или ручная без значения */
+  | { ok: false; error: "card_specs_invalid"; problem: RoomCardSpecsProblem };
 
 /**
  * Правка категории: поля, если прислан — весь набор выбранных удобств, и если прислан — меняемые
  * поля «Главного в номере» (null — очистить)
  */
 export type RoomCategoryPatch = Partial<RoomCategoryFields> & {
+  /** Весь набор выбранных удобств в порядке категории */
   amenityIds?: number[];
   feature?: Partial<RoomFeatureFields>;
+  /** Весь набор характеристик карточки в выбранном порядке */
+  cardSpecs?: RoomCardSpecChoice[];
 };
 
 const FEATURE_COLUMN: Record<keyof RoomFeatureFields, string> = {
@@ -418,8 +465,9 @@ function capacityConflicts(roomId: string, capacity: number, now: Date): Conflic
  * Правка любых полей категории; в `patch` — только меняемые, null — очистить. У черновика
  * поле может остаться пустым; у опубликованной обязательное — нет, и адрес не меняется.
  * У черновика адрес, который ещё следует за названием, переименование меняет вместе с ним;
- * исправленный вручную — нет. Удобства (`amenityIds`) — набор целиком, у черновика тоже; на
- * продажу и обязательность они не влияют. «Главное в номере» (`feature`) — только присланные поля;
+ * исправленный вручную — нет. Удобства (`amenityIds`) — набор целиком в порядке категории, у
+ * черновика тоже; на продажу и обязательность они не влияют. Характеристики карточки
+ * (`cardSpecs`) — набор целиком, не больше 4, ручным нужно значение. «Главное в номере» (`feature`) — только присланные поля;
  * показ проверяется по итоговому блоку (строка + правка): включённому нужны заголовок и текст,
  * выключенный хранится и неполным. На публикацию и продажу блок не влияет. `now` — для проверок.
  */
@@ -429,7 +477,7 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
       const row = readAdminRow(roomId);
       if (!row) return { ok: false, error: "not_found" };
       const published = row.status === "published";
-      const { amenityIds, feature, ...fields } = patch;
+      const { amenityIds, feature, cardSpecs, ...fields } = patch;
       const next: Partial<RoomCategoryFields> = { ...fields };
 
       if (published) {
@@ -456,6 +504,10 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
       }
       // Все отказы — до первой записи: транзакция, вернувшая отказ, всё равно фиксируется
       if (amenityIds !== undefined && missingAmenities(amenityIds).length > 0) return { ok: false, error: "amenity_missing" };
+      if (cardSpecs !== undefined) {
+        const problem = roomCardSpecsProblem(cardSpecs);
+        if (problem) return { ok: false, error: "card_specs_invalid", problem };
+      }
       if (feature !== undefined) {
         const merged = { ...featureFromRow(row), ...feature };
         const missingFeature = missingForFeature(merged);
@@ -475,6 +527,7 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
         ).run(values);
       }
       if (amenityIds !== undefined) writeCategoryAmenities(roomId, amenityIds);
+      if (cardSpecs !== undefined) writeCardSpecs(roomId, cardSpecs);
       const featureKeys = feature ? (Object.keys(feature) as (keyof RoomFeatureFields)[]) : [];
       if (feature && featureKeys.length > 0) {
         const values: Record<string, unknown> = { roomId };
@@ -544,9 +597,9 @@ export function setRoomCategorySale(roomId: string, isActive: boolean): "ok" | "
 /**
  * Удалить можно, только если ни одна запись bookings (в любом статусе, включая отменённые) не
  * ссылается на категорию: иначе история броней потеряет понятный тип номера. Удержаний вне
- * bookings нет — срок удержания хранится в самой записи. Связи с фото и удобствами удаляются
- * вместе с категорией. Опубликованной категории зеркало ставит «не в продаже»: код до этапа 5
- * после отката берёт её из конфига и не должен продавать.
+ * bookings нет — срок удержания хранится в самой записи. Связи с фото, удобствами и
+ * характеристики карточки удаляются вместе с категорией. Опубликованной категории зеркало ставит
+ * «не в продаже»: код до этапа 5 после отката берёт её из конфига и не должен продавать.
  */
 export function deleteRoomCategory(roomId: string): "ok" | "not_found" | "has_history" {
   return db
@@ -564,6 +617,7 @@ export function deleteRoomCategory(roomId: string): "ok" | "not_found" | "has_hi
       }
       db.prepare("DELETE FROM room_category_media WHERE category_id = ?").run(roomId);
       db.prepare("DELETE FROM room_category_amenities WHERE category_id = ?").run(roomId);
+      db.prepare("DELETE FROM room_category_specs WHERE category_id = ?").run(roomId);
       db.prepare("DELETE FROM room_categories WHERE id = ?").run(roomId);
       return "ok" as const;
     })

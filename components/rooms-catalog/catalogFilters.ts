@@ -1,4 +1,4 @@
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 import type { AvailabilityState } from "@/components/booking/useRoomAvailability";
 import { roomBlockReason } from "@/components/booking/roomReasons";
 
@@ -17,13 +17,14 @@ import { roomBlockReason } from "@/components/booking/roomReasons";
 export const FILTERS_MIN_ROOMS = 5;
 export const FILTERS_PANEL_MIN_ROOMS = 9;
 
-export type CatalogSort = "recommended" | "price-asc" | "area-desc";
+export type CatalogSort = "recommended" | "price-asc";
 
 export const SORT_OPTIONS: { value: CatalogSort; label: string }[] = [
   // «Рекомендуемые» — не скрытый алгоритм, а ручная настройка отеля через sortPriority.
   { value: "recommended", label: "Рекомендуемые" },
   { value: "price-asc", label: "Цена: сначала ниже" },
-  { value: "area-desc", label: "Площадь: сначала больше" },
+  // «Площадь: сначала больше» убрана (задача 11, карточка номера): площадь больше не системное
+  // поле категории, а необязательная характеристика со свободным текстом — сортировать не по чему.
   // «Цена: сначала дороже» намеренно нет — выбирать он не помогает.
 ];
 
@@ -32,7 +33,7 @@ export interface CatalogFilters {
   group: string | null;
   /** Значения из Room.keyFeatures; номер проходит, если содержит все выбранные */
   features: string[];
-  /** Значения Room.layoutDetail */
+  /** Значения характеристики «Спальные места» */
   beds: string[];
 }
 
@@ -53,7 +54,7 @@ export interface CatalogControls {
 }
 
 /** Значения, которые есть у части номеров, но не у всех: то, что не различает — не фильтр. */
-function distinguishingValues(rooms: Room[], valuesOf: (room: Room) => string[]): string[] {
+function distinguishingValues(rooms: ResolvedRoom[], valuesOf: (room: ResolvedRoom) => string[]): string[] {
   const counts = new Map<string, number>();
   for (const room of rooms) {
     for (const value of new Set(valuesOf(room))) {
@@ -71,7 +72,7 @@ function distinguishingValues(rooms: Room[], valuesOf: (room: Room) => string[])
  * Пустой результат (нынешние три категории «Панорамы») — это штатный случай,
  * а не отключённая функция: страница показывает просто «Все номера».
  */
-export function deriveCatalogControls(rooms: Room[]): CatalogControls {
+export function deriveCatalogControls(rooms: ResolvedRoom[]): CatalogControls {
   const enabled = rooms.length >= FILTERS_MIN_ROOMS;
 
   if (!enabled) {
@@ -93,19 +94,28 @@ export function deriveCatalogControls(rooms: Room[]): CatalogControls {
     // Одна группа ничего не разделяет — вкладки в этом случае не нужны.
     groups: groups.length >= 2 ? groups : [],
     features: distinguishingValues(rooms, (room) => room.keyFeatures),
-    beds: distinguishingValues(rooms, (room) => [room.layoutDetail]),
+    beds: distinguishingValues(rooms, (room) => bedsOf(room)),
     showSort: true,
   };
+}
+
+/**
+ * Спальные места категории — характеристика первого уровня, если выбрана. Категория без неё в
+ * фильтр «Кровать» не попадает (выбран фильтр — она не проходит)
+ */
+function bedsOf(room: ResolvedRoom): string[] {
+  const beds = room.cardSpecs.find((spec) => spec.key === "beds");
+  return beds ? [beds.value] : [];
 }
 
 export function hasActiveFilters(filters: CatalogFilters): boolean {
   return filters.group !== null || filters.features.length > 0 || filters.beds.length > 0;
 }
 
-export function applyFilters<T extends Room>(rooms: T[], filters: CatalogFilters): T[] {
+export function applyFilters<T extends ResolvedRoom>(rooms: T[], filters: CatalogFilters): T[] {
   return rooms.filter((room) => {
     if (filters.group && room.group !== filters.group) return false;
-    if (filters.beds.length > 0 && !filters.beds.includes(room.layoutDetail)) return false;
+    if (filters.beds.length > 0 && !bedsOf(room).some((bed) => filters.beds.includes(bed))) return false;
     return filters.features.every((feature) => room.keyFeatures.includes(feature));
   });
 }
@@ -114,7 +124,7 @@ export function applyFilters<T extends Room>(rooms: T[], filters: CatalogFilters
  * Сортировка каталога. Занятые номера всегда уходят в конец, но НЕ исчезают: гость,
  * искавший конкретную категорию, должен видеть, что она существует, просто занята.
  */
-export function sortRooms<T extends Room>(rooms: T[], sort: CatalogSort, unavailableIds: string[]): T[] {
+export function sortRooms<T extends ResolvedRoom>(rooms: T[], sort: CatalogSort, unavailableIds: string[]): T[] {
   // Входной порядок — порядок категорий в базе (sort_order), раньше — порядок в конфиге
   const configOrder = new Map(rooms.map((room, index) => [room.id, index]));
 
@@ -124,7 +134,6 @@ export function sortRooms<T extends Room>(rooms: T[], sort: CatalogSort, unavail
     if (busyA !== busyB) return busyA - busyB;
 
     if (sort === "price-asc") return a.pricePerNight - b.pricePerNight;
-    if (sort === "area-desc") return b.area - a.area;
 
     const priorityA = a.sortPriority ?? Number.MAX_SAFE_INTEGER;
     const priorityB = b.sortPriority ?? Number.MAX_SAFE_INTEGER;
@@ -156,7 +165,7 @@ export type RoomCatalogStatus =
   | "available";
 
 export function roomCatalogStatus(
-  room: Room,
+  room: ResolvedRoom,
   { availability, hasDates, guests }: { availability: AvailabilityState; hasDates: boolean; guests: number }
 ): RoomCatalogStatus {
   const reason = roomBlockReason(room, { availability, guests });

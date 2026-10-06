@@ -1,5 +1,5 @@
 import type { PricingLine } from "@/lib/pricing";
-import type { Room, Service, ServiceUnit } from "@/types";
+import type { ResolvedRoom, Service, ServiceUnit } from "@/types";
 
 /** Русские склонения и форматы дат, общие для полосы дат, списка номеров и итога. */
 
@@ -197,7 +197,7 @@ export function lineLabel(
     services,
     nights,
     guests,
-  }: { room: Pick<Room, "name"> | null; services: Service[]; nights: number; guests: number }
+  }: { room: Pick<ResolvedRoom, "name"> | null; services: Service[]; nights: number; guests: number }
 ): string {
   if (line.kind === "room") {
     return `${room?.name ?? "Номер"} × ${line.quantity} ${nightsWord(line.quantity)}`;

@@ -12,12 +12,17 @@ export interface PickerAmenity {
   group: RoomAmenityGroupKey;
 }
 
-export const AMENITY_CATALOG_PATH = "/admin/rooms/amenities";
+/** Каталог удобств — раздел «Услуги и удобства», вкладка «Удобства номеров» */
+export const AMENITY_CATALOG_PATH = "/admin/amenities";
 
 /**
  * Выбор удобств категории из общего каталога (задача 20, этап 7). Создавать удобства здесь нельзя —
  * только в каталоге, чтобы одно и то же не заводили заново для каждой категории. Выбор входит в
  * общую форму категории и сохраняется её кнопкой «Сохранить».
+ *
+ * `selected` упорядочен: это порядок категории — карточка номера показывает удобства по нему
+ * (сколько помещается в две строки), полный список и группы на странице номера — тоже. Новое
+ * отмеченное встаёт в конец; переставляют перетаскиванием или кнопками ↑/↓.
  */
 export function CategoryAmenitiesPicker({
   catalog,
@@ -61,7 +66,9 @@ export function CategoryAmenitiesPicker({
       <p className="text-sm opacity-70 max-w-3xl">
         Отметьте, что есть в номере. На странице номера удобства показываются по группам; группа без
         отмеченных не показывается, а если не отмечено ничего — блока удобств на странице нет.
-        Нужного нет в списке — добавьте его в {catalogLink}, затем выберите здесь.
+        Нужного нет в списке — добавьте его в {catalogLink}, затем выберите здесь. Карточка номера в
+        каталоге показывает выбранные удобства в порядке ниже — сколько поместится в две строки, остальные
+        открываются по «Ещё N».
       </p>
       {leaving && (
         <div role="alert" className="rounded-xl border border-black/10 p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -129,8 +136,109 @@ export function CategoryAmenitiesPicker({
               })}
             </div>
           )}
+
+          <AmenityOrder catalog={catalog} selected={selected} onChange={onChange} />
         </>
       )}
+    </div>
+  );
+}
+
+const orderButton =
+  "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-sm transition hover:bg-accent-soft/60 disabled:opacity-40 disabled:hover:bg-transparent";
+
+/**
+ * Порядок выбранных удобств в категории: перетаскивание мышью и кнопки ↑/↓ (клавиатура, тач —
+ * перетаскивание HTML на сенсорных экранах не работает)
+ */
+function AmenityOrder({
+  catalog,
+  selected,
+  onChange,
+}: {
+  catalog: PickerAmenity[];
+  selected: number[];
+  onChange: (ids: number[]) => void;
+}) {
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [announce, setAnnounce] = useState("");
+  const names = new Map(catalog.map((a) => [a.id, a.name]));
+
+  if (selected.length === 0) return null;
+
+  function moveTo(from: number, to: number) {
+    if (from === to || to < 0 || to >= selected.length) return;
+    const next = [...selected];
+    const [id] = next.splice(from, 1);
+    next.splice(to, 0, id);
+    onChange(next);
+    setAnnounce(`«${names.get(id) ?? id}» — ${to + 1}-е из ${next.length}`);
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <h3 className="text-sm font-semibold" id="amenity-order-heading">
+          Порядок на карточке
+        </h3>
+        <p className="text-xs opacity-60">Первые — самые важные: они видны на карточке сразу. Перетащите строку или используйте стрелки.</p>
+      </div>
+      <ol aria-labelledby="amenity-order-heading" className="flex flex-col gap-1.5 max-w-xl">
+        {selected.map((id, index) => {
+          const name = names.get(id) ?? `Удобство ${id}`;
+          return (
+            <li
+              key={id}
+              draggable
+              onDragStart={(e) => {
+                setDragging(index);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", String(id));
+              }}
+              onDragOver={(e) => {
+                if (dragging === null) return;
+                e.preventDefault();
+                setOver(index);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragging !== null) moveTo(dragging, index);
+                setDragging(null);
+                setOver(null);
+              }}
+              onDragEnd={() => {
+                setDragging(null);
+                setOver(null);
+              }}
+              className={`flex items-center gap-3 rounded-xl border bg-background px-3 py-1.5 text-sm cursor-grab active:cursor-grabbing ${
+                over === index && dragging !== null && dragging !== index ? "border-accent" : "border-black/10"
+              } ${dragging === index ? "opacity-50" : ""}`}
+            >
+              <span aria-hidden className="select-none opacity-40 tracking-tighter">
+                ⋮⋮
+              </span>
+              <span className="w-5 text-xs tabular-nums opacity-50">{index + 1}</span>
+              <span className="min-w-0 flex-1 break-words">{name}</span>
+              <button type="button" onClick={() => moveTo(index, index - 1)} disabled={index === 0} aria-label={`Выше: «${name}»`} className={orderButton}>
+                ↑
+              </button>
+              <button
+                type="button"
+                onClick={() => moveTo(index, index + 1)}
+                disabled={index === selected.length - 1}
+                aria-label={`Ниже: «${name}»`}
+                className={orderButton}
+              >
+                ↓
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <p aria-live="polite" className="sr-only">
+        {announce}
+      </p>
     </div>
   );
 }

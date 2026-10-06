@@ -1,0 +1,39 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { ServicesAmenitiesTabs } from "@/components/admin/ServicesAmenitiesTabs";
+import { AmenityCatalog } from "@/components/admin/rooms/AmenityCatalog";
+import { requireSession } from "@/lib/auth/requireSession";
+import { listAmenityCatalog } from "@/lib/db/amenities";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Удобства номеров" };
+
+/**
+ * Каталог удобств номеров — раздел «Услуги и удобства», вкладка «Удобства номеров». Тот же каталог,
+ * из которого выбирают удобства в категориях («Номера и цены» ссылается сюда же).
+ */
+export default async function AdminAmenitiesPage() {
+  const session = await requireSession();
+  if (!session) {
+    redirect("/admin/login");
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <ServicesAmenitiesTabs current="amenities" />
+      <div>
+        <h1 className="text-3xl font-semibold">Удобства номеров</h1>
+        <p className="mt-1 text-sm opacity-60 max-w-3xl">
+          Общий список удобств отеля. Каждое заводится здесь один раз, а в категориях номеров его
+          только выбирают — в «Номерах и ценах». Это не услуги: удобства не продаются и в заявку не
+          добавляются. Название и группа общие: если их изменить, изменение сразу увидят все
+          категории, где удобство выбрано, и их страницы на сайте. Порядок здесь — порядок списка и
+          порядок по умолчанию; свой порядок удобств на карточке и странице номера задаётся в категории.
+          Удалить можно только удобство, которое не выбрано ни в одной категории.
+        </p>
+      </div>
+
+      <AmenityCatalog amenities={listAmenityCatalog()} />
+    </div>
+  );
+}

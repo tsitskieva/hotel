@@ -3,13 +3,13 @@
 import Image from "next/image";
 import { motion } from "motion/react";
 import { sectionRiseVariants } from "@/components/landing/motionVariants";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 /**
  * Блок необязательный: без «Главного в номере» его нет. Надзаголовок и фото необязательны:
  * без надзаголовка нет его строки, без фото — та же карточка только с текстом
  */
-export function RoomFeature({ room }: { room: Room }) {
+export function RoomFeature({ room }: { room: ResolvedRoom }) {
   const { feature } = room;
   if (!feature) return null;
 

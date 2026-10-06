@@ -9,18 +9,19 @@ import {
   CheckOutIcon,
   ExtraBedIcon,
 } from "@/components/rooms/RoomIcons";
-import { bedValueForDisplay } from "@/components/rooms/formatting";
-import type { Room } from "@/types";
+import type { ResolvedRoom } from "@/types";
 
 /* Без scroll-reveal анимации намеренно: это компактная информационная полоска, а не "геройский"
    момент — незачем рисковать гонкой между whileInView и быстрым скроллом/автоматизацией. */
-export function RoomConditions({ room }: { room: Room }) {
+export function RoomConditions({ room }: { room: ResolvedRoom }) {
   const { stayPolicy } = siteConfig;
+  // Спальные места — характеристика первого уровня, если владелец её выбрал; нет — строки нет
+  const beds = room.cardSpecs.find((spec) => spec.key === "beds");
   const items = [
     { icon: CheckInIcon, label: "Заезд", value: stayPolicy.checkIn },
     { icon: CheckOutIcon, label: "Выезд", value: stayPolicy.checkOut },
     { icon: CapacityIcon, label: "Гости", value: `до ${room.capacity}` },
-    { icon: BedIcon, label: room.layoutLabel, value: bedValueForDisplay(room.layoutDetail) },
+    ...(beds ? [{ icon: BedIcon, label: beds.label, value: beds.value }] : []),
     { icon: ExtraBedIcon, label: "Доп. место", value: stayPolicy.extraBed },
   ];
 

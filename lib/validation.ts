@@ -5,6 +5,7 @@ import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGroups";
 import { ROOM_FEATURE_LIMITS, ROOM_LIMITS } from "@/lib/roomCategoryFields";
+import { ROOM_CARD_CAPSULE_MAX, ROOM_CARD_SPEC_KEYS, ROOM_CARD_SPEC_VALUE_MAX, ROOM_CARD_SPECS_MAX } from "@/lib/roomCardSpecs";
 import { CARD_STATUSES, SERVICE_LIMITS, SERVICE_UNITS } from "@/lib/serviceFields";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 import type { RequestEditVersion } from "@/lib/requestEditVersion";
@@ -375,21 +376,11 @@ export const roomCategoryPatchSchema = z
       .optional(),
     capacity: z.number().int().min(1, "Хотя бы один гость").max(ROOM_LIMITS.capacity).nullable().optional(),
     unitsCount: z.number().int().min(1, "Хотя бы один номер").max(ROOM_LIMITS.units).nullable().optional(),
-    area: z
-      .number()
-      .gt(0, "Площадь больше нуля")
-      .max(ROOM_LIMITS.area)
-      .refine((value) => Math.abs(value * 10 - Math.round(value * 10)) < 1e-9, "Не больше одного знака после запятой")
-      .nullable()
-      .optional(),
-    layoutLabel: roomText(40),
-    layoutDetail: roomText(80),
     description: roomText(500),
     tagline: roomText(200),
-    contextLabel: roomText(60),
+    /** Капсула над названием на карточке номера */
+    contextLabel: roomText(ROOM_CARD_CAPSULE_MAX),
     highlight: roomText(120),
-    signatureValue: roomText(60),
-    signatureLabel: roomText(60),
     keyFeatures: z
       .array(z.string().trim().max(40, "Не длиннее 40 символов"))
       .transform((items) => items.filter((item) => item !== ""))
@@ -398,8 +389,23 @@ export const roomCategoryPatchSchema = z
     storyHeading: roomText(120),
     longDescription: roomText(2000),
     additionalNote: roomText(1000),
-    /** Выбранные удобства каталога — весь набор (задача 20, этап 7) */
+    /** Выбранные удобства каталога — весь набор в порядке категории (задача 20, этап 7) */
     amenityIds: amenityIds.optional(),
+    /**
+     * Характеристики карточки — весь набор в выбранном порядке. Повтор типа, больше 4 и ручную без
+     * значения отклоняет и запись (lib/db/rooms.ts) — здесь только форма
+     */
+    cardSpecs: z
+      .array(
+        z
+          .object({
+            key: z.enum(ROOM_CARD_SPEC_KEYS),
+            value: z.string().trim().max(ROOM_CARD_SPEC_VALUE_MAX, `Не длиннее ${ROOM_CARD_SPEC_VALUE_MAX} символов`).nullable(),
+          })
+          .strict()
+      )
+      .max(ROOM_CARD_SPECS_MAX, `Не больше ${ROOM_CARD_SPECS_MAX}`)
+      .optional(),
     /**
      * «Главное в номере» (этап 8): только меняемые поля, пустая строка — очистить. Заголовок и
      * текст у показываемого блока проверяет запись — по итоговому блоку, а не по запросу

@@ -128,8 +128,8 @@ function checkRoomCategories(dbPath: string): void {
     JSON.stringify(state.rows)
   );
   check(
-    "база переключена (снимок, исходные значения, метки переходов удобств, «Главного в номере» и витрины)",
-    state.handoff.join(",") === "room_amenities,room_baseline,room_feature,room_overrides,service_showcase",
+    "база переключена (снимок, исходные значения, метки переходов удобств, «Главного в номере», витрины и характеристик карточки)",
+    state.handoff.join(",") === "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_showcase",
     state.handoff.join(",")
   );
   const names = new Set(siteConfig.rooms.flatMap((r) => r.amenityCategories.flatMap((g) => g.items)));
