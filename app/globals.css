@@ -3,6 +3,9 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: var(--header-height);
+  /* Закреплённая нижняя панель (подборка каталога, ShortlistBar) — фокус и прокрутка к якорю
+     не уходят под неё; без панели переменной нет и запас нулевой */
+  scroll-padding-bottom: var(--bottom-bar-height, 0px);
 }
 
 :root {

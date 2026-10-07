@@ -87,10 +87,11 @@ export function RequestReminder() {
       initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: prefersReducedMotion ? 0 : 0.3, delay: prefersReducedMotion ? 0 : 0.6 }}
-      /* Правый нижний угол свободен на всех страницах сайта: постоянных закреплённых
-         элементов там нет ни до скролла, ни в конце страницы. На телефоне полоса тянется
-         во всю ширину, чтобы строка не переносилась. */
-      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-sm z-30 pb-[env(safe-area-inset-bottom)]"
+      /* Правый нижний угол свободен на всех страницах сайта, кроме каталога с непустой
+         подборкой: там внизу панель подборки, и напоминание встаёт над ней (её высота —
+         --bottom-bar-height, ShortlistBar). На телефоне полоса тянется во всю ширину,
+         чтобы строка не переносилась. */
+      className="fixed bottom-[calc(1rem+var(--bottom-bar-height,0px))] right-4 left-4 sm:left-auto sm:max-w-sm z-30 pb-[env(safe-area-inset-bottom)]"
     >
       <div className="flex items-center gap-3 rounded-2xl bg-card shadow-lg border border-black/10 px-4 py-3">
         <p className="text-sm leading-snug">

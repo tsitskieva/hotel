@@ -78,6 +78,15 @@ export function CheckIcon(props: IconProps) {
 }
 
 /** Сервисный блок перед футером — поддержка на связи */
+/** Добавить в подборку — тот же штрих, что у галочки «в подборке» */
+export function PlusIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
 export function SupportIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>

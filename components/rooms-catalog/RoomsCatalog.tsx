@@ -1,16 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { BookingDrawer } from "@/components/booking/BookingDrawer";
 import { withStay } from "@/components/booking/stayParams";
+import { bookingQueryString } from "@/lib/bookingDraft";
 import { RoomsIntro } from "@/components/rooms-catalog/RoomsIntro";
 import { RoomsSearch } from "@/components/rooms-catalog/RoomsSearch";
 import { RoomsStickyBar } from "@/components/rooms-catalog/RoomsStickyBar";
 import { RoomsToolbar } from "@/components/rooms-catalog/RoomsToolbar";
 import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
+import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
+import { useRoomsShortlist } from "@/components/rooms-catalog/useRoomsShortlist";
 import { ContactCta } from "@/components/layout/ContactCta";
 import { AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
 import { AllBusyNotice, NoneForGuestsNotice } from "@/components/booking/SearchNotices";
@@ -45,11 +48,6 @@ export function RoomsCatalog() {
     checkOut,
     nights,
     guests,
-    selectedRoomId,
-    setSelectedRoomId,
-    setStep,
-    step,
-    resetBooking,
     availability,
     retryAvailability,
     requestDateFocus,
@@ -59,13 +57,9 @@ export function RoomsCatalog() {
 
   const [filters, setFilters] = useState<CatalogFilters>(EMPTY_FILTERS);
   const [sort, setSort] = useState<CatalogSort>("recommended");
-  /** Не null, как только гость нажал «Выбрать номер» — до этого ни одна карточка не помечена */
-  const [bookingStarted, setBookingStarted] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchInView, setSearchInView] = useState(true);
 
   const searchRef = useRef<HTMLDivElement>(null);
-  const resultsRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // Выбраны предложенные даты: кнопка исчезла вместе с причиной — фокус на заголовок результатов,
@@ -89,6 +83,11 @@ export function RoomsCatalog() {
   }, []);
 
   const { rooms } = useCatalog();
+  const router = useRouter();
+  const roomIds = useMemo(() => rooms.map((room) => room.id), [rooms]);
+  const shortlist = useRoomsShortlist(roomIds);
+  // Подборка восстановлена из вкладки — это не новость; озвучиваем только то, что гость сделал сам
+  const [shortlistTouched, setShortlistTouched] = useState(false);
   const hasDates = Boolean(checkIn && checkOut) && nights > 0;
 
   const controls = useMemo(() => deriveCatalogControls(rooms), [rooms]);
@@ -119,6 +118,11 @@ export function RoomsCatalog() {
 
   const stay = { checkIn, checkOut, adults, children };
 
+  /* Один адрес для обоих входов в /booking — верхней формы и панели подборки: даты и гости из
+     общего BookingProvider, подборка из useRoomsShortlist. Без дат тоже можно — /booking сам
+     попросит их выбрать; поэтому параметры гостей уходят всегда, а даты — только парой. */
+  const bookingHref = `/booking?${bookingQueryString(stay, null, shortlist.ids)}`;
+
   const focusSearch = useCallback(() => {
     // Полоса дат сама прокручивается к себе и ставит курсор в «Заезд».
     requestDateFocus("rooms");
@@ -128,32 +132,6 @@ export function RoomsCatalog() {
     requestDateFocus("rooms", "guests");
   }, [requestDateFocus]);
 
-  const scrollToResults = useCallback(() => {
-    resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
-
-  function handleSelect(roomId: string) {
-    setSelectedRoomId(roomId);
-    setStep("rooms");
-    setBookingStarted(true);
-    setDrawerOpen(true);
-  }
-
-  function handleDrawerClose() {
-    setDrawerOpen(false);
-    /* Бронь оформлена: если оставить шаг «success», повторное открытие панели покажет
-       чужое подтверждение вместо формы. Сбрасываем поиск — дальше начинается новый. */
-    if (step === "success") {
-      setBookingStarted(false);
-      resetBooking();
-    }
-  }
-
-  /* Заголовок панели берём из провайдера, а не из локального состояния: если выбранный номер
-     окажется занят, BookingWidget сам переключит выбор на свободный — название должно
-     следовать за тем, что реально будет забронировано. */
-  const activeRoom = rooms.find((room) => room.id === selectedRoomId) ?? null;
-  const markedRoomId = bookingStarted ? selectedRoomId : null;
 
   return (
     <>
@@ -164,15 +142,11 @@ export function RoomsCatalog() {
           <RoomsIntro />
 
           <div ref={searchRef} className="mt-8 md:mt-10">
-            <RoomsSearch onSubmitSuccess={scrollToResults} />
+            {/* Форма проверяет даты как раньше и ведёт в /booking — вместе с подборкой, если она есть */}
+            <RoomsSearch onSubmitSuccess={() => router.push(bookingHref)} />
           </div>
 
-          {/* Запас сверху = шапка + компактная строка поиска: к моменту прокрутки к результатам
-              форма уже ушла из вида, и строка встанет ровно на этот запас. */}
-          <div
-            ref={resultsRef}
-            className="mt-12 md:mt-16 scroll-mt-[calc(var(--header-height)+72px)]"
-          >
+          <div className="mt-12 md:mt-16">
             <RoomsToolbar
               controls={controls}
               filters={filters}
@@ -232,17 +206,18 @@ export function RoomsCatalog() {
                     room={room}
                     priority={index === 0}
                     status={statuses.get(room.id) ?? "idle"}
-                    selected={markedRoomId === room.id}
+                    shortlisted={shortlist.ids.includes(room.id)}
+                    onToggleShortlist={() => {
+                      shortlist.toggle(room.id);
+                      setShortlistTouched(true);
+                    }}
                     href={withStay(`/rooms/${room.slug}`, stay)}
                     nights={nights}
                     guests={guests}
                     checkIn={checkIn}
                     checkOut={checkOut}
-                    onSelect={() => handleSelect(room.id)}
-                    onEditDates={focusSearch}
-                    onEditGuests={focusGuests}
-                    // Даты у карточки выбирают и этот номер: панель заявки открывается с новыми датами
-                    onDatesPicked={() => handleSelect(room.id)}
+                    // Предложенные даты сменили даты всего каталога: кнопки дат исчезли — фокус на итог
+                    onDatesPicked={focusResults}
                     nearestNoteShown={outcome === "allBusy" || outcome === "noneForGuests"}
                   />
                 ))}
@@ -267,11 +242,7 @@ export function RoomsCatalog() {
         </div>
       </div>
 
-      <BookingDrawer
-        open={drawerOpen}
-        onClose={handleDrawerClose}
-        roomName={activeRoom?.name ?? ""}
-      />
+      <ShortlistBar count={shortlist.ids.length} href={bookingHref} announce={shortlistTouched} />
     </>
   );
 }

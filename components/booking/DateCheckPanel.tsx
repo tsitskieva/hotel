@@ -423,7 +423,8 @@ export function DateCheckPanel({
         {datesOpen && (
           <div
             ref={datesPopupRef}
-            className={`absolute z-30 left-0 rounded-2xl bg-card shadow-xl border border-black/5 p-2
+            // z-[35]: над закреплённой нижней панелью подборки каталога (z-30), под строкой поиска и шапкой
+            className={`absolute z-[35] left-0 rounded-2xl bg-card shadow-xl border border-black/5 p-2
               ${isBar ? "top-full mt-2" : "bottom-full mb-2"}`}
           >
             <DateRangePicker
@@ -485,7 +486,7 @@ export function DateCheckPanel({
 
         {guestsOpen && (
           <div
-            className={`absolute z-30 left-0 w-64 rounded-2xl bg-card shadow-xl border border-black/5 p-4 space-y-4
+            className={`absolute z-[35] left-0 w-64 rounded-2xl bg-card shadow-xl border border-black/5 p-4 space-y-4
               ${isBar ? "top-full mt-2" : "bottom-full mb-2"}`}
           >
             <Stepper

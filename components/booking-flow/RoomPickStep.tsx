@@ -41,6 +41,10 @@ interface Props {
   nights: number;
   /** Категория, с которой гость пришёл со страницы номера (`room=<id>`) */
   highlightRoomId: string | null;
+  /** Подборка из каталога: в `rooms` эти категории уже стоят первыми */
+  shortlist: readonly string[];
+  /** Названия категорий подборки, снятых с продажи */
+  withdrawnShortlist: readonly string[];
   onAdd: (roomId: string) => void;
   onRemove: (roomId: string) => void;
   onRestore: () => void;
@@ -126,6 +130,7 @@ function RoomCard({
   ctx,
   nights,
   highlighted,
+  shortlisted,
   priority,
   onAdd,
   onRemove,
@@ -135,6 +140,8 @@ function RoomCard({
   ctx: DraftContext;
   nights: number;
   highlighted: boolean;
+  /** Категория из подборки каталога — спокойная рамка; подпись даёт заголовок группы */
+  shortlisted: boolean;
   priority: boolean;
   onAdd: () => void;
   onRemove: () => void;
@@ -161,7 +168,13 @@ function RoomCard({
       priority={priority}
       aside={highlighted && <p className="text-xs font-medium uppercase tracking-wide text-accent-deep">{texts.fromRoomPage}</p>}
       className={`scroll-mt-[calc(var(--header-height)+16px)] ${
-        highlighted ? "border-accent ring-2 ring-accent/25" : count > 0 ? "border-accent/60" : "border-black/8"
+        highlighted
+          ? "border-accent ring-2 ring-accent/25"
+          : count > 0
+            ? "border-accent/60"
+            : shortlisted
+              ? "border-accent/35"
+              : "border-black/8"
       }`}
     >
       <div className="flex flex-col gap-3 border-t border-black/8 pt-4 @md:flex-row @md:flex-wrap @md:items-end @md:justify-between">
@@ -215,6 +228,8 @@ export function RoomPickStep({
   ctx,
   nights,
   highlightRoomId,
+  shortlist,
+  withdrawnShortlist,
   onAdd,
   onRemove,
   onRestore,
@@ -228,6 +243,19 @@ export function RoomPickStep({
   const removed = state.removed.at(-1);
   const removedRoom = removed ? rooms.find((room) => room.id === removed.roomId) : undefined;
   const restoreReason = restoreBlock(state, ctx);
+
+  // Подборка из каталога — своя группа сверху; без подборки список один и без подзаголовков.
+  // Порядок уже задала страница (lib/roomsShortlist.ts → orderByShortlist), здесь только деление
+  const picked = new Set(shortlist);
+  const pickedRooms = rooms.filter((room) => picked.has(room.id));
+  const otherRooms = rooms.filter((room) => !picked.has(room.id));
+  const groups =
+    pickedRooms.length === 0
+      ? [{ key: "all", heading: null, rooms }]
+      : [
+          { key: "shortlist", heading: flow.shortlist.heading, rooms: pickedRooms },
+          ...(otherRooms.length > 0 ? [{ key: "others", heading: flow.shortlist.othersHeading, rooms: otherRooms }] : []),
+        ];
 
   const total =
     nights > 0
@@ -281,22 +309,41 @@ export function RoomPickStep({
         </div>
       )}
 
-      <div role="list" aria-label={flow.rooms.listLabel} className="mt-6 flex flex-col gap-5">
-        {rooms.map((room, index) => (
-          <div role="listitem" key={room.id}>
-            <RoomCard
-              room={room}
-              state={state}
-              ctx={ctx}
-              nights={nights}
-              highlighted={highlightRoomId === room.id}
-              priority={index === 0}
-              onAdd={() => onAdd(room.id)}
-              onRemove={() => onRemove(room.id)}
-            />
+      {withdrawnShortlist.length > 0 && (
+        <p role="status" className="mt-4 rounded-2xl border border-black/10 px-5 py-4 text-sm">
+          {flow.shortlist.withdrawn({
+            namesLabel: withdrawnShortlist.map((name) => `«${name}»`).join(", "),
+            count: withdrawnShortlist.length,
+          })}
+        </p>
+      )}
+
+      {groups.map((group, groupIndex) => (
+        <section key={group.key} aria-labelledby={group.heading ? `booking-group-${group.key}` : undefined}>
+          {group.heading && (
+            <h2 id={`booking-group-${group.key}`} className={`font-sans! text-sm font-medium uppercase tracking-wide text-foreground/65 ${groupIndex === 0 ? "mt-8" : "mt-10"}`}>
+              {group.heading}
+            </h2>
+          )}
+          <div role="list" aria-label={group.heading ?? flow.rooms.listLabel} className={`${group.heading ? "mt-3" : "mt-6"} flex flex-col gap-5`}>
+            {group.rooms.map((room) => (
+              <div role="listitem" key={room.id}>
+                <RoomCard
+                  room={room}
+                  state={state}
+                  ctx={ctx}
+                  nights={nights}
+                  highlighted={highlightRoomId === room.id}
+                  shortlisted={picked.has(room.id)}
+                  priority={room.id === rooms[0]?.id}
+                  onAdd={() => onAdd(room.id)}
+                  onRemove={() => onRemove(room.id)}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </section>
+      ))}
 
       <FlowBar>
         <div className="min-w-0 text-sm">

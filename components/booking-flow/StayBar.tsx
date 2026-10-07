@@ -17,6 +17,8 @@ const CARD_CHROME = 34;
 interface Props {
   stay: DraftStay;
   onApply: (stay: DraftStay) => void;
+  /** Раскрыть правку при первом показе — страница открыта без дат. Фокус не переносится */
+  initiallyOpen?: boolean;
 }
 
 /**
@@ -25,10 +27,10 @@ interface Props {
  * и выбор номеров не дёргается. Применённые даты и гости ничего не переписывают в номерах —
  * то, что перестало подходить, страница помечает сама (lib/bookingDraft.ts).
  */
-export function StayBar({ stay, onApply }: Props) {
+export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
   const texts = siteConfig.booking.flow.stay;
   const panelId = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [edit, setEdit] = useState<DraftStay>(stay);
   const [showError, setShowError] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);

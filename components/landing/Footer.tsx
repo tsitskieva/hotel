@@ -52,7 +52,11 @@ export function Footer() {
   const navLinks = footer.navLinks.filter((link) => link.href !== REVIEWS_ANCHOR || hasReviews());
 
   return (
-    <footer id="contacts" className="bg-surface-dark text-background px-6 md:px-12 pt-14 md:pt-16 pb-8">
+    <footer
+      id="contacts"
+      // Под закреплённой нижней панелью (подборка каталога) конец футера не прячется: запас на её высоту
+      className="bg-surface-dark text-background px-6 md:px-12 pt-14 md:pt-16 pb-[calc(2rem+var(--bottom-bar-height,0px))]"
+    >
       <div className="max-w-[var(--container-width)] mx-auto">
         <div
           className={`grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-10 ${gridColumnsClass(

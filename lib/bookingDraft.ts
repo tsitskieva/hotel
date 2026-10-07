@@ -18,6 +18,8 @@
  * нужен взрослый» живёт в одном месте — `MIN_ADULTS_PER_ROOM`.
  */
 
+import { parseShortlist, serializeShortlist } from "@/lib/roomsShortlist";
+
 /** Предел гостей одного вида в заявке — технический, как в zod на сервере (`lib/validation.ts`) */
 export const MAX_GUESTS_OF_KIND = 50;
 
@@ -104,6 +106,8 @@ export interface BookingQuery {
   stay: DraftStay;
   /** `room=<id>` как пришёл: подходит ли он категории в продаже, решает страница */
   roomId: string | null;
+  /** `shortlist=a,b` — подборка из каталога (`lib/roomsShortlist.ts`); что в продаже, решает страница */
+  shortlist: string[];
 }
 
 /**
@@ -130,11 +134,15 @@ export function parseBookingQuery(params: Record<string, QueryValue>): BookingQu
       children: parseCount(first("children"), 0, 0),
     },
     roomId: room && room.length <= 64 ? room : null,
+    shortlist: parseShortlist(first("shortlist")),
   };
 }
 
-/** Даты и гости в адрес `/booking` (без номеров: черновик живёт в странице) */
-export function bookingQueryString(stay: DraftStay, roomId?: string | null): string {
+/**
+ * Даты, гости и подборка в адрес `/booking` (без номеров: черновик живёт в странице). Подборка
+ * дописывается без кодирования запятых — `serializeShortlist` пропускает только безопасные `id`.
+ */
+export function bookingQueryString(stay: DraftStay, roomId?: string | null, shortlist: readonly string[] = []): string {
   const params = new URLSearchParams();
   if (stay.checkIn && stay.checkOut) {
     params.set("checkIn", stay.checkIn);
@@ -143,7 +151,8 @@ export function bookingQueryString(stay: DraftStay, roomId?: string | null): str
   params.set("adults", String(stay.adults));
   params.set("children", String(stay.children));
   if (roomId) params.set("room", roomId);
-  return params.toString();
+  const picked = serializeShortlist(shortlist);
+  return picked ? `${params.toString()}&shortlist=${picked}` : params.toString();
 }
 
 // ───────────────────────── Производные величины ─────────────────────────

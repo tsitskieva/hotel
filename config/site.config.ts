@@ -574,6 +574,15 @@ export const siteConfig: SiteConfig = {
     // отель сообщает отдельно.
     searchNote:
       "Показываем варианты, предварительно свободные на выбранные даты · Оплата на сайте не требуется",
+    shortlist: {
+      add: "В подборку",
+      added: "В подборке",
+      removeHint: "Нажмите ещё раз, чтобы убрать из подборки",
+      count: ({ variantsLabel }) => `${variantsLabel} в подборке`,
+      proceed: "Перейти к бронированию",
+      empty: "Подборка пуста",
+      regionLabel: "Подборка номеров",
+    },
     help: {
       heading: "Не нашли подходящий вариант?",
       description:
@@ -1038,6 +1047,14 @@ export const siteConfig: SiteConfig = {
         notice: ({ roomName, guestsLabel }) => `Номер «${roomName}» убран вместе с гостями (${guestsLabel}).`,
         restore: "Вернуть",
         dismiss: "Скрыть",
+      },
+      shortlist: {
+        heading: "Ваша подборка",
+        othersHeading: "Другие категории",
+        withdrawn: ({ namesLabel, count }) =>
+          count === 1
+            ? `Категория ${namesLabel} из вашей подборки сейчас не принимает заявки.`
+            : `Категории ${namesLabel} из вашей подборки сейчас не принимают заявки.`,
       },
       actions: {
         toGuests: "Распределить гостей",

@@ -24,6 +24,12 @@ interface Props {
   initialStay: DraftStay;
   /** `room=<id>` из адреса, уже проверенный: категория есть в продаже */
   highlightRoomId: string | null;
+  /** Подборка из каталога — только категории в продаже; в `rooms` они уже стоят первыми */
+  shortlist: string[];
+  /** `shortlist=` как пришёл (разобранный): возвращается в адрес как есть, чтобы смена дат ничего не теряла */
+  shortlistParam: string[];
+  /** Названия категорий подборки, снятых с продажи: о них — короткое уведомление */
+  withdrawnShortlist: string[];
 }
 
 const flow = siteConfig.booking.flow;
@@ -33,7 +39,7 @@ const flow = siteConfig.booking.flow;
  * `lib/bookingDraft.ts`: живёт в этой странице, в адресе только даты и гости. Всё, что решает
  * «можно или нельзя», решает черновик; здесь — связка с наличием с сервера, адресом и фокусом.
  */
-export function BookingFlow({ rooms, initialStay, highlightRoomId }: Props) {
+export function BookingFlow({ rooms, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist }: Props) {
   const [draft, dispatch] = useReducer(draftReducer, initialStay, initialDraft);
   const { availability, retry } = useStayAvailability(draft.stay.checkIn, draft.stay.checkOut);
 
@@ -70,7 +76,7 @@ export function BookingFlow({ rooms, initialStay, highlightRoomId }: Props) {
     dispatch({ type: "setStay", stay });
     // Адрес следует за параметрами: перезагрузка и «скопировать ссылку» не теряют даты и гостей.
     // Без навигации Next — страница не перезапрашивается и черновик остаётся
-    window.history.replaceState(window.history.state, "", `/booking?${bookingQueryString(stay, highlightRoomId)}`);
+    window.history.replaceState(window.history.state, "", `/booking?${bookingQueryString(stay, highlightRoomId, shortlistParam)}`);
   }
 
   const onRooms = draft.step === "rooms";
@@ -99,7 +105,8 @@ export function BookingFlow({ rooms, initialStay, highlightRoomId }: Props) {
         </div>
 
         <div className="mt-6">
-          <StayBar stay={draft.stay} onApply={applyStay} />
+          {/* Пришли без дат (например, с подборкой из каталога) — сразу просим их выбрать */}
+          <StayBar stay={draft.stay} onApply={applyStay} initiallyOpen={!initialStay.checkIn || !initialStay.checkOut} />
         </div>
 
         {onRooms ? (
@@ -109,6 +116,8 @@ export function BookingFlow({ rooms, initialStay, highlightRoomId }: Props) {
             ctx={ctx}
             nights={nights}
             highlightRoomId={highlightRoomId}
+            shortlist={shortlist}
+            withdrawnShortlist={withdrawnShortlist}
             onAdd={(roomId) => dispatch({ type: "addRoom", roomId, ctx })}
             onRemove={(roomId) => dispatch({ type: "removeRoom", roomId })}
             onRestore={() => dispatch({ type: "restoreRoom", ctx })}

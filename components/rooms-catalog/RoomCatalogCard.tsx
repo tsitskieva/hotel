@@ -8,30 +8,27 @@ import {
   formatDateRange,
   formatPrice,
   guestsGenitiveLabel,
-  nightsWord,
+  nightsLabel,
 } from "@/components/booking/formatting";
-import { CheckIcon } from "@/components/rooms-catalog/CatalogIcons";
+import { CheckIcon, PlusIcon } from "@/components/rooms-catalog/CatalogIcons";
 import { RoomCard } from "@/components/room-card/RoomCard";
 import { RoomNearestDates } from "@/components/booking/NearestDates";
-import { isSelectable, type RoomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
+import type { RoomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
 import type { ResolvedRoom } from "@/types";
 
 interface Props {
   room: ResolvedRoom;
   status: RoomCatalogStatus;
-  selected: boolean;
+  /** Категория в подборке каталога (components/rooms-catalog/useRoomsShortlist.ts) */
+  shortlisted: boolean;
+  onToggleShortlist: () => void;
   /** Ссылка на страницу номера с сохранёнными датами и гостями */
   href: string;
   nights: number;
   guests: number;
   checkIn: string | null;
   checkOut: string | null;
-  onSelect: () => void;
-  /** Возврат к поисковой панели с открытым календарём: «Проверить даты», «Изменить даты» */
-  onEditDates: () => void;
-  /** «Изменить гостей» — к поисковой панели с открытым выбором гостей, не к календарю */
-  onEditGuests: () => void;
-  /** Выбраны предложенные даты этой категории: даты уже сменены, дальше — выбрать и её */
+  /** Выбраны предложенные даты этой категории: даты уже сменены */
   onDatesPicked: () => void;
   /** Оговорка «даты предварительные» уже стоит в общем сообщении над списком */
   nearestNoteShown?: boolean;
@@ -43,19 +40,21 @@ interface Props {
  * Карточка каталога /rooms: общее ядро RoomCard (фото, капсула, название, описание,
  * характеристики, удобства) и нижняя часть каталога — состояние доступности, цена и действия.
  * У занятой категории над ценой — ближайшие свободные даты.
+ *
+ * Своей кнопки бронирования у карточки нет (задача 11): единственное действие — переключатель
+ * подборки, а в /booking ведут общая форма сверху и панель подборки снизу. Подборка от дат
+ * не зависит: занятую на эти даты категорию тоже можно отметить — даты ещё поменяются.
  */
 export function RoomCatalogCard({
   room,
   status,
-  selected,
+  shortlisted,
+  onToggleShortlist,
   href,
   nights,
   guests,
   checkIn,
   checkOut,
-  onSelect,
-  onEditDates,
-  onEditGuests,
   onDatesPicked,
   nearestNoteShown = false,
   priority = false,
@@ -67,7 +66,9 @@ export function RoomCatalogCard({
     ? calculateTotal({ pricePerNight: room.pricePerNight, nights, guests, services: [] })
     : 0;
 
-  const selectable = isSelectable(status);
+  const shortlistTexts = siteConfig.roomsPage.shortlist;
+  // Снятой на глазах гостя категории нечего добавлять; уже отмеченную можно убрать
+  const canToggle = status !== "withdrawn" || shortlisted;
   const priceNote = siteConfig.booking.priceNote;
 
   return (
@@ -76,15 +77,7 @@ export function RoomCatalogCard({
       href={href}
       priority={priority}
       dimmed={status === "busy" || status === "withdrawn"}
-      className={selected ? "border-accent shadow-sm" : "border-black/8"}
-      aside={
-        selected && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-accent-deep">
-            <CheckIcon className="h-4 w-4" />
-            Выбрано
-          </span>
-        )
-      }
+      className={shortlisted ? "border-accent/60" : "border-black/8"}
     >
       {/* Занятой категории важнее ближайшие свободные даты */}
       {status === "busy" && (
@@ -123,15 +116,16 @@ export function RoomCatalogCard({
               </>
             ) : hasStay ? (
               /* Даты известны — на первом месте итог за поездку: гостю важна полная
-                 сумма, а не абстрактная цена за ночь. */
+                 сумма, а не абстрактная цена за ночь. «за N ночей» — в той же строке по базовой
+                 линии суммы; не помещается — переносится целиком, а не одним словом. */
               <>
-                <p className="text-2xl font-semibold tabular-nums leading-none">
-                  {formatPrice(stayTotal)}
+                <p className="flex flex-wrap items-baseline justify-end gap-x-1.5 leading-none">
+                  <span className="text-2xl font-semibold tabular-nums">{formatPrice(stayTotal)}</span>
+                  <span className="whitespace-nowrap text-sm font-normal opacity-65">
+                    за {nightsLabel(nights)}
+                  </span>
                 </p>
-                <p className="mt-1 text-xs opacity-65">
-                  за {nights} {nightsWord(nights)}
-                </p>
-                <p className="mt-0.5 text-xs opacity-55">
+                <p className="mt-1.5 text-xs opacity-55">
                   {formatPrice(room.pricePerNight)} / ночь
                 </p>
               </>
@@ -149,25 +143,27 @@ export function RoomCatalogCard({
             )}
           </div>
 
-          {status === "checking" ? (
-            <Button disabled className="w-full @sm:w-auto shrink-0 cursor-wait">
-              Проверяем…
-            </Button>
-          ) : selectable ? (
-            <Button onClick={onSelect} className="w-full @sm:w-auto shrink-0">
-              Выбрать номер
-            </Button>
-          ) : status === "withdrawn" ? null : (
+          {canToggle && (
             <Button
-              onClick={status === "capacity" ? onEditGuests : onEditDates}
-              variant={status === "idle" ? "accent" : "outline"}
-              className="w-full @sm:w-auto shrink-0"
+              variant="outline"
+              aria-pressed={shortlisted}
+              title={shortlisted ? shortlistTexts.removeHint : undefined}
+              onClick={onToggleShortlist}
+              // Выбранное — заливка, рамка и галочка; подпись основным цветом: акцентом мелкий текст не красим
+              // (контраст). При наведении темнеет рамка, а заливка не светлеет до вида невыбранной
+              className={`w-full @sm:w-auto shrink-0 ${
+                shortlisted ? "border-accent bg-accent-soft text-foreground hover:border-accent-deep hover:bg-accent-soft" : ""
+              }`}
             >
-              {status === "idle"
-                ? siteConfig.booking.cta.checkDates
-                : status === "busy"
-                  ? siteConfig.booking.cta.changeDates
-                  : siteConfig.booking.cta.changeGuests}
+              {shortlisted ? (
+                <CheckIcon className="h-4 w-4 shrink-0 text-accent-deep" />
+              ) : (
+                <PlusIcon className="h-4 w-4 shrink-0" />
+              )}
+              <span>
+                {shortlisted ? shortlistTexts.added : shortlistTexts.add}
+                <span className="sr-only"> «{room.name}»</span>
+              </span>
             </Button>
           )}
         </div>

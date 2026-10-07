@@ -23,6 +23,8 @@ export const daysWord = (n: number) => plural(n, "день", "дня", "дней
 export const placesWord = (n: number) => plural(n, "место", "места", "мест");
 /** «1 номер», «3 номера», «5 номеров» — заявка на несколько номеров (задача 11) */
 export const roomsWord = (n: number) => plural(n, "номер", "номера", "номеров");
+/** «1 вариант», «3 варианта», «5 вариантов» — подборка категорий в каталоге */
+export const variantsWord = (n: number) => plural(n, "вариант", "варианта", "вариантов");
 
 /** «30 дней», «1 день» */
 export function daysLabel(n: number): string {

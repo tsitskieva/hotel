@@ -19,6 +19,13 @@ import {
   type DraftState,
   type DraftStay,
 } from "@/lib/bookingDraft";
+import {
+  MAX_SHORTLIST,
+  orderByShortlist,
+  parseShortlist,
+  serializeShortlist,
+  toggleShortlist,
+} from "@/lib/roomsShortlist";
 
 /**
  * Проверка правил черновика заявки на странице `/booking` (задача 11, этап 4а): модуль
@@ -29,7 +36,8 @@ import {
  * Каждая клетка называет правило из плана: нет автоподбора; «+» блокируется всегда с причиной;
  * предел 5 номеров и свободный остаток; вместимость и «не хватает мест»; взрослый в каждом
  * номере; один номер заполняется сам; убранный номер с гостями не теряется молча; смена дат и
- * гостей ничего не переписывает, а несовпадение называется; адрес читается строго.
+ * гостей ничего не переписывает, а несовпадение называется; адрес читается строго; подборка
+ * из каталога переживает адрес и не трогает счётчики.
  * Любой провал — код 1.
  */
 
@@ -50,6 +58,11 @@ function ctxOf(availability: DraftAvailability, maxRooms = 5): DraftContext {
 }
 
 const FREE = ready({ standard: 5, panorama: 3, lux: 2 });
+
+/** Одинаковые списки строк — по порядку */
+function same(actual: readonly string[], expected: readonly string[]): boolean {
+  return actual.length === expected.length && actual.every((value, index) => value === expected[index]);
+}
 
 let failures = 0;
 let total = 0;
@@ -346,6 +359,69 @@ const ids = (state: DraftState) => state.rooms.map((room) => room.roomId);
   const query = bookingQueryString(full.stay, full.roomId);
   check("адрес собирается обратно", query === "checkIn=2026-11-10&checkOut=2026-11-13&adults=3&children=2&room=lux", query);
   check("без дат в адресе только гости", bookingQueryString({ ...STAY, checkIn: null, checkOut: null }) === "adults=2&children=0");
+}
+
+// ── 11. Подборка из каталога ────────────────────────────────────────────────────────────────
+
+{
+  check("подборка читается по порядку", same(parseShortlist("suite,standard"), ["suite", "standard"]));
+  check("пробелы по краям срезаются", same(parseShortlist(" suite , standard "), ["suite", "standard"]));
+  check("повторы убираются", same(parseShortlist("lux,lux,standard,lux"), ["lux", "standard"]));
+  check("пустые части пропускаются", same(parseShortlist(",lux,,"), ["lux"]));
+  check("чужие символы — мимо", same(parseShortlist("lux,<script>,a b,стандарт,room_ab12"), ["lux", "room_ab12"]));
+  check("id длиннее 64 — мимо", same(parseShortlist(`${"x".repeat(65)},lux`), ["lux"]));
+  check("id ровно 64 — принят", parseShortlist("x".repeat(64)).length === 1);
+  const many = Array.from({ length: 80 }, (_, i) => `c${i}`).join(",");
+  check(`больше ${MAX_SHORTLIST} — обрезается`, parseShortlist(many).length === MAX_SHORTLIST);
+  check("пусто и null — пустая подборка", parseShortlist("").length === 0 && parseShortlist(null).length === 0);
+
+  const fromUrl = parseBookingQuery({ shortlist: "lux,standard", room: "panorama" });
+  check("адрес: подборка и room рядом", same(fromUrl.shortlist, ["lux", "standard"]) && fromUrl.roomId === "panorama", fromUrl);
+  check("адрес: повторный параметр — первое значение", same(parseBookingQuery({ shortlist: ["lux", "standard"] }).shortlist, ["lux"]));
+  check("адрес: без подборки — пусто", parseBookingQuery({}).shortlist.length === 0);
+  check("адрес: только мусор — пусто", parseBookingQuery({ shortlist: "%%%" }).shortlist.length === 0);
+
+  const query = bookingQueryString(STAY, "panorama", ["lux", "standard"]);
+  check(
+    "адрес собирается с подборкой, запятая не кодируется",
+    query === "checkIn=2026-11-10&checkOut=2026-11-13&adults=2&children=0&room=panorama&shortlist=lux,standard",
+    query
+  );
+  const back = parseBookingQuery(Object.fromEntries(new URLSearchParams(query)));
+  check("подборка переживает адрес туда и обратно", same(back.shortlist, ["lux", "standard"]) && back.stay.checkIn === STAY.checkIn, back);
+  const noDates = bookingQueryString({ ...STAY, checkIn: null, checkOut: null }, null, ["lux"]);
+  check("без дат: гости и подборка", noDates === "adults=2&children=0&shortlist=lux", noDates);
+  check("пустая подборка параметра не даёт", !bookingQueryString(STAY, null, []).includes("shortlist"));
+  check("мусор в подборке в адрес не попадает", bookingQueryString(STAY, null, ["a&b=c", "lux"]).endsWith("&shortlist=lux"));
+  check("serialize повторяет правило чтения", serializeShortlist(["lux", "lux", "bad id", "standard"]) === "lux,standard");
+
+  check("toggle: добавляет в конец", same(toggleShortlist(["lux"], "standard"), ["lux", "standard"]));
+  check("toggle: повторное нажатие убирает", same(toggleShortlist(["lux", "standard"], "lux"), ["standard"]));
+  check("toggle: последний убран — пусто", toggleShortlist(["lux"], "lux").length === 0);
+  check("toggle: плохой id не добавляется", same(toggleShortlist(["lux"], "a b"), ["lux"]));
+  const full = Array.from({ length: MAX_SHORTLIST }, (_, i) => `c${i}`);
+  check("toggle: технический предел", toggleShortlist(full, "lux").length === MAX_SHORTLIST);
+
+  const catalog = CATEGORIES.map((category) => ({ id: category.id }));
+  check(
+    "порядок: подборка первой, в порядке каталога, а не добавления",
+    same(orderByShortlist(catalog, ["lux", "standard"]).map((room) => room.id), ["standard", "lux", "panorama"])
+  );
+  check("порядок: неизвестный id ничего не меняет", same(orderByShortlist(catalog, ["ghost"]).map((room) => room.id), ["standard", "panorama", "lux"]));
+  check("порядок: пустая подборка — каталог как есть", same(orderByShortlist(catalog, []).map((room) => room.id), ["standard", "panorama", "lux"]));
+  const recommended = [catalog[1], catalog[2], catalog[0]];
+  check(
+    "порядок: подборка — в каноническом порядке, остальные — как были",
+    same(orderByShortlist(catalog, ["standard", "lux"], recommended).map((room) => room.id), ["lux", "standard", "panorama"])
+  );
+  check(
+    "порядок: канонический не зависит от порядка кликов",
+    same(orderByShortlist(catalog, ["standard", "lux"], recommended).map((room) => room.id), orderByShortlist(catalog, ["lux", "standard"], recommended).map((room) => room.id))
+  );
+
+  // Подборка — только порядок показа: черновик на ней начинается пустым, счётчики 0
+  const draft = initialDraft(parseBookingQuery({ shortlist: "lux,standard" }).stay);
+  check("подборка не добавляет номеров в черновик", draft.rooms.length === 0);
 }
 
 console.log(failures === 0 ? `Правила черновика: все ${total} проверок прошли.` : `Провалов: ${failures} из ${total}.`);

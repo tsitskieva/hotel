@@ -32,8 +32,11 @@ export function BookingUrlWriter() {
     }
 
     const query = params.toString();
+    // Состояние записи истории передаём как есть, а не null: первый вызов идёт на монтировании,
+    // раньше, чем Next подменяет replaceState и сам переносит своё состояние (__NA), — null стирал
+    // его, и «Назад» на эту запись (из /booking, со страницы номера) менял адрес, но не страницу
     window.history.replaceState(
-      null,
+      window.history.state,
       "",
       `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
     );

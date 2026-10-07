@@ -316,6 +316,29 @@ export interface RoomsPageSection {
   trustItems: RoomsPageTrustItem[];
   /** Строка под поисковой панелью — короткое подтверждение того, как работает поиск */
   searchNote: string;
+  /**
+   * Подборка категорий (задача 11): «эти варианты мне интересны», не выбор номеров. Кнопка на
+   * карточке — один переключатель, нижняя панель — счётчик и переход на `/booking`.
+   */
+  shortlist: {
+    /**
+     * Подпись кнопки, пока категории нет в подборке. Значки «+» и «✓» рисует код; скринридер
+     * слышит подпись с названием категории и состояние aria-pressed
+     */
+    add: string;
+    /** Подпись той же кнопки, когда категория в подборке; повторное нажатие убирает */
+    added: string;
+    /** Подсказка при наведении на выбранную кнопку */
+    removeHint: string;
+    /** «3 варианта в подборке»; `variantsLabel` уже просклонён */
+    count: (parts: { variantsLabel: string }) => string;
+    /** Для скринридера: убрана последняя категория и панель исчезла */
+    empty: string;
+    /** Кнопка панели */
+    proceed: string;
+    /** Подпись области панели для скринридера */
+    regionLabel: string;
+  };
   /** Сервисный блок перед футером — для нестандартных запросов (группы, семьи, несколько номеров) */
   help: HelpBlock;
 }
@@ -839,6 +862,15 @@ export interface SiteConfig {
         notice: (parts: { roomName: string; guestsLabel: string }) => string;
         restore: string;
         dismiss: string;
+      };
+      /** Подборка из каталога `/rooms`: идёт первой отдельной группой, счётчики не трогает */
+      shortlist: {
+        /** Подзаголовок группы подборки */
+        heading: string;
+        /** Подзаголовок остальных категорий — только когда есть обе группы */
+        othersHeading: string;
+        /** Категории подборки сняты с продажи: `namesLabel` — «„Люкс“» или «„Люкс“, „Стандарт“» */
+        withdrawn: (parts: { namesLabel: string; count: number }) => string;
       };
       actions: {
         toGuests: string;
