@@ -39,6 +39,14 @@ function serviceQuantity(unit: ServiceUnit, nights: number, guests: number): num
 }
 
 /**
+ * Стоимость проживания в номере: цена за ночь × ночи. Единственное место этой арифметики —
+ * её используют строка номера в разбивке ниже и `calculateRoomTotal`.
+ */
+function roomAmount(pricePerNight: number, nights: number): number {
+  return pricePerNight * nights;
+}
+
+/**
  * Построчный расчёт для итоговой зоны виджета.
  * calculateTotal суммирует ровно эти строки, поэтому показанная гостю разбивка
  * не может разойтись с итогом.
@@ -55,7 +63,7 @@ export function calculateBreakdown({
       serviceId: null,
       quantity: nights,
       unitPrice: pricePerNight,
-      amount: pricePerNight * nights,
+      amount: roomAmount(pricePerNight, nights),
     },
   ];
 
@@ -80,6 +88,16 @@ export function calculateBreakdown({
  */
 export function calculateTotal(input: PricingInput): number {
   return calculateBreakdown(input).reduce((sum, line) => sum + line.amount, 0);
+}
+
+/**
+ * Стоимость проживания в номере без услуг. От числа гостей не зависит (гости влияют только на
+ * услуги «за человека»), поэтому годится там, где состав гостей неизвестен: подборка по датам,
+ * ближайшие свободные даты, карточка категории. Это тот же расчёт, что строка номера в
+ * `calculateBreakdown`, а не второй.
+ */
+export function calculateRoomTotal({ pricePerNight, nights }: Pick<PricingInput, "pricePerNight" | "nights">): number {
+  return roomAmount(pricePerNight, nights);
 }
 
 /**

@@ -10,7 +10,7 @@ import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
 export function Hero() {
   const heroRef = useRef<HTMLElement>(null);
   const prefersReducedMotion = useReducedMotion();
-  const { checkIn, checkOut, adults, children, setStep, goToBooking } = useBooking();
+  const { checkIn, checkOut, party, setStep, goToBooking } = useBooking();
 
   /* Даты остаются в адресе, чтобы ссылкой на подобранные даты можно было
      поделиться. replaceState вместо router — состояние уже в провайдере,
@@ -19,8 +19,14 @@ export function Hero() {
     const params = new URLSearchParams(window.location.search);
     if (checkIn) params.set("checkIn", checkIn);
     if (checkOut) params.set("checkOut", checkOut);
-    params.set("adults", String(adults));
-    params.set("children", String(children));
+    // Гости — только если гость их выбрал; иначе в адресе одни даты
+    if (party) {
+      params.set("adults", String(party.adults));
+      params.set("children", String(party.children));
+    } else {
+      params.delete("adults");
+      params.delete("children");
+    }
     window.history.replaceState(null, "", `${window.location.pathname}?${params}#booking`);
   }
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });

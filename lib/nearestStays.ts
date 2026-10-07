@@ -3,7 +3,7 @@ import { stayBlocker } from "@/lib/bookingQuote";
 import { bookingWindow } from "@/lib/availability";
 import { shiftDays } from "@/lib/dates";
 import { getBookedRanges } from "@/lib/db/bookings";
-import { calculateTotal, nightsBetween } from "@/lib/pricing";
+import { calculateRoomTotal, nightsBetween } from "@/lib/pricing";
 import { getActiveRooms } from "@/lib/rooms";
 import type { DateRange, ResolvedRoom } from "@/types";
 
@@ -70,7 +70,8 @@ export function findNearestStays({
 }: {
   checkIn: string;
   checkOut: string;
-  guests: number;
+  /** Состав гостей; `null` — неизвестен: вместимость не проверяется, ищем по датам и занятости */
+  guests: number | null;
   /** Только эта категория — иначе все в продаже */
   roomId?: string;
   now?: Date;
@@ -125,9 +126,7 @@ export function findNearestStays({
       const free = rooms.filter((room) => fits(room, stay));
       if (free.length === 0) continue;
       const fromTotal = Math.min(
-        ...free.map((room) =>
-          calculateTotal({ pricePerNight: room.pricePerNight, nights, guests, services: [] })
-        )
+        ...free.map((room) => calculateRoomTotal({ pricePerNight: room.pricePerNight, nights }))
       );
       anyRoom.push({ ...stay, fromTotal });
     }

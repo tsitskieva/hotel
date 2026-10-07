@@ -1,3 +1,5 @@
+import type { Party } from "@/lib/bookingDraft";
+
 /** Параметры поиска в адресе — их несут ссылки между главной, каталогом и страницами номеров */
 export const STAY_PARAM_KEYS = ["checkIn", "checkOut", "adults", "children"] as const;
 
@@ -18,26 +20,29 @@ export function currentStayQuery(): string {
 export interface StayParams {
   checkIn: string | null;
   checkOut: string | null;
-  adults: number;
-  children: number;
+  /** Состав гостей, если гость его выбрал; без него в ссылке только даты */
+  party?: Party | null;
 }
 
 /**
- * Даты и гости в виде query-строки — общий формат для ссылок между главной, каталогом
- * и страницами номеров. Его же читает BookingUrlSync в BookingProvider, поэтому переход
- * по такой ссылке восстанавливает поиск и сразу запускает проверку занятости.
+ * Даты (и состав гостей, если он выбран) в виде query-строки — общий формат для ссылок между
+ * главной, каталогом и страницами номеров. Его же читает BookingUrlSync в BookingProvider, поэтому
+ * переход по такой ссылке восстанавливает поиск и сразу запускает проверку занятости.
  *
  * Без полной пары дат параметров нет вовсе: одно число гостей не описывает поиск,
- * а «половина» дат сделала бы ссылку неисполнимой.
+ * а «половина» дат сделала бы ссылку неисполнимой. Гости в ссылку попадают только из явного
+ * выбора: поиск по датам не обрастает `adults=1&children=0`.
  */
-export function stayQuery({ checkIn, checkOut, adults, children }: StayParams): string {
+export function stayQuery({ checkIn, checkOut, party }: StayParams): string {
   if (!checkIn || !checkOut) return "";
 
   const params = new URLSearchParams();
   params.set("checkIn", checkIn);
   params.set("checkOut", checkOut);
-  params.set("adults", String(adults));
-  params.set("children", String(children));
+  if (party) {
+    params.set("adults", String(party.adults));
+    params.set("children", String(party.children));
+  }
   return params.toString();
 }
 

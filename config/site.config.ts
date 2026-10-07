@@ -978,12 +978,15 @@ export const siteConfig: SiteConfig = {
         datesLabel: "Даты проживания",
         guestsLabel: "Гости",
         noDates: "Не выбраны",
+        // Состав гостей, пока гость его не указал: не «1 взрослый»
+        noGuests: "Не выбраны",
         edit: "Изменить параметры",
         apply: "Применить",
         cancel: "Отмена",
         adults: "Взрослые",
         children: "Дети",
         needBothDates: "Выберите дату заезда и дату выезда",
+        needGuests: "Укажите количество гостей",
         nights: ({ nightsLabel }) => nightsLabel,
       },
       availability: {
@@ -1024,6 +1027,9 @@ export const siteConfig: SiteConfig = {
       summary: {
         need: ({ guestsLabel }) => `Нужно разместить ${guestsLabel}`,
         pickRooms: "Выберите номера — подскажем, хватает ли мест.",
+        noGuests: "Укажите количество гостей, чтобы проверить вместимость выбранных номеров.",
+        // Причина, по которой нельзя перейти дальше, пока состав гостей не указан
+        noGuestsReason: "Укажите количество гостей",
         fits: ({ capacityLabel }) => `Все гости разместятся: вместимость до ${capacityLabel}`,
         short: ({ missingLabel }) => `Не хватает ${missingLabel} — добавьте ещё номер`,
         fewAdults: ({ adultsLabel, roomsLabel }) =>

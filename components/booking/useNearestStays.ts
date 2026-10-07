@@ -29,12 +29,13 @@ export function useNearestStays({
 }: {
   checkIn: string | null;
   checkOut: string | null;
-  guests: number;
+  /** Состав гостей; `null` — гость его не указывал: ищем по датам и занятости, без вместимости */
+  guests: number | null;
   needed: boolean;
   /** Меняется вместе с набором занятых категорий — тогда варианты ищутся заново */
   busyKey: string;
 }): NearestState {
-  const key = needed && checkIn && checkOut ? `${checkIn}|${checkOut}|${guests}|${busyKey}` : "";
+  const key = needed && checkIn && checkOut ? `${checkIn}|${checkOut}|${guests ?? ""}|${busyKey}` : "";
   const [resolved, setResolved] = useState<{ key: string; status: "ready" | "error"; data: NearestStaysResult } | null>(
     null
   );
@@ -43,7 +44,8 @@ export function useNearestStays({
     if (!key || !checkIn || !checkOut) return;
     const controller = new AbortController();
     let active = true;
-    const query = new URLSearchParams({ checkIn, checkOut, guests: String(guests) });
+    const query = new URLSearchParams({ checkIn, checkOut });
+    if (guests !== null) query.set("guests", String(guests));
 
     fetch(`/api/availability/nearest?${query}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("nearest_request_failed"))))

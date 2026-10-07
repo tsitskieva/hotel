@@ -513,14 +513,15 @@ export const stayAvailabilityQuerySchema = z.object({ checkIn: dateString, check
 
 /**
  * Запрос ближайших свободных дат (GET /api/availability/nearest). Браузер присылает только
- * даты, число гостей и, если нужно, категорию — всё остальное считает сервер. Предел гостей тот
- * же, что у заявки; срок проверяет ручка тем же MAX_STAY_NIGHTS, что и quoteStay.
+ * даты, число гостей (если гость его указал) и, если нужно, категорию — всё остальное считает
+ * сервер. Нет `guests` — состав неизвестен, вместимость не проверяется. Предел гостей тот же,
+ * что у заявки; срок проверяет ручка тем же MAX_STAY_NIGHTS, что и quoteStay.
  */
 export const nearestStaysQuerySchema = z
   .object({
     checkIn: dateString,
     checkOut: dateString,
-    guests: z.coerce.number().int().min(1).max(50),
+    guests: z.coerce.number().int().min(1).max(50).optional(),
     roomId: z.string().min(1).max(64).optional(),
   })
   .refine((query) => query.checkIn < query.checkOut, { message: "Выезд должен быть позже заезда", path: ["checkOut"] });

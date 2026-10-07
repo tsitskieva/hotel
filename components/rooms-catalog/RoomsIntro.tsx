@@ -14,10 +14,10 @@ import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
  * карточки за пределы первого экрана.
  */
 export function RoomsIntro() {
-  const { checkIn, checkOut, adults, children } = useBooking();
+  const { checkIn, checkOut, party } = useBooking();
   const { roomsPage } = siteConfig;
 
-  const homeHref = withStay("/", { checkIn, checkOut, adults, children });
+  const homeHref = withStay("/", { checkIn, checkOut, party });
 
   return (
     <motion.div initial="hidden" animate="show">

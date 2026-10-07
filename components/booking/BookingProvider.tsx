@@ -19,6 +19,7 @@ import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
 import { formatDateRange } from "@/components/booking/formatting";
 import { hasStayDatesInSearch } from "@/components/booking/stayParams";
 import { siteConfig } from "@/config/site.config";
+import { makeParty, partyFromParams, type Party } from "@/lib/bookingDraft";
 import { nightsBetween } from "@/lib/pricing";
 import type { BookingMode } from "@/lib/bookingMode";
 
@@ -59,10 +60,22 @@ interface BookingContextValue {
   setDates: (checkIn: string | null, checkOut: string | null) => void;
   nights: number;
 
+  /**
+   * Состав гостей, который гость указал сам или принёс явно в адресе. `null` — не указывал: это не
+   * «1 взрослый». Всё новое читает его: ссылки, проверки вместимости, ближайшие даты.
+   */
+  party: Party | null;
+  setParty: (party: Party | null) => void;
+  /**
+   * LEGACY (старый `BookingWidget` и его части, до cleanup): значения полей формы, где без выбора
+   * показано «1 взрослый». Это подпись поля, а не выбор гостя — решения по ним принимать нельзя,
+   * новый код читает `party`.
+   */
   adults: number;
   children: number;
   setAdults: (value: number) => void;
   setChildren: (value: number) => void;
+  /** LEGACY, см. выше */
   guests: number;
 
   selectedRoomId: string | null;
@@ -130,12 +143,8 @@ interface BookingContextValue {
 
 const BookingContext = createContext<BookingContextValue | null>(null);
 
-function parseCount(value: string | null, fallback: number, min: number): number {
-  if (value === null) return fallback;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < min) return fallback;
-  return parsed;
-}
+/** Что показывает поле «Гости» старой формы, пока гость ничего не выбрал: подпись, а не выбор */
+const LEGACY_FORM_ADULTS = 1;
 
 /**
  * Подстановка данных из ссылки вида
@@ -148,7 +157,7 @@ function parseCount(value: string | null, fallback: number, min: number): number
 function BookingUrlSync() {
   const searchParams = useSearchParams();
   const { rooms } = useCatalog();
-  const { setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom } = useBooking();
+  const { setDates, setParty, setSelectedRoomId, setStep, lockRoom } = useBooking();
   const applied = useRef(false);
 
   useEffect(() => {
@@ -166,18 +175,16 @@ function BookingUrlSync() {
       setSelectedRoomId(room);
     }
 
+    // Гости — только явно переданные: нет `adults` в адресе — состава нет, а не один взрослый.
     // guests — формат прежних ссылок из hero-панели, до разделения на взрослых и детей
-    const legacyGuests = searchParams.get("guests");
-    const adults = parseCount(searchParams.get("adults"), parseCount(legacyGuests, 1, 1), 1);
-    const children = parseCount(searchParams.get("children"), 0, 0);
-    setAdults(adults);
-    setChildren(children);
+    const party = partyFromParams(searchParams.get("adults") ?? searchParams.get("guests"), searchParams.get("children"));
+    if (party) setParty(party);
 
     if (datesValid && checkIn && checkOut) {
       setDates(checkIn, checkOut);
       setStep("rooms");
     }
-  }, [searchParams, setDates, setAdults, setChildren, setSelectedRoomId, setStep, lockRoom, rooms]);
+  }, [searchParams, setDates, setParty, setSelectedRoomId, setStep, lockRoom, rooms]);
 
   return null;
 }
@@ -197,8 +204,7 @@ export function BookingProvider({
 }) {
   const [checkIn, setCheckIn] = useState<string | null>(null);
   const [checkOut, setCheckOut] = useState<string | null>(null);
-  const [adults, setAdults] = useState(1);
-  const [childrenCount, setChildrenCount] = useState(0);
+  const [party, setParty] = useState<Party | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(initialRoomId);
   const [upsellIds, setUpsellIds] = useState<string[]>([]);
   const [guestName, setGuestName] = useState("");
@@ -223,16 +229,26 @@ export function BookingProvider({
   // Другие даты имеют смысл, когда что-то занято по датам; группе больше вместимости любого
   // номера они не помогут — у неё свой блок
   const onSaleCapacity = maxRoomCapacity(roomsOnSale(rooms, availability));
+  // Состава нет — ближайшие даты ищутся только по датам и занятости (без вместимости)
+  const guestCount = party ? party.adults + party.children : null;
   const nearest = useNearestStays({
     checkIn,
     checkOut,
-    guests: adults + childrenCount,
+    guests: guestCount,
     needed:
       availability.status === "ready" &&
       availability.unavailableRoomIds.length > 0 &&
-      adults + childrenCount <= onSaleCapacity,
+      (guestCount === null || guestCount <= onSaleCapacity),
     busyKey: availability.unavailableRoomIds.join(","),
   });
+
+  // LEGACY-сеттеры старой формы: гость двигает счётчик, видя «1 взрослый» в поле, — это и есть выбор
+  const setAdults = useCallback((value: number) => {
+    setParty((current) => makeParty(value, current?.children ?? 0) ?? current);
+  }, []);
+  const setChildrenCount = useCallback((value: number) => {
+    setParty((current) => makeParty(current?.adults ?? LEGACY_FORM_ADULTS, value) ?? current);
+  }, []);
 
   const setDates = useCallback((nextCheckIn: string | null, nextCheckOut: string | null) => {
     setCheckIn(nextCheckIn);
@@ -297,8 +313,7 @@ export function BookingProvider({
   const resetBooking = useCallback(() => {
     setResult(null);
     setDates(null, null);
-    setAdults(1);
-    setChildrenCount(0);
+    setParty(null);
     setUpsellIds([]);
     setGuestName("");
     setContact("");
@@ -308,6 +323,8 @@ export function BookingProvider({
     setStep(initialStep);
   }, [initialStep, setDates]);
 
+  const adults = party?.adults ?? LEGACY_FORM_ADULTS;
+  const childrenCount = party?.children ?? 0;
   const guests = adults + childrenCount;
   const nights = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : 0;
 
@@ -317,6 +334,8 @@ export function BookingProvider({
       checkOut,
       setDates,
       nights,
+      party,
+      setParty,
       adults,
       children: childrenCount,
       setAdults,
@@ -359,6 +378,9 @@ export function BookingProvider({
       checkOut,
       setDates,
       nights,
+      party,
+      setAdults,
+      setChildrenCount,
       adults,
       childrenCount,
       guests,

@@ -148,7 +148,7 @@ export function sortRooms<T extends ResolvedRoom>(rooms: T[], sort: CatalogSort,
  *  checking  — проверка идёт
  *  unchecked — проверить не удалось; отель подтвердит даты при обработке заявки
  *  withdrawn — сняли с продажи, пока гость был на странице
- *  capacity  — не вмещает выбранное число гостей
+ *  capacity  — не вмещает выбранное число гостей (без состава гостей не бывает)
  *  busy      — занят на выбранные даты
  *  available — свободен и подходит
  *
@@ -166,7 +166,7 @@ export type RoomCatalogStatus =
 
 export function roomCatalogStatus(
   room: ResolvedRoom,
-  { availability, hasDates, guests }: { availability: AvailabilityState; hasDates: boolean; guests: number }
+  { availability, hasDates, guests }: { availability: AvailabilityState; hasDates: boolean; guests: number | null }
 ): RoomCatalogStatus {
   const reason = roomBlockReason(room, { availability, guests });
   if (reason === "withdrawn" || reason === "capacity") return reason;

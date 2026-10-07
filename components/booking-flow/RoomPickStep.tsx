@@ -31,7 +31,7 @@ import {
   type DraftContext,
   type DraftState,
 } from "@/lib/bookingDraft";
-import { calculateTotal } from "@/lib/pricing";
+import { calculateRoomTotal } from "@/lib/pricing";
 import { roomCardCapsule } from "@/lib/roomCardSpecs";
 
 interface Props {
@@ -84,26 +84,33 @@ function SelectionSummary({ state, ctx }: { state: DraftState; ctx: DraftContext
   const summary = capacitySummary(state, ctx);
   const texts = flow.summary;
   const issues = roomsIssues(state, ctx);
-  const needLabel = guestsGenitiveLabel(summary.need);
+  // Состав не выбран (`need` — `null`) — вместимость не сравнивается ни с чем: ни «хватает», ни «не хватает»
+  const needLabel = summary.need === null ? null : guestsGenitiveLabel(summary.need);
   const tooBig = exceedsOnlineLimit(ctx, summary.need);
   const ready = ctx.availability.status === "ready";
-  const short = summary.rooms > 0 && summary.missing > 0;
+  const short = summary.rooms > 0 && summary.missing !== null && summary.missing > 0;
   const fits = summary.rooms > 0 && summary.missing === 0;
   const fewAdults = issues.find((issue) => issue.code === "few_adults");
   const tooMany = issues.find((issue) => issue.code === "too_many_rooms");
 
   return (
     <div role="status" className="mt-6 rounded-2xl border border-black/8 bg-card px-5 py-4 md:px-6">
-      <p className="text-base font-semibold">{texts.need({ guestsLabel: needLabel })}</p>
-      <p className={`mt-1 text-sm ${short ? "font-medium text-red-700" : "text-foreground/75"}`}>
-        {fits
-          ? texts.fits({ capacityLabel: guestsGenitiveLabel(summary.capacity) })
-          : short
-            ? texts.short({ missingLabel: `${summary.missing} ${placesWord(summary.missing)}` })
-            : texts.pickRooms}
-      </p>
+      {needLabel === null ? (
+        <p className="text-base font-semibold">{texts.noGuests}</p>
+      ) : (
+        <>
+          <p className="text-base font-semibold">{texts.need({ guestsLabel: needLabel })}</p>
+          <p className={`mt-1 text-sm ${short ? "font-medium text-red-700" : "text-foreground/75"}`}>
+            {fits
+              ? texts.fits({ capacityLabel: guestsGenitiveLabel(summary.capacity) })
+              : short && summary.missing !== null
+                ? texts.short({ missingLabel: `${summary.missing} ${placesWord(summary.missing)}` })
+                : texts.pickRooms}
+          </p>
+        </>
+      )}
 
-      {tooBig ? (
+      {tooBig && needLabel !== null ? (
         <p className={`mt-3 ${problemClass}`}>
           <HotelContactText
             text={texts.groupTooBig({ guestsLabel: needLabel, max: siteConfig.booking.maxRoomsPerRequest })}
@@ -153,7 +160,7 @@ function RoomCard({
   const overFree = free !== null && count > free;
   const reasonId = `booking-reason-${room.id}`;
   const noFree = free === 0;
-  const stayPrice = nights > 0 ? calculateTotal({ pricePerNight: room.pricePerNight, nights, guests: 1, services: [] }) : 0;
+  const stayPrice = nights > 0 ? calculateRoomTotal({ pricePerNight: room.pricePerNight, nights }) : 0;
 
   // Остаток на даты — тот же ответ наличия, что ограничивает «+»; 3 и больше — капсула владельца
   const capsule = roomCardCapsule(free, room.contextLabel, texts);
@@ -261,7 +268,7 @@ export function RoomPickStep({
     nights > 0
       ? state.rooms.reduce((sum, picked) => {
           const room = rooms.find((candidate) => candidate.id === picked.roomId);
-          return room ? sum + calculateTotal({ pricePerNight: room.pricePerNight, nights, guests: 1, services: [] }) : sum;
+          return room ? sum + calculateRoomTotal({ pricePerNight: room.pricePerNight, nights }) : sum;
         }, 0)
       : 0;
 
@@ -269,8 +276,9 @@ export function RoomPickStep({
     .map((room) => ({ room, count: countOf(state.rooms, room.id) }))
     .filter((entry) => entry.count > 0);
 
+  const needed = guestsNeeded(state.stay);
   const blockingText = issues.length > 0 ? roomsIssueText(issues[0], {
-        guestsNeededLabel: guestsGenitiveLabel(guestsNeeded(state.stay)),
+        guestsNeededLabel: needed === null ? undefined : guestsGenitiveLabel(needed),
         roomName: (id) => rooms.find((room) => room.id === id)?.name,
       }) : null;
 

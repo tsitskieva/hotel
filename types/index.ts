@@ -792,12 +792,16 @@ export interface SiteConfig {
         datesLabel: string;
         guestsLabel: string;
         noDates: string;
+        /** Состав гостей, пока гость его не указал */
+        noGuests: string;
         edit: string;
         apply: string;
         cancel: string;
         adults: string;
         children: string;
         needBothDates: string;
+        /** Дети без взрослого: состав не образуют */
+        needGuests: string;
         /** Подпись сводки: «3 ночи» */
         nights: (parts: { nightsLabel: string }) => string;
       };
@@ -843,6 +847,10 @@ export interface SiteConfig {
       summary: {
         need: (parts: { guestsLabel: string }) => string;
         pickRooms: string;
+        /** Сводка, пока состав гостей не указан */
+        noGuests: string;
+        /** Причина, по которой нельзя перейти дальше без состава гостей */
+        noGuestsReason: string;
         fits: (parts: { capacityLabel: string }) => string;
         short: (parts: { missingLabel: string }) => string;
         fewAdults: (parts: { adults: number; adultsLabel: string; roomsLabel: string }) => string;

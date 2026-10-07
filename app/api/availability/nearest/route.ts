@@ -7,7 +7,7 @@ import { nearestStaysQuerySchema } from "@/lib/validation";
 
 /**
  * Ближайшие свободные даты той же длины (lib/nearestStays.ts). Всё, что пришло из браузера,
- * проверяется здесь: даты, срок, число гостей, категория. Ответ — предварительное наличие,
+ * проверяется здесь: даты, срок, число гостей (необязательное), категория. Ответ — предварительное наличие,
  * как и у /api/availability; окончательно решает проверка при отправке заявки.
  */
 export async function GET(request: NextRequest) {
@@ -27,5 +27,5 @@ export async function GET(request: NextRequest) {
     if (!room.isActive) return NextResponse.json({ error: "room_inactive" }, { status: 404 });
   }
 
-  return NextResponse.json(findNearestStays({ checkIn, checkOut, guests, roomId }));
+  return NextResponse.json(findNearestStays({ checkIn, checkOut, guests: guests ?? null, roomId }));
 }

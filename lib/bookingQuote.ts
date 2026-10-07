@@ -62,12 +62,15 @@ export function stayDatesBlocker(
  * остальные проверки прошли, — а поиск ближайших дат передаёт уже прочитанные брони, чтобы не
  * ходить в базу за каждым вариантом.
  *
+ * `guests: null` — состав гостей неизвестен (поиск по датам, пока гость его не указал): вместимость
+ * не проверяется, остальное — как всегда. Заявка с сайта и из админки всегда передаёт число.
+ *
  * `need` — сколько номеров этой категории нужно заявке (задача 11). Отказ по занятости — если
  * в самую загруженную ночь свободно меньше; для одного номера это прежнее «свободно ноль».
  */
 export function stayBlocker(
   room: ResolvedRoom,
-  stay: Pick<StayRequest, "checkIn" | "checkOut" | "guests">,
+  stay: Pick<StayRequest, "checkIn" | "checkOut"> & { guests: number | null },
   bookedRanges: () => DateRange[],
   {
     notBefore,
@@ -80,7 +83,7 @@ export function stayBlocker(
 
   const dates = stayDatesBlocker(stay, { notBefore, notAfter });
   if (dates) return dates;
-  if (stay.guests > room.capacity) return "too_many_guests";
+  if (stay.guests !== null && stay.guests > room.capacity) return "too_many_guests";
 
   if (freeUnitsForStay(bookedRanges(), room.unitsCount, stay.checkIn, stay.checkOut) < need) {
     return "unavailable";

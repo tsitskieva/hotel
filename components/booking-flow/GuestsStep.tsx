@@ -32,6 +32,8 @@ const texts = flow.distribute;
 
 function guestBlockText(block: GuestAddBlock): string {
   switch (block.code) {
+    case "no_party":
+      return flow.summary.noGuestsReason;
     case "all_distributed":
       return block.kind === "adults" ? texts.allAdults : texts.allChildren;
     case "room_full":

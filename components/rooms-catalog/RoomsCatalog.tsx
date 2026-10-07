@@ -51,8 +51,7 @@ export function RoomsCatalog() {
     availability,
     retryAvailability,
     requestDateFocus,
-    adults,
-    children,
+    party,
   } = useBooking();
 
   const [filters, setFilters] = useState<CatalogFilters>(EMPTY_FILTERS);
@@ -116,7 +115,7 @@ export function RoomsCatalog() {
   const heading =
     outcome === "checking" ? "Проверяем доступность" : (outcomeHeading(outcome, guests) ?? "Все номера");
 
-  const stay = { checkIn, checkOut, adults, children };
+  const stay = { checkIn, checkOut, party };
 
   /* Один адрес для обоих входов в /booking — верхней формы и панели подборки: даты и гости из
      общего BookingProvider, подборка из useRoomsShortlist. Без дат тоже можно — /booking сам

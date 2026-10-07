@@ -139,6 +139,7 @@ export function DateCheckPanel({
     checkOut,
     setDates,
     nights,
+    party,
     adults,
     children,
     setAdults,
@@ -344,8 +345,7 @@ export function DateCheckPanel({
             checkIn={checkIn as string}
             checkOut={checkOut as string}
             nights={nights}
-            adults={adults}
-            childrenCount={children}
+            party={party}
             className="min-w-0 truncate text-sm"
           />
           <button

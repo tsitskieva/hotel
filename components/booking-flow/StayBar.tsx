@@ -6,13 +6,28 @@ import { StayCalendar } from "@/components/booking/StayCalendar";
 import { formatDateRange, guestsLabelFull, nightsLabel } from "@/components/booking/formatting";
 import { QuantityStepper } from "@/components/booking-flow/QuantityStepper";
 import { MAX_STAY_NIGHTS, bookingWindow } from "@/lib/availability";
-import { MAX_GUESTS_OF_KIND, type DraftStay } from "@/lib/bookingDraft";
+import { MAX_GUESTS_OF_KIND, makeParty, type DraftStay } from "@/lib/bookingDraft";
 import { nightsBetween } from "@/lib/pricing";
 import type { StayCalendarRules } from "@/lib/stayCalendar";
 
 /** Клетка календаря по умолчанию и то, что в колонке занимает не клетки: поля и рамка карточки */
 const DEFAULT_CELL = 42;
 const CARD_CHROME = 34;
+
+/**
+ * Правка во временной копии: даты и счётчики гостей. Счётчики стартуют с 0, пока состав не
+ * выбран, — «0 взрослых» не превращается в 1, а правка одних дат состав не создаёт.
+ */
+interface StayEdit {
+  checkIn: string | null;
+  checkOut: string | null;
+  adults: number;
+  children: number;
+}
+
+function editOf(stay: DraftStay): StayEdit {
+  return { checkIn: stay.checkIn, checkOut: stay.checkOut, adults: stay.party?.adults ?? 0, children: stay.party?.children ?? 0 };
+}
 
 interface Props {
   stay: DraftStay;
@@ -31,8 +46,9 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
   const texts = siteConfig.booking.flow.stay;
   const panelId = useId();
   const [open, setOpen] = useState(initiallyOpen);
-  const [edit, setEdit] = useState<DraftStay>(stay);
+  const [edit, setEdit] = useState<StayEdit>(() => editOf(stay));
   const [showError, setShowError] = useState(false);
+  const [showGuestsError, setShowGuestsError] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const calendarRef = useRef<HTMLDivElement>(null);
   const [cell, setCell] = useState(DEFAULT_CELL);
@@ -51,8 +67,9 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
   const nights = stay.checkIn && stay.checkOut ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
 
   function openEditor() {
-    setEdit(stay);
+    setEdit(editOf(stay));
     setShowError(false);
+    setShowGuestsError(false);
     setOpen(true);
   }
 
@@ -67,7 +84,12 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
       setShowError(true);
       return;
     }
-    onApply(edit);
+    // Дети без взрослого состава не образуют; пустой выбор (0 и 0) — состав не выбран, и это нормально
+    if (edit.adults < 1 && edit.children > 0) {
+      setShowGuestsError(true);
+      return;
+    }
+    onApply({ checkIn: edit.checkIn, checkOut: edit.checkOut, party: makeParty(edit.adults, edit.children) });
     close();
   }
 
@@ -96,7 +118,7 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
           </div>
           <div className="min-w-0">
             <p className="text-xs text-foreground/65">{texts.guestsLabel}</p>
-            <p className="mt-0.5 text-lg font-semibold leading-snug">{guestsLabelFull(stay.adults, stay.children)}</p>
+            <p className="mt-0.5 text-lg font-semibold leading-snug">{stay.party ? guestsLabelFull(stay.party.adults, stay.party.children) : texts.noGuests}</p>
           </div>
         </div>
         <button
@@ -130,7 +152,6 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
 
           <div className="mt-5 grid gap-5 sm:grid-cols-2">
             {(["adults", "children"] as const).map((kind) => {
-              const min = kind === "adults" ? 1 : 0;
               const label = texts[kind];
               return (
                 <div key={kind} className="flex items-center justify-between gap-4 rounded-xl bg-background px-4 py-3">
@@ -140,10 +161,16 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
                     groupLabel={label}
                     decreaseLabel={`Уменьшить: ${label}`}
                     increaseLabel={`Увеличить: ${label}`}
-                    canDecrease={edit[kind] > min}
+                    canDecrease={edit[kind] > 0}
                     blocked={edit[kind] >= MAX_GUESTS_OF_KIND}
-                    onDecrease={() => setEdit((current) => ({ ...current, [kind]: Math.max(min, current[kind] - 1) }))}
-                    onIncrease={() => setEdit((current) => ({ ...current, [kind]: Math.min(MAX_GUESTS_OF_KIND, current[kind] + 1) }))}
+                    onDecrease={() => {
+                      setShowGuestsError(false);
+                      setEdit((current) => ({ ...current, [kind]: Math.max(0, current[kind] - 1) }));
+                    }}
+                    onIncrease={() => {
+                      setShowGuestsError(false);
+                      setEdit((current) => ({ ...current, [kind]: Math.min(MAX_GUESTS_OF_KIND, current[kind] + 1) }));
+                    }}
                   />
                 </div>
               );
@@ -153,6 +180,11 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
           {showError && (
             <p role="alert" className="mt-4 text-sm text-red-600">
               {texts.needBothDates}
+            </p>
+          )}
+          {showGuestsError && (
+            <p role="alert" className="mt-4 text-sm text-red-600">
+              {texts.needGuests}
             </p>
           )}
 

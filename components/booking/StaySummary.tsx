@@ -1,25 +1,23 @@
 import { formatDateRange, guestsLabel, nightsWord } from "@/components/booking/formatting";
+import type { Party } from "@/lib/bookingDraft";
 
 /**
  * «24–27 дек · 3 ночи · 2 взрослых» — краткая строка вместо полной полосы дат, когда даты уже
- * выбраны. Общая для закреплённой строки каталога (RoomsStickyBar) и свёрнутой строки полосы
- * дат внутри формы заявки (DateCheckPanel, задача 15): один текст, одна пунктуация.
+ * выбраны. Гости — только если гость их выбрал: «24–27 дек · 3 ночи». Общая для закреплённой
+ * строки каталога (RoomsStickyBar) и свёрнутой строки полосы дат внутри формы заявки
+ * (DateCheckPanel, задача 15): один текст, одна пунктуация.
  */
 export function StaySummary({
   checkIn,
   checkOut,
   nights,
-  adults,
-  // Не `children`: JSX резервирует это имя за собственными потомками элемента, а здесь —
-  // число детей в заявке (тот же счётчик, что в BookingProvider).
-  childrenCount,
+  party,
   className,
 }: {
   checkIn: string;
   checkOut: string;
   nights: number;
-  adults: number;
-  childrenCount: number;
+  party?: Party | null;
   className?: string;
 }) {
   return (
@@ -28,8 +26,12 @@ export function StaySummary({
       <span className="opacity-65">
         {" · "}
         {nights} {nightsWord(nights)}
-        {" · "}
-        {guestsLabel(adults, childrenCount)}
+        {party && (
+          <>
+            {" · "}
+            {guestsLabel(party.adults, party.children)}
+          </>
+        )}
       </span>
     </p>
   );

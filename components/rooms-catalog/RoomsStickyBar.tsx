@@ -12,7 +12,7 @@ import { StaySummary } from "@/components/booking/StaySummary";
  * под шапкой независимо от того, где сейчас находится сама форма. z-40 держит её под шапкой (z-50).
  */
 export function RoomsStickyBar({ visible, onEdit }: { visible: boolean; onEdit: () => void }) {
-  const { checkIn, checkOut, adults, children, nights } = useBooking();
+  const { checkIn, checkOut, party, nights } = useBooking();
   const prefersReducedMotion = useReducedMotion();
 
   const show = visible && Boolean(checkIn && checkOut);
@@ -33,8 +33,7 @@ export function RoomsStickyBar({ visible, onEdit }: { visible: boolean; onEdit: 
                 checkIn={checkIn}
                 checkOut={checkOut}
                 nights={nights}
-                adults={adults}
-                childrenCount={children}
+                party={party}
                 className="min-w-0 truncate text-sm"
               />
 

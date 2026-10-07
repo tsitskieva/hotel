@@ -78,6 +78,8 @@ export function roomsIssueText(
       const name = roomName?.(issue.roomId);
       return `${name ? `«${name}»: ` : ""}${flow.card.overFree({ selected: issue.selected, free: issue.free })}`;
     }
+    case "no_guests":
+      return summary.noGuestsReason;
     case "few_adults":
       return summary.fewAdults({
         adults: issue.adults,

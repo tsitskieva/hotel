@@ -1,6 +1,6 @@
 import { siteConfig } from "@/config/site.config";
 import { guestsGenitiveLabel } from "@/components/booking/formatting";
-import { calculateTotal } from "@/lib/pricing";
+import { calculateRoomTotal } from "@/lib/pricing";
 import type { AvailabilityState } from "@/components/booking/useRoomAvailability";
 import type { ResolvedRoom } from "@/types";
 
@@ -16,16 +16,19 @@ import type { ResolvedRoom } from "@/types";
  * Вместимость проверяется раньше занятости: номеру, куда гости не помещаются, другие даты
  * не помогут, и гостю нужна причина, которую он может устранить.
  *
+ * `guests: null` — гость состав не указывал: вместимость не проверяется вовсе (причины `capacity`
+ * не бывает), наличие по датам работает как обычно. Число подставлять вместо `null` нельзя.
+ *
  * Это подсказка гостю, а не защита: окончательно решает сервер (quoteStay).
  */
 export type RoomBlockReason = "withdrawn" | "capacity" | "busy";
 
 export function roomBlockReason(
   room: Pick<ResolvedRoom, "id" | "capacity">,
-  { availability, guests }: { availability: AvailabilityState; guests: number }
+  { availability, guests }: { availability: AvailabilityState; guests: number | null }
 ): RoomBlockReason | null {
   if (availability.withdrawnRoomIds.includes(room.id)) return "withdrawn";
-  if (guests > room.capacity) return "capacity";
+  if (guests !== null && guests > room.capacity) return "capacity";
   if (availability.status === "ready" && availability.unavailableRoomIds.includes(room.id)) return "busy";
   return null;
 }
@@ -46,29 +49,31 @@ export function maxRoomCapacity(rooms: Pick<ResolvedRoom, "capacity">[]): number
 /**
  * Итог поиска целиком — для заголовка над списком и общего сообщения.
  *
- *  group         — гостей больше, чем помещается в любой номер (от дат не зависит)
+ *  group         — гостей больше, чем помещается в любой номер (от дат не зависит); без состава не бывает
  *  idle          — дат нет
  *  checking      — проверка занятости идёт
  *  error         — проверить не удалось
  *  available     — есть свободная категория, вмещающая всех
  *  allBusy       — заняты все категории
- *  noneForGuests — подходящие по вместимости заняты, свободные малы
+ *  noneForGuests — подходящие по вместимости заняты, свободные малы; без состава не бывает
  */
 export type SearchOutcome = "group" | "idle" | "checking" | "error" | "available" | "allBusy" | "noneForGuests";
 
 export function searchOutcome(
   rooms: ResolvedRoom[],
-  { availability, guests, hasDates }: { availability: AvailabilityState; guests: number; hasDates: boolean }
+  { availability, guests, hasDates }: { availability: AvailabilityState; guests: number | null; hasDates: boolean }
 ): SearchOutcome {
   const onSale = roomsOnSale(rooms, availability);
-  if (onSale.length > 0 && guests > maxRoomCapacity(onSale)) return "group";
+  if (guests !== null && onSale.length > 0 && guests > maxRoomCapacity(onSale)) return "group";
   if (!hasDates) return "idle";
   if (availability.status === "loading" || availability.status === "idle") return "checking";
   if (availability.status === "error") return "error";
 
   const busy = (room: ResolvedRoom) => availability.unavailableRoomIds.includes(room.id);
-  if (onSale.some((room) => room.capacity >= guests && !busy(room))) return "available";
+  const fitsGuests = (room: ResolvedRoom) => guests === null || room.capacity >= guests;
+  if (onSale.some((room) => fitsGuests(room) && !busy(room))) return "available";
   if (onSale.every(busy)) return "allBusy";
+  // Свободная категория есть, но не вмещает гостей — состав при этом точно известен
   return "noneForGuests";
 }
 
@@ -76,15 +81,15 @@ export function searchOutcome(
  * Заголовок над списком по настоящей причине. null — у вызывающей стороны свой текст
  * (дат нет, идёт проверка, проверить не удалось).
  */
-export function outcomeHeading(outcome: SearchOutcome, guests: number): string | null {
+export function outcomeHeading(outcome: SearchOutcome, guests: number | null): string | null {
   const texts = siteConfig.booking.unavailable;
   switch (outcome) {
     case "group":
-      return texts.group.heading({ guestsLabel: guestsGenitiveLabel(guests) });
+      return guests === null ? null : texts.group.heading({ guestsLabel: guestsGenitiveLabel(guests) });
     case "allBusy":
       return texts.list.allBusyHeading;
     case "noneForGuests":
-      return texts.list.noneForGuestsHeading({ guestsLabel: guestsGenitiveLabel(guests) });
+      return guests === null ? null : texts.list.noneForGuestsHeading({ guestsLabel: guestsGenitiveLabel(guests) });
     case "available":
       return texts.list.available;
     default:
@@ -107,14 +112,14 @@ export interface FreeAlternative<T extends ResolvedRoom = ResolvedRoom> {
 export function freeAlternatives<T extends ResolvedRoom>(
   rooms: T[],
   current: Pick<ResolvedRoom, "id" | "pricePerNight">,
-  { availability, guests, nights, limit }: { availability: AvailabilityState; guests: number; nights: number; limit: number }
+  { availability, guests, nights, limit }: { availability: AvailabilityState; guests: number | null; nights: number; limit: number }
 ): { shown: FreeAlternative<T>[]; total: number } {
   if (availability.status !== "ready" || nights <= 0) return { shown: [], total: 0 };
 
   const free = roomsOnSale(rooms, availability).filter(
     (room) =>
       room.id !== current.id &&
-      room.capacity >= guests &&
+      (guests === null || room.capacity >= guests) &&
       !availability.unavailableRoomIds.includes(room.id)
   );
 
@@ -128,14 +133,15 @@ export function freeAlternatives<T extends ResolvedRoom>(
   return {
     shown: nearest.map((room) => ({
       room,
-      stayTotal: calculateTotal({ pricePerNight: room.pricePerNight, nights, guests, services: [] }),
+      stayTotal: calculateRoomTotal({ pricePerNight: room.pricePerNight, nights }),
     })),
     total: free.length,
   };
 }
 
 /** Самая большая вместимость среди свободных, но малых категорий — для «остальные вмещают до N» */
-export function freeSmallCapacity(rooms: ResolvedRoom[], availability: AvailabilityState, guests: number): number {
+export function freeSmallCapacity(rooms: ResolvedRoom[], availability: AvailabilityState, guests: number | null): number {
+  if (guests === null) return 0;
   const small = roomsOnSale(rooms, availability).filter(
     (room) => room.capacity < guests && !availability.unavailableRoomIds.includes(room.id)
   );

@@ -15,15 +15,15 @@ import { stayQuery } from "@/components/booking/stayParams";
  * их прямо из window.location.search в момент клика (useBooking() шапке недоступен).
  *
  * Пока полной пары дат нет, параметров в адресе нет вовсе: одно число гостей поиска не
- * описывает, а «/rooms?adults=1&children=0» у гостя, который ещё ничего не выбрал, выглядит
- * мусором в адресной строке и попадает в закладки.
+ * описывает. Гости пишутся, только если гость их выбрал (`party`): поиск по датам не обрастает
+ * «adults=1&children=0» — это допущение, которого гость не делал, и оно попадало бы в закладки.
  */
 export function BookingUrlWriter() {
-  const { checkIn, checkOut, adults, children } = useBooking();
+  const { checkIn, checkOut, party } = useBooking();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const stay = stayQuery({ checkIn, checkOut, adults, children });
+    const stay = stayQuery({ checkIn, checkOut, party });
 
     if (stay) {
       for (const [key, value] of new URLSearchParams(stay)) params.set(key, value);
@@ -40,7 +40,7 @@ export function BookingUrlWriter() {
       "",
       `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
     );
-  }, [checkIn, checkOut, adults, children]);
+  }, [checkIn, checkOut, party]);
 
   return null;
 }

@@ -47,6 +47,7 @@ export function RoomOptionList() {
   const {
     checkIn,
     checkOut,
+    party,
     adults,
     children,
     selectedRoomId,
@@ -189,7 +190,7 @@ export function RoomOptionList() {
                 </label>
 
                 <Link
-                  href={withStay(`/rooms/${room.slug}`, { checkIn, checkOut, adults, children })}
+                  href={withStay(`/rooms/${room.slug}`, { checkIn, checkOut, party })}
                   aria-label={`Подробнее о номере «${room.name}»`}
                   className="shrink-0 p-1.5 rounded-lg opacity-40 hover:opacity-100 hover:text-accent transition"
                 >
@@ -225,7 +226,7 @@ export function RoomOptionList() {
 
       {/* Каталог сравнивает категории построчно — даты и гостей несём с собой в query. */}
       <Link
-        href={withStay("/rooms", { checkIn, checkOut, adults, children })}
+        href={withStay("/rooms", { checkIn, checkOut, party })}
         className="hidden lg:inline-flex items-center gap-2 mt-4 text-sm text-accent font-medium hover:brightness-110 transition"
       >
         Сравнить номера
