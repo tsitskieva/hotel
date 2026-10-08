@@ -3,16 +3,14 @@ import { hotelToday } from "@/lib/dates";
 export interface SearchValues {
   checkIn: string | null;
   checkOut: string | null;
-  adults: number;
-  children: number;
 }
 
 /** Ключ ошибки = поле, на которое переводится фокус. Порядок здесь = порядок проверок. */
-export type SearchField = "checkIn" | "checkOut" | "guests";
+export type SearchField = "checkIn" | "checkOut";
 
 export type SearchErrors = Partial<Record<SearchField, string>>;
 
-export function validateSearch({ checkIn, checkOut, adults }: SearchValues): SearchErrors {
+export function validateSearch({ checkIn, checkOut }: SearchValues): SearchErrors {
   const errors: SearchErrors = {};
 
   // Прошедшая дата — относительно «сегодня» ОТЕЛЯ, а не часов браузера гостя: гость из
@@ -30,16 +28,10 @@ export function validateSearch({ checkIn, checkOut, adults }: SearchValues): Sea
     errors.checkOut = "Дата выезда должна быть позже даты заезда";
   }
 
-  // Гостей больше, чем помещается в один номер, — не ошибка поиска: гость видит номера и
-  // блок о размещении группы (GroupStayNotice), а не тупик у поля.
-  if (adults < 1) {
-    errors.guests = "Нужен хотя бы один взрослый";
-  }
-
   return errors;
 }
 
-export const SEARCH_FIELD_ORDER: SearchField[] = ["checkIn", "checkOut", "guests"];
+export const SEARCH_FIELD_ORDER: SearchField[] = ["checkIn", "checkOut"];
 
 export function firstInvalidField(errors: SearchErrors): SearchField | null {
   return SEARCH_FIELD_ORDER.find((field) => errors[field]) ?? null;

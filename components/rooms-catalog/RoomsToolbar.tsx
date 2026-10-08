@@ -5,7 +5,7 @@ import { useBooking } from "@/components/booking/BookingProvider";
 import {
   categoriesWord,
   formatDateRange,
-  guestsLabel,
+  nightsWord,
 } from "@/components/booking/formatting";
 import {
   EMPTY_FILTERS,
@@ -75,7 +75,7 @@ export function RoomsToolbar({
   heading,
   headingRef,
 }: Props) {
-  const { checkIn, checkOut, adults, children } = useBooking();
+  const { checkIn, checkOut, nights } = useBooking();
   const [panelOpen, setPanelOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -112,7 +112,7 @@ export function RoomsToolbar({
 
           {hasDates && checkIn && checkOut && (
             <p className="mt-1.5 text-sm opacity-65">
-              {formatDateRange(checkIn, checkOut)} · {guestsLabel(adults, children)}
+              {formatDateRange(checkIn, checkOut)} · {nights} {nightsWord(nights)}
             </p>
           )}
         </div>

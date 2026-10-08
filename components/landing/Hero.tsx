@@ -4,31 +4,13 @@ import Image from "next/image";
 import { useRef } from "react";
 import { motion, useReducedMotion, useScroll, useTransform } from "motion/react";
 import { siteConfig } from "@/config/site.config";
-import { useBooking } from "@/components/booking/BookingProvider";
 import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
+import { useOpenBooking } from "@/components/booking/useOpenBooking";
 
 export function Hero() {
   const heroRef = useRef<HTMLElement>(null);
   const prefersReducedMotion = useReducedMotion();
-  const { checkIn, checkOut, party, setStep, goToBooking } = useBooking();
-
-  /* Даты остаются в адресе, чтобы ссылкой на подобранные даты можно было
-     поделиться. replaceState вместо router — состояние уже в провайдере,
-     перерисовывать страницу ради адресной строки незачем. */
-  function shareDatesInUrl() {
-    const params = new URLSearchParams(window.location.search);
-    if (checkIn) params.set("checkIn", checkIn);
-    if (checkOut) params.set("checkOut", checkOut);
-    // Гости — только если гость их выбрал; иначе в адресе одни даты
-    if (party) {
-      params.set("adults", String(party.adults));
-      params.set("children", String(party.children));
-    } else {
-      params.delete("adults");
-      params.delete("children");
-    }
-    window.history.replaceState(null, "", `${window.location.pathname}?${params}#booking`);
-  }
+  const openBooking = useOpenBooking();
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
   const imageY = useTransform(scrollYProgress, [0, 1], [0, prefersReducedMotion ? 0 : 40]);
   const recedeOpacity = useTransform(scrollYProgress, [0, 1], [0, prefersReducedMotion ? 0 : 0.16]);
@@ -100,11 +82,7 @@ export function Hero() {
             variant="card"
             target="hero"
             submitLabel={siteConfig.directBooking.submitLabel}
-            onSubmitSuccess={() => {
-              setStep("rooms");
-              shareDatesInUrl();
-              goToBooking();
-            }}
+            onSubmitSuccess={openBooking}
           />
         </div>
       </div>

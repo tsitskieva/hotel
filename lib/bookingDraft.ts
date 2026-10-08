@@ -186,6 +186,19 @@ export function bookingQueryString(stay: DraftStay, roomId?: string | null, shor
   return picked ? `${base ? `${base}&` : ""}shortlist=${picked}` : base;
 }
 
+/**
+ * Адрес входа в `/booking` из короткой формы: даты, при необходимости категория (`room=`) и подборка.
+ * Короткая форма состава гостей не знает, поэтому гостей в адресе нет — `/booking` спросит их сам.
+ */
+export function bookingEntryHref(
+  dates: Pick<DraftStay, "checkIn" | "checkOut">,
+  roomId?: string | null,
+  shortlist: readonly string[] = []
+): string {
+  const query = bookingQueryString({ ...dates, party: null }, roomId, shortlist);
+  return query ? `/booking?${query}` : "/booking";
+}
+
 // ───────────────────────── Производные величины ─────────────────────────
 
 /** Сколько гостей нужно разместить; `null` — состав не выбран, и числа нет */

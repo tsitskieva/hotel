@@ -2,13 +2,11 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
-import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
 import { DateRangePicker } from "@/components/booking/DateRangePicker";
 import { StaySummary } from "@/components/booking/StaySummary";
 import { Button } from "@/components/ui/Button";
-import { formatDateShort, guestsGenitiveLabel, guestsLabelFull } from "@/components/booking/formatting";
-import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
+import { formatDateShort } from "@/components/booking/formatting";
 import {
   firstInvalidField,
   validateSearch,
@@ -30,45 +28,6 @@ function ChevronDownIcon({ className }: { className?: string }) {
     >
       <path d="M6 9l6 6 6-6" />
     </svg>
-  );
-}
-
-function Stepper({
-  label,
-  value,
-  min,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span className="text-sm font-medium">{label}</span>
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => onChange(Math.max(min, value - 1))}
-          disabled={value <= min}
-          className="w-8 h-8 rounded-full bg-accent-soft text-accent font-semibold hover:brightness-95
-            disabled:opacity-40 disabled:cursor-not-allowed"
-          aria-label={`Уменьшить количество: ${label}`}
-        >
-          −
-        </button>
-        <span className="w-4 text-center">{value}</span>
-        <button
-          type="button"
-          onClick={() => onChange(value + 1)}
-          className="w-8 h-8 rounded-full bg-accent-soft text-accent font-semibold hover:brightness-95"
-          aria-label={`Увеличить количество: ${label}`}
-        >
-          +
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -140,25 +99,12 @@ export function DateCheckPanel({
     setDates,
     nights,
     party,
-    adults,
-    children,
-    setAdults,
-    setChildren,
     selectedRoomId,
     availability,
     dateFocus,
     pickDates,
   } = useBooking();
-  const { rooms } = useCatalog();
-  const onSaleCapacity = maxRoomCapacity(roomsOnSale(rooms, availability));
-  // Не ошибка: поиск идёт, а о размещении группы говорит блок на месте результатов
-  const guestsHint =
-    onSaleCapacity > 0 && adults + children > onSaleCapacity
-      ? siteConfig.booking.unavailable.group.guestsHint({ guestsLabel: guestsGenitiveLabel(onSaleCapacity) })
-      : null;
-
   const [errors, setErrors] = useState<SearchErrors>({});
-  const [guestsOpen, setGuestsOpen] = useState(false);
   const [datesOpen, setDatesOpen] = useState(false);
   const [pending, setPending] = useState(false);
   // Какой nonce запроса фокуса уже обработан — без него открытие календаря на внешний
@@ -171,7 +117,6 @@ export function DateCheckPanel({
   // без него смена пропа схлопывала бы полосу на каждом ре-рендере, а не один раз на переход.
   const [handledCollapseKey, setHandledCollapseKey] = useState(collapseKey);
 
-  const guestsRef = useRef<HTMLDivElement>(null);
   const datesRef = useRef<HTMLDivElement>(null);
   const datesPopupRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -179,22 +124,10 @@ export function DateCheckPanel({
   const fieldRefs = useRef<Record<SearchField, HTMLElement | null>>({
     checkIn: null,
     checkOut: null,
-    guests: null,
   });
 
   const errorIdPrefix = useId();
   const isBar = variant === "bar";
-
-  useEffect(() => {
-    if (!guestsOpen) return;
-    function onClickOutside(e: MouseEvent) {
-      if (guestsRef.current && !guestsRef.current.contains(e.target as Node)) {
-        setGuestsOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, [guestsOpen]);
 
   useEffect(() => {
     if (!datesOpen) return;
@@ -249,13 +182,12 @@ export function DateCheckPanel({
      подпись возвращается сама — сбрасывать флаг отдельно не нужно. */
   const checking = pending && availability.status === "loading";
 
-  // Запрос фокуса извне: переход по «Проверить даты» в шапке, из карточки номера или
-  // «Изменить гостей» — тогда фокус и раскрытие достаются выбору гостей, а не календарю.
+  // Запрос фокуса извне: переход по «Проверить даты» в шапке или из карточки номера. В короткой
+  // форме есть только даты, поэтому фокус и раскрытие достаются календарю (даже если просили гостей).
   useEffect(() => {
     if (!dateFocus || dateFocus.target !== target) return;
     rootRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    const field = dateFocus.field === "guests" ? fieldRefs.current.guests : fieldRefs.current.checkIn;
-    field?.focus({ preventScroll: true });
+    fieldRefs.current.checkIn?.focus({ preventScroll: true });
   }, [dateFocus, target]);
 
   // Раскрытие на тот же запрос — состояние, подстроенное под изменение пропа, а не побочный
@@ -266,13 +198,7 @@ export function DateCheckPanel({
     // Запрос пришёл на свёрнутую строку — без этого дропдауны открывались бы у полей,
     // которых в компактной строке нет вовсе.
     setManualExpand(true);
-    if (dateFocus.field === "guests") {
-      setGuestsOpen(true);
-      setDatesOpen(false);
-    } else {
-      setDatesOpen(true);
-      setGuestsOpen(false);
-    }
+    setDatesOpen(true);
   }
 
   // Смена collapseKey — принудительно свернуть заново (см. описание пропа в Props):
@@ -302,12 +228,11 @@ export function DateCheckPanel({
   }
 
   function focusField(field: SearchField) {
-    if (field === "guests") setGuestsOpen(true);
     fieldRefs.current[field]?.focus();
   }
 
   function handleSubmit() {
-    const nextErrors = validateSearch({ checkIn, checkOut, adults, children });
+    const nextErrors = validateSearch({ checkIn, checkOut });
     setErrors(nextErrors);
 
     const invalid = firstInvalidField(nextErrors);
@@ -367,7 +292,9 @@ export function DateCheckPanel({
             ? `flex flex-col gap-4 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6 ${
                 dense ? "md:px-5 md:pt-5" : stacked ? "" : "lg:flex-row lg:items-end lg:gap-8"
               } ${compact ? (collapse === "always" ? "hidden" : "max-md:hidden") : ""}`
-            : "rounded-xl bg-card shadow-lg p-5 md:p-8 lg:px-12 lg:py-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:gap-10"
+            : `rounded-xl bg-card shadow-lg p-5 md:p-8 flex flex-col gap-5 ${
+                stacked ? "" : "lg:px-12 lg:py-8 lg:flex-row lg:items-end lg:gap-10"
+              }`
         }
       >
       {/* Горизонтальная раскладка включается с lg, а не с md: на планшете
@@ -448,66 +375,6 @@ export function DateCheckPanel({
                 fieldRefs.current.checkIn?.focus();
               }}
             />
-          </div>
-        )}
-      </div>
-
-      {/* 230 px — чтобы «2 взрослых, 1 ребёнок» в ряду на 1024 px помещалось целиком */}
-      <div ref={guestsRef} className={`relative ${stacked ? "" : "lg:flex-1 lg:min-w-[230px]"}`}>
-        <button
-          ref={(node) => {
-            fieldRefs.current.guests = node;
-          }}
-          type="button"
-          onClick={() => setGuestsOpen((v) => !v)}
-          aria-expanded={guestsOpen}
-          /* aria-invalid роль button не поддерживает — об ошибке сообщает
-             aria-live на контейнере полосы плюс связанное описание. */
-          aria-describedby={errors.guests ? errorId("guests") : undefined}
-          className={`w-full text-left border-b pb-2 flex items-end justify-between gap-2
-            focus:outline-none focus:border-accent transition-colors
-            ${errors.guests ? "border-red-500" : "border-black/15"}`}
-        >
-          <span className="block min-w-0">
-            <span className={labelClassName}>Гости</span>
-            <span
-              className={`block truncate font-medium ${isBar ? "text-base" : "text-base md:text-lg"}`}
-            >
-              {guestsLabelFull(adults, children)}
-            </span>
-          </span>
-          <ChevronDownIcon
-            className={`w-4 h-4 shrink-0 mb-1.5 text-foreground/40 transition-transform ${
-              guestsOpen ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-        <FieldError id={errorId("guests")} message={errors.guests} />
-
-        {guestsOpen && (
-          <div
-            className={`absolute z-[35] left-0 w-64 rounded-2xl bg-card shadow-xl border border-black/5 p-4 space-y-4
-              ${isBar ? "top-full mt-2" : "bottom-full mb-2"}`}
-          >
-            <Stepper
-              label="Взрослые"
-              value={adults}
-              min={1}
-              onChange={(value) => {
-                setAdults(value);
-                clearError("guests");
-              }}
-            />
-            <Stepper
-              label="Дети"
-              value={children}
-              min={0}
-              onChange={(value) => {
-                setChildren(value);
-                clearError("guests");
-              }}
-            />
-            {guestsHint && <p className="text-sm leading-snug text-foreground/75">{guestsHint}</p>}
           </div>
         )}
       </div>

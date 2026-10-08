@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
-import { calculateTotal } from "@/lib/pricing";
+import { calculateRoomTotal } from "@/lib/pricing";
 import {
   formatDateRange,
   formatPrice,
@@ -25,7 +25,6 @@ interface Props {
   /** Ссылка на страницу номера с сохранёнными датами и гостями */
   href: string;
   nights: number;
-  guests: number;
   checkIn: string | null;
   checkOut: string | null;
   /** Выбраны предложенные даты этой категории: даты уже сменены */
@@ -52,7 +51,6 @@ export function RoomCatalogCard({
   onToggleShortlist,
   href,
   nights,
-  guests,
   checkIn,
   checkOut,
   onDatesPicked,
@@ -63,7 +61,7 @@ export function RoomCatalogCard({
 
   const hasStay = nights > 0 && Boolean(checkIn && checkOut);
   const stayTotal = hasStay
-    ? calculateTotal({ pricePerNight: room.pricePerNight, nights, guests, services: [] })
+    ? calculateRoomTotal({ pricePerNight: room.pricePerNight, nights })
     : 0;
 
   const shortlistTexts = siteConfig.roomsPage.shortlist;

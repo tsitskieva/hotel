@@ -19,7 +19,7 @@ import { maxRoomCapacity, roomsOnSale } from "@/components/booking/roomReasons";
 import { formatDateRange } from "@/components/booking/formatting";
 import { hasStayDatesInSearch } from "@/components/booking/stayParams";
 import { siteConfig } from "@/config/site.config";
-import { makeParty, partyFromParams, type Party } from "@/lib/bookingDraft";
+import { makeParty, type Party } from "@/lib/bookingDraft";
 import { nightsBetween } from "@/lib/pricing";
 import type { BookingMode } from "@/lib/bookingMode";
 
@@ -148,7 +148,7 @@ const LEGACY_FORM_ADULTS = 1;
 
 /**
  * Подстановка данных из ссылки вида
- * /?checkIn=2026-08-08&checkOut=2026-08-27&adults=3&children=0&room=suite#booking
+ * /?checkIn=2026-08-08&checkOut=2026-08-27&room=suite#booking
  *
  * Живёт в отдельном компоненте под своим Suspense: useSearchParams переводит
  * поддерево в клиентский рендер, и если повесить его на весь провайдер, статикой
@@ -157,7 +157,7 @@ const LEGACY_FORM_ADULTS = 1;
 function BookingUrlSync() {
   const searchParams = useSearchParams();
   const { rooms } = useCatalog();
-  const { setDates, setParty, setSelectedRoomId, setStep, lockRoom } = useBooking();
+  const { setDates, setSelectedRoomId, setStep, lockRoom } = useBooking();
   const applied = useRef(false);
 
   useEffect(() => {
@@ -175,16 +175,15 @@ function BookingUrlSync() {
       setSelectedRoomId(room);
     }
 
-    // Гости — только явно переданные: нет `adults` в адресе — состава нет, а не один взрослый.
-    // guests — формат прежних ссылок из hero-панели, до разделения на взрослых и детей
-    const party = partyFromParams(searchParams.get("adults") ?? searchParams.get("guests"), searchParams.get("children"));
-    if (party) setParty(party);
+    // Гостей из адреса здесь не читаем: страницы с этим провайдером — короткие формы только с датами
+    // (главная, /rooms, страница номера), состава гостей они не знают. Старые ссылки с adults/guests
+    // даты по-прежнему открывают, а гостей игнорируют; состав задаётся на /booking.
 
     if (datesValid && checkIn && checkOut) {
       setDates(checkIn, checkOut);
       setStep("rooms");
     }
-  }, [searchParams, setDates, setParty, setSelectedRoomId, setStep, lockRoom, rooms]);
+  }, [searchParams, setDates, setSelectedRoomId, setStep, lockRoom, rooms]);
 
   return null;
 }

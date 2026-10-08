@@ -1,5 +1,7 @@
+import { validateSearch } from "@/components/booking/searchValidation";
 import {
   addBlock,
+  bookingEntryHref,
   bookingQueryString,
   canAddAny,
   canProceedFromGuests,
@@ -592,6 +594,27 @@ const ids = (state: DraftState) => state.rooms.map((room) => room.roomId);
   check("nearest: guests=abc отклонён", !parse({ guests: "abc" }).success);
   check("nearest: roomId по-прежнему необязателен", parse({ roomId: "lux" }).success && parse({ guests: "2", roomId: "lux" }).success);
   check("nearest: выезд раньше заезда отклонён и без guests", !nearestStaysQuerySchema.safeParse({ checkIn: "2026-11-13", checkOut: "2026-11-10" }).success);
+}
+
+// ── 16. Короткая форма: вход в /booking только с датами ───────────────────────────────────────
+
+{
+  const dates = { checkIn: "2026-11-10", checkOut: "2026-11-13" };
+  check("вход: только даты", bookingEntryHref(dates) === "/booking?checkIn=2026-11-10&checkOut=2026-11-13", bookingEntryHref(dates));
+  check("вход: даты и подборка", bookingEntryHref(dates, null, ["lux", "standard"]) === "/booking?checkIn=2026-11-10&checkOut=2026-11-13&shortlist=lux,standard");
+  check("вход: подборка без дат", bookingEntryHref({ checkIn: null, checkOut: null }, null, ["lux"]) === "/booking?shortlist=lux");
+  check("вход: категория со страницы номера", bookingEntryHref(dates, "suite") === "/booking?checkIn=2026-11-10&checkOut=2026-11-13&room=suite");
+  check("вход: ничего — просто /booking", bookingEntryHref({ checkIn: null, checkOut: null }) === "/booking");
+  check("вход: гостей в адресе нет никогда", !/adults|children/.test(bookingEntryHref(dates, "suite", ["lux"])));
+  const back = parseBookingQuery(Object.fromEntries(new URLSearchParams(bookingEntryHref(dates, "suite", ["lux"]).split("?")[1])));
+  check("вход читается /booking: даты, room, подборка, состава нет", back.stay.checkIn === dates.checkIn && back.roomId === "suite" && same(back.shortlist, ["lux"]) && back.stay.party === null, back);
+
+  // Проверка короткой формы — только даты: гостей у неё нет
+  const future = { checkIn: "2099-01-10", checkOut: "2099-01-13" };
+  check("валидация: верные даты — ошибок нет", Object.keys(validateSearch(future)).length === 0);
+  const empty = validateSearch({ checkIn: null, checkOut: null });
+  check("валидация: без дат ошибки только по датам", Object.keys(empty).sort().join() === "checkIn,checkOut", Object.keys(empty));
+  check("валидация: выезд раньше заезда — ошибка выезда", Boolean(validateSearch({ checkIn: "2099-01-13", checkOut: "2099-01-10" }).checkOut));
 }
 
 console.log(failures === 0 ? `Правила черновика: все ${total} проверок прошли.` : `Провалов: ${failures} из ${total}.`);

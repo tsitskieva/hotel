@@ -71,8 +71,6 @@ export function BookingWidget({
     checkIn,
     checkOut,
     nights,
-    adults,
-    children,
     guests,
     lockRoom,
     upsellIds,
@@ -107,7 +105,7 @@ export function BookingWidget({
   // Номер не выбирается автоматически — ни по умолчанию, ни при смене доступности:
   // гость выбирает его сам в списке (или уже пришёл с карточки конкретного номера).
 
-  const searchErrors = validateSearch({ checkIn, checkOut, adults, children });
+  const searchErrors = validateSearch({ checkIn, checkOut });
   const datesValid = Object.keys(searchErrors).length === 0 && nights > 0;
 
   // Гостей больше, чем помещается в любой номер в продаже, — блок для групп, а не причина

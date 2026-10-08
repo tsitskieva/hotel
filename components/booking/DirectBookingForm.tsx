@@ -2,11 +2,18 @@
 
 import { useEffect, useRef } from "react";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { BookingWidget } from "@/components/booking/BookingWidget";
+import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
+import { useOpenBooking } from "@/components/booking/useOpenBooking";
+import { siteConfig } from "@/config/site.config";
 import { hasStayDatesInSearch } from "@/components/booking/stayParams";
 
+/**
+ * Форма в секции «Прямое бронирование» главной: только даты, дальше — страница `/booking`. Старый
+ * полный виджет (`BookingWidget`) здесь больше не показывается; его код остаётся до отдельной чистки.
+ */
 export function DirectBookingForm() {
   const { checkIn, checkOut, requestDateFocus } = useBooking();
+  const openBooking = useOpenBooking();
 
   // Читаем даты через ref: эффект должен срабатывать на переход по ссылке,
   // а не каждый раз, когда гость заполняет очередное поле.
@@ -38,5 +45,12 @@ export function DirectBookingForm() {
     return () => window.removeEventListener("hashchange", focusIfEmpty);
   }, [requestDateFocus]);
 
-  return <BookingWidget />;
+  return (
+    <DateCheckPanel
+      variant="card"
+      target="section"
+      submitLabel={siteConfig.directBooking.submitLabel}
+      onSubmitSuccess={openBooking}
+    />
+  );
 }

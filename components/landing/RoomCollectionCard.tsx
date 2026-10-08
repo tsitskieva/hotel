@@ -16,14 +16,12 @@ export function RoomCollectionCard({
   room: ResolvedRoom;
   variant: "featured" | "compact";
 }) {
-  const { setSelectedRoomId, setStep, goToBooking } = useBooking();
+  const { goToBooking } = useBooking();
   const prefersReducedMotion = useReducedMotion();
 
-  /* Номер сразу считается выбранным и виден в развёрнутом списке — независимо от того,
-     заполнены ли уже даты. Проверка дат/доступности остаётся на кнопке полосы дат. */
+  /* Временная кнопка до унификации карточек главной: приводит к общей форме дат. Категория не
+     запоминается и в /booking не передаётся. */
   function handleCheckDates() {
-    setSelectedRoomId(room.id);
-    setStep("rooms");
     goToBooking();
   }
 

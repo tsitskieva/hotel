@@ -1,7 +1,9 @@
 "use client";
 
 import { motion } from "motion/react";
-import { BookingWidget } from "@/components/booking/BookingWidget";
+import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
+import { useOpenBooking } from "@/components/booking/useOpenBooking";
+import { siteConfig } from "@/config/site.config";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { useBookingAnchor } from "@/components/booking/bookingAnchor";
 import type { ResolvedRoom } from "@/types";
@@ -16,6 +18,8 @@ import type { ResolvedRoom } from "@/types";
    на всю страницу. */
 export function RoomStory({ room }: { room: ResolvedRoom }) {
   useBookingAnchor();
+  // Короткая форма дат: страница номера передаёт в /booking его категорию (подсветка, счётчик 0)
+  const openBooking = useOpenBooking(room.id);
 
   return (
     <section className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-10 lg:gap-14 items-start mb-16 md:mb-24">
@@ -34,7 +38,13 @@ export function RoomStory({ room }: { room: ResolvedRoom }) {
       </motion.div>
 
       <div id="booking" className="lg:sticky lg:top-[calc(var(--header-height)+24px)] lg:self-start">
-        <BookingWidget variant="narrow" />
+        <DateCheckPanel
+          variant="card"
+          target="section"
+          narrow
+          submitLabel={siteConfig.directBooking.submitLabel}
+          onSubmitSuccess={openBooking}
+        />
       </div>
     </section>
   );

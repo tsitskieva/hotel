@@ -16,16 +16,9 @@ import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
 import { useRoomsShortlist } from "@/components/rooms-catalog/useRoomsShortlist";
 import { ContactCta } from "@/components/layout/ContactCta";
 import { AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
-import { AllBusyNotice, NoneForGuestsNotice } from "@/components/booking/SearchNotices";
-import { GroupStayNotice } from "@/components/booking/GroupStayNotice";
+import { AllBusyNotice } from "@/components/booking/SearchNotices";
 import { AnyNearestDates } from "@/components/booking/NearestDates";
-import {
-  freeSmallCapacity,
-  maxRoomCapacity,
-  outcomeHeading,
-  roomsOnSale,
-  searchOutcome,
-} from "@/components/booking/roomReasons";
+import { outcomeHeading, searchOutcome } from "@/components/booking/roomReasons";
 import {
   EMPTY_FILTERS,
   applyFilters,
@@ -37,6 +30,13 @@ import {
 } from "@/components/rooms-catalog/catalogFilters";
 
 /** Высота шапки живёт в CSS-переменной — читаем её, чтобы не дублировать число в JS. */
+/**
+ * Короткая форма каталога знает только даты, поэтому состав гостей здесь неизвестен: вместимость не
+ * проверяется, статусы карточек и итог поиска — только по датам и занятости. Скрытое «1 взрослый» не
+ * подставляется; число гостей появится вместе с отдельным фильтром каталога.
+ */
+const GUESTS_UNKNOWN = null;
+
 function headerHeight(): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue("--header-height");
   return Number.parseInt(raw, 10) || 0;
@@ -47,7 +47,6 @@ export function RoomsCatalog() {
     checkIn,
     checkOut,
     nights,
-    guests,
     availability,
     retryAvailability,
     requestDateFocus,
@@ -94,9 +93,9 @@ export function RoomsCatalog() {
   const statuses = useMemo(
     () =>
       new Map(
-        rooms.map((room) => [room.id, roomCatalogStatus(room, { availability, hasDates, guests })])
+        rooms.map((room) => [room.id, roomCatalogStatus(room, { availability, hasDates, guests: GUESTS_UNKNOWN })])
       ),
-    [rooms, availability, hasDates, guests]
+    [rooms, availability, hasDates]
   );
 
   // Снятые с продажи уходят в конец вместе с занятыми: выбрать их всё равно нельзя
@@ -111,9 +110,9 @@ export function RoomsCatalog() {
 
   // Итог поиска — по всем категориям, а не по отфильтрованным: заголовок называет причину,
   // а пустой результат фильтров объясняет отдельное сообщение ниже
-  const outcome = searchOutcome(rooms, { availability, guests, hasDates });
+  const outcome = searchOutcome(rooms, { availability, guests: GUESTS_UNKNOWN, hasDates });
   const heading =
-    outcome === "checking" ? "Проверяем доступность" : (outcomeHeading(outcome, guests) ?? "Все номера");
+    outcome === "checking" ? "Проверяем доступность" : (outcomeHeading(outcome, GUESTS_UNKNOWN) ?? "Все номера");
 
   const stay = { checkIn, checkOut, party };
 
@@ -125,10 +124,6 @@ export function RoomsCatalog() {
   const focusSearch = useCallback(() => {
     // Полоса дат сама прокручивается к себе и ставит курсор в «Заезд».
     requestDateFocus("rooms");
-  }, [requestDateFocus]);
-
-  const focusGuests = useCallback(() => {
-    requestDateFocus("rooms", "guests");
   }, [requestDateFocus]);
 
 
@@ -163,37 +158,11 @@ export function RoomsCatalog() {
               </div>
             )}
 
-            {outcome === "group" && (
-              <div className="mt-6">
-                <GroupStayNotice
-                  guests={guests}
-                  capacity={maxRoomCapacity(roomsOnSale(rooms, availability))}
-                  showHeading={false}
-                  onChangeGuests={focusGuests}
-                />
-              </div>
-            )}
-
             {outcome === "allBusy" && (
               <div className="mt-6">
                 <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={focusSearch}>
                   <AnyNearestDates onPicked={focusResults} />
                 </AllBusyNotice>
-              </div>
-            )}
-
-            {outcome === "noneForGuests" && checkIn && checkOut && (
-              <div className="mt-6">
-                <NoneForGuestsNotice
-                  checkIn={checkIn}
-                  checkOut={checkOut}
-                  guests={guests}
-                  smallCapacity={freeSmallCapacity(rooms, availability, guests)}
-                  onEditDates={focusSearch}
-                  onEditGuests={focusGuests}
-                >
-                  <AnyNearestDates onPicked={focusResults} />
-                </NoneForGuestsNotice>
               </div>
             )}
 
@@ -212,12 +181,11 @@ export function RoomsCatalog() {
                     }}
                     href={withStay(`/rooms/${room.slug}`, stay)}
                     nights={nights}
-                    guests={guests}
                     checkIn={checkIn}
                     checkOut={checkOut}
                     // Предложенные даты сменили даты всего каталога: кнопки дат исчезли — фокус на итог
                     onDatesPicked={focusResults}
-                    nearestNoteShown={outcome === "allBusy" || outcome === "noneForGuests"}
+                    nearestNoteShown={outcome === "allBusy"}
                   />
                 ))}
               </div>
