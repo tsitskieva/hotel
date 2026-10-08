@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RoomCategoryList, type CategoryListItem } from "@/components/admin/rooms/RoomCategoryList";
-import { sortRooms } from "@/components/rooms-catalog/catalogFilters";
+import { recommendedOrder } from "@/lib/roomOrder";
 import { requireSession } from "@/lib/auth/requireSession";
 import { listRoomCategoriesForAdmin, type RoomCategoryAdmin } from "@/lib/db/rooms";
 import { getRooms } from "@/lib/rooms";
@@ -23,8 +23,8 @@ export default async function AdminRoomsPage() {
 
   const categories = listRoomCategoriesForAdmin();
   const byId = new Map(categories.map((category) => [category.id, category]));
-  // Порядок «Рекомендуемых» — та же сортировка, что на сайте (каталог, главная), а не своя копия
-  const recommended = sortRooms(getRooms(), "recommended", []).flatMap((room) => {
+  // Порядок «Рекомендуемых» — тот же канонический порядок, что на сайте (lib/roomOrder.ts), а не своя копия
+  const recommended = recommendedOrder(getRooms()).flatMap((room) => {
     const category = byId.get(room.id);
     return category ? [listItem(category)] : [];
   });

@@ -721,8 +721,8 @@ function checkStage6(fresh: string, switched: string): void {
   console.log("\n16. Два порядка и «отель не меняется сам»:");
   const orderDb = copy(switched, "stage6-order");
   const recommended = () =>
-    site<string[]>(orderDb, `const { sortRooms } = await import("@/components/rooms-catalog/catalogFilters");
-      return sortRooms(rooms.getRooms(), "recommended", []).map((r) => r.id);`);
+    site<string[]>(orderDb, `const { recommendedOrder } = await import("@/lib/roomOrder");
+      return recommendedOrder(rooms.getRooms()).map((r) => r.id);`);
   const recBefore = recommended();
   const adminBefore = ids(getRooms(orderDb)).split(",");
   const reversed = [...adminBefore].reverse();

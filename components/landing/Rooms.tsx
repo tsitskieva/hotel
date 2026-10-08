@@ -4,7 +4,7 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { RoomCollectionCard } from "@/components/landing/RoomCollectionCard";
-import { sortRooms } from "@/components/rooms-catalog/catalogFilters";
+import { recommendedOrder } from "@/lib/roomOrder";
 import { fadeUpVariants, sectionRiseVariants } from "@/components/landing/motionVariants";
 
 function SectionIntro() {
@@ -24,8 +24,8 @@ export function Rooms() {
   const { rooms } = useCatalog();
   /* На главной всегда максимум 3 карточки, независимо от того, сколько номеров у отеля —
      4-й и далее уходят по ссылке «Смотреть все номера». Порядок — тот же «Рекомендуемые»,
-     что и в каталоге /rooms (sortPriority), а не порядок в конфиге. */
-  const visibleRooms = sortRooms(rooms, "recommended", []).slice(0, 3);
+     что и в каталоге /rooms (sortPriority, lib/roomOrder.ts), а не порядок в конфиге. */
+  const visibleRooms = recommendedOrder(rooms).slice(0, 3);
 
   if (visibleRooms.length === 0) return null;
 

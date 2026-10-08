@@ -6,7 +6,7 @@ import type { BookingRoom } from "@/components/booking-flow/RoomParts";
 import { parseBookingQuery } from "@/lib/bookingDraft";
 import { getRooms } from "@/lib/rooms";
 import { orderByShortlist } from "@/lib/roomsShortlist";
-import { sortRooms } from "@/components/rooms-catalog/catalogFilters";
+import { recommendedOrder } from "@/lib/roomOrder";
 
 export const metadata: Metadata = {
   title: `Бронирование — ${siteConfig.business.name}`,
@@ -42,9 +42,9 @@ export default async function BookingPage({
   });
 
   // Клиенту уходит только то, что страница показывает и считает. Подборка — первой, в каноническом
-  // порядке каталога /rooms («Рекомендуемые» без дат — та же функция sortRooms), чтобы после перехода
+  // порядке «Рекомендуемые» (lib/roomOrder.ts — тот же, что у каталога /rooms без дат), чтобы после перехода
   // варианты не стояли иначе, чем гость их видел; остальные категории — в прежнем порядке
-  const recommended = sortRooms(onSale, "recommended", []);
+  const recommended = recommendedOrder(onSale);
   const rooms: BookingRoom[] = orderByShortlist(onSale, shortlist, recommended).map((room) => ({
     id: room.id,
     slug: room.slug,
