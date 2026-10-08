@@ -77,6 +77,25 @@ export function CheckIcon(props: IconProps) {
   );
 }
 
+/** Раскрыть: список сортировки, группа удобств в фильтрах */
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M6 9.5l6 6 6-6" />
+    </svg>
+  );
+}
+
+/** Сортировка — две стрелки в противоположные стороны */
+export function SortIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M8 5v14M4.5 8.5L8 5l3.5 3.5" />
+      <path d="M16 19V5M12.5 15.5L16 19l3.5-3.5" />
+    </svg>
+  );
+}
+
 /** Сервисный блок перед футером — поддержка на связи */
 /** Добавить в подборку — тот же штрих, что у галочки «в подборке» */
 export function PlusIcon(props: IconProps) {

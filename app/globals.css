@@ -91,6 +91,24 @@ h4 {
   }
 }
 
+/* Фильтры каталога на телефоне: лист поднимается снизу. Без анимации при «уменьшить движение» */
+@keyframes catalog-sheet-up {
+  from {
+    transform: translateY(2rem);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-sheet[open] {
+    animation: catalog-sheet-up 0.22s ease-out;
+  }
+}
+
 /* react-day-picker: держим тёплую акцентную палитру вместо дефолтной синей.
    !important нужен, т.к. библиотека импортирует свой style.css с теми же
    переменными на .rdp-root и порядок бандлинга не гарантирует, что этот

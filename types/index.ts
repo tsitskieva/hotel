@@ -62,9 +62,10 @@ export interface Room {
    */
   keyFeatures: string[];
   /**
-   * Крупный тип размещения для вкладок каталога («Номера» / «Люксы» / «Апартаменты»).
-   * Вкладки появляются сами, когда различных типов ≥ 2 и номеров достаточно много —
-   * при нынешних трёх категориях не рисуются (см. catalogFilters.ts).
+   * Крупный тип размещения («Номера» / «Люксы» / «Апартаменты») — значения фильтра «Категория» в
+   * каталоге /rooms. Раздел появляется, только если выбор группы способен изменить выдачу
+   * (lib/roomsCatalog.ts). Без группы категория видна в общем каталоге, но не проходит фильтр
+   * по конкретной группе.
    */
   group?: string;
   /** Порядок в сортировке «Рекомендуемые». Без него — общий порядок категорий (sort_order в базе) */
@@ -304,7 +305,42 @@ export interface RoomsPageTrustItem {
   description: string;
 }
 
+/** Тексты фильтров, сортировки и состояния проверки в каталоге /rooms */
+export interface RoomsCatalogTexts {
+  /** Заголовок списка — один и тот же при любом состоянии поиска, фильтров и сортировки */
+  heading: string;
+  /** Приписка в строке дат, пока идёт проверка наличия */
+  checkingNote: string;
+  /** Озвучивание для скринридера: проверка идёт / закончилась и свободные есть. «Всё занято» и ошибку озвучивают свои уведомления */
+  checkingAnnouncement: string;
+  checkedAnnouncement: string;
+  filtersButton: string;
+  panelTitle: string;
+  closePanel: string;
+  /** Названия разделов фильтра */
+  sections: { category: string; guests: string; amenities: string };
+  /** Значение счётчика «Количество гостей» без ограничения */
+  guestsAny: string;
+  guestsLess: string;
+  guestsMore: string;
+  /** «Показать 4 варианта»; `variantsLabel` уже просклонён */
+  apply: (parts: { variantsLabel: string }) => string;
+  resetAll: string;
+  /** Будущая выдача пуста: кнопка применения неактивна */
+  nothingFound: string;
+  nothingFoundHint: string;
+  /** Подпись кнопки «×» у применённого значения; `label` — само значение */
+  removeFilter: (parts: { label: string }) => string;
+  /** Применённые фильтры не оставили ни одной категории (снятие группы в «Категории» сужает выдачу) */
+  emptyResult: string;
+  /** Пустая выдача: открыть панель фильтров с применёнными значениями */
+  editFilters: string;
+  sortLabel: string;
+  sortOptions: { recommended: string; "price-asc": string; "price-desc": string };
+}
+
 export interface RoomsPageSection {
+  catalog: RoomsCatalogTexts;
   eyebrow: string;
   heading: string;
   intro: string;

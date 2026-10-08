@@ -1,257 +1,187 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
+import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
+import { categoriesWord, formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
+import { CatalogFiltersControl } from "@/components/rooms-catalog/CatalogFiltersPanel";
+import { CatalogSortMenu } from "@/components/rooms-catalog/CatalogSortMenu";
 import {
-  categoriesWord,
-  formatDateRange,
-  nightsWord,
-} from "@/components/booking/formatting";
-import {
-  EMPTY_FILTERS,
-  SORT_OPTIONS,
-  hasActiveFilters,
-  type CatalogControls,
+  NO_CATALOG_FILTERS,
+  catalogFilterValues,
+  hasActiveCatalogFilters,
+  removeCatalogFilterValue,
+  type CatalogFilterOptions,
+  type CatalogFilterValue,
   type CatalogFilters,
+  type CatalogRoom,
   type CatalogSort,
-} from "@/components/rooms-catalog/catalogFilters";
+} from "@/lib/roomsCatalog";
 
 interface Props {
-  controls: CatalogControls;
+  /** Все категории каталога — для «Показать N вариантов» в панели фильтров */
+  rooms: readonly CatalogRoom[];
+  options: CatalogFilterOptions;
+  /** Применённые фильтры */
   filters: CatalogFilters;
   onFiltersChange: (filters: CatalogFilters) => void;
+  /** Фильтры применены из панели: фокус на заголовок списка */
+  onFiltersApplied: () => void;
   sort: CatalogSort;
   onSortChange: (sort: CatalogSort) => void;
-  /** Сколько категорий показано после фильтров */
+  /** Сортировка нужна, если в исходном каталоге больше одной категории; от фильтров не зависит */
+  showSort: boolean;
+  /** Сколько категорий показано после применённых фильтров */
   shownCount: number;
-  /** Заголовок по итогу поиска — называет настоящую причину (roomReasons.outcomeHeading) */
-  heading: string;
-  /** Сюда переводится фокус после выбора предложенных дат: кнопка исчезает вместе с причиной */
+  /** Идёт проверка наличия на выбранные даты */
+  checking: boolean;
+  /** Итог проверки для скринридера; пусто, если его озвучивает своё уведомление */
+  announcement: string;
+  /** Сюда переводится фокус после применения фильтров и выбора предложенных дат */
   headingRef?: React.Ref<HTMLHeadingElement>;
+  /** Кнопка «Фильтры»: через неё пустая выдача открывает панель («Изменить фильтры») */
+  filtersButtonRef: RefObject<HTMLButtonElement | null>;
 }
 
-function toggleValue(list: string[], value: string): string[] {
-  return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
-}
-
-function FilterChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-full border px-3.5 py-1.5 text-sm transition ${
-        active
-          ? "border-accent bg-accent-soft/70 text-accent font-medium"
-          : "border-black/12 hover:border-accent/40"
-      }`}
-    >
-      {children}
-    </button>
-  );
+function chipLabel(value: CatalogFilterValue): string {
+  return value.kind === "guests" ? `${value.value} ${guestsWord(value.value)}` : value.value;
 }
 
 /**
- * Строка над списком: слева — состояние поиска, справа — управление ассортиментом.
- * Правая часть рисуется только тогда, когда категорий действительно много
- * (см. deriveCatalogControls): при трёх номерах даты и число гостей уже фильтруют достаточно,
- * и строка остаётся просто заголовком.
+ * Верх каталога: заголовок «Все номера» с числом видимых категорий, строка дат, ниже — управление.
+ * Заголовок не зависит от поиска, фильтров и сортировки; состояние проверки наличия — приписка в
+ * строке дат. Управление: «Фильтры · N» и chips применённых значений слева, сортировка справа;
+ * на телефоне chips уходят отдельной строкой под кнопку и сортировку.
  */
 export function RoomsToolbar({
-  controls,
+  rooms,
+  options,
   filters,
   onFiltersChange,
+  onFiltersApplied,
   sort,
   onSortChange,
+  showSort,
   shownCount,
-  heading,
+  checking,
+  announcement,
   headingRef,
+  filtersButtonRef,
 }: Props) {
+  const texts = siteConfig.roomsPage.catalog;
   const { checkIn, checkOut, nights } = useBooking();
-  const [panelOpen, setPanelOpen] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
 
   const hasDates = Boolean(checkIn && checkOut);
+  const chips = catalogFilterValues(filters, options);
 
-  useEffect(() => {
-    if (!panelOpen) return;
-    function onClickOutside(e: MouseEvent) {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) setPanelOpen(false);
-    }
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, [panelOpen]);
-
-  const showFeatureRow = controls.enabled && !controls.useFilterPanel && controls.features.length > 0;
-  const showFilterButton =
-    controls.enabled &&
-    controls.useFilterPanel &&
-    (controls.features.length > 0 || controls.beds.length > 0);
-  const activeFilterCount = filters.features.length + filters.beds.length;
+  // Значение снято снаружи панели: кнопки, на которой был фокус, больше нет — фокус на «Фильтры»
+  function changeFilters(next: CatalogFilters) {
+    onFiltersChange(next);
+    requestAnimationFrame(() => filtersButtonRef.current?.focus({ preventScroll: true }));
+  }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-3">
-            <h2 ref={headingRef} tabIndex={-1} className="text-2xl md:text-3xl font-semibold focus:outline-none">
-              {heading}
-            </h2>
-            <span className="shrink-0 rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent">
-              {shownCount} {categoriesWord(shownCount)} номеров
-            </span>
-          </div>
-
-          {hasDates && checkIn && checkOut && (
-            <p className="mt-1.5 text-sm opacity-65">
-              {formatDateRange(checkIn, checkOut)} · {nights} {nightsWord(nights)}
-            </p>
-          )}
+      <div className="min-w-0">
+        {/* Капсула стоит по базовой линии заголовка и приподнята так, что её центр приходится между
+            серединой строчных и серединой заглавных букв (измерено по шрифту заголовка: 24 / 30 px) —
+            по центру строки она висела выше текста, по базовой линии проваливалась ниже */}
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+          <h2 ref={headingRef} tabIndex={-1} className="text-2xl md:text-3xl font-semibold focus:outline-none">
+            {texts.heading}
+          </h2>
+          {/* Число меняется при каждом применении и снятии фильтра — озвучивается само, поэтому на
+              заголовок оно не навешено (фокус на нём прочитал бы число второй раз) */}
+          <span
+            aria-live="polite"
+            aria-atomic="true"
+            className="shrink-0 -translate-y-[3.5px] rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-deep md:-translate-y-[5px]"
+          >
+            {shownCount} {categoriesWord(shownCount)}
+          </span>
         </div>
 
-        {controls.enabled && (
-          <div className="flex flex-wrap items-center gap-3">
-            {controls.groups.length > 0 && (
-              <div className="flex items-center gap-1 rounded-xl bg-accent-soft/40 p-1">
-                <FilterChip
-                  active={filters.group === null}
-                  onClick={() => onFiltersChange({ ...filters, group: null })}
-                >
-                  Все
-                </FilterChip>
-                {controls.groups.map((group) => (
-                  <FilterChip
-                    key={group}
-                    active={filters.group === group}
-                    onClick={() => onFiltersChange({ ...filters, group })}
-                  >
-                    {group}
-                  </FilterChip>
-                ))}
-              </div>
-            )}
-
-            {showFilterButton && (
-              <div ref={panelRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setPanelOpen((v) => !v)}
-                  aria-expanded={panelOpen}
-                  className="rounded-xl border border-black/12 px-4 py-2 text-sm font-medium hover:border-accent/40 transition"
-                >
-                  Фильтры
-                  {activeFilterCount > 0 && (
-                    <span className="ml-1.5 text-accent">· {activeFilterCount}</span>
-                  )}
-                </button>
-
-                {panelOpen && (
-                  <div className="absolute right-0 top-full mt-2 z-30 w-72 rounded-2xl bg-card shadow-xl border border-black/5 p-4 space-y-4">
-                    {controls.features.length > 0 && (
-                      <div>
-                        <p className="text-xs uppercase tracking-wide opacity-55 mb-2">Особенности</p>
-                        <div className="flex flex-wrap gap-2">
-                          {controls.features.map((feature) => (
-                            <FilterChip
-                              key={feature}
-                              active={filters.features.includes(feature)}
-                              onClick={() =>
-                                onFiltersChange({
-                                  ...filters,
-                                  features: toggleValue(filters.features, feature),
-                                })
-                              }
-                            >
-                              {feature}
-                            </FilterChip>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {controls.beds.length > 0 && (
-                      <div>
-                        <p className="text-xs uppercase tracking-wide opacity-55 mb-2">Спальные места</p>
-                        <div className="flex flex-wrap gap-2">
-                          {controls.beds.map((bed) => (
-                            <FilterChip
-                              key={bed}
-                              active={filters.beds.includes(bed)}
-                              onClick={() =>
-                                onFiltersChange({ ...filters, beds: toggleValue(filters.beds, bed) })
-                              }
-                            >
-                              {bed}
-                            </FilterChip>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {hasActiveFilters(filters) && (
-                      <button
-                        type="button"
-                        onClick={() => onFiltersChange(EMPTY_FILTERS)}
-                        className="text-sm text-accent font-medium hover:brightness-110 transition"
-                      >
-                        Сбросить фильтры
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {controls.showSort && (
-              <label className="flex items-center gap-2 text-sm">
-                <span className="opacity-65">Сортировка</span>
-                <select
-                  value={sort}
-                  onChange={(e) => onSortChange(e.target.value as CatalogSort)}
-                  className="rounded-xl border border-black/12 bg-card px-3 py-2 text-sm font-medium
-                    focus:outline-none focus:border-accent transition-colors"
-                >
-                  {SORT_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
+        {hasDates && checkIn && checkOut && (
+          <p className="mt-1.5 text-sm opacity-65">
+            {formatDateRange(checkIn, checkOut)} · {nights} {nightsWord(nights)}
+            {checking && ` · ${texts.checkingNote}`}
+          </p>
         )}
       </div>
 
-      {showFeatureRow && (
-        <div className="flex flex-wrap items-center gap-2">
-          {controls.features.map((feature) => (
-            <FilterChip
-              key={feature}
-              active={filters.features.includes(feature)}
-              onClick={() =>
-                onFiltersChange({ ...filters, features: toggleValue(filters.features, feature) })
-              }
+      {/* Единственная постоянная живая область итога проверки. «Всё занято» и ошибку озвучивают
+          собственные уведомления (role="status"), поэтому для них здесь пусто — без повторов */}
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+
+      {(options.any || showSort) && (
+        /* Сетка, а не перенос строки: на телефоне первая строка — «Фильтры» и сортировка — не ломается
+           даже на 320 px (сортировка сжимается), chips — отдельной строкой под ними; от md —
+           кнопка, chips и сортировка в одну строку, сортировка справа */
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-3 max-[359px]:gap-x-1.5 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-start md:gap-x-3">
+          {options.any && (
+            <div className="col-start-1 row-start-1">
+              <CatalogFiltersControl
+                rooms={rooms}
+                options={options}
+                applied={filters}
+                onApply={(next) => {
+                  onFiltersChange(next);
+                  onFiltersApplied();
+                }}
+                buttonRef={filtersButtonRef}
+              />
+            </div>
+          )}
+
+          {/* Телефон: chips — одна строка во всю ширину экрана (до краёв, за поля контейнера), которая
+              прокручивается вбок сама по себе; следующий chip выглядывает из-за края. Полоса прокрутки
+              скрыта, вертикальный отступ — под обводку фокуса. От md — переносятся, как раньше */}
+          {chips.length > 0 && (
+            <ul
+              className="col-span-2 row-start-2 -mx-6 -my-1 flex items-center gap-2 overflow-x-auto overscroll-x-contain px-6 py-1
+                [scrollbar-width:none] [&::-webkit-scrollbar]:hidden
+                md:col-span-1 md:col-start-2 md:row-start-1 md:mx-0 md:my-0 md:min-h-11 md:flex-wrap md:overflow-visible md:p-0"
             >
-              {feature}
-            </FilterChip>
-          ))}
-          {hasActiveFilters(filters) && (
-            <button
-              type="button"
-              onClick={() => onFiltersChange(EMPTY_FILTERS)}
-              className="ml-1 text-sm text-accent font-medium hover:brightness-110 transition"
-            >
-              Сбросить
-            </button>
+              {chips.map((chip) => (
+                <li key={`${chip.kind}:${chip.value}`} className="shrink-0 md:max-w-full md:shrink">
+                  {/* Телефон: chip не шире ~15rem, длинное название — многоточием, «×» всегда виден;
+                      полное название — в доступном имени кнопки. От md — переносится, как раньше */}
+                  <button
+                    type="button"
+                    onClick={() => changeFilters(removeCatalogFilterValue(filters, chip))}
+                    aria-label={texts.removeFilter({ label: chipLabel(chip) })}
+                    className="inline-flex min-h-9 max-w-[min(15rem,72vw)] items-center gap-2 rounded-full border md:max-w-full border-accent/30 bg-accent-soft/60
+                      px-3.5 text-sm transition hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2
+                      focus-visible:outline-accent"
+                  >
+                    <span className="min-w-0 truncate text-left md:overflow-visible md:whitespace-normal md:break-words">{chipLabel(chip)}</span>
+                    <span aria-hidden className="shrink-0 text-base leading-none">
+                      ×
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {/* На телефоне «Сбросить все» только в панели фильтров */}
+              {hasActiveCatalogFilters(filters) && (
+                <li className="max-md:hidden">
+                  <button
+                    type="button"
+                    onClick={() => changeFilters(NO_CATALOG_FILTERS)}
+                    className="min-h-9 rounded-lg px-2 text-sm font-medium underline underline-offset-2 transition
+                      hover:text-accent-deep focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    {texts.resetAll}
+                  </button>
+                </li>
+              )}
+            </ul>
+          )}
+          {showSort && (
+            <div className="col-start-2 row-start-1 min-w-0 max-w-full justify-self-end md:col-start-3">
+              <CatalogSortMenu value={sort} onChange={onSortChange} />
+            </div>
           )}
         </div>
       )}

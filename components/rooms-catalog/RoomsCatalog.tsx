@@ -15,19 +15,23 @@ import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
 import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
 import { useRoomsShortlist } from "@/components/rooms-catalog/useRoomsShortlist";
 import { ContactCta } from "@/components/layout/ContactCta";
+import { Button } from "@/components/ui/Button";
 import { AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
 import { AllBusyNotice } from "@/components/booking/SearchNotices";
 import { AnyNearestDates } from "@/components/booking/NearestDates";
-import { outcomeHeading, searchOutcome } from "@/components/booking/roomReasons";
+import { searchOutcome } from "@/components/booking/roomReasons";
+import { roomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
 import {
-  EMPTY_FILTERS,
-  applyFilters,
-  deriveCatalogControls,
-  roomCatalogStatus,
-  sortRooms,
+  DEFAULT_CATALOG_SORT,
+  NO_CATALOG_FILTERS,
+  applyCatalogFilters,
+  hasActiveCatalogFilters,
+  catalogUnavailableIds,
+  deriveCatalogFilterOptions,
+  sortCatalog,
   type CatalogFilters,
   type CatalogSort,
-} from "@/components/rooms-catalog/catalogFilters";
+} from "@/lib/roomsCatalog";
 
 /** Высота шапки живёт в CSS-переменной — читаем её, чтобы не дублировать число в JS. */
 /**
@@ -53,12 +57,15 @@ export function RoomsCatalog() {
     party,
   } = useBooking();
 
-  const [filters, setFilters] = useState<CatalogFilters>(EMPTY_FILTERS);
-  const [sort, setSort] = useState<CatalogSort>("recommended");
+  // Применённые фильтры (по ним строится список) и сортировка. Черновик фильтров живёт в панели.
+  // Ни то ни другое не хранится в адресе и браузере и на подборку не влияет.
+  const [filters, setFilters] = useState<CatalogFilters>(NO_CATALOG_FILTERS);
+  const [sort, setSort] = useState<CatalogSort>(DEFAULT_CATALOG_SORT);
   const [searchInView, setSearchInView] = useState(true);
 
   const searchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const filtersButtonRef = useRef<HTMLButtonElement>(null);
 
   // Выбраны предложенные даты: кнопка исчезла вместе с причиной — фокус на заголовок результатов,
   // который сразу скажет, что теперь свободно
@@ -88,7 +95,8 @@ export function RoomsCatalog() {
   const [shortlistTouched, setShortlistTouched] = useState(false);
   const hasDates = Boolean(checkIn && checkOut) && nights > 0;
 
-  const controls = useMemo(() => deriveCatalogControls(rooms), [rooms]);
+  // Варианты фильтров — по каталогу целиком, а не по текущей выдаче: применённый фильтр их не меняет
+  const filterOptions = useMemo(() => deriveCatalogFilterOptions(rooms), [rooms]);
 
   const statuses = useMemo(
     () =>
@@ -98,21 +106,25 @@ export function RoomsCatalog() {
     [rooms, availability, hasDates]
   );
 
-  // Снятые с продажи уходят в конец вместе с занятыми: выбрать их всё равно нельзя
-  const unselectableIds = useMemo(
-    () => [...availability.unavailableRoomIds, ...availability.withdrawnRoomIds],
-    [availability.unavailableRoomIds, availability.withdrawnRoomIds]
+  // Занятые и снятые с продажи уходят во вторую часть списка, но только когда наличие на даты
+  // проверено: пока проверка идёт, не удалась или дат нет, список просто отсортирован
+  const unavailableIds = useMemo(
+    () => catalogUnavailableIds(hasDates, availability),
+    [hasDates, availability]
   );
   const visibleRooms = useMemo(
-    () => sortRooms(applyFilters(rooms, filters), sort, unselectableIds),
-    [rooms, filters, sort, unselectableIds]
+    () => sortCatalog(applyCatalogFilters(rooms, filters), sort, unavailableIds),
+    [rooms, filters, sort, unavailableIds]
   );
 
-  // Итог поиска — по всем категориям, а не по отфильтрованным: заголовок называет причину,
-  // а пустой результат фильтров объясняет отдельное сообщение ниже
+  // Итог поиска — по всем категориям, а не по отфильтрованным. Заголовок от него не зависит:
+  // он называет раздел, а состояние проверки показывает строка дат и уведомления ниже
   const outcome = searchOutcome(rooms, { availability, guests: GUESTS_UNKNOWN, hasDates });
-  const heading =
-    outcome === "checking" ? "Проверяем доступность" : (outcomeHeading(outcome, GUESTS_UNKNOWN) ?? "Все номера");
+  const texts = siteConfig.roomsPage.catalog;
+  // Итог для скринридера. «Всё занято» и ошибку озвучивают их уведомления (role="status") —
+  // здесь для них пусто, чтобы итог не прозвучал дважды
+  const announcement =
+    outcome === "checking" ? texts.checkingAnnouncement : outcome === "available" ? texts.checkedAnnouncement : "";
 
   const stay = { checkIn, checkOut, party };
 
@@ -142,14 +154,19 @@ export function RoomsCatalog() {
 
           <div className="mt-12 md:mt-16">
             <RoomsToolbar
-              controls={controls}
+              rooms={rooms}
+              options={filterOptions}
               filters={filters}
               onFiltersChange={setFilters}
+              onFiltersApplied={focusResults}
               sort={sort}
               onSortChange={setSort}
+              showSort={rooms.length >= 2}
               shownCount={visibleRooms.length}
-              heading={heading}
+              checking={outcome === "checking"}
+              announcement={announcement}
               headingRef={headingRef}
+              filtersButtonRef={filtersButtonRef}
             />
 
             {hasDates && availability.status === "error" && (
@@ -190,15 +207,33 @@ export function RoomsCatalog() {
                 ))}
               </div>
             ) : (
-              <div className="mt-6 rounded-2xl border border-black/10 px-5 py-6" role="status">
-                <p className="font-medium">Под выбранные фильтры ничего не подошло</p>
-                <button
-                  type="button"
-                  onClick={() => setFilters(EMPTY_FILTERS)}
-                  className="mt-2 text-sm text-accent font-medium hover:brightness-110 transition"
-                >
-                  Сбросить фильтры
-                </button>
+              /* Применённые фильтры не оставили ни одной категории — бывает после снятия одной группы в
+                 «Категории» (там ИЛИ). Два выхода: поправить фильтры в панели или сбросить их. Это
+                 единственное место вне панели, где на телефоне есть «Сбросить все» */
+              <div className="mt-6 rounded-2xl border border-black/10 px-5 py-6">
+                <p role="status" className="font-medium">
+                  {texts.emptyResult}
+                </p>
+                {hasActiveCatalogFilters(filters) && (
+                  <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+                    {filterOptions.any && (
+                      // Та же кнопка «Фильтры»: панель открывается с применёнными значениями
+                      <Button size="sm" onClick={() => filtersButtonRef.current?.click()}>
+                        {texts.editFilters}
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilters(NO_CATALOG_FILTERS);
+                        focusResults();
+                      }}
+                      className="min-h-10 text-sm font-medium underline underline-offset-2 transition hover:text-accent-deep"
+                    >
+                      {texts.resetAll}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

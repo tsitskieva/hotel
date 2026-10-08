@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { recommendedOrder } from "@/lib/roomOrder";
-import { sortRooms } from "@/components/rooms-catalog/catalogFilters";
 import {
   NO_CATALOG_FILTERS,
   activeFilterSections,
@@ -34,8 +33,8 @@ import type { ResolvedRoom, RoomAmenityIcon } from "@/types";
  * (первые три), подборка на `/booking` и список в админке. Он сверяется с эталоном — замороженной
  * копией сравнения, которым эти страницы пользовались до развязки (`sortRooms(rooms,
  * "recommended", [])` из каталога), — на синтетических наборах и на категориях копии рабочей базы.
- * Эталон здесь навсегда: правка каталога его не меняет, поэтому любое расхождение — изменение
- * порядка на тех страницах.
+ * Эталон здесь навсегда (старой функции `sortRooms` уже нет): правка каталога его не меняет,
+ * поэтому любое расхождение — изменение порядка на тех страницах.
  *
  * Раздел 3 — правила фильтров и сортировки каталога (`lib/roomsCatalog.ts`): «Категория» ИЛИ,
  * «Количество гостей» — вместимость одной категории, «Удобства» И, между разделами И; какие
@@ -76,7 +75,7 @@ function room(id: string, sortPriority?: number): Ordered {
   return sortPriority === undefined ? { id } : { id, sortPriority };
 }
 
-/** Тот же набор через эталон, новую функцию и (пока она есть) сортировку каталога */
+/** Тот же набор через эталон и канонический порядок */
 function sameAsFrozen(name: string, rooms: Ordered[], expected?: string) {
   const snapshot = JSON.stringify(rooms);
   const result = recommendedOrder(rooms);
@@ -84,10 +83,6 @@ function sameAsFrozen(name: string, rooms: Ordered[], expected?: string) {
   if (expected !== undefined) check(`${name}: ожидаемый порядок`, ids(result) === expected, ids(result));
   check(`${name}: вход не изменён`, JSON.stringify(rooms) === snapshot);
   check(`${name}: новый массив`, rooms.length === 0 || result !== rooms);
-  // Пока каталог `/rooms` сортирует старой функцией, эталон сверяется и с ней самой:
-  // убедиться, что заморожено именно то, чем пользовались страницы
-  const live = sortRooms(rooms as ResolvedRoom[], "recommended", []);
-  check(`${name}: эталон = текущий sortRooms`, ids(live) === ids(frozenRecommended(rooms)), { live: ids(live) });
 }
 
 // ── 1. Канонический порядок: синтетика ─────────────────────────────────────────────────────

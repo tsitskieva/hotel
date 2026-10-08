@@ -115,7 +115,7 @@ export const siteConfig: SiteConfig = {
       keyFeatures: ["Рабочая зона", "Плотные шторы", "Кондиционер", "Быстрый Wi-Fi"],
       group: "Номера",
       // Ручной порядок для гомепейджа и «Рекомендуемых» в каталоге — без него сортировка
-      // ушла бы в порядок конфига (см. sortRooms() в rooms-catalog/catalogFilters.ts).
+      // ушла бы в порядок конфига (см. recommendedOrder() в lib/roomOrder.ts).
       sortPriority: 2,
       amenityCategories: [
         {
@@ -544,6 +544,32 @@ export const siteConfig: SiteConfig = {
   },
 
   roomsPage: {
+    catalog: {
+      heading: "Все номера",
+      checkingNote: "проверяем доступность…",
+      checkingAnnouncement: "Проверяем доступность",
+      checkedAnnouncement: "Проверка завершена",
+      filtersButton: "Фильтры",
+      panelTitle: "Фильтры",
+      closePanel: "Закрыть",
+      sections: { category: "Категория", guests: "Количество гостей", amenities: "Удобства" },
+      guestsAny: "Любое",
+      guestsLess: "Меньше гостей",
+      guestsMore: "Больше гостей",
+      apply: ({ variantsLabel }) => `Показать ${variantsLabel}`,
+      resetAll: "Сбросить все",
+      nothingFound: "Ничего не найдено",
+      nothingFoundHint: "Измените значения или сбросьте выбор.",
+      removeFilter: ({ label }) => `Убрать фильтр: ${label}`,
+      emptyResult: "Под выбранные фильтры ничего не подошло",
+      editFilters: "Изменить фильтры",
+      sortLabel: "Сортировка",
+      sortOptions: {
+        recommended: "Рекомендуемые",
+        "price-asc": "Сначала дешевле",
+        "price-desc": "Сначала дороже",
+      },
+    },
     eyebrow: "НОМЕРА И ЛЮКСЫ",
     heading: "Пространство для вашего ритма",
     intro:
