@@ -37,6 +37,14 @@ interface Props {
   children?: ReactNode;
 }
 
+/** Колонки характеристик по их числу (0–4): с 17rem — до двух, с xl — все в ряд */
+const specColumns: Record<number, string> = {
+  1: "",
+  2: "@[17rem]/body:grid-cols-2",
+  3: "@[17rem]/body:grid-cols-2 @xl/body:grid-cols-3",
+  4: "@[17rem]/body:grid-cols-2 @xl/body:grid-cols-4",
+};
+
 const capsuleTone: Record<RoomCardCapsule["tone"], string> = {
   owner: "bg-accent-soft/70 text-accent-deep",
   alert: "bg-accent-deep text-white",
@@ -104,15 +112,17 @@ export function RoomCard({
           </div>
 
           {room.cardSpecs.length > 0 && (
-            /* Совсем узкая карточка (телефон 320 px) — в столбик: в две колонки слова рвались бы */
-            <ul className="grid grid-cols-1 gap-x-4 gap-y-3 @[17rem]/body:grid-cols-2 @xl/body:grid-cols-4">
+            /* Совсем узкая карточка (телефон 320 px) — в столбик: в две колонки слова рвались бы.
+               Колонок не больше, чем характеристик: пустых мест под отсутствующие не резервируем */
+            <ul className={`grid grid-cols-1 gap-x-4 gap-y-3 ${specColumns[room.cardSpecs.length] ?? specColumns[4]}`}>
               {room.cardSpecs.map((spec) => {
                 const Icon = roomCardSpecIcons[spec.key];
                 return (
                   <li key={spec.key} className="flex min-w-0 items-start gap-2">
                     <Icon aria-hidden className="mt-0.5 h-[18px] w-[18px] shrink-0 text-accent" />
                     <span className="min-w-0">
-                      <span className="block hyphens-auto break-words text-sm font-medium leading-snug">{spec.value}</span>
+                      {/* Перенос по словам, без слогов («рас-кладной»); break-words — только для слова шире колонки */}
+                      <span className="block break-words text-sm font-medium leading-snug">{spec.value}</span>
                       <span className="block text-xs text-foreground/60">{spec.label}</span>
                     </span>
                   </li>
