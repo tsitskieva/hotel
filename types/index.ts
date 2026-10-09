@@ -373,6 +373,15 @@ export interface RoomsPageSection {
     empty: string;
     /** Кнопка панели */
     proceed: string;
+    /** Раскрыть список подборки в панели и свернуть его обратно */
+    view: string;
+    hide: string;
+    /** Заголовок раскрытого списка */
+    heading: string;
+    /** Убрать из подборки все категории — без подтверждения */
+    clear: string;
+    /** Доступное имя крестика у категории в списке */
+    removeItem: (parts: { roomName: string }) => string;
     /** Подпись области панели для скринридера */
     regionLabel: string;
   };

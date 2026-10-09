@@ -20,6 +20,7 @@ import { AllBusyNotice } from "@/components/booking/SearchNotices";
 import { AnyNearestDates } from "@/components/booking/NearestDates";
 import { searchOutcome } from "@/components/booking/roomReasons";
 import { roomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
+import { recommendedOrder } from "@/lib/roomOrder";
 import {
   DEFAULT_CATALOG_SORT,
   NO_CATALOG_FILTERS,
@@ -71,6 +72,31 @@ export function RoomsCatalog() {
   // Подборка восстановлена из вкладки — это не новость; озвучиваем только то, что гость сделал сам
   const [shortlistTouched, setShortlistTouched] = useState(false);
   const hasDates = Boolean(checkIn && checkOut) && nights > 0;
+
+  // Список в панели подборки — по всему каталогу, а не по выдаче: скрытая фильтром категория
+  // остаётся в подборке и видна в списке. Порядок — канонические «Рекомендуемые», как у группы
+  // «Ваша подборка» на /booking, а не порядок нажатий и не выбранная сортировка
+  const shortlistItems = recommendedOrder(rooms)
+    .filter((room) => shortlist.ids.includes(room.id))
+    .map((room) => ({ id: room.id, name: room.name }));
+
+  // Убрана последняя категория или подборка очищена — панели не стало вместе с кнопкой, на которой
+  // был фокус: он переходит на заголовок «Все номера», но страница остаётся где была — гость
+  // мог чистить подборку глубоко в списке. Об опустевшей подборке скажет живая область панели
+  const focusHeadingInPlace = () => {
+    requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+  };
+  const removeFromShortlist = (id: string) => {
+    const emptied = shortlist.ids.length === 1 && shortlist.ids[0] === id;
+    shortlist.remove(id);
+    setShortlistTouched(true);
+    if (emptied) focusHeadingInPlace();
+  };
+  const clearShortlist = () => {
+    shortlist.clear();
+    setShortlistTouched(true);
+    focusHeadingInPlace();
+  };
 
   // Варианты фильтров — по каталогу целиком, а не по текущей выдаче: применённый фильтр их не меняет
   const filterOptions = useMemo(() => deriveCatalogFilterOptions(rooms), [rooms]);
@@ -218,7 +244,13 @@ export function RoomsCatalog() {
         </div>
       </div>
 
-      <ShortlistBar count={shortlist.ids.length} href={bookingHref} announce={shortlistTouched} />
+      <ShortlistBar
+        items={shortlistItems}
+        href={bookingHref}
+        announce={shortlistTouched}
+        onRemove={removeFromShortlist}
+        onClear={clearShortlist}
+      />
     </>
   );
 }

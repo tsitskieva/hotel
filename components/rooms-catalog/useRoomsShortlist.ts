@@ -60,5 +60,13 @@ export function useRoomsShortlist(knownIds: readonly string[]) {
     [knownIds]
   );
 
-  return { ids, toggle };
+  /** Убрать одну категорию (крестик в раскрытой панели); остальные остаются */
+  const remove = useCallback(
+    (id: string) => save(snapshot().filter((current) => current !== id && knownIds.includes(current))),
+    [knownIds]
+  );
+
+  const clear = useCallback(() => save(EMPTY), []);
+
+  return { ids, toggle, remove, clear };
 }
