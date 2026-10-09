@@ -86,7 +86,7 @@ export function RoomsCatalog() {
 
   // Порядок — только выбранная сортировка: деления на свободные и занятые нет
   const visibleRooms = useMemo(
-    () => sortCatalog(applyCatalogFilters(rooms, filters), sort, null),
+    () => sortCatalog(applyCatalogFilters(rooms, filters), sort),
     [rooms, filters, sort]
   );
 
@@ -121,8 +121,6 @@ export function RoomsCatalog() {
               onSortChange={setSort}
               showSort={rooms.length >= 2}
               shownCount={visibleRooms.length}
-              checking={false}
-              announcement=""
               headingRef={headingRef}
               filtersButtonRef={filtersButtonRef}
             />

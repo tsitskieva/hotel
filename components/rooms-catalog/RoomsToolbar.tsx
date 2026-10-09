@@ -33,11 +33,7 @@ interface Props {
   showSort: boolean;
   /** Сколько категорий показано после применённых фильтров */
   shownCount: number;
-  /** Идёт проверка наличия на выбранные даты */
-  checking: boolean;
-  /** Итог проверки для скринридера; пусто, если его озвучивает своё уведомление */
-  announcement: string;
-  /** Сюда переводится фокус после применения фильтров и выбора предложенных дат */
+  /** Сюда переводится фокус после применения фильтров */
   headingRef?: React.Ref<HTMLHeadingElement>;
   /** Кнопка «Фильтры»: через неё пустая выдача открывает панель («Изменить фильтры») */
   filtersButtonRef: RefObject<HTMLButtonElement | null>;
@@ -49,8 +45,8 @@ function chipLabel(value: CatalogFilterValue): string {
 
 /**
  * Верх каталога: заголовок «Все номера» с числом видимых категорий, строка дат, ниже — управление.
- * Заголовок не зависит от поиска, фильтров и сортировки; состояние проверки наличия — приписка в
- * строке дат. Управление: «Фильтры · N» и chips применённых значений слева, сортировка справа;
+ * Заголовок не зависит от поиска, фильтров и сортировки; строка дат — только даты и число ночей.
+ * Управление: «Фильтры · N» и chips применённых значений слева, сортировка справа;
  * на телефоне chips уходят отдельной строкой под кнопку и сортировку.
  */
 export function RoomsToolbar({
@@ -63,8 +59,6 @@ export function RoomsToolbar({
   onSortChange,
   showSort,
   shownCount,
-  checking,
-  announcement,
   headingRef,
   filtersButtonRef,
 }: Props) {
@@ -104,16 +98,9 @@ export function RoomsToolbar({
         {hasDates && checkIn && checkOut && (
           <p className="mt-1.5 text-sm opacity-65">
             {formatDateRange(checkIn, checkOut)} · {nights} {nightsWord(nights)}
-            {checking && ` · ${texts.checkingNote}`}
           </p>
         )}
       </div>
-
-      {/* Единственная постоянная живая область итога проверки. «Всё занято» и ошибку озвучивают
-          собственные уведомления (role="status"), поэтому для них здесь пусто — без повторов */}
-      <p role="status" className="sr-only">
-        {announcement}
-      </p>
 
       {(options.any || showSort) && (
         /* Сетка, а не перенос строки: на телефоне первая строка — «Фильтры» и сортировка — не ломается

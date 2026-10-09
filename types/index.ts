@@ -306,15 +306,10 @@ export interface RoomsPageTrustItem {
   description: string;
 }
 
-/** Тексты фильтров, сортировки и состояния проверки в каталоге /rooms */
+/** Тексты фильтров и сортировки в каталоге /rooms */
 export interface RoomsCatalogTexts {
   /** Заголовок списка — один и тот же при любом состоянии поиска, фильтров и сортировки */
   heading: string;
-  /** Приписка в строке дат, пока идёт проверка наличия */
-  checkingNote: string;
-  /** Озвучивание для скринридера: проверка идёт / закончилась и свободные есть. «Всё занято» и ошибку озвучивают свои уведомления */
-  checkingAnnouncement: string;
-  checkedAnnouncement: string;
   filtersButton: string;
   panelTitle: string;
   closePanel: string;
@@ -351,7 +346,7 @@ export interface RoomsPageSection {
    * администратора, поэтому таких формулировок здесь нет.
    */
   trustItems: RoomsPageTrustItem[];
-  /** Строка под поисковой панелью — короткое подтверждение того, как работает поиск */
+  /** Строка под формой дат — короткое пояснение, что дают даты в каталоге и где проверяется наличие */
   searchNote: string;
   /**
    * Подборка категорий (задача 11): «эти варианты мне интересны», не выбор номеров. Кнопка на

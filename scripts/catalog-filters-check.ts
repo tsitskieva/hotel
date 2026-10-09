@@ -10,7 +10,6 @@ import {
   canDecreaseCatalogGuests,
   canIncreaseCatalogGuests,
   catalogFilterValues,
-  catalogUnavailableIds,
   deriveCatalogFilterOptions,
   hasActiveCatalogFilters,
   removeCatalogFilterValue,
@@ -18,7 +17,6 @@ import {
   stepCatalogGuests,
   toggleCatalogAmenity,
   toggleCatalogGroup,
-  type CatalogAvailability,
   type CatalogFilters,
   type CatalogRoom,
 } from "@/lib/roomsCatalog";
@@ -39,8 +37,8 @@ import type { ResolvedRoom, RoomAmenityIcon } from "@/types";
  * Раздел 3 — правила фильтров и сортировки каталога (`lib/roomsCatalog.ts`): «Категория» ИЛИ,
  * «Количество гостей» — вместимость одной категории, «Удобства» И, между разделами И; какие
  * разделы вообще нужны; счётчик `Любое ↔ 1 … max`; «Фильтры · N» по разделам; снятие одного
- * значения; три сортировки, равная цена в порядке «Рекомендуемых», свободные раньше занятых только
- * при проверенном наличии; входные данные не меняются. Раздел 2 проверяет то же на категориях
+ * значения; три сортировки, равная цена в порядке «Рекомендуемых», занятость на порядок не влияет
+ * (у сортировки нет входа наличия); входные данные не меняются. Раздел 2 проверяет то же на категориях
  * рабочей базы — только инвариантами, без привязки к её составу.
  *
  * Рабочая база только читается (копия во временной папке ОС). Любой провал — код 1.
@@ -302,33 +300,20 @@ const shown = (filters: Partial<CatalogFilters>) => ids(applyCatalogFilters(CATA
 
 {
   // Сортировка
-  const order = (sort: Parameters<typeof sortCatalog>[1], unavailable: string[] | null = null) => ids(sortCatalog(CATALOG, sort, unavailable));
+  const order = (sort: Parameters<typeof sortCatalog>[1]) => ids(sortCatalog(CATALOG, sort));
   check("«Рекомендуемые» — канонический порядок lib/roomOrder", order("recommended") === ids(recommendedOrder(CATALOG)) && order("recommended") === "pano,lux,dlx,std,fam,basic", order("recommended"));
   check("«Сначала дешевле», равная цена — в порядке «Рекомендуемых»", order("price-asc") === "std,basic,pano,dlx,fam,lux", order("price-asc"));
   check("«Сначала дороже», равная цена — в порядке «Рекомендуемых»", order("price-desc") === "lux,dlx,fam,pano,std,basic", order("price-desc"));
 
-  // Наличие проверено: свободные раньше недоступных, внутри — то же правило
-  const busy = ["lux", "std"];
-  check("наличие: Рекомендуемые", order("recommended", busy) === "pano,dlx,fam,basic,lux,std", order("recommended", busy));
-  check("наличие: Сначала дешевле", order("price-asc", busy) === "basic,pano,dlx,fam,std,lux", order("price-asc", busy));
-  check("наличие: Сначала дороже", order("price-desc", busy) === "dlx,fam,pano,basic,lux,std", order("price-desc", busy));
-  check("наличие: неизвестный id ничего не меняет", order("price-asc", ["ghost"]) === order("price-asc"));
-  check("наличие: всё недоступно — порядок правила", order("price-desc", CATALOG.map((r) => r.id)) === order("price-desc"));
-
-  // Когда делить: только даты + проверка успешна
-  const state = (status: CatalogAvailability["status"]): CatalogAvailability => ({ status, unavailableRoomIds: ["lux"], withdrawnRoomIds: ["std"] });
-  check("делить: без дат — нет", catalogUnavailableIds(false, state("ready")) === null);
-  check("делить: проверка идёт — нет", catalogUnavailableIds(true, state("loading")) === null && catalogUnavailableIds(true, state("idle")) === null);
-  check("делить: проверка не удалась — нет", catalogUnavailableIds(true, state("error")) === null);
-  check("делить: проверено — занятые и снятые", same(catalogUnavailableIds(true, state("ready")) ?? [], ["lux", "std"]));
-  check("без деления: сортировка как без дат", order("price-asc", catalogUnavailableIds(true, state("loading"))) === order("price-asc"));
+  // Занятость на даты каталог не учитывает: у сортировки только категории и выбранный порядок
+  check("сортировка не получает наличие — два входа", sortCatalog.length === 2, sortCatalog.length);
 
   // Гости фильтра — не наличие: не вместившая категория просто не проходит фильтр
   const fits = applyCatalogFilters(CATALOG, { ...NO_CATALOG_FILTERS, guests: 3 });
-  check("гости — не наличие: отфильтрованное сортируется без деления", ids(sortCatalog(fits, "price-asc", null)) === "dlx,fam,lux", ids(sortCatalog(fits, "price-asc", null)));
-  check("отфильтрованное: «Рекомендуемые» — тот же относительный порядок", ids(sortCatalog(fits, "recommended", null)) === "lux,dlx,fam");
+  check("гости — не наличие: отфильтрованное сортируется по цене", ids(sortCatalog(fits, "price-asc")) === "dlx,fam,lux", ids(sortCatalog(fits, "price-asc")));
+  check("отфильтрованное: «Рекомендуемые» — тот же относительный порядок", ids(sortCatalog(fits, "recommended")) === "lux,dlx,fam");
 
-  check("сортировка не меняет вход", JSON.stringify(CATALOG) === CATALOG_SNAPSHOT && sortCatalog(CATALOG, "recommended", null) !== CATALOG);
+  check("сортировка не меняет вход", JSON.stringify(CATALOG) === CATALOG_SNAPSHOT && sortCatalog(CATALOG, "recommended") !== CATALOG);
   check("фильтр не меняет вход и отдаёт новый массив", applyCatalogFilters(CATALOG, NO_CATALOG_FILTERS) !== CATALOG && JSON.stringify(CATALOG) === CATALOG_SNAPSHOT);
 }
 
@@ -368,10 +353,10 @@ async function realData() {
     // Каталог /rooms — те же категории, что главная: getActiveRooms в порядке sort_order
     const catalog = getActiveRooms();
     const snapshot = JSON.stringify(catalog);
-    check("каталог: «Рекомендуемые» без дат = канонический порядок", ids(sortCatalog(catalog, "recommended", null)) === ids(recommendedOrder(catalog)));
+    check("каталог: «Рекомендуемые» без дат = канонический порядок", ids(sortCatalog(catalog, "recommended")) === ids(recommendedOrder(catalog)));
     const prices = (rooms: ResolvedRoom[]) => rooms.map((r) => r.pricePerNight);
-    const asc = prices(sortCatalog(catalog, "price-asc", null));
-    const desc = prices(sortCatalog(catalog, "price-desc", null));
+    const asc = prices(sortCatalog(catalog, "price-asc"));
+    const desc = prices(sortCatalog(catalog, "price-desc"));
     check("каталог: «Сначала дешевле» не убывает", asc.every((p, i) => i === 0 || asc[i - 1]! <= p), asc);
     check("каталог: «Сначала дороже» не возрастает", desc.every((p, i) => i === 0 || desc[i - 1]! >= p), desc);
     check("каталог: без фильтров видны все", applyCatalogFilters(catalog, NO_CATALOG_FILTERS).length === catalog.length);

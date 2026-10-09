@@ -24,7 +24,6 @@ import {
   type DraftStay,
 } from "@/lib/bookingDraft";
 import { roomBlockReason, searchOutcome, outcomeHeading, freeAlternatives, freeSmallCapacity } from "@/components/booking/roomReasons";
-import { roomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
 import { stayQuery, withStay } from "@/components/booking/stayParams";
 import type { AvailabilityState } from "@/components/booking/useRoomAvailability";
 import { calculateRoomTotal, calculateTotal } from "@/lib/pricing";
@@ -548,14 +547,6 @@ const ids = (state: DraftState) => state.rooms.map((room) => room.roomId);
   check("searchOutcome: без состава те же свободные подходят — available", at(onlySmallFree, null) === "available");
   check("outcomeHeading: без состава для group заголовка нет", outcomeHeading("group", null) === null && outcomeHeading("noneForGuests", null) === null);
   check("outcomeHeading: allBusy от гостей не зависит", outcomeHeading("allBusy", null) !== null);
-
-  const status = (r: ResolvedRoom, availability: AvailabilityState, guests: number | null, hasDates = true) =>
-    roomCatalogStatus(r, { availability, hasDates, guests });
-  check("статус карточки: без состава вместимости нет", status(small, readyAll, null) === "available");
-  check("статус карточки: с составом capacity как прежде", status(small, readyAll, 2) === "capacity");
-  check("статус карточки: без состава занята — busy", status(mid, state("ready", ["mid"]), null) === "busy");
-  check("статус карточки: без состава и дат — idle", status(small, readyAll, null, false) === "idle");
-  check("статус карточки: без состава проверка — checking", status(small, state("loading"), null) === "checking");
 
   const freeNow = (guests: number | null) => freeAlternatives([small, mid, big], mid, { availability: readyAll, guests, nights: 3, limit: 5 });
   check("замены: без состава подходят и малые", freeNow(null).shown.some((entry) => entry.room.id === "small"), freeNow(null).shown.map((e) => e.room.id));

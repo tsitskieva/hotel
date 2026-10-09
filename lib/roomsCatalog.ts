@@ -12,12 +12,12 @@ import type { ResolvedRoom } from "@/types";
  *    только пока ничего не выбрано; варианта «Без группы» нет.
  *  - «Количество гостей» — вместимость одной категории: `capacity ≥ N`; `null` — «Любое», не
  *    ограничивает. Это не состав заявки: значение не превращается во взрослых и детей, не уходит в
- *    `/booking` и не участвует в статусах карточек и наличии.
+ *    `/booking` и не участвует в наличии.
  *  - «Удобства» — внутри И: у категории есть все выбранные.
  *
  * Сортировка — «Рекомендуемые» (канонический порядок `lib/roomOrder.ts`, второй версии нет),
- * «Сначала дешевле», «Сначала дороже»; равная цена — в порядке «Рекомендуемых». Когда наличие на
- * даты проверено, свободные идут раньше занятых, внутри каждой части — то же правило.
+ * «Сначала дешевле», «Сначала дороже»; равная цена — в порядке «Рекомендуемых». Занятость на даты
+ * каталог не учитывает: ни состав, ни порядок от неё не зависят (её проверяет `/booking`).
  *
  * Вход — категории каталога в порядке `lib/rooms.ts` (`sort_order`): на нём держатся порядок
  * вариантов фильтра и «Рекомендуемые». Входные массивы не меняются.
@@ -211,39 +211,14 @@ export const DEFAULT_CATALOG_SORT: CatalogSort = "recommended";
 
 export const CATALOG_SORTS: readonly CatalogSort[] = ["recommended", "price-asc", "price-desc"];
 
-/** Что сортировке нужно знать о наличии; совместимо с `AvailabilityState` каталога */
-export interface CatalogAvailability {
-  status: "idle" | "loading" | "error" | "ready";
-  unavailableRoomIds: readonly string[];
-  withdrawnRoomIds: readonly string[];
-}
-
-/**
- * Какие категории уходят во вторую часть списка. `null` — делить не на что: дат нет, проверка
- * ещё идёт или не удалась. Недоступные — занятые на даты и снятые с продажи по ходу; вместимость
- * сюда не относится — не вместившая гостей фильтра категория просто не проходит фильтр.
- */
-export function catalogUnavailableIds(hasDates: boolean, availability: CatalogAvailability): string[] | null {
-  if (!hasDates || availability.status !== "ready") return null;
-  return [...availability.unavailableRoomIds, ...availability.withdrawnRoomIds];
-}
-
 /**
  * Порядок выдачи. Основа — канонические «Рекомендуемые»; цена сортируется поверх них устойчиво,
- * поэтому при равной цене остаётся порядок «Рекомендуемых». `unavailableIds` (см.
- * `catalogUnavailableIds`) — свободные раньше недоступных, внутри каждой части то же правило;
- * `null` — без деления.
+ * поэтому при равной цене остаётся порядок «Рекомендуемых». Цена — за ночь: при выбранных датах
+ * число ночей у всех категорий одно, и порядок по стоимости периода тот же.
  */
-export function sortCatalog<T extends CatalogRoom>(rooms: readonly T[], sort: CatalogSort, unavailableIds: readonly string[] | null): T[] {
+export function sortCatalog<T extends CatalogRoom>(rooms: readonly T[], sort: CatalogSort): T[] {
   const recommended = recommendedOrder(rooms);
-  const ordered =
-    sort === "price-asc"
-      ? recommended.sort((a, b) => a.pricePerNight - b.pricePerNight)
-      : sort === "price-desc"
-        ? recommended.sort((a, b) => b.pricePerNight - a.pricePerNight)
-        : recommended;
-
-  if (unavailableIds === null) return ordered;
-  const unavailable = new Set(unavailableIds);
-  return [...ordered.filter((room) => !unavailable.has(room.id)), ...ordered.filter((room) => unavailable.has(room.id))];
+  if (sort === "price-asc") return recommended.sort((a, b) => a.pricePerNight - b.pricePerNight);
+  if (sort === "price-desc") return recommended.sort((a, b) => b.pricePerNight - a.pricePerNight);
+  return recommended;
 }

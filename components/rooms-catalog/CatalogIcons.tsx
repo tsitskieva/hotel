@@ -25,7 +25,7 @@ export function DirectIcon(props: IconProps) {
   );
 }
 
-/** Актуальная занятость — календарь с галочкой */
+/** Наличие — календарь с галочкой */
 export function AvailabilityIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
