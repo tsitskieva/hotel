@@ -382,6 +382,8 @@ export interface RoomsPageSection {
     clear: string;
     /** Доступное имя крестика у категории в списке */
     removeItem: (parts: { roomName: string }) => string;
+    /** Доступное имя «×» листа подборки на телефоне */
+    closeSheet: string;
     /** Подпись области панели для скринридера */
     regionLabel: string;
   };

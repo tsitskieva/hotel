@@ -611,6 +611,7 @@ export const siteConfig: SiteConfig = {
       heading: "Ваша подборка",
       clear: "Очистить подборку",
       removeItem: ({ roomName }) => `Убрать из подборки: ${roomName}`,
+      closeSheet: "Закрыть",
       empty: "Подборка пуста",
       regionLabel: "Подборка номеров",
     },
