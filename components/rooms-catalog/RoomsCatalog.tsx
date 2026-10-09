@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
@@ -9,7 +9,6 @@ import { withStay } from "@/components/booking/stayParams";
 import { bookingQueryString } from "@/lib/bookingDraft";
 import { RoomsIntro } from "@/components/rooms-catalog/RoomsIntro";
 import { RoomsSearch } from "@/components/rooms-catalog/RoomsSearch";
-import { RoomsStickyBar } from "@/components/rooms-catalog/RoomsStickyBar";
 import { RoomsToolbar } from "@/components/rooms-catalog/RoomsToolbar";
 import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
 import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
@@ -33,18 +32,12 @@ import {
   type CatalogSort,
 } from "@/lib/roomsCatalog";
 
-/** Высота шапки живёт в CSS-переменной — читаем её, чтобы не дублировать число в JS. */
 /**
  * Короткая форма каталога знает только даты, поэтому состав гостей здесь неизвестен: вместимость не
  * проверяется, статусы карточек и итог поиска — только по датам и занятости. Скрытое «1 взрослый» не
  * подставляется; число гостей появится вместе с отдельным фильтром каталога.
  */
 const GUESTS_UNKNOWN = null;
-
-function headerHeight(): number {
-  const raw = getComputedStyle(document.documentElement).getPropertyValue("--header-height");
-  return Number.parseInt(raw, 10) || 0;
-}
 
 export function RoomsCatalog() {
   const {
@@ -61,9 +54,7 @@ export function RoomsCatalog() {
   // Ни то ни другое не хранится в адресе и браузере и на подборку не влияет.
   const [filters, setFilters] = useState<CatalogFilters>(NO_CATALOG_FILTERS);
   const [sort, setSort] = useState<CatalogSort>(DEFAULT_CATALOG_SORT);
-  const [searchInView, setSearchInView] = useState(true);
 
-  const searchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -71,20 +62,6 @@ export function RoomsCatalog() {
   // который сразу скажет, что теперь свободно
   const focusResults = useCallback(() => {
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: false }));
-  }, []);
-
-  /* Компактная строка появляется ровно тогда, когда полноразмерная форма ушла из зоны
-     видимости под шапкой — отсюда отрицательный отступ сверху у наблюдателя. */
-  useEffect(() => {
-    const element = searchRef.current;
-    if (!element) return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => setSearchInView(entry.isIntersecting),
-      { rootMargin: `-${headerHeight()}px 0px 0px 0px` }
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
   }, []);
 
   const { rooms } = useCatalog();
@@ -133,21 +110,18 @@ export function RoomsCatalog() {
      попросит их выбрать; поэтому параметры гостей уходят всегда, а даты — только парой. */
   const bookingHref = `/booking?${bookingQueryString(stay, null, shortlist.ids)}`;
 
+  // «Изменить даты» в уведомлении «всё занято»: полоса дат сама прокручивается к себе и ставит курсор в «Заезд»
   const focusSearch = useCallback(() => {
-    // Полоса дат сама прокручивается к себе и ставит курсор в «Заезд».
     requestDateFocus("rooms");
   }, [requestDateFocus]);
 
-
   return (
     <>
-      <RoomsStickyBar visible={!searchInView} onEdit={focusSearch} />
-
       <div className="px-6 md:px-12 pt-10 md:pt-14 pb-16 md:pb-24">
         <div className="max-w-[var(--container-width)] mx-auto">
           <RoomsIntro />
 
-          <div ref={searchRef} className="mt-8 md:mt-10">
+          <div className="mt-8 md:mt-10">
             {/* Форма проверяет даты как раньше и ведёт в /booking — вместе с подборкой, если она есть */}
             <RoomsSearch onSubmitSuccess={() => router.push(bookingHref)} />
           </div>
