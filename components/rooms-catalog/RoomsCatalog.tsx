@@ -15,18 +15,12 @@ import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
 import { useRoomsShortlist } from "@/components/rooms-catalog/useRoomsShortlist";
 import { ContactCta } from "@/components/layout/ContactCta";
 import { Button } from "@/components/ui/Button";
-import { AvailabilityErrorNotice } from "@/components/rooms-catalog/CatalogNotices";
-import { AllBusyNotice } from "@/components/booking/SearchNotices";
-import { AnyNearestDates } from "@/components/booking/NearestDates";
-import { searchOutcome } from "@/components/booking/roomReasons";
-import { roomCatalogStatus } from "@/components/rooms-catalog/catalogFilters";
 import { recommendedOrder } from "@/lib/roomOrder";
 import {
   DEFAULT_CATALOG_SORT,
   NO_CATALOG_FILTERS,
   applyCatalogFilters,
   hasActiveCatalogFilters,
-  catalogUnavailableIds,
   deriveCatalogFilterOptions,
   sortCatalog,
   type CatalogFilters,
@@ -34,22 +28,13 @@ import {
 } from "@/lib/roomsCatalog";
 
 /**
- * Короткая форма каталога знает только даты, поэтому состав гостей здесь неизвестен: вместимость не
- * проверяется, статусы карточек и итог поиска — только по датам и занятости. Скрытое «1 взрослый» не
- * подставляется; число гостей появится вместе с отдельным фильтром каталога.
+ * Каталог /rooms: даты из короткой формы меняют только цену карточек (стоимость периода) и адрес
+ * перехода в /booking. Занятость на даты каталог не проверяет (BookingProvider с
+ * checkAvailability={false}): состав, порядок и вид карточек от неё не зависят, наличие проверяет
+ * /booking. Состав выдачи — категории в продаже на момент загрузки страницы и применённые фильтры.
  */
-const GUESTS_UNKNOWN = null;
-
 export function RoomsCatalog() {
-  const {
-    checkIn,
-    checkOut,
-    nights,
-    availability,
-    retryAvailability,
-    requestDateFocus,
-    party,
-  } = useBooking();
+  const { checkIn, checkOut, nights, party } = useBooking();
 
   // Применённые фильтры (по ним строится список) и сортировка. Черновик фильтров живёт в панели.
   // Ни то ни другое не хранится в адресе и браузере и на подборку не влияет.
@@ -59,8 +44,7 @@ export function RoomsCatalog() {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
 
-  // Выбраны предложенные даты: кнопка исчезла вместе с причиной — фокус на заголовок результатов,
-  // который сразу скажет, что теперь свободно
+  // Фильтры применены: фокус на заголовок результатов, рядом с которым число показанных категорий
   const focusResults = useCallback(() => {
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: false }));
   }, []);
@@ -71,7 +55,6 @@ export function RoomsCatalog() {
   const shortlist = useRoomsShortlist(roomIds);
   // Подборка восстановлена из вкладки — это не новость; озвучиваем только то, что гость сделал сам
   const [shortlistTouched, setShortlistTouched] = useState(false);
-  const hasDates = Boolean(checkIn && checkOut) && nights > 0;
 
   // Список в панели подборки — по всему каталогу, а не по выдаче: скрытая фильтром категория
   // остаётся в подборке и видна в списке. Порядок — канонические «Рекомендуемые», как у группы
@@ -101,33 +84,13 @@ export function RoomsCatalog() {
   // Варианты фильтров — по каталогу целиком, а не по текущей выдаче: применённый фильтр их не меняет
   const filterOptions = useMemo(() => deriveCatalogFilterOptions(rooms), [rooms]);
 
-  const statuses = useMemo(
-    () =>
-      new Map(
-        rooms.map((room) => [room.id, roomCatalogStatus(room, { availability, hasDates, guests: GUESTS_UNKNOWN })])
-      ),
-    [rooms, availability, hasDates]
-  );
-
-  // Занятые и снятые с продажи уходят во вторую часть списка, но только когда наличие на даты
-  // проверено: пока проверка идёт, не удалась или дат нет, список просто отсортирован
-  const unavailableIds = useMemo(
-    () => catalogUnavailableIds(hasDates, availability),
-    [hasDates, availability]
-  );
+  // Порядок — только выбранная сортировка: деления на свободные и занятые нет
   const visibleRooms = useMemo(
-    () => sortCatalog(applyCatalogFilters(rooms, filters), sort, unavailableIds),
-    [rooms, filters, sort, unavailableIds]
+    () => sortCatalog(applyCatalogFilters(rooms, filters), sort, null),
+    [rooms, filters, sort]
   );
 
-  // Итог поиска — по всем категориям, а не по отфильтрованным. Заголовок от него не зависит:
-  // он называет раздел, а состояние проверки показывает строка дат и уведомления ниже
-  const outcome = searchOutcome(rooms, { availability, guests: GUESTS_UNKNOWN, hasDates });
   const texts = siteConfig.roomsPage.catalog;
-  // Итог для скринридера. «Всё занято» и ошибку озвучивают их уведомления (role="status") —
-  // здесь для них пусто, чтобы итог не прозвучал дважды
-  const announcement =
-    outcome === "checking" ? texts.checkingAnnouncement : outcome === "available" ? texts.checkedAnnouncement : "";
 
   const stay = { checkIn, checkOut, party };
 
@@ -136,11 +99,6 @@ export function RoomsCatalog() {
      попросит их выбрать; поэтому параметры гостей уходят всегда, а даты — только парой. */
   const bookingHref = `/booking?${bookingQueryString(stay, null, shortlist.ids)}`;
 
-  // «Изменить даты» в уведомлении «всё занято»: полоса дат сама прокручивается к себе и ставит курсор в «Заезд»
-  const focusSearch = useCallback(() => {
-    requestDateFocus("rooms");
-  }, [requestDateFocus]);
-
   return (
     <>
       <div className="px-6 md:px-12 pt-10 md:pt-14 pb-16 md:pb-24">
@@ -148,7 +106,7 @@ export function RoomsCatalog() {
           <RoomsIntro />
 
           <div className="mt-8 md:mt-10">
-            {/* Форма проверяет даты как раньше и ведёт в /booking — вместе с подборкой, если она есть */}
+            {/* Форма ведёт в /booking с датами — вместе с подборкой, если она есть */}
             <RoomsSearch onSubmitSuccess={() => router.push(bookingHref)} />
           </div>
 
@@ -163,25 +121,11 @@ export function RoomsCatalog() {
               onSortChange={setSort}
               showSort={rooms.length >= 2}
               shownCount={visibleRooms.length}
-              checking={outcome === "checking"}
-              announcement={announcement}
+              checking={false}
+              announcement=""
               headingRef={headingRef}
               filtersButtonRef={filtersButtonRef}
             />
-
-            {hasDates && availability.status === "error" && (
-              <div className="mt-5">
-                <AvailabilityErrorNotice onRetry={retryAvailability} />
-              </div>
-            )}
-
-            {outcome === "allBusy" && (
-              <div className="mt-6">
-                <AllBusyNotice checkIn={checkIn} checkOut={checkOut} onEditDates={focusSearch}>
-                  <AnyNearestDates onPicked={focusResults} />
-                </AllBusyNotice>
-              </div>
-            )}
 
             {visibleRooms.length > 0 ? (
               <div className="mt-6 md:mt-8 flex flex-col gap-5 md:gap-6">
@@ -190,7 +134,6 @@ export function RoomsCatalog() {
                     key={room.id}
                     room={room}
                     priority={index === 0}
-                    status={statuses.get(room.id) ?? "idle"}
                     shortlisted={shortlist.ids.includes(room.id)}
                     onToggleShortlist={() => {
                       shortlist.toggle(room.id);
@@ -198,11 +141,6 @@ export function RoomsCatalog() {
                     }}
                     href={withStay(`/rooms/${room.slug}`, stay)}
                     nights={nights}
-                    checkIn={checkIn}
-                    checkOut={checkOut}
-                    // Предложенные даты сменили даты всего каталога: кнопки дат исчезли — фокус на итог
-                    onDatesPicked={focusResults}
-                    nearestNoteShown={outcome === "allBusy"}
                   />
                 ))}
               </div>

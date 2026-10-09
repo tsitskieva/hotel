@@ -154,7 +154,7 @@ const LEGACY_FORM_ADULTS = 1;
  * поддерево в клиентский рендер, и если повесить его на весь провайдер, статикой
  * перестанет рендериться вся главная страница.
  */
-function BookingUrlSync() {
+function BookingUrlSync({ checkAvailability }: { checkAvailability: boolean }) {
   const searchParams = useSearchParams();
   const { rooms } = useCatalog();
   const { setDates, setSelectedRoomId, setStep, lockRoom } = useBooking();
@@ -170,8 +170,9 @@ function BookingUrlSync() {
     const datesValid = hasStayDatesInSearch(searchParams);
 
     // На странице номера номер зафиксирован путём (roomId), а не query — ?room= в URL
-    // не должен тихо переопределять lockRoom.
-    if (!lockRoom && room && rooms.some((r) => r.id === room)) {
+    // не должен тихо переопределять lockRoom. Без проверки занятости (каталог /rooms) категория из
+    // адреса ничему не служит, кроме календаря с её занятыми ночами и ближайшими датами — не берём.
+    if (!lockRoom && checkAvailability && room && rooms.some((r) => r.id === room)) {
       setSelectedRoomId(room);
     }
 
@@ -183,7 +184,7 @@ function BookingUrlSync() {
       setDates(checkIn, checkOut);
       setStep("rooms");
     }
-  }, [searchParams, setDates, setSelectedRoomId, setStep, lockRoom, rooms]);
+  }, [searchParams, setDates, setSelectedRoomId, setStep, lockRoom, checkAvailability, rooms]);
 
   return null;
 }
@@ -194,12 +195,19 @@ export function BookingProvider({
   initialStep = "search",
   lockRoom = false,
   bookingMode = "pending",
+  checkAvailability = true,
 }: {
   children: ReactNode;
   initialRoomId?: string | null;
   initialStep?: BookingStep;
   lockRoom?: boolean;
   bookingMode?: BookingMode;
+  /**
+   * Проверять занятость на выбранные даты. `false` — каталог /rooms: даты там нужны только для
+   * стоимости периода и перехода в /booking, где наличие проверяется своим кодом. Тогда
+   * `availability` всегда `idle`: запросов нет, ближайшие даты не ищутся, форма не ждёт проверки.
+   */
+  checkAvailability?: boolean;
 }) {
   const [checkIn, setCheckIn] = useState<string | null>(null);
   const [checkOut, setCheckOut] = useState<string | null>(null);
@@ -223,7 +231,11 @@ export function BookingProvider({
   const [announcement, setAnnouncement] = useState("");
 
   const { rooms } = useCatalog();
-  const { availability, retryAvailability } = useRoomAvailability(checkIn, checkOut, withdrawnRoomIds);
+  const { availability, retryAvailability } = useRoomAvailability(
+    checkAvailability ? checkIn : null,
+    checkAvailability ? checkOut : null,
+    withdrawnRoomIds
+  );
 
   // Другие даты имеют смысл, когда что-то занято по датам; группе больше вместимости любого
   // номера они не помогут — у неё свой блок
@@ -413,7 +425,7 @@ export function BookingProvider({
   return (
     <BookingContext.Provider value={value}>
       <Suspense fallback={null}>
-        <BookingUrlSync />
+        <BookingUrlSync checkAvailability={checkAvailability} />
       </Suspense>
       {children}
       <BookingAnnouncer />

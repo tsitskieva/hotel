@@ -17,10 +17,11 @@ export const metadata: Metadata = {
 };
 
 /**
- * Каталог номеров — страница принятия решения: даты → гости → доступность → отличия категорий →
- * цена → подборка интересных категорий → /booking. Собственного состояния бронирования не
- * заводит: тот же BookingProvider, что на главной, поэтому даты из ссылки (/rooms?checkIn=…)
- * подхватываются BookingUrlSync, а проверка занятости стартует сама. Подборка живёт во вкладке
+ * Каталог номеров — общий каталог категорий в продаже: отличия категорий → цена → подборка
+ * интересных категорий → /booking. Собственного состояния бронирования не заводит: тот же
+ * BookingProvider, что на главной, поэтому даты из ссылки (/rooms?checkIn=…) подхватываются
+ * BookingUrlSync. Даты здесь — только стоимость периода и переход дальше: занятость каталог не
+ * проверяет (checkAvailability={false}), наличие проверяет /booking. Подборка живёт во вкладке
  * (components/rooms-catalog/useRoomsShortlist.ts) и уходит в /booking адресом.
  */
 // Цены и состав номеров меняются в админке — страница собирается на каждый запрос,
@@ -31,7 +32,7 @@ export default function RoomsPage() {
   return (
     <>
       <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
-        <BookingProvider bookingMode={getBookingMode()}>
+        <BookingProvider bookingMode={getBookingMode()} checkAvailability={false}>
           <HeaderCtaFocusBridge target="rooms" />
           <BookingUrlWriter />
           <RoomsCatalog />
