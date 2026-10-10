@@ -23,7 +23,7 @@ function SectionIntro() {
 export function Rooms() {
   const { rooms } = useCatalog();
   /* На главной всегда максимум 3 карточки, независимо от того, сколько номеров у отеля —
-     4-й и далее уходят по ссылке «Смотреть все номера». Порядок — тот же «Рекомендуемые»,
+     4-й и далее уходят по ссылке «Все номера». Порядок — тот же «Рекомендуемые»,
      что и в каталоге /rooms (sortPriority, lib/roomOrder.ts), а не порядок в конфиге. */
   const visibleRooms = recommendedOrder(rooms).slice(0, 3);
 
@@ -35,6 +35,8 @@ export function Rooms() {
   const second = visibleRooms[1]!;
   const third = visibleRooms[2]!;
 
+  /* Ниже lg все раскладки — один столбик равноправных карточек: колонки сетки просто встают
+     друг под друга, а карточка сама берёт общий для всех вид (RoomCollectionCard). */
   return (
     <motion.section
       id="rooms"
@@ -48,8 +50,8 @@ export function Rooms() {
         {visibleRooms.length === 1 && (
           <div>
             <SectionIntro />
-            <motion.div variants={fadeUpVariants} custom={0.15}>
-              <RoomCollectionCard room={featured} variant="featured" />
+            <motion.div className="flex" variants={fadeUpVariants} custom={0.15}>
+              <RoomCollectionCard room={featured} variant="single" />
             </motion.div>
           </div>
         )}
@@ -57,47 +59,53 @@ export function Rooms() {
         {visibleRooms.length === 2 && (
           <div>
             <SectionIntro />
+            {/* Две категории — равный вес, обе большие, 50/50 */}
             <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-8">
-              <motion.div variants={fadeUpVariants} custom={0.15}>
-                <RoomCollectionCard room={featured} variant="featured" />
+              <motion.div className="flex" variants={fadeUpVariants} custom={0.15}>
+                <RoomCollectionCard room={featured} variant="pair" />
               </motion.div>
-              <motion.div variants={fadeUpVariants} custom={0.3}>
-                <RoomCollectionCard room={second} variant="featured" />
+              <motion.div className="flex" variants={fadeUpVariants} custom={0.3}>
+                <RoomCollectionCard room={second} variant="pair" />
               </motion.div>
             </div>
           </div>
         )}
 
         {visibleRooms.length >= 3 && (
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-x-10 gap-y-6">
-            <div className="lg:col-span-3">
+          /* С lg колонки растягиваются до общей высоты, а разницу забирают фото (variant featured /
+             compact): низ большой карточки и нижней малой совпадает при любой длине текста */
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-x-10 gap-y-8">
+            <div className="lg:col-span-3 flex flex-col">
               <SectionIntro />
-              <motion.div variants={fadeUpVariants} custom={0.15}>
+              <motion.div className="flex flex-1" variants={fadeUpVariants} custom={0.15}>
                 <RoomCollectionCard room={featured} variant="featured" />
               </motion.div>
             </div>
 
-            <motion.div
-              className="lg:col-span-2 flex flex-col gap-3"
-              variants={fadeUpVariants}
-              custom={0.4}
-            >
-              <RoomCollectionCard room={second} variant="compact" />
-              <RoomCollectionCard room={third} variant="compact" />
+            <motion.div className="lg:col-span-2 flex flex-col gap-8 lg:gap-6" variants={fadeUpVariants} custom={0.4}>
+              <div className="flex flex-1">
+                <RoomCollectionCard room={second} variant="compact" />
+              </div>
+              <div className="flex flex-1">
+                <RoomCollectionCard room={third} variant="compact" />
+              </div>
             </motion.div>
           </div>
         )}
 
-        <div className="flex items-center gap-6 mt-3">
-          <span className="h-px flex-1 bg-foreground/15" aria-hidden />
+        {/* Завершение блока и переход к каталогу — действие всей секции, а не последней карточки:
+            ссылка между линиями и без стрелки, чтобы не повторять «Подробнее о номере →».
+            Кликабелен только текст; линии делят остаток ширины, но не исчезают и на 320 px */}
+        <div className="mt-12 flex items-center gap-6">
+          <span className="h-px min-w-8 flex-1 bg-foreground/15" aria-hidden />
           <Link
             href="/rooms"
-            className="shrink-0 inline-flex items-center gap-2 text-base font-medium text-foreground hover:text-accent transition"
+            className="shrink-0 whitespace-nowrap rounded-sm text-base font-semibold text-foreground transition hover:text-accent
+              focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
           >
-            Смотреть все номера
-            <span className="text-accent text-lg leading-none" aria-hidden>→</span>
+            Все номера
           </Link>
-          <span className="h-px flex-1 bg-foreground/15" aria-hidden />
+          <span className="h-px min-w-8 flex-1 bg-foreground/15" aria-hidden />
         </div>
       </div>
     </motion.section>
