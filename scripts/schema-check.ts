@@ -41,8 +41,11 @@ import { siteConfig } from "@/config/site.config";
  * 5. ограничения держат контракт: черновик с пустыми полями принимается; capacity и
  *    units_count от 1, цена от 0 (0 принимается), площадь больше 0; slug уникален; размещение
  *    ссылается ровно на одну запись; используемое изображение не удаляется; удаление категории,
- *    услуги, удобства снимает их связи, а изображения оставляет;
- * 6. integrity_check и foreign_key_check чистые.
+ *    услуги, удобства снимает их связи, а изображения оставляет; тип факта у услуги не
+ *    повторяется, факт ссылается на услугу, настройка категории одна на ключ (шаг C1);
+ * 6. integrity_check и foreign_key_check чистые;
+ * 7. публичная модель услуги (шаг C1: колонки services, service_facts, service_categories) после
+ *    обновления и первого запуска пуста — её наполняет только будущий переход.
  *
  * РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ: копия снимается через `backup()` во временную папку ОС, база
  * поднимается в дочернем процессе — тем же `scripts/ensure-admin.ts`, что и при выкладке, то
@@ -51,7 +54,8 @@ import { siteConfig } from "@/config/site.config";
  *
  * Обязательна при правке lib/db/schema.sql, lib/db/migrate.ts и всего, что задача 20 добавит
  * в хранилище. Новая таблица хранилища — в STORE_TABLES, новая колонка существующей таблицы —
- * в ADDED_COLUMNS (у услуг — и в SERVICE_SHOWCASE_COLUMNS). Колонки задачи 11 (bookings.request_id,
+ * в ADDED_COLUMNS (у услуг — витрина в SERVICE_SHOWCASE_COLUMNS, публичная модель в
+ * SERVICE_PUBLIC_DEFAULTS). Колонки задачи 11 (bookings.request_id,
  * children), индекс и триггер номера заявки сверяются у новой и обновлённой базы так же.
  */
 
@@ -65,6 +69,9 @@ const STORE_TABLES = [
   "service_media",
   "hotel_amenities",
   "showcase_placements",
+  // Публичная модель услуги (шаг C1): факты и настройки системных категорий. Инициализация их не наполняет
+  "service_facts",
+  "service_categories",
 ];
 
 /**
@@ -96,9 +103,33 @@ const HANDOFF_KEYS = "room_amenities,room_baseline,room_card_layout,room_card_sp
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
 
+/**
+ * Колонки публичной модели услуги (шаг C1) и что в них лежит у любой услуги после инициализации:
+ * их никто не наполняет — ни обновление, ни первый запуск, ни переходы
+ */
+const SERVICE_PUBLIC_DEFAULTS: Record<string, string | number | null> = {
+  public_visible: 0,
+  representation: null,
+  category_key: null,
+  category_sort_order: null,
+  key_sort_order: null,
+  popup_enabled: 0,
+  popup_description: null,
+  popup_action: "none",
+};
+
 /** Колонки, которые обновление дописывает к существующим таблицам (COLUMN_MIGRATIONS) */
 const ADDED_COLUMNS: Record<string, string[]> = {
-  services: ["display_name", "detail_description", "card_status", "schedule", "details", "note"],
+  services: [
+    "display_name",
+    "detail_description",
+    "card_status",
+    "schedule",
+    "details",
+    "note",
+    // Шаг C1: публичная модель услуги
+    ...Object.keys(SERVICE_PUBLIC_DEFAULTS),
+  ],
   room_categories: ["sort_order"],
   service_media: ["alt"],
   // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто
@@ -392,6 +423,7 @@ function checkUpdate(before: string, updated: string): boolean {
 
     const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
     check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
+    checkServicePublicDefaults(db);
     checkRequestIds(db, addedTo.bookings?.includes("request_id") ?? false);
 
     checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched);
@@ -560,6 +592,27 @@ function triggers(db: Database.Database, table: string): string {
   );
 }
 
+/**
+ * Публичная модель услуги (шаг C1) после инициализации пуста у всех услуг: ни одна не показана
+ * на сайте новой моделью, представление, категория, порядки и pop-up не заданы
+ */
+function checkServicePublicDefaults(db: Database.Database): void {
+  const cols = Object.keys(SERVICE_PUBLIC_DEFAULTS);
+  const present = columns(db, "services");
+  const absent = cols.filter((c) => !present.includes(c));
+  if (absent.length > 0) {
+    check("у services есть колонки публичной модели", false, `нет: ${absent.join(", ")}`);
+    return;
+  }
+  const rows = db.prepare(`SELECT id, ${cols.join(", ")} FROM services`).all() as Record<string, unknown>[];
+  const off = rows.filter((row) => cols.some((c) => row[c] !== SERVICE_PUBLIC_DEFAULTS[c])).map((row) => String(row.id));
+  check(
+    `публичная модель услуг не наполнена: у всех ${rows.length} услуг умолчания`,
+    rows.length > 0 && off.length === 0,
+    off.length > 0 ? `не умолчания: ${off.join(", ")}` : "услуг нет"
+  );
+}
+
 // ── 2. новая база ─────────────────────────────────────────────────────────────
 
 function checkFresh(): string | null {
@@ -572,6 +625,7 @@ function checkFresh(): string | null {
   open(fresh, (db) => {
     check("администратор создан", count(db, "SELECT COUNT(*) AS n FROM users") === 1);
     check("услуги из конфига наполнены", count(db, "SELECT COUNT(*) AS n FROM services") > 0);
+    checkServicePublicDefaults(db);
     checkStoreEmpty(db, STORE_TABLES);
     checkRequestIds(db, false);
     checkIntegrity(db);
@@ -728,10 +782,35 @@ function checkConstraints(fresh: string): void {
     );
     expectAccepted(db, "назначенное удобство можно удалить", "DELETE FROM amenities WHERE id = 1");
     check("удаление удобства снимает его со всех категорий", count(db, "SELECT COUNT(*) AS n FROM room_category_amenities") === 0);
+    expectAccepted(
+      db,
+      "факты услуги разных типов, «Стоимость» без значения (шаг C1)",
+      `INSERT INTO service_facts (service_id, fact_key, value, sort_order) VALUES ('${service}', 'hours', '24/7', 0), ('${service}', 'price', NULL, 1)`
+    );
+    expectRejected(
+      db,
+      "повтор типа факта у услуги отклоняется",
+      `INSERT INTO service_facts (service_id, fact_key, value, sort_order) VALUES ('${service}', 'hours', 'Ежедневно', 2)`
+    );
+    expectRejected(
+      db,
+      "факт несуществующей услуги отклоняется",
+      "INSERT INTO service_facts (service_id, fact_key, value, sort_order) VALUES ('нет-такой', 'hours', '24/7', 0)"
+    );
+    expectRejected(db, "факт без порядка отклоняется", `INSERT INTO service_facts (service_id, fact_key) VALUES ('${service}', 'age')`);
+    expectAccepted(db, "настройка категории без названия принимается (шаг C1)", "INSERT INTO service_categories (key, sort_order) VALUES ('food', 0)");
+    check(
+      "настройка категории по умолчанию: включена, название по умолчанию",
+      JSON.stringify(db.prepare("SELECT display_name, is_enabled FROM service_categories WHERE key = 'food'").get()) ===
+        JSON.stringify({ display_name: null, is_enabled: 1 })
+    );
+    expectRejected(db, "повтор настройки категории отклоняется", "INSERT INTO service_categories (key, sort_order) VALUES ('food', 1)");
+    expectRejected(db, "настройка категории без порядка отклоняется", "INSERT INTO service_categories (key) VALUES ('trip')");
     expectAccepted(db, "услугу с фото и размещениями можно удалить", `DELETE FROM services WHERE id = '${service}'`);
     check(
-      "удаление услуги снимает её фото и размещения, изображения остаются",
+      "удаление услуги снимает её фото, факты и размещения, изображения остаются",
       count(db, "SELECT COUNT(*) AS n FROM service_media") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM service_facts") === 0 &&
         count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE service_id IS NOT NULL") === 0 &&
         count(db, "SELECT COUNT(*) AS n FROM media") === 5
     );

@@ -446,7 +446,7 @@ export interface FeaturedService {
 }
 
 /** Ключ иконки категории; неизвестный или отсутствующий — категория без иконки */
-export type ServiceCategoryIcon = "hotel" | "trip" | "work" | "request" | "wellness" | "family";
+export type ServiceCategoryIcon = "hotel" | "trip" | "work" | "request" | "wellness" | "family" | "food";
 
 export interface ServiceCategory {
   id: string;

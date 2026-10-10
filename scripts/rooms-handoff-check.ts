@@ -223,13 +223,64 @@ function handoff<T>(dbPath: string, key: string): T | undefined {
   });
 }
 
-function fingerprint(dbPath: string, except: string[] = []): string {
+/**
+ * Отпечаток данных. `shape` — таблицы и колонки, снятые раньше (shapeOf): тогда сравниваются только
+ * они, а дописанные с тех пор пустые таблицы и колонки с умолчаниями проверяет additiveOnly
+ */
+function fingerprint(dbPath: string, except: string[] = [], shape?: Record<string, string[]>): string {
   return withDb(dbPath, (db) => {
-    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[])
-      .map((t) => t.name)
-      .filter((t) => !except.includes(t));
-    const data = tables.map((t) => [t, db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).raw().all()]);
+    const tables = (
+      shape
+        ? Object.keys(shape)
+        : (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => t.name)
+    ).filter((t) => !except.includes(t));
+    const list = (t: string) => (shape ? shape[t]!.map((c) => `"${c}"`).join(", ") : "*");
+    const data = tables.map((t) => [t, db.prepare(`SELECT ${list(t)} FROM "${t}" ORDER BY rowid`).raw().all()]);
     return createHash("sha1").update(JSON.stringify(data)).digest("hex");
+  });
+}
+
+/** Таблицы и их колонки по порядку */
+function shapeOf(dbPath: string): Record<string, string[]> {
+  return withDb(dbPath, (db) =>
+    Object.fromEntries(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => [
+        t.name,
+        (db.prepare(`PRAGMA table_info("${t.name}")`).all() as { name: string }[]).map((c) => c.name),
+      ])
+    )
+  );
+}
+
+/**
+ * Аддитивная схема публичной модели услуг (шаг C1): единственное, что открытие может дописать в
+ * схему уже переключённой базы, — эти пустые таблицы и эти колонки services. Их умолчания и
+ * одинаковость с новой базой проверяет npm run check:schema
+ */
+const ADDITIVE_TABLES = ["service_facts", "service_categories"];
+const ADDITIVE_COLUMNS: Record<string, string[]> = {
+  services: [
+    "public_visible",
+    "representation",
+    "category_key",
+    "category_sort_order",
+    "key_sort_order",
+    "popup_enabled",
+    "popup_description",
+    "popup_action",
+  ],
+};
+
+/** Схема после открытия отличается от `before` только аддитивной схемой C1, новые таблицы пусты */
+function additiveOnly(dbPath: string, before: Record<string, string[]>): boolean {
+  const after = shapeOf(dbPath);
+  const newTables = Object.keys(after).filter((t) => !(t in before));
+  if (!newTables.every((t) => ADDITIVE_TABLES.includes(t))) return false;
+  if (newTables.some((t) => withDb(dbPath, (db) => db.prepare(`SELECT 1 FROM "${t}" LIMIT 1`).get() !== undefined))) return false;
+  return Object.entries(before).every(([t, cols]) => {
+    const now = after[t];
+    if (!now || !isDeepStrictEqual(now.slice(0, cols.length), cols)) return false;
+    return now.slice(cols.length).every((c) => ADDITIVE_COLUMNS[t]?.includes(c));
   });
 }
 
@@ -776,7 +827,8 @@ function checkStage6(fresh: string, switched: string): void {
           return JSON.stringify(x.prepare(`SELECT ${cols.join(", ")} FROM room_categories ORDER BY id`).all());
         });
       const mediaRows = () => withDb(working, (x) => x.prepare("SELECT * FROM media ORDER BY id").all());
-      const was = fingerprint(working, handoffTables);
+      const shapeBefore = shapeOf(working);
+      const was = fingerprint(working, handoffTables, shapeBefore);
       const wasCategories = [categories(true), categories(false)];
       const mediaBefore = mediaRows();
       const amenitiesSwitchedBefore = handoff(working, "room_amenities") !== undefined;
@@ -791,8 +843,8 @@ function checkStage6(fresh: string, switched: string): void {
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг и характеристик карточки`,
-        fingerprint(working, handoffTables) === was && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг и характеристик карточки и аддитивной схемы услуг (шаг C1)`,
+        fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);
       init(working);

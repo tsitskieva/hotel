@@ -15,6 +15,8 @@ export const SERVICE_LIMITS = {
   details: 6,
   detail: 80,
   note: 300,
+  /** Текст pop-up подробностей */
+  popupDescription: 1000,
   price: 10_000_000,
 } as const;
 
@@ -36,6 +38,36 @@ export const CARD_STATUS_LABELS: Record<ServiceStatus, string> = {
   paid: "За доплату",
   on_request: "По запросу",
 };
+
+/**
+ * Публичная модель услуги (services.public_visible, representation и т. д.). Хранится заранее:
+ * сайт и админка начнут её читать и писать на следующих шагах. Представление — ровно одно; у
+ * скрытой услуги оно может быть задано и сохраняется, обязательно — только у показанной на сайте.
+ * Статус услуги — прежняя колонка card_status (CARD_STATUSES выше, пусто — «Без статуса»).
+ */
+export const SERVICE_REPRESENTATIONS = ["ordinary", "key", "expanded"] as const;
+export type ServiceRepresentation = (typeof SERVICE_REPRESENTATIONS)[number];
+
+export const SERVICE_REPRESENTATION_LABELS: Record<ServiceRepresentation, string> = {
+  ordinary: "Обычная",
+  key: "Ключевая",
+  expanded: "Расширенная",
+};
+
+/** Что предлагает pop-up подробностей после просмотра */
+export const SERVICE_POPUP_ACTIONS = ["none", "contact"] as const;
+export type ServicePopupAction = (typeof SERVICE_POPUP_ACTIONS)[number];
+
+export const SERVICE_POPUP_ACTION_LABELS: Record<ServicePopupAction, string> = {
+  none: "Ничего",
+  contact: "Связаться с отелем",
+};
+
+/**
+ * Сколько показанных на сайте услуг может быть у представления: ключевых 0 или от keyMin до keyMax,
+ * расширенных до expandedMax. Скрытая с сайта услуга лимит не занимает
+ */
+export const SERVICE_PUBLIC_LIMITS = { keyMin: 2, keyMax: 4, expandedMax: 3 } as const;
 
 /** Витрина услуги — карточка на странице «Услуги». Пустое поле — null */
 export interface ServiceShowcaseFields {

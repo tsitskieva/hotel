@@ -80,6 +80,33 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     column: "sort_order",
     ddl: "ALTER TABLE room_category_amenities ADD COLUMN sort_order INTEGER",
   },
+  // Публичная модель услуги (шаг C1): у существующих услуг — умолчания (на сайте не показана,
+  // представление и категория не выбраны, pop-up выключен). Наполнение — отдельный переход, до
+  // него колонки никто не читает. Порядок и определения — как в schema.sql (npm run check:schema)
+  {
+    table: "services",
+    column: "public_visible",
+    ddl: "ALTER TABLE services ADD COLUMN public_visible INTEGER NOT NULL DEFAULT 0",
+  },
+  { table: "services", column: "representation", ddl: "ALTER TABLE services ADD COLUMN representation TEXT" },
+  { table: "services", column: "category_key", ddl: "ALTER TABLE services ADD COLUMN category_key TEXT" },
+  {
+    table: "services",
+    column: "category_sort_order",
+    ddl: "ALTER TABLE services ADD COLUMN category_sort_order INTEGER",
+  },
+  { table: "services", column: "key_sort_order", ddl: "ALTER TABLE services ADD COLUMN key_sort_order INTEGER" },
+  {
+    table: "services",
+    column: "popup_enabled",
+    ddl: "ALTER TABLE services ADD COLUMN popup_enabled INTEGER NOT NULL DEFAULT 0",
+  },
+  { table: "services", column: "popup_description", ddl: "ALTER TABLE services ADD COLUMN popup_description TEXT" },
+  {
+    table: "services",
+    column: "popup_action",
+    ddl: "ALTER TABLE services ADD COLUMN popup_action TEXT NOT NULL DEFAULT 'none'",
+  },
 ];
 
 /**

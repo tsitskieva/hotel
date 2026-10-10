@@ -104,6 +104,17 @@ function FamilyIcon(props: IconProps) {
   );
 }
 
+/* Тарелка между вилкой и ножом */
+function FoodIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M4.5 4v4a1.5 1.5 0 0 0 3 0V4M6 9.5V20" />
+      <path d="M19.5 20V4C17.9 5 17 7 17 9.5V13h2.5" />
+    </svg>
+  );
+}
+
 export const serviceCategoryIcons: Record<ServiceCategoryIcon, (props: IconProps) => React.JSX.Element> = {
   hotel: HotelIcon,
   trip: TripIcon,
@@ -111,4 +122,5 @@ export const serviceCategoryIcons: Record<ServiceCategoryIcon, (props: IconProps
   request: RequestIcon,
   wellness: WellnessIcon,
   family: FamilyIcon,
+  food: FoodIcon,
 };

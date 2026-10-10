@@ -145,7 +145,29 @@ CREATE TABLE IF NOT EXISTS services (
   -- Короткие факты карточки: JSON-список строк
   details            TEXT NOT NULL DEFAULT '[]',
   -- Мелкая строка под фактами
-  note               TEXT
+  note               TEXT,
+  -- Публичная модель услуги (задача «Страница услуг», шаг C1): одна услуга — независимые
+  -- контексты заявки (is_active, цена, порядок выше) и сайта (ниже). Пока никто не читает и не
+  -- пишет: наполнение и переключение сайта и админки — следующие шаги. Наборы значений — в
+  -- lib/serviceFields.ts, lib/serviceCategories.ts, без CHECK (как у card_status). Статус услуги —
+  -- card_status выше; заголовок карточки ключевой — display_name, тизер — detail_description,
+  -- основное фото — первое в service_media. Добавляет на старой базе lib/db/migrate.ts в том же
+  -- порядке; умолчания нужны коду до этого шага, который вставляет услугу без этих колонок.
+  -- Показывать на сайте. Выключено — услуги на сайте нет, остальное ниже сохраняется
+  public_visible      INTEGER NOT NULL DEFAULT 0,
+  -- ordinary / key / expanded; NULL — не выбрано. Обязательно только у показанной на сайте
+  representation      TEXT,
+  -- Категория обычной услуги (ключ lib/serviceCategories.ts) и место в ней. У услуги ровно одна
+  -- категория; хранится и у скрытой и при другом представлении — смена не теряет выбор
+  category_key        TEXT,
+  category_sort_order INTEGER,
+  -- Место в блоке «Ключевые услуги»; хранится и у скрытой, чтобы при возврате она встала на место
+  key_sort_order      INTEGER,
+  -- Подробности в pop-up: показ, текст, действие после просмотра (none / contact). Фото и факты —
+  -- общие у услуги (service_media, service_facts). Выключенный показ текст не стирает
+  popup_enabled       INTEGER NOT NULL DEFAULT 0,
+  popup_description   TEXT,
+  popup_action        TEXT NOT NULL DEFAULT 'none'
 );
 
 -- Гость узнаётся по нормализованному телефону (lib/phone.ts): цифры E.164 без «+».
@@ -327,6 +349,32 @@ CREATE TABLE IF NOT EXISTS service_media (
   sort_order INTEGER NOT NULL,
   alt        TEXT,
   PRIMARY KEY (service_id, media_id)
+);
+
+-- Типизированные факты публичной услуги (шаг C1): 0–4 типа из фиксированного справочника
+-- (lib/serviceFacts.ts) в выбранном порядке, тип у услуги не повторяется. Устроено как
+-- room_category_specs. value — ручное значение; у «Стоимости» услуги, предлагаемой в заявке, NULL:
+-- значение строится из цены и способа расчёта при чтении. Лимит 4 и правила значения держит запись.
+-- Удаление услуги снимает её факты. Пока никто не читает и не пишет.
+CREATE TABLE IF NOT EXISTS service_facts (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  fact_key   TEXT NOT NULL,
+  value      TEXT,
+  sort_order INTEGER NOT NULL,
+  PRIMARY KEY (service_id, fact_key)
+);
+
+-- Настройки владельца для системных категорий обычных услуг (шаг C1). Сами категории, их
+-- названия по умолчанию и иконки — справочник разработчика lib/serviceCategories.ts: свою
+-- категорию завести нельзя, иконку не меняют. Строки нет — категория включена, название по
+-- умолчанию, порядок справочника. display_name NULL — название по умолчанию. Пока никто не
+-- читает и не пишет.
+CREATE TABLE IF NOT EXISTS service_categories (
+  key          TEXT PRIMARY KEY,
+  display_name TEXT,
+  is_enabled   INTEGER NOT NULL DEFAULT 1,
+  sort_order   INTEGER NOT NULL,
+  updated_at   TEXT
 );
 
 -- Возможность отеля, которую не бронируют: стойка 24/7, хранение багажа, парковка по запросу.
