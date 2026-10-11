@@ -23,6 +23,8 @@ const NAV_ITEMS: NavItem[] = [
   // Услуги и удобства номеров — разные сущности, общая только навигация: две вкладки
   { label: "Услуги и удобства", href: "/admin/services", alsoActiveOn: ["/admin/amenities"] },
   { label: "Гости", href: "/admin/guests" },
+  // Телефон, почта, мессенджеры и адрес отеля — для всего сайта
+  { label: "Контакты и расположение", href: "/admin/contacts" },
 ];
 
 export function AdminNav() {

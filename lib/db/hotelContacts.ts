@@ -8,8 +8,8 @@ import type { HotelContacts } from "@/types";
  * (lib/hotelContacts.ts), а не отсюда.
  *
  * Читаются только публичные колонки — ровно то, что уходит в браузер; id и updated_at сюда не
- * попадают. Пустая часть адреса хранится как NULL, а наружу отдаётся "" — так её понимают
- * потребители PostalAddress.
+ * попадают (updated_at — только версия строки для редактора, readHotelContactsForAdmin). Пустая
+ * часть адреса хранится как NULL, а наружу отдаётся "" — так её понимают потребители PostalAddress.
  */
 
 export interface HotelContactsRow {
@@ -95,4 +95,57 @@ export function insertHotelContactsRow(database: Database.Database, row: HotelCo
   database
     .prepare(`INSERT INTO hotel_contacts (id, ${COLUMNS.join(", ")}) VALUES (1, ${COLUMNS.map((c) => `@${c}`).join(", ")})`)
     .run(row);
+}
+
+/** Контакты для редактора в админке и версия строки, с которой форма открыта */
+export interface HotelContactsForAdmin {
+  contacts: HotelContacts;
+  /** updated_at строки: форма присылает его обратно, запись сверяет (writeHotelContacts) */
+  updatedAt: string;
+}
+
+export function readHotelContactsForAdmin(database: Database.Database): HotelContactsForAdmin | undefined {
+  const row = database.prepare(`SELECT ${COLUMNS.join(", ")}, updated_at FROM hotel_contacts WHERE id = 1`).get() as
+    | (HotelContactsRow & { updated_at: string })
+    | undefined;
+  return row ? { contacts: rowToHotelContacts(row), updatedAt: row.updated_at } : undefined;
+}
+
+/** Что меняет владелец: всё, кроме точки на карте — её меняет отдельный выбор точки */
+export type HotelContactsEdit = Omit<HotelContacts, "coordinates">;
+
+/** Колонки, которые пишет редактор. latitude и longitude не пишутся никогда */
+const EDIT_COLUMNS = COLUMNS.filter((column) => column !== "latitude" && column !== "longitude");
+
+export type HotelContactsWrite = { ok: true; updatedAt: string } | { ok: false; error: "stale" | "not_found" };
+
+/**
+ * Сохранить контакты владельца одним UPDATE в транзакции BEGIN IMMEDIATE. `expectedUpdatedAt` —
+ * версия, с которой открыта форма: строку успели изменить (другая вкладка, другой администратор) —
+ * отказ `stale`, ничего не пишется, чужие правки не затираются. Новая версия — момент записи
+ * с миллисекундами, чтобы два сохранения подряд не получили одну версию. Точка на карте
+ * (latitude, longitude) не меняется. Значения — уже проверенные checkHotelContactsEdit.
+ */
+export function writeHotelContacts(
+  database: Database.Database,
+  contacts: HotelContactsEdit,
+  expectedUpdatedAt: string
+): HotelContactsWrite {
+  const row = hotelContactsToRow({ ...contacts, coordinates: null });
+  return database
+    .transaction((): HotelContactsWrite => {
+      const current = database.prepare("SELECT updated_at FROM hotel_contacts WHERE id = 1").pluck().get() as string | undefined;
+      if (current === undefined) return { ok: false, error: "not_found" };
+      if (current !== expectedUpdatedAt) return { ok: false, error: "stale" };
+      const updatedAt = database
+        .prepare(
+          `UPDATE hotel_contacts SET ${EDIT_COLUMNS.map((c) => `${c} = @${c}`).join(", ")},
+             updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           WHERE id = 1 RETURNING updated_at`
+        )
+        .pluck()
+        .get(Object.fromEntries(EDIT_COLUMNS.map((c) => [c, row[c]]))) as string;
+      return { ok: true, updatedAt };
+    })
+    .immediate();
 }

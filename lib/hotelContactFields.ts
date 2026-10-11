@@ -1,25 +1,18 @@
 import { z } from "zod";
+import { HOTEL_CONTACT_LIMITS } from "@/lib/hotelContactLimits";
 import { parseGuestPhone } from "@/lib/phone";
 import type { HotelContacts, PostalAddress } from "@/types";
 
 /**
  * Проверка и приведение контактов отеля (таблица hotel_contacts). Без базы: правило одно для
- * переноса из конфига (lib/db/hotelContactsHandoff.ts) и для будущего редактора в админке.
+ * переноса из конфига (lib/db/hotelContactsHandoff.ts) и для редактора в админке
+ * (PUT /api/admin/hotel-contacts).
  *
  * Строгость — ровно та, что защищает сайт: ссылка должна вести туда, куда обещает подпись, и не
  * быть `javascript:`; телефон должен быть телефоном. Всё, что реальный отель может законно
  * указать, проходит: иностранный номер, адрес без индекса, имя Telegram из четырёх символов.
  * Пустой необязательный канал — null, то есть «канала нет».
  */
-
-export const HOTEL_CONTACT_LIMITS = {
-  email: 200,
-  postalCode: 20,
-  city: 120,
-  street: 200,
-  district: 120,
-  url: 500,
-} as const;
 
 /** Поле, к которому относится ошибка, — ключи HotelContacts и части адреса */
 export type HotelContactField =
@@ -85,6 +78,9 @@ export function parseTelegram(input: string): Parsed<string | null> {
     const url = parseWebUrl(value);
     if (!url || !TELEGRAM_HOSTS.has(url.hostname.toLowerCase())) return fail("Укажите имя в Telegram (@hotel) или ссылку t.me/hotel");
     const segments = url.pathname.split("/").filter(Boolean);
+    if (segments[0]?.startsWith("+") || segments[0] === "joinchat") {
+      return fail("Это ссылка-приглашение в группу. Укажите имя аккаунта отеля, например @hotel");
+    }
     if (segments.length !== 1 || url.search || url.hash) return fail("Нужна ссылка на имя в Telegram вида t.me/hotel");
     username = segments[0];
   }
@@ -217,4 +213,37 @@ export function checkHotelContacts(input: HotelContactsInput): HotelContactsChec
       yandexPlaceUrl: value(results.yandexPlaceUrl),
     },
   };
+}
+
+/**
+ * Тело запроса редактора контактов в админке (PUT /api/admin/hotel-contacts): ровно эти поля —
+ * лишний ключ (в том числе координаты) отклоняется целиком. Здесь только форма запроса; смысл
+ * полей проверяет checkHotelContactsEdit — те же правила, что у переноса из конфига.
+ */
+const editText = z.string().max(HOTEL_CONTACT_LIMITS.url);
+export const hotelContactsEditSchema = z.strictObject({
+  /** Версия строки, с которой открыта форма (updated_at) */
+  updatedAt: z.string().min(1).max(40),
+  phone: editText,
+  email: editText,
+  telegram: editText,
+  whatsapp: editText,
+  vkUrl: editText,
+  address: z.strictObject({ postalCode: editText, city: editText, street: editText, district: editText }),
+  yandexPlaceUrl: editText,
+});
+
+/** Поля редактора: всё, кроме точки на карте */
+export type HotelContactsEditInput = Omit<HotelContactsInput, "coordinates">;
+
+export type HotelContactsEditCheck =
+  | { ok: true; value: Omit<HotelContacts, "coordinates"> }
+  | { ok: false; errors: Partial<Record<HotelContactField, string>> };
+
+/** Правила checkHotelContacts для полей редактора; точку на карте редактор не присылает и не меняет */
+export function checkHotelContactsEdit(input: HotelContactsEditInput): HotelContactsEditCheck {
+  const checked = checkHotelContacts({ ...input, coordinates: null });
+  if (!checked.ok) return checked;
+  const { phone, email, telegram, whatsapp, vkUrl, address, yandexPlaceUrl } = checked.value;
+  return { ok: true, value: { phone, email, telegram, whatsapp, vkUrl, address, yandexPlaceUrl } };
 }

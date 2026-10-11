@@ -25,7 +25,7 @@ export function resolveLinkHref(href?: string, stub?: string): string | null {
   return demoStubs.pages.some((page) => page.slug === stub) ? `/info/${stub}` : null;
 }
 
-/** Страницы-заглушки для generateStaticParams. Выключатель выключен — список пуст, страниц нет. */
+/** Включённые страницы-заглушки. Выключатель выключен — список пуст, страниц нет. */
 export function demoStubPages(): DemoStubPage[] {
   return siteConfig.demoStubs.enabled ? siteConfig.demoStubs.pages : [];
 }

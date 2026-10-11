@@ -4,7 +4,7 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { Button } from "@/components/ui/Button";
-import { demoStubPages, findDemoStubPage } from "@/lib/links";
+import { findDemoStubPage } from "@/lib/links";
 
 /**
  * Раздел, который есть в структуре сайта, но ещё без материалов отеля.
@@ -14,15 +14,16 @@ import { demoStubPages, findDemoStubPage } from "@/lib/links";
  * Текст обращён к владельцу отеля, который смотрит демо, и говорит не про недоделку,
  * а про готовый каркас, ждущий данные.
  *
- * Выключатель demoStubs.enabled выключен — страниц нет вовсе: generateStaticParams
- * отдаёт пустой список, а прямой заход получает 404.
+ * Выключатель demoStubs.enabled выключен — страниц нет вовсе: любой адрес раздела получает 404
+ * (findDemoStubPage ищет только среди включённых заглушек).
+ *
+ * Собирается на каждый запрос, как почти весь сайт, а не заранее: в шапке и подвале контакты отеля,
+ * которые владелец меняет в админке. Заранее собранную страницу с `dynamicParams = false` Next
+ * после сброса кеша (saveHotelContacts) пересобирает с внутренней ошибкой NoFallbackError в журнале
+ * сервера — при каждом сохранении контактов.
  */
 
-export const dynamicParams = false;
-
-export function generateStaticParams() {
-  return demoStubPages().map((page) => ({ slug: page.slug }));
-}
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,

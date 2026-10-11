@@ -813,6 +813,29 @@ export const siteConfig: SiteConfig = {
     ],
   },
 
+  /**
+   * Разделы сайта — что предусмотрено у этого отеля, в каком порядке и как называется. Настраивает
+   * студия при адаптации; владелец в админке этим не управляет. enabled: false — раздела у отеля
+   * нет: его не будет в навигации. Готова ли страница раздела в коде, роли не играет — включённый
+   * раздел без страницы ведёт на 404, пока страницу не сделают.
+   *
+   * Часть разделов ещё и зависит от данных (lib/siteSections.ts): «Отзывы» показываются, только
+   * если отзывы есть, «Чем заняться» — когда появятся опубликованные места досуга.
+   *
+   * Сейчас шапка, меню и подвал ещё строятся по header.navItems и footer.navLinks; на этот список
+   * они перейдут вместе с новой навигацией.
+   */
+  sections: [
+    { key: "rooms", path: "/rooms", label: "Номера", enabled: true },
+    { key: "services", path: "/services", label: "Услуги", enabled: true },
+    { key: "restaurant", path: "/restaurant", label: "Ресторан", enabled: true },
+    { key: "thingsToDo", path: "/things-to-do", label: "Чем заняться", enabled: true },
+    { key: "about", path: "/about", label: "Об отеле", enabled: true },
+    { key: "reviews", path: "/reviews", label: "Отзывы", enabled: true },
+    { key: "guests", path: "/guests", label: "Гостям", enabled: true },
+    { key: "contacts", path: "/contacts", label: "Контакты", enabled: true },
+  ],
+
   header: {
     // "Номера" и "Услуги" — отдельные страницы (path), остальные — секции главной (id).
     // Список общий для шапки и мобильного меню.

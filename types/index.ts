@@ -534,6 +534,25 @@ export interface HeaderNavItem {
   id?: string;
 }
 
+/** Разделы сайта — постоянные ключи; адрес и подпись — в siteConfig.sections */
+export type SiteSectionKey = "rooms" | "services" | "restaurant" | "thingsToDo" | "about" | "reviews" | "guests" | "contacts";
+
+/**
+ * Раздел сайта в конфигурации отеля (siteConfig.sections). Что раздел предусмотрен на этом сайте —
+ * решение студии при настройке, не владельца и не наличие страницы в коде: включённый раздел
+ * попадает в навигацию, даже если его страница ещё не сделана. Какие разделы видит гость —
+ * getAvailableSections() (lib/siteSections.ts): там к включённости добавляются условия по данным.
+ */
+export interface SiteSectionConfig {
+  key: SiteSectionKey;
+  /** Адрес страницы раздела */
+  path: string;
+  /** Название раздела в навигации */
+  label: string;
+  /** Раздел предусмотрен на этом сайте */
+  enabled: boolean;
+}
+
 export interface HeaderSection {
   /** Тот же список питает пункты в шапке и в мобильном меню: больше или меньше пунктов — просто правка данных */
   navItems: HeaderNavItem[];
@@ -802,6 +821,11 @@ export interface SiteConfig {
   /** Страница услуг /services; нет ключа — страница показывает только крошки и футер */
   servicesPage?: ServicesPageSection;
   faq: FaqSection;
+  /**
+   * Разделы сайта: состав, порядок, адреса и подписи. Задаёт студия; навигация (шапка, меню,
+   * подвал) будет брать доступные разделы из getAvailableSections(), а не отсюда напрямую
+   */
+  sections: SiteSectionConfig[];
   header: HeaderSection;
   footer: FooterSection;
   /**

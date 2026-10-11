@@ -36,6 +36,8 @@ const eslintConfig = defineConfig([
     "tmp/race-check/**",
     // Сборка сервера npm run check:first-run
     "tmp/first-run-check/**",
+    // Сборка сервера npm run check:contacts-admin
+    "tmp/contacts-admin-check/**",
   ]),
 ]);
 
