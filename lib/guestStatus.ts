@@ -1,6 +1,7 @@
 import { siteConfig } from "@/config/site.config";
 import { formatDateLong } from "@/components/booking/formatting";
 import { fromSqliteTimestamp } from "@/lib/dates";
+import { getHotelContacts } from "@/lib/hotelContacts";
 import {
   computeRequestHold,
   formatHoldDate,
@@ -52,7 +53,7 @@ function pendingView(booking: BookingRecord, now: Date, roomsCount: number): Gue
 
   if (requestHoldExpired(booking, now)) {
     return {
-      ...guestPage.status.pendingExpired({ hotelPhone: siteConfig.contact.phone, roomsCount }),
+      ...guestPage.status.pendingExpired({ hotelPhone: getHotelContacts().phone, roomsCount }),
       submitted,
       action: null,
     };
@@ -70,7 +71,7 @@ function pendingView(booking: BookingRecord, now: Date, roomsCount: number): Gue
       ...guestPage.status.pendingExtended({
         holdTime,
         holdDate,
-        hotelPhone: siteConfig.contact.phone,
+        hotelPhone: getHotelContacts().phone,
         roomsCount,
       }),
       submitted,
@@ -105,7 +106,7 @@ function pendingView(booking: BookingRecord, now: Date, roomsCount: number): Gue
  */
 export function guestStatusView(booking: BookingRecord, now: Date = new Date(), roomsCount = 1): GuestStatusView {
   const { status } = siteConfig.booking.guestPage;
-  const hotelPhone = siteConfig.contact.phone;
+  const hotelPhone = getHotelContacts().phone;
 
   switch (booking.status) {
     case "pending":

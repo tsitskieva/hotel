@@ -7,9 +7,11 @@ import { siteConfig } from "@/config/site.config";
 import type { HeaderNavItem } from "@/types";
 import { HeaderLogoLink } from "@/components/layout/HeaderLogoLink";
 import { HeaderMenu, MENU_ID } from "@/components/layout/HeaderMenu";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { MENU_CLOSE_MS, MENU_EASE_CSS, MENU_OPEN_MS } from "@/components/layout/menuMotion";
 import { useHasBookingAnchor } from "@/components/booking/bookingAnchor";
 import { Button } from "@/components/ui/Button";
+import { telHref } from "@/lib/hotelContactLinks";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -79,6 +81,7 @@ export function Header() {
   const isHome = pathname === "/";
   const isInSection = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   const hasBookingAnchor = useHasBookingAnchor();
+  const { phone } = useHotelContacts();
   const [scrolled, setScrolled] = useState(false);
 
   const { navItems } = siteConfig.header;
@@ -313,11 +316,8 @@ export function Header() {
             </nav>
 
             <div ref={rightRef} className="flex shrink-0 items-center gap-3 md:gap-8 lg:gap-12 text-sm">
-              <a
-                href={`tel:${siteConfig.contact.phone.replace(/[^+\d]/g, "")}`}
-                className="hidden md:inline-block opacity-80 hover:opacity-100 transition"
-              >
-                {siteConfig.contact.phone}
+              <a href={telHref(phone)} className="hidden md:inline-block opacity-80 hover:opacity-100 transition">
+                {phone}
               </a>
 
               <div className={ctaClass} style={menuTiming(open)} inert={open}>

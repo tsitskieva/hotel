@@ -26,6 +26,7 @@
     "check:booking-draft": "tsx scripts/booking-draft-check.ts",
     "check:room-card": "tsx scripts/room-card-check.ts",
     "check:catalog-filters": "tsx scripts/catalog-filters-check.ts",
+    "check:contacts": "tsx scripts/contacts-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",

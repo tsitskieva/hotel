@@ -1,4 +1,5 @@
-import { siteConfig } from "@/config/site.config";
+import { telHref } from "@/lib/hotelContactLinks";
+import { getHotelContacts } from "@/lib/hotelContacts";
 import type { BookingRecord } from "@/types";
 
 /**
@@ -13,6 +14,7 @@ import type { BookingRecord } from "@/types";
  * о заявке, и опечатку в адресе гость иначе не заметит — он просто не дождётся письма.
  */
 export function GuestContacts({ booking }: { booking: BookingRecord }) {
+  const { phone } = getHotelContacts();
   return (
     <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6">
       <h2 className="font-sans! text-sm font-medium opacity-65 mb-3">Ваши контакты</h2>
@@ -35,10 +37,10 @@ export function GuestContacts({ booking }: { booking: BookingRecord }) {
       <p className="mt-3 text-sm opacity-65">
         Проверьте, что здесь всё верно. Если в данных ошибка — позвоните нам:{" "}
         <a
-          href={`tel:${siteConfig.contact.phone.replace(/[^+\d]/g, "")}`}
+          href={telHref(phone)}
           className="text-accent font-medium underline underline-offset-2 whitespace-nowrap"
         >
-          {siteConfig.contact.phone}
+          {phone}
         </a>
         , и мы поправим.
       </p>

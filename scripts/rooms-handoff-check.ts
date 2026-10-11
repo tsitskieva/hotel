@@ -758,10 +758,13 @@ function checkStage6(fresh: string, switched: string): void {
       // Задача 11, карточка номера: однократный переход характеристик (Площадь и Вместимость)
       const cardSpecsSwitchedBefore =
         handoff(working, "room_card_specs") !== undefined && handoff(working, "room_card_layout") !== undefined;
+      // Контакты отеля: однократный перенос в hotel_contacts (lib/db/hotelContactsHandoff.ts)
+      const contactsSwitchedBefore = handoff(working, "hotel_contacts") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
         ...(cardSpecsSwitchedBefore ? [] : ["room_category_specs"]),
+        ...(contactsSwitchedBefore ? [] : ["hotel_contacts"]),
       ];
       const serviceCore = () =>
         withDb(working, (x) =>
@@ -791,7 +794,7 @@ function checkStage6(fresh: string, switched: string): void {
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг и характеристик карточки`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг, характеристик карточки и контактов отеля`,
         fingerprint(working, handoffTables) === was && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);

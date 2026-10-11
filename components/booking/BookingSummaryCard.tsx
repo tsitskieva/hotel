@@ -6,6 +6,7 @@ import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import {
   NBSP,
   adultsWord,
@@ -16,6 +17,7 @@ import {
   nightsWord,
   responseTimeLabel,
 } from "@/components/booking/formatting";
+import { telHref } from "@/lib/hotelContactLinks";
 import { RESPONSE_HOURS, computeRequestHold, formatHoldDate, formatHoldTime } from "@/lib/roomHold";
 
 function PhoneIcon() {
@@ -122,6 +124,7 @@ export function BookingSummaryCard({ variant, wide, requestId, totalOverride }: 
   const { checkIn, checkOut, nights, adults, children, guests, bookingMode } = useBooking();
   const { services: catalogServices } = useCatalog();
   const { room, lines, total } = useBookingTotals();
+  const { phone } = useHotelContacts();
 
   // «Сейчас» на момент показа карточки — только чтобы подобрать правдивую формулировку
   // (день/ночь обработки), точный срок удержания номера здесь не называется: он вычисляется
@@ -162,7 +165,6 @@ export function BookingSummaryCard({ variant, wide, requestId, totalOverride }: 
       : `${adults}${NBSP}${adultsWord(adults)}`;
 
   const { checkIn: checkInPolicy, checkOut: checkOutPolicy } = siteConfig.stayPolicy;
-  const phone = siteConfig.contact.phone;
   const [contactHintBefore, contactHintAfter = ""] = siteConfig.booking.messages.contactHint.split(
     "{phone}"
   );
@@ -234,7 +236,7 @@ export function BookingSummaryCard({ variant, wide, requestId, totalOverride }: 
               </span>
               <span>
                 {contactHintBefore}
-                <a href={`tel:${phone.replace(/[^+\d]/g, "")}`} className="text-accent-deep underline underline-offset-2">
+                <a href={telHref(phone)} className="text-accent-deep underline underline-offset-2">
                   {phone}
                 </a>
                 {contactHintAfter}

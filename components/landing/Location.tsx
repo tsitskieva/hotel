@@ -6,11 +6,17 @@ import { Button } from "@/components/ui/Button";
 import { NearbyPlaceCard } from "@/components/landing/NearbyPlaceCard";
 import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
 import { LocationMap } from "@/components/landing/LocationMap";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { fadeUpVariants, fadeInRowVariants, mapRevealVariants } from "@/components/landing/motionVariants";
+import { hotelMapUrl } from "@/lib/hotelContactLinks";
 
 /** tilesApiKey — ключ API Тайлов Яндекса из .env (lib/mapTiles.ts), передаёт серверная страница */
 export function Location({ tilesApiKey }: { tilesApiKey: string }) {
   const { location } = siteConfig;
+  // Адрес, точка и ссылка на карту — контакты отеля из базы; тексты блока и масштаб карты — конфиг
+  const contacts = useHotelContacts();
+  const { address, coordinates } = contacts;
+  const mapUrl = hotelMapUrl(contacts);
   const prefersReducedMotion = useReducedMotion();
 
   return (
@@ -37,8 +43,8 @@ export function Location({ tilesApiKey }: { tilesApiKey: string }) {
             <motion.div className="flex items-start gap-2.5 mb-6" variants={fadeUpVariants} custom={0.16}>
               <PinIcon className="w-[18px] h-[18px] mt-1 shrink-0 text-accent" aria-hidden />
               <div>
-                <p className="font-medium">{location.address.street}</p>
-                <p className="opacity-70 text-sm">{location.address.district}</p>
+                <p className="font-medium">{address.street}</p>
+                <p className="opacity-70 text-sm">{address.district}</p>
               </div>
             </motion.div>
 
@@ -70,19 +76,21 @@ export function Location({ tilesApiKey }: { tilesApiKey: string }) {
               })}
             </ul>
 
-            <Button
-              href={location.mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`${location.routeButtonLabel} до отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
-              /* gap-3: стрелка уезжает вправо на hover, и при 8px запас под ход выглядит тесно */
-              className="group gap-3"
-            >
-              {location.routeButtonLabel}
-              <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
-                →
-              </span>
-            </Button>
+            {mapUrl && (
+              <Button
+                href={mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${location.routeButtonLabel} до отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
+                /* gap-3: стрелка уезжает вправо на hover, и при 8px запас под ход выглядит тесно */
+                className="group gap-3"
+              >
+                {location.routeButtonLabel}
+                <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
+                  →
+                </span>
+              </Button>
+            )}
           </motion.div>
 
           <motion.div
@@ -98,15 +106,17 @@ export function Location({ tilesApiKey }: { tilesApiKey: string }) {
             variants={mapRevealVariants}
             custom={prefersReducedMotion}
           >
-            {/* Размер задаёт обёртка: пока карта грузится, если ключа нет или тайлы недоступны,
-                область остаётся на месте, с фоном вместо карты. */}
-            <LocationMap
-              apiKey={tilesApiKey}
-              center={location.coordinates}
-              zoom={location.mapZoom}
-              markerLabel={siteConfig.business.shortName}
-              ariaLabel={`Карта: ${siteConfig.business.name}, ${location.address.street}`}
-            />
+            {/* Размер задаёт обёртка: пока карта грузится, если ключа или точки нет или тайлы
+                недоступны, область остаётся на месте, с фоном вместо карты. */}
+            {coordinates && (
+              <LocationMap
+                apiKey={tilesApiKey}
+                center={coordinates}
+                zoom={location.mapZoom}
+                markerLabel={siteConfig.business.shortName}
+                ariaLabel={`Карта: ${siteConfig.business.name}, ${address.street}`}
+              />
+            )}
           </motion.div>
         </div>
       </div>
@@ -126,21 +136,23 @@ export function Location({ tilesApiKey }: { tilesApiKey: string }) {
               </h2>
             </motion.div>
 
-            <a
-              href={location.mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`${location.nearbyLinkLabel} рядом с отелем «${siteConfig.business.name}» (откроется в новой вкладке)`}
-              className="group shrink-0 inline-flex items-center gap-2 text-base font-medium hover:text-accent transition sm:mt-7"
-            >
-              {location.nearbyLinkLabel}
-              <span
-                aria-hidden
-                className="text-accent text-lg leading-none transition-transform duration-300 group-hover:translate-x-1"
+            {mapUrl && (
+              <a
+                href={mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${location.nearbyLinkLabel} рядом с отелем «${siteConfig.business.name}» (откроется в новой вкладке)`}
+                className="group shrink-0 inline-flex items-center gap-2 text-base font-medium hover:text-accent transition sm:mt-7"
               >
-                →
-              </span>
-            </a>
+                {location.nearbyLinkLabel}
+                <span
+                  aria-hidden
+                  className="text-accent text-lg leading-none transition-transform duration-300 group-hover:translate-x-1"
+                >
+                  →
+                </span>
+              </a>
+            )}
           </motion.div>
 
           <div

@@ -378,3 +378,32 @@ CREATE TABLE IF NOT EXISTS legacy_handoff (
   value      TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Контакты и расположение отеля — одна строка на сайт (id = 1). Единственный источник для всего
+-- публичного сайта, писем и страницы реквизитов: читает только lib/hotelContacts.ts
+-- (getHotelContacts), до появления этой таблицы те же данные лежали в config/site.config.ts.
+-- Заполняет её один раз перенос из конфига (lib/db/hotelContactsHandoff.ts, метка 'hotel_contacts'
+-- в legacy_handoff); дальше конфиг на неё не влияет. Здесь только публичные данные отеля:
+-- юридические реквизиты (в том числе юридический адрес), почтовый транспорт и ключи карты сюда
+-- не входят. Пустой необязательный канал — NULL («канала нет»), не пустая строка.
+-- telegram — имя без «@» (ссылка https://t.me/<имя> строится в коде); whatsapp — номер в E.164
+-- («+79000000000», ссылка wa.me строится в коде). География — latitude/longitude (WGS 84);
+-- yandex_place_url — необязательная ссылка на карточку объекта в Яндекс Картах, ссылка на точку
+-- без неё строится из координат.
+CREATE TABLE IF NOT EXISTS hotel_contacts (
+  id                  INTEGER PRIMARY KEY CHECK (id = 1),
+  phone               TEXT NOT NULL CHECK (trim(phone) <> ''),
+  email               TEXT NOT NULL CHECK (trim(email) <> ''),
+  telegram            TEXT CHECK (telegram IS NULL OR trim(telegram) <> ''),
+  whatsapp            TEXT CHECK (whatsapp IS NULL OR trim(whatsapp) <> ''),
+  vk_url              TEXT CHECK (vk_url IS NULL OR trim(vk_url) <> ''),
+  address_postal_code TEXT CHECK (address_postal_code IS NULL OR trim(address_postal_code) <> ''),
+  address_city        TEXT CHECK (address_city IS NULL OR trim(address_city) <> ''),
+  address_street      TEXT NOT NULL CHECK (trim(address_street) <> ''),
+  address_district    TEXT CHECK (address_district IS NULL OR trim(address_district) <> ''),
+  latitude            REAL CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90),
+  longitude           REAL CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
+  yandex_place_url    TEXT CHECK (yandex_place_url IS NULL OR trim(yandex_place_url) <> ''),
+  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK ((latitude IS NULL) = (longitude IS NULL))
+);

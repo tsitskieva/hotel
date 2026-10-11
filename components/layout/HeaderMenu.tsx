@@ -6,9 +6,11 @@ import { siteConfig } from "@/config/site.config";
 import type { HeaderNavItem } from "@/types";
 import { Button } from "@/components/ui/Button";
 import { MailIcon, PhoneIcon } from "@/components/layout/ContactIcons";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { MENU_CLOSE_MS, MENU_EASE, MENU_OPEN_MS, MENU_SHIFT_IN, MENU_SHIFT_OUT } from "@/components/layout/menuMotion";
 import { PinIcon } from "@/components/landing/LocationIcons";
 import { SocialLinks } from "@/components/landing/SocialLinks";
+import { hotelMapUrl, hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
 
 export const MENU_ID = "site-menu";
 
@@ -33,22 +35,23 @@ const contactRowClass =
 
 /**
  * «Связаться с отелем»: телефон, почта, короткий адрес ссылкой на карту и круглые иконки соцсетей.
- * Данные те же, что в подвале (contact, location, footer.socials); чего у отеля нет — не выводится,
+ * Данные те же, что в подвале (контакты отеля из базы, useHotelContacts); чего у отеля нет — не выводится,
  * нет ничего — нет и блока. Идёт сразу под кнопкой, а не прижат к низу: на повёрнутом телефоне
  * он продолжает список и прокручивается вместе с панелью, не налезая на пункты.
  * Ховер — подчёркивание, а не акцентный цвет: мелкий текст акцентом не красим (см. CLAUDE.md).
  */
 function MenuContacts() {
-  const { contact, location, business, footer, header } = siteConfig;
-  const phone = contact.phone?.trim();
-  const phoneDigits = phone?.replace(/[^+\d]/g, "");
-  const email = contact.email?.trim();
-  const street = location.address.street?.trim();
-  const mapUrl = location.mapUrl?.trim();
+  const { business, header } = siteConfig;
+  const contacts = useHotelContacts();
+  const phone = contacts.phone.trim();
+  const email = contacts.email.trim();
+  const street = contacts.address.street.trim();
+  const mapUrl = hotelMapUrl(contacts);
   const showAddress = Boolean(street && mapUrl);
-  const hasSocials = footer.socials.length > 0;
+  const socials = hotelSocialLinks(contacts);
+  const hasSocials = socials.length > 0;
 
-  if (!phoneDigits && !email && !showAddress && !hasSocials) return null;
+  if (!phone && !email && !showAddress && !hasSocials) return null;
 
   return (
     <section aria-labelledby="site-menu-contacts" className="mt-8 border-t border-foreground/10 pt-6">
@@ -56,11 +59,11 @@ function MenuContacts() {
         {header.menuContactsHeading}
       </p>
 
-      {(phoneDigits || email || showAddress) && (
+      {(phone || email || showAddress) && (
         <ul>
-          {phoneDigits && (
+          {phone && (
             <li>
-              <a href={`tel:${phoneDigits}`} aria-label={`Позвонить: ${phone}`} className={contactRowClass}>
+              <a href={telHref(phone)} aria-label={`Позвонить: ${phone}`} className={contactRowClass}>
                 <PhoneIcon className="h-5 w-5 shrink-0 text-foreground/70" />
                 <span className="min-w-0">{phone}</span>
               </a>
@@ -77,7 +80,7 @@ function MenuContacts() {
           {showAddress && (
             <li>
               <a
-                href={mapUrl}
+                href={mapUrl ?? undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`${street} — ${business.name} на карте (откроется в новой вкладке)`}
@@ -93,7 +96,7 @@ function MenuContacts() {
 
       {hasSocials && (
         <div className="mt-3">
-          <SocialLinks tone="onLight" />
+          <SocialLinks tone="onLight" links={socials} />
         </div>
       )}
     </section>

@@ -90,8 +90,13 @@ const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE featur
 /** Строки media, которые создают переключения (этапы 8 и 9): фото блока, карточек услуг и возможностей */
 const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
 
-/** Метки переключений в legacy_handoff после инициализации */
-const HANDOFF_KEYS = "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_showcase";
+/**
+ * Метки переключений в legacy_handoff после инициализации. hotel_contacts — перенос контактов и
+ * расположения отеля в свою таблицу (lib/db/hotelContactsHandoff.ts); саму таблицу и её
+ * содержимое проверяет npm run check:contacts
+ */
+const HANDOFF_KEYS =
+  "hotel_contacts,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -300,6 +305,8 @@ function checkUpdate(before: string, updated: string): boolean {
     cardSpecsSwitched:
       tables(db).includes("legacy_handoff") &&
       count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key IN ('room_card_specs', 'room_card_layout')") === 2,
+    contactsSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'hotel_contacts'") > 0,
     // Без колонок витрины — то, что переход этапа 9 у services не меняет
     serviceCore: tables(db).includes("services")
       ? rowsDigest(db, "services", columns(db, "services").filter((c) => !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c)))
@@ -361,6 +368,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.showcaseSwitched ? [] : [...SHOWCASE_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Характеристики карточки (задача 11), если не переключены: строки характеристик и метка
         ...(was.cardSpecsSwitched ? [] : [...CARD_SPECS_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+        // Контакты отеля, если не перенесены: метка (таблица hotel_contacts в источнике тогда новая)
+        ...(was.contactsSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
       ]),
     ];
     let rows = 0;

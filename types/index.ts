@@ -388,8 +388,8 @@ export interface RoomsPageSection {
 
 /**
  * Канал связи в панели контактов. Набор и порядок задаёт отель; сами значения (номер, ник)
- * берутся из siteConfig.contact, чтобы телефон не дублировался по конфигу. Канал, для которого
- * в contact нет значения, не показывается. "link" — любой другой канал клиента (MAX, VK, форма).
+ * берутся из контактов отеля (HotelContacts), чтобы телефон не дублировался. Канал, для которого
+ * у отеля нет значения, не показывается. "link" — любой другой канал клиента (MAX, VK, форма).
  */
 export type ContactChannel =
   | { type: "phone" }
@@ -510,7 +510,7 @@ export interface FaqSection {
   /** Перенос на две строки делает вёрстка, а не \n в данных */
   heading: string;
   description: string;
-  /** Подпись ссылки на связь с отелем; сам канал берётся из contact.phone */
+  /** Подпись ссылки на связь с отелем; сам канал — телефон отеля (HotelContacts.phone) */
   contactLabel: string;
   items: FaqItem[];
 }
@@ -541,8 +541,9 @@ export interface HeaderSection {
   menuContactsHeading: string;
 }
 
+/** Ссылка на соцсеть в исходных значениях контактов (HotelContactsSeed.footerSocials) */
 export interface FooterSocialLink {
-  /** Совпадает с ключом в socialIcons; неизвестная сеть отрисуется текстом */
+  /** Telegram, WhatsApp или VK — другие сети перенос в базу не принимает */
   label: string;
   href: string;
 }
@@ -554,7 +555,6 @@ export interface FooterSection {
   navLinks: FooterLink[];
   contactsHeading: string;
   socialsHeading: string;
-  socials: FooterSocialLink[];
   /** Выключатель опциональной колонки подписки — сетка перестраивается сама */
   newsletterEnabled: boolean;
   newsletter: {
@@ -636,14 +636,62 @@ export interface PostalAddress {
 }
 
 /**
+ * Контакты и расположение отеля — то, что видит сайт. Источник один: строка таблицы
+ * hotel_contacts, читает её getHotelContacts() (lib/hotelContacts.ts). Клиентские компоненты
+ * получают этот же объект через HotelContactsProvider. Только публичные данные: всё, что здесь
+ * есть, уходит в браузер.
+ */
+export interface HotelContacts {
+  /** Основной телефон в виде lib/phone.ts: «+7 900 000 00 00» */
+  phone: string;
+  email: string;
+  /** Имя в Telegram без «@»; null — канала нет */
+  telegram: string | null;
+  /** Номер WhatsApp в E.164: «+79000000000»; null — канала нет */
+  whatsapp: string | null;
+  /** Страница ВКонтакте; null — канала нет */
+  vkUrl: string | null;
+  /** Адрес здания отеля (не юридический адрес — тот в legal.legalAddress). Пустая часть — "" */
+  address: PostalAddress;
+  /** Точка отеля, градусы WGS 84; null — точки нет, карты и ссылки на точку тоже */
+  coordinates: { lat: number; lng: number } | null;
+  /** Необязательная ссылка на карточку объекта в Яндекс Картах; без неё ссылка строится из точки */
+  yandexPlaceUrl: string | null;
+}
+
+/**
+ * Исходные контакты и расположение из конфига — в той форме, в какой они лежали в siteConfig до
+ * переноса в базу. Читает их только одноразовый перенос (lib/db/hotelContactsHandoff.ts); сайт —
+ * никогда, у него HotelContacts из базы.
+ */
+export interface HotelContactsSeed {
+  contact: {
+    phone: string;
+    /** «@имя» или ссылка t.me; должна совпадать с Telegram в footerSocials, если он там есть */
+    telegram: string;
+    email: string;
+    /** Номер WhatsApp; должен совпадать с WhatsApp в footerSocials, если он там есть */
+    whatsapp?: string;
+  };
+  /** Бывшие footer.socials: Telegram, WhatsApp, VK */
+  footerSocials: FooterSocialLink[];
+  location: {
+    address: PostalAddress;
+    coordinates: { lat: number; lng: number };
+    /** Ссылка на карточку здания в Яндекс Картах → HotelContacts.yandexPlaceUrl */
+    mapUrl: string;
+  };
+}
+
+/**
  * Сведения об исполнителе для страницы /legal/details и строки в подвале.
  *
  * Форма разбирает набор полей: у ИП нет КПП, а вместо ОГРН — ОГРНИП. Поэтому это размеченный
  * union, а не общий объект с необязательными полями: ОГРНИП у ООО не получится указать даже
  * по ошибке, и странице не нужно гадать, что показывать.
  *
- * Фактического адреса, телефона и почты здесь нет намеренно — они живут в location.address
- * и contact, страница берёт их оттуда.
+ * Фактического адреса, телефона и почты здесь нет намеренно — это контакты отеля (HotelContacts,
+ * таблица hotel_contacts), страница берёт их оттуда.
  */
 interface LegalDetailsBase {
   /** Форма сокращённо — для строки в подвале: «ООО», «ИП» */
@@ -734,25 +782,17 @@ export interface SiteConfig {
     eyebrow: string;
     heading: string;
     body: string;
-    address: PostalAddress;
     distances: LocationDistance[];
     routeButtonLabel: string;
-    /** Точка отеля на карте блока, градусы WGS 84 */
-    coordinates: { lat: number; lng: number };
-    /** Начальный масштаб карты блока */
+    /**
+     * Начальный масштаб карты блока — вид блока, его настраивает студия. Адрес, точка и ссылка на
+     * Яндекс Карты — данные отеля, они в базе (HotelContacts, getHotelContacts)
+     */
     mapZoom: number;
-    mapUrl: string;
     nearbyEyebrow: string;
     nearbyHeading: string;
     nearbyLinkLabel: string;
     nearbyPlaces: NearbyPlace[];
-  };
-  contact: {
-    phone: string;
-    telegram: string;
-    email: string;
-    /** Номер WhatsApp в любом формате; нет — канал "whatsapp" в панели контактов не показывается */
-    whatsapp?: string;
   };
   directBooking: DirectBookingSection;
   /** Тексты страницы каталога /rooms */

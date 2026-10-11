@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
 import { hotelToday } from "@/lib/dates";
+import { hotelMapUrl, hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
+import { getHotelContacts } from "@/lib/hotelContacts";
 import { footerDocumentLinks, legalFooterLine } from "@/lib/legal";
 import { REVIEWS_ANCHOR, hasReviews } from "@/lib/reviews";
 import { NewsletterForm } from "@/components/landing/NewsletterForm";
@@ -35,10 +37,11 @@ function gridColumnsClass(hasDocuments: boolean, hasNewsletter: boolean): string
 }
 
 export function Footer() {
-  const { footer, business, contact, location, legal, demoStubs } = siteConfig;
+  const { footer, business, legal, demoStubs } = siteConfig;
+  const contacts = getHotelContacts();
+  const mapUrl = hotelMapUrl(contacts);
   // Год отеля: у гостя за линией смены даты Новый год наступает в другой момент
   const year = hotelToday().slice(0, 4);
-  const telHref = `tel:${contact.phone.replace(/[^+\d]/g, "")}`;
   // Ссылка без собственного href и без доступной заглушки не выводится вовсе:
   // мёртвый пункт в подвале хуже отсутствующего. Ни одной ссылки — нет и группы.
   const documentLinks = footerDocumentLinks();
@@ -108,34 +111,43 @@ export function Footer() {
             <p className={columnHeadingClass}>{footer.contactsHeading}</p>
             <ul className="space-y-2.5 text-sm">
               <li>
-                <a href={telHref} className={linkClass}>
-                  {contact.phone}
+                <a href={telHref(contacts.phone)} className={linkClass}>
+                  {contacts.phone}
                 </a>
               </li>
               <li>
-                <a href={`mailto:${contact.email}`} className={linkClass}>
-                  {contact.email}
+                <a href={`mailto:${contacts.email}`} className={linkClass}>
+                  {contacts.email}
                 </a>
               </li>
               <li>
-                <a
-                  href={location.mapUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`Адрес — ${business.name} на Яндекс Картах (откроется в новой вкладке)`}
-                  className={`${linkClass} block`}
-                >
-                  {location.address.street}
-                  <br />
-                  {location.address.district}
-                </a>
+                {/* Ссылки на карту нет, только если у отеля нет ни точки, ни карточки на Яндекс Картах */}
+                {mapUrl ? (
+                  <a
+                    href={mapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Адрес — ${business.name} на Яндекс Картах (откроется в новой вкладке)`}
+                    className={`${linkClass} block`}
+                  >
+                    {contacts.address.street}
+                    <br />
+                    {contacts.address.district}
+                  </a>
+                ) : (
+                  <p className="text-background/80">
+                    {contacts.address.street}
+                    <br />
+                    {contacts.address.district}
+                  </p>
+                )}
               </li>
             </ul>
           </div>
 
           <div>
             <p className={columnHeadingClass}>{footer.socialsHeading}</p>
-            <SocialLinks tone="onDark" />
+            <SocialLinks tone="onDark" links={hotelSocialLinks(contacts)} />
           </div>
 
           {footer.newsletterEnabled && (

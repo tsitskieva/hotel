@@ -2,7 +2,7 @@
 
 import { siteConfig } from "@/config/site.config";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { HotelContactText, hotelContact } from "@/components/booking/HotelContactText";
+import { HotelContactText, useHotelContact } from "@/components/booking/HotelContactText";
 import { daysLabel, formatDateRange, formatPrice, nightsLabel } from "@/components/booking/formatting";
 
 /**
@@ -22,7 +22,7 @@ function Preliminary() {
 
 /** В окне поиска ничего нет — сказать об этом и дать связаться с отелем */
 function NoneInWindow({ nights }: { nights: number }) {
-  const contact = hotelContact();
+  const contact = useHotelContact();
   return (
     <p className="text-sm text-foreground/80">
       {texts().noneInWindow({
