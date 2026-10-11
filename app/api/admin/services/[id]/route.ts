@@ -4,9 +4,9 @@ import { deleteService, getServiceForAdmin, updateService } from "@/lib/db/servi
 import { servicePatchSchema } from "@/lib/validation";
 
 /**
- * Правка услуги (этап 9): только присланные поля — ядро, «предлагать гостям», витрина, показ в
- * «Ключевых услугах». Тело читается до обращения к базе: проверка и запись идут одним
- * синхронным куском (lib/db/services.ts).
+ * Правка услуги: только присланные поля — ядро, «предлагать гостям», витрина, публичный контекст
+ * и факты (шаг C3). Тело читается до обращения к базе: проверка и запись идут одним синхронным
+ * куском (lib/db/services.ts).
  */
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
@@ -22,7 +22,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   const result = updateService(id, parsed.data);
   if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: result.error === "not_found" ? 404 : 400 });
+    // Подробности отказа (сколько ключевых вышло бы, что не так с фактами) — для текста владельцу
+    const { ok, ...body } = result;
+    void ok;
+    return NextResponse.json(body, { status: result.error === "not_found" ? 404 : 400 });
   }
   return NextResponse.json({ service: getServiceForAdmin(id) });
 }

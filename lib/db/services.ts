@@ -2,7 +2,19 @@ import { randomBytes } from "node:crypto";
 import { contentDecisions } from "@/config/content-bootstrap";
 import { db } from "@/lib/db";
 import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
-import type { ServiceShowcaseFields } from "@/lib/serviceFields";
+import type { ServicePopupAction, ServiceRepresentation, ServiceShowcaseFields } from "@/lib/serviceFields";
+import type { ServiceCategoryKey } from "@/lib/serviceCategories";
+import {
+  keyCountAllowed,
+  normalizeServiceFacts,
+  serviceFactsProblem,
+  servicePublicProblems,
+  type ServiceFactChoice,
+  type ServiceFactsProblem,
+  type ServicePublicProblem,
+  type ServicePublicState,
+} from "@/lib/servicePublicRules";
+import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
 import type { ServiceRecord, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
@@ -33,6 +45,14 @@ interface ServiceRow {
   schedule: string | null;
   details: string;
   note: string | null;
+  public_visible: number;
+  representation: ServiceRepresentation | null;
+  category_key: ServiceCategoryKey | null;
+  category_sort_order: number | null;
+  key_sort_order: number | null;
+  popup_enabled: number;
+  popup_description: string | null;
+  popup_action: ServicePopupAction;
 }
 
 function rowToService(row: ServiceRow): ServiceRecord {
@@ -128,8 +148,46 @@ function inDeveloperBlocks(id: string): boolean {
   );
 }
 
+/** Публичный контекст услуги (шаг C3) с местами в блоках — их задаёт запись, редактор только показывает */
+export interface ServicePublicAdmin extends ServicePublicState {
+  keySortOrder: number | null;
+  categorySortOrder: number | null;
+}
+
+function publicOf(row: ServiceRow): ServicePublicAdmin {
+  return {
+    visible: Boolean(row.public_visible),
+    representation: row.representation,
+    category: row.category_key,
+    popupEnabled: Boolean(row.popup_enabled),
+    popupDescription: row.popup_description,
+    popupAction: row.popup_action,
+    keySortOrder: row.key_sort_order,
+    categorySortOrder: row.category_sort_order,
+  };
+}
+
+/** Факты услуги по порядку */
+function factsOf(id: string): ServiceFactChoice[] {
+  return db.prepare("SELECT fact_key AS key, value FROM service_facts WHERE service_id = ? ORDER BY sort_order").all(id) as ServiceFactChoice[];
+}
+
+/** Сколько услуг показано на сайте ключевыми и расширенными (скрытые лимит не занимают) */
+export function publishedCounts(): { key: number; expanded: number } {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(representation = 'key'), 0) AS key, COALESCE(SUM(representation = 'expanded'), 0) AS expanded
+       FROM services WHERE public_visible = 1`
+    )
+    .get() as { key: number; expanded: number };
+  return row;
+}
+
 export interface ServiceAdmin extends ServiceRecord {
   showcase: ServiceShowcaseFields;
+  /** Публичный контекст (шаг C3) */
+  public: ServicePublicAdmin;
+  facts: ServiceFactChoice[];
   /** Карточка показывается в «Ключевых услугах» */
   featured: boolean;
   /** Фото карточки (только просмотр до этапа 11) */
@@ -146,6 +204,8 @@ function toAdmin(row: ServiceRow): ServiceAdmin {
   return {
     ...rowToService(row),
     showcase: showcaseOf(row),
+    public: publicOf(row),
+    facts: factsOf(row.id),
     featured: isFeatured(row.id),
     images: serviceImages(row.id),
     usedInBookings: usedInBookings(row.id),
@@ -191,7 +251,7 @@ export function createService(input: ServiceInput): ServiceRecord {
   return getServiceById(id)!;
 }
 
-/** Правка: только присланные поля. Витрина — частично, по полям */
+/** Правка: только присланные поля. Витрина и публичный контекст — частично, по полям */
 export interface ServicePatch {
   name?: string;
   description?: string;
@@ -200,11 +260,24 @@ export interface ServicePatch {
   /** Предлагать гостям в форме заявки */
   isActive?: boolean;
   showcase?: Partial<ServiceShowcaseFields>;
-  /** Показывать карточку в «Ключевых услугах» */
+  /** Показывать карточку в прежнем блоке «Ключевые услуги» (строка showcase_placements; сайт читает его до шага C4) */
   featured?: boolean;
+  /** Публичный контекст (шаг C3) */
+  public?: Partial<ServicePublicState>;
+  /** Факты — весь набор в новом порядке */
+  facts?: ServiceFactChoice[];
 }
 
-export type ServicePatchResult = { ok: true } | { ok: false; error: "not_found" | "showcase_incomplete" };
+export type ServicePatchError =
+  | { ok: false; error: "not_found" | "showcase_incomplete" | "price_choice_required" }
+  | { ok: false; error: ServicePublicProblem }
+  /** Показанных ключевых стало бы 1 или больше 4; `count` — сколько было бы */
+  | { ok: false; error: "key_count_invalid"; count: number }
+  /** Показанных расширенных стало бы больше 3 */
+  | { ok: false; error: "expanded_limit"; count: number }
+  | { ok: false; error: "facts_invalid"; problem: ServiceFactsProblem };
+
+export type ServicePatchResult = { ok: true } | ServicePatchError;
 
 const SHOWCASE_COLUMN: Record<keyof ServiceShowcaseFields, string> = {
   displayName: "display_name",
@@ -215,10 +288,36 @@ const SHOWCASE_COLUMN: Record<keyof ServiceShowcaseFields, string> = {
   note: "note",
 };
 
+const PUBLIC_COLUMN: Record<keyof ServicePublicState, string> = {
+  visible: "public_visible",
+  representation: "representation",
+  category: "category_key",
+  popupEnabled: "popup_enabled",
+  popupDescription: "popup_description",
+  popupAction: "popup_action",
+};
+
+const toColumn = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 0) : value);
+
 /**
- * Показ карточки требует текст карточки (решение владельца, этап 9): проверяется по итоговому
- * состоянию — строка + правка. Отказ `showcase_incomplete` не пишет ничего, даже остальные поля
- * той же правки. Неполные данные хранятся, если карточка не показывается.
+ * Правка услуги одной транзакцией BEGIN IMMEDIATE: проверки по итоговому состоянию (строка +
+ * правка) и запись ядра, витрины, публичного контекста и фактов вместе. Любой отказ не пишет
+ * ничего, даже остальные поля той же правки. Блокировка записи берётся до чтения, поэтому
+ * подсчёт показанных ключевых и расширенных и запись не перемежаются с другой правкой — ни в
+ * этом процессе, ни в соседнем.
+ *
+ * Правила (решения владельца, шаги C2–C3):
+ * - заявка и сайт независимы: «предлагать» и «показывать» не включают и не выключают друг друга;
+ * - скрытая с сайта услуга хранит представление, категорию, порядки, факты и pop-up как есть;
+ * - показанной нужно представление, обычной — категория, ключевой — текст карточки и фото;
+ * - показанных ключевых 0 или 2–4, расширенных до 3. Проверяется, только если правка меняет,
+ *   показана ли эта услуга ключевой (расширенной): правка цены не упирается в чужой состав.
+ *   Довести состав до допустимого по одной услуге нельзя — это инструмент блока (шаг C4);
+ * - «Стоимость» у предлагаемой услуги — из цены (значение не хранится); выключили «предлагать» —
+ *   нужно ручное значение или убрать факт (иначе отказ); включили — ручное значение снимается;
+ * - включили «предлагать» — услуга встаёт в конец формы заявки, порядок остальных не меняется;
+ * - стоимость в заявке: цена 0 — «Бесплатно», больше 0 — «Платно». Включить услугу с ценой 0, не
+ *   прислав цену в той же правке, нельзя (`price_choice_required`): у непредлагаемой 0 — не решено.
  */
 export function updateService(id: string, patch: ServicePatch): ServicePatchResult {
   return db
@@ -226,10 +325,55 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       const row = db.prepare("SELECT * FROM services WHERE id = ?").get(id) as ServiceRow | undefined;
       if (!row) return { ok: false, error: "not_found" };
 
+      // ── итоговое состояние ──
       const featured = patch.featured ?? isFeatured(id);
-      const text = patch.showcase?.detailDescription !== undefined ? patch.showcase.detailDescription : row.detail_description;
-      if (featured && !text?.trim()) return { ok: false, error: "showcase_incomplete" };
+      const teaser = patch.showcase?.detailDescription !== undefined ? patch.showcase.detailDescription : row.detail_description;
+      if (featured && !teaser?.trim()) return { ok: false, error: "showcase_incomplete" };
 
+      const wasActive = Boolean(row.is_active);
+      const isActive = patch.isActive ?? wasActive;
+      const was = publicOf(row);
+      const next: ServicePublicState = {
+        visible: patch.public?.visible ?? was.visible,
+        representation: patch.public?.representation !== undefined ? patch.public.representation : was.representation,
+        category: patch.public?.category !== undefined ? patch.public.category : was.category,
+        popupEnabled: patch.public?.popupEnabled ?? was.popupEnabled,
+        popupDescription: patch.public?.popupDescription !== undefined ? patch.public.popupDescription : was.popupDescription,
+        popupAction: patch.public?.popupAction ?? was.popupAction,
+      };
+      const hasImage = db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id) !== undefined;
+      const [problem] = servicePublicProblems(next, { teaser, hasImage });
+      if (problem) return { ok: false, error: problem };
+
+      // Состав блоков — только если правка меняет, показана ли услуга ключевой / расширенной
+      const counts = publishedCounts();
+      const shownAs = (state: { visible: boolean; representation: ServiceRepresentation | null }, as: ServiceRepresentation) =>
+        state.visible && state.representation === as;
+      for (const as of ["key", "expanded"] as const) {
+        const before = shownAs(was, as);
+        const after = shownAs(next, as);
+        if (before === after) continue;
+        const count = counts[as] + (after ? 1 : -1);
+        if (as === "key" && !keyCountAllowed(count)) return { ok: false, error: "key_count_invalid", count };
+        if (as === "expanded" && count > SERVICE_PUBLIC_LIMITS.expandedMax) return { ok: false, error: "expanded_limit", count };
+      }
+
+      // Включили «предлагать» услугу с ценой 0, не прислав цену: 0 у непредлагаемой — «ещё не решено»
+      // (перенос C2), а не «бесплатно». Бесплатно или платно — явный выбор: цена в той же правке
+      const price = patch.price ?? row.price;
+      if (isActive && !wasActive && price === 0 && patch.price === undefined) return { ok: false, error: "price_choice_required" };
+
+      // Факты: присланный набор или прежний, если меняется «предлагать» (от него зависит «Стоимость»)
+      const factsChanged = patch.facts !== undefined || isActive !== wasActive;
+      const facts = patch.facts ?? factsOf(id);
+      if (factsChanged) {
+        // Включили «предлагать»: ручная «Стоимость» больше не источник — значение из цены
+        const checked = patch.facts === undefined && isActive && !wasActive ? normalizeServiceFacts(facts, true) : facts;
+        const factsProblem = serviceFactsProblem(checked, isActive);
+        if (factsProblem) return { ok: false, error: "facts_invalid", problem: factsProblem };
+      }
+
+      // ── запись ──
       const set: Record<string, unknown> = {};
       if (patch.name !== undefined) set.name = patch.name;
       if (patch.description !== undefined) set.description = patch.description;
@@ -241,6 +385,28 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         if (value === undefined) continue;
         set[column] = key === "details" ? JSON.stringify(value) : value;
       }
+      for (const [key, column] of Object.entries(PUBLIC_COLUMN) as [keyof ServicePublicState, string][]) {
+        if (patch.public?.[key] === undefined) continue;
+        set[column] = toColumn(next[key]);
+      }
+      // Включили «предлагать» — в конец формы заявки; остальные услуги не двигаются
+      if (isActive && !wasActive) {
+        const { last } = db.prepare("SELECT COALESCE(MAX(sort_order), -1) AS last FROM services").get() as { last: number };
+        set.sort_order = last + 1;
+      }
+      // Новое место в блоке — в конце; прежнее хранится и у скрытой (вернётся на своё место)
+      if (next.representation === "key" && row.key_sort_order === null) {
+        const { last } = db.prepare("SELECT COALESCE(MAX(key_sort_order), -1) AS last FROM services").get() as { last: number };
+        set.key_sort_order = last + 1;
+      }
+      if (next.category !== null && (next.category !== row.category_key || row.category_sort_order === null)) {
+        const { last } = db
+          .prepare("SELECT COALESCE(MAX(category_sort_order), -1) AS last FROM services WHERE category_key = ? AND id <> ?")
+          .get(next.category, id) as { last: number };
+        set.category_sort_order = last + 1;
+      }
+      if (next.category === null && row.category_key !== null) set.category_sort_order = null;
+
       const changed = Object.keys(set).filter((column) => (row as unknown as Record<string, unknown>)[column] !== set[column]);
       if (changed.length > 0) {
         db.prepare(`UPDATE services SET ${changed.map((c) => `${c} = @${c}`).join(", ")}, updated_at = datetime('now') WHERE id = @id`).run({
@@ -249,13 +415,22 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         });
       }
 
+      if (factsChanged) {
+        const wanted = normalizeServiceFacts(facts, isActive);
+        if (JSON.stringify(wanted) !== JSON.stringify(factsOf(id))) {
+          db.prepare("DELETE FROM service_facts WHERE service_id = ?").run(id);
+          const insert = db.prepare("INSERT INTO service_facts (service_id, fact_key, value, sort_order) VALUES (?, ?, ?, ?)");
+          wanted.forEach((fact, index) => insert.run(id, fact.key, fact.value, index));
+        }
+      }
+
       if (patch.featured !== undefined && patch.featured !== isFeatured(id)) {
         if (patch.featured) {
           // В конец блока; порядок блока — общий у услуг и возможностей отеля
-          const { next } = db
+          const { next: nextOrder } = db
             .prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM showcase_placements WHERE block = ? AND group_key = ''")
             .get(FEATURED) as { next: number };
-          db.prepare("INSERT INTO showcase_placements (block, group_key, service_id, sort_order) VALUES (?, '', ?, ?)").run(FEATURED, id, next);
+          db.prepare("INSERT INTO showcase_placements (block, group_key, service_id, sort_order) VALUES (?, '', ?, ?)").run(FEATURED, id, nextOrder);
         } else {
           db.prepare("DELETE FROM showcase_placements WHERE block = ? AND service_id = ?").run(FEATURED, id);
         }
@@ -293,15 +468,24 @@ export function deleteService(id: string): ServiceDeleteResult {
     .immediate();
 }
 
-/** Порядок в форме заявки: весь список в новом порядке; состав изменился (вкладка устарела) — отказ */
+/**
+ * Порядок в форме заявки — только предлагаемые услуги (шаг C3: непредлагаемые в этом списке не
+ * показываются). Весь их список в новом порядке; состав изменился (вкладка устарела) — отказ.
+ * Предлагаемые получают те же места, что занимали (по возрастанию), только в новом порядке:
+ * непредлагаемые остаются где были и при включении встают в конец (updateService).
+ */
 export function reorderServices(ids: string[]): "ok" | "stale" {
   return db
     .transaction(() => {
-      const current = (db.prepare("SELECT id FROM services").all() as { id: string }[]).map((row) => row.id);
-      const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((id) => current.includes(id));
+      const current = db.prepare(`SELECT id, sort_order FROM services WHERE is_active = 1 ${ORDER}`).all() as { id: string; sort_order: number }[];
+      const known = new Set(current.map((row) => row.id));
+      const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((id) => known.has(id));
       if (!same) return "stale" as const;
+      // Места — те же значения по возрастанию, строго возрастающие (повтор места не ломает порядок)
+      const slots: number[] = [];
+      for (const { sort_order } of current) slots.push(slots.length === 0 ? sort_order : Math.max(sort_order, slots[slots.length - 1]! + 1));
       const update = db.prepare("UPDATE services SET sort_order = ? WHERE id = ?");
-      ids.forEach((id, index) => update.run(index, id));
+      ids.forEach((id, index) => update.run(slots[index], id));
       return "ok" as const;
     })
     .immediate();

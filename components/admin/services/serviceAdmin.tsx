@@ -1,4 +1,8 @@
-/** Общее для списка услуг и редактора (задача 20, этап 9) */
+import { serviceCategoryType, type ServiceCategoryKey } from "@/lib/serviceCategories";
+import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
+import { SERVICE_PUBLIC_LIMITS, SERVICE_REPRESENTATION_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
+
+/** Общее для списка услуг и редактора (задача 20, этап 9; публичный контекст — шаг C3) */
 
 /** Почему услугу нельзя удалить: она в истории заявок — правило lib/db/services.ts, deleteService */
 export const HAS_HISTORY_TEXT =
@@ -8,9 +12,49 @@ export const HAS_HISTORY_TEXT =
 export const IN_DEVELOPER_BLOCKS_TEXT =
   "Удалить услугу нельзя: её упоминают блоки «Ещё для вашего комфорта» на странице «Услуги» или «Сервис и забота» на главной — их пока настраивает разработчик.";
 
+/** Состав блока «Ключевые услуги» — одна фраза для отказа и подсказки редактора */
+export const KEY_COMPOSITION_TEXT = `В блоке «Ключевые услуги» на сайте может быть 0 или от ${SERVICE_PUBLIC_LIMITS.keyMin} до ${SERVICE_PUBLIC_LIMITS.keyMax} услуг.`;
+
+/** Отказ записи фактов словами владельца */
+function factsErrorText(problem: { code?: string; key?: ServiceFactKey } | undefined): string {
+  const label = problem?.key ? `«${serviceFactType(problem.key).label}»` : "";
+  switch (problem?.code) {
+    case "too_many":
+      return "Фактов может быть не больше четырёх.";
+    case "duplicate":
+      return `Факт ${label} выбран дважды — оставьте один.`;
+    case "value_missing":
+      return `Заполните значение факта ${label} или уберите его.`;
+    case "value_too_long":
+      return `Значение факта ${label} слишком длинное.`;
+    case "price_value_required":
+      return "Услуга не предлагается в заявке — у факта «Стоимость» нет цены из заявки. Укажите стоимость для сайта сами или уберите этот факт.";
+    default:
+      return "Проверьте факты.";
+  }
+}
+
 /** Отказ ручки услуг словами владельца */
 export function serviceErrorText(data: Record<string, unknown>): string {
   switch (data.error) {
+    case "price_choice_required":
+      return "Выберите стоимость услуги в заявке: бесплатно или платно с ценой больше 0 ₽.";
+    case "public_representation_required":
+      return "Чтобы показывать услугу на сайте, выберите представление: обычная, ключевая или расширенная.";
+    case "public_category_required":
+      return "Обычную услугу на сайте нужно отнести к категории — выберите её.";
+    case "key_teaser_required":
+      return "Ключевой услуге нужен текст карточки — заполните его или не показывайте услугу на сайте.";
+    case "key_image_required":
+      return "Ключевой услуге нужно фото, а у этой услуги его нет. Загрузка фото появится позже; пока выберите другое представление или не показывайте услугу на сайте.";
+    case "popup_description_required":
+      return "Чтобы показывать подробности, заполните их текст — или выключите подробности.";
+    case "key_count_invalid":
+      return `${KEY_COMPOSITION_TEXT} После этого сохранения их стало бы ${String(data.count)}. Состав блока целиком меняется отдельным инструментом (появится на следующем шаге); по одной услуге его так изменить нельзя.`;
+    case "expanded_limit":
+      return `Расширенных услуг на сайте может быть не больше ${SERVICE_PUBLIC_LIMITS.expandedMax}. Скройте одну из них или выберите другое представление.`;
+    case "facts_invalid":
+      return factsErrorText(data.problem as { code?: string; key?: ServiceFactKey } | undefined);
     case "showcase_incomplete":
       return "Чтобы показывать карточку в «Ключевых услугах», заполните текст карточки — или выключите показ.";
     case "has_history":
@@ -30,14 +74,35 @@ export function serviceErrorText(data: Record<string, unknown>): string {
 
 const BADGE = "inline-block whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium";
 
-/** Где услуга сейчас: в форме заявки и на странице «Услуги» — два независимых состояния */
-export function ServiceBadges({ isActive, featured }: { isActive: boolean; featured: boolean }) {
+/** Как услуга показана на сайте — коротко для списка и заголовка */
+export function publicSummary(state: {
+  visible: boolean;
+  representation: ServiceRepresentation | null;
+  category: ServiceCategoryKey | null;
+}): string {
+  if (!state.visible) return "Не показывается на сайте";
+  if (state.representation === null) return "На сайте";
+  const label = SERVICE_REPRESENTATION_LABELS[state.representation];
+  if (state.representation === "ordinary" && state.category) return `На сайте: ${label.toLowerCase()} · ${serviceCategoryType(state.category).defaultName}`;
+  return `На сайте: ${label.toLowerCase()}`;
+}
+
+/** Где услуга сейчас: в форме заявки и на сайте — два независимых состояния */
+export function ServiceBadges({
+  isActive,
+  publicState,
+}: {
+  isActive: boolean;
+  publicState: { visible: boolean; representation: ServiceRepresentation | null; category: ServiceCategoryKey | null };
+}) {
   return (
     <>
       <span className={`${BADGE} ${isActive ? "bg-green-100 text-green-800" : "bg-black/5 text-black/60"}`}>
-        {isActive ? "Предлагается в заявке" : "Не предлагается"}
+        {isActive ? "Предлагается в заявке" : "Не предлагается в заявке"}
       </span>
-      {featured && <span className={`${BADGE} bg-accent-soft text-accent-deep`}>Карточка на странице «Услуги»</span>}
+      <span className={`${BADGE} ${publicState.visible ? "bg-accent-soft text-accent-deep" : "bg-black/5 text-black/60"}`}>
+        {publicSummary(publicState)}
+      </span>
     </>
   );
 }

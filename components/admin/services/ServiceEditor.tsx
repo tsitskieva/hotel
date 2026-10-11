@@ -5,20 +5,39 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FocusEvent, type ReactNode } from "react";
 import { dangerButton, fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
+import { ServiceFactsEditor, type ServiceFactForm } from "@/components/admin/services/ServiceFactsEditor";
 import {
   HAS_HISTORY_TEXT,
   IN_DEVELOPER_BLOCKS_TEXT,
+  KEY_COMPOSITION_TEXT,
   ServiceBadges,
   serviceErrorText,
 } from "@/components/admin/services/serviceAdmin";
+import { SERVICE_CATEGORY_TYPES, type ServiceCategoryKey } from "@/lib/serviceCategories";
+import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
 import {
   CARD_STATUSES,
   CARD_STATUS_LABELS,
   SERVICE_LIMITS,
+  SERVICE_POPUP_ACTIONS,
+  SERVICE_POPUP_ACTION_LABELS,
+  SERVICE_PUBLIC_LIMITS,
+  SERVICE_REPRESENTATIONS,
+  SERVICE_REPRESENTATION_LABELS,
   SERVICE_UNITS,
   UNIT_LABELS,
+  type ServicePopupAction,
+  type ServiceRepresentation,
   type ServiceShowcaseFields,
 } from "@/lib/serviceFields";
+import {
+  keyCountAllowed,
+  serviceCostMode,
+  serviceFactsProblem,
+  type ServiceCostMode,
+  type ServiceFactChoice,
+  type ServicePublicState,
+} from "@/lib/servicePublicRules";
 import type { ServiceStatus, ServiceUnit } from "@/types";
 
 /** Услуга для редактора — из lib/db/services.ts (ServiceAdmin) */
@@ -30,6 +49,9 @@ export interface EditableService {
   unit: ServiceUnit;
   isActive: boolean;
   showcase: ServiceShowcaseFields;
+  public: ServicePublicState;
+  facts: ServiceFactChoice[];
+  /** Стоит в прежнем блоке «Ключевые услуги», который сайт читает до шага C4 */
   featured: boolean;
   images: { path: string; alt: string | null }[];
   usedInBookings: boolean;
@@ -39,49 +61,92 @@ export interface EditableService {
 interface FormValues {
   name: string;
   description: string;
+  /** Бесплатно или платно; "" — не выбрано (непредлагаемая услуга с ценой 0, см. serviceCostMode) */
+  costMode: ServiceCostMode | "";
+  /** Цена платной услуги; у бесплатной не вводится */
   price: string;
   unit: ServiceUnit;
   isActive: boolean;
+  visible: boolean;
+  representation: ServiceRepresentation | "";
+  category: ServiceCategoryKey | "";
+  cardStatus: ServiceStatus | "";
   displayName: string;
   detailDescription: string;
-  cardStatus: ServiceStatus | "";
-  schedule: string;
-  details: string[];
-  note: string;
-  featured: boolean;
+  facts: ServiceFactForm[];
+  popupEnabled: boolean;
+  popupDescription: string;
+  popupAction: ServicePopupAction;
 }
 
 function toForm(service: EditableService): FormValues {
-  const details = [...service.showcase.details];
-  while (details.length < SERVICE_LIMITS.details) details.push("");
   return {
     name: service.name,
     description: service.description,
-    price: String(service.price),
+    costMode: serviceCostMode(service.isActive, service.price) ?? "",
+    price: service.price > 0 ? String(service.price) : "",
     unit: service.unit,
     isActive: service.isActive,
+    visible: service.public.visible,
+    representation: service.public.representation ?? "",
+    category: service.public.category ?? "",
+    cardStatus: service.showcase.cardStatus ?? "",
     displayName: service.showcase.displayName ?? "",
     detailDescription: service.showcase.detailDescription ?? "",
-    cardStatus: service.showcase.cardStatus ?? "",
-    schedule: service.showcase.schedule ?? "",
-    details,
-    note: service.showcase.note ?? "",
-    featured: service.featured,
+    facts: service.facts.map((fact) => ({ key: fact.key, value: fact.value ?? "" })),
+    popupEnabled: service.public.popupEnabled,
+    popupDescription: service.public.popupDescription ?? "",
+    popupAction: service.public.popupAction,
   };
 }
 
-/** Текст витрины, как его хранит база: обрезан по краям, пустой — null */
+/** Текст, как его хранит база: обрезан по краям, пустой — null */
 function textValue(raw: string): string | null {
   const value = raw.trim();
   return value === "" ? null : value;
 }
 
+/** Факты формы так, как их пишет запись: у «Стоимости» предлагаемой услуги значения нет */
+function factChoices(facts: ServiceFactForm[], isActive: boolean): ServiceFactChoice[] {
+  return facts.map((fact) => ({
+    key: fact.key,
+    value: isActive && serviceFactType(fact.key).source === "booking_price" ? null : textValue(fact.value),
+  }));
+}
+
+/** Подсказка к выбранному представлению */
+function representationHint(representation: ServiceRepresentation | "", keyCount: number): string {
+  switch (representation) {
+    case "ordinary":
+      return "Строка в списке «Ещё для вашего комфорта» — в выбранной категории.";
+    case "key":
+      return `Крупная карточка с фото в блоке «Ключевые услуги». ${KEY_COMPOSITION_TEXT} Сейчас показано: ${keyCount}.`;
+    case "expanded":
+      return `Отдельный крупный блок на странице. Его оформление появится позже — пока такая услуга на сайте не видна. Показанных расширенных может быть до ${SERVICE_PUBLIC_LIMITS.expandedMax}.`;
+    default:
+      return "Как услуга выглядит на странице «Услуги». Нужно, чтобы показывать её на сайте.";
+  }
+}
+
+type ProblemKey =
+  | "name"
+  | "cost"
+  | "price"
+  | "representation"
+  | "category"
+  | "detailDescription"
+  | "image"
+  | "popupDescription"
+  | "composition";
+
 /**
- * Редактор услуги (задача 20, этап 9). Два независимых состояния — «предлагать гостям в форме
- * заявки» и «показывать карточку в „Ключевых услугах“»; новая услуга приходит с обоими
- * выключенными. Проверки на сервере (lib/db/services.ts) — основные: форма только подсказывает.
+ * Редактор услуги. Два независимых контекста (шаг C3): «Предложение в заявке» (is_active, цена,
+ * способ расчёта, порядок — список) и «На сайте» (показ, представление, категория, статус,
+ * заголовок, текст карточки, факты, подробности). Один не включает и не выключает другой;
+ * выключенный показ ничего не стирает. Проверки на сервере (lib/db/services.ts) — основные: форма
+ * только подсказывает.
  */
-export function ServiceEditor({ service }: { service: EditableService }) {
+export function ServiceEditor({ service, counts }: { service: EditableService; counts: { key: number; expanded: number } }) {
   const router = useRouter();
   const [saved, setSaved] = useState(service);
   const [values, setValues] = useState(() => toForm(service));
@@ -111,42 +176,90 @@ export function ServiceEditor({ service }: { service: EditableService }) {
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
-  const problems: Partial<Record<"name" | "price" | "detailDescription", string>> = {};
+  const problems: Partial<Record<ProblemKey, string>> = {};
+  const factProblems: Partial<Record<ServiceFactKey, string>> = {};
   const patch: Record<string, unknown> = {};
   const showcasePatch: Partial<ServiceShowcaseFields> = {};
+  const publicPatch: Partial<ServicePublicState> = {};
 
   const name = values.name.trim();
   if (name === "") problems.name = "Укажите название";
   if (name !== service.name) patch.name = name;
   const description = values.description.trim();
   if (description !== service.description) patch.description = description;
-  const price = Number(values.price.trim());
-  if (values.price.trim() === "" || !Number.isInteger(price)) problems.price = "Целое число рублей";
-  else if (price < 0) problems.price = "Цена не может быть отрицательной";
-  else if (price > SERVICE_LIMITS.price) problems.price = "Слишком большая цена";
-  else if (price !== service.price) patch.price = price;
-  if (values.unit !== service.unit) patch.unit = values.unit;
+  // Стоимость в заявке — только у предлагаемой: «Бесплатно» пишет 0, «Платно» — цену больше 0.
+  // Непредлагаемой цену не трогаем: она понадобится, только если снова предлагать
+  let price: number | null = null;
+  if (values.isActive) {
+    const typed = values.price.trim();
+    const typedPrice = Number(typed);
+    if (values.costMode === "") problems.cost = "Выберите, бесплатная это услуга или платная";
+    else if (values.costMode === "free") price = 0;
+    else if (typed === "" || (Number.isInteger(typedPrice) && typedPrice <= 0)) problems.price = "Для платной услуги укажите цену больше 0 ₽";
+    else if (!Number.isInteger(typedPrice)) problems.price = "Целое число рублей";
+    else if (typedPrice > SERVICE_LIMITS.price) problems.price = "Слишком большая цена";
+    else price = typedPrice;
+    // Включение услуги с ценой 0 сервер принимает только с явной ценой в той же правке
+    if (price !== null && (price !== service.price || (!service.isActive && price === 0))) patch.price = price;
+    if (values.costMode === "paid" && values.unit !== service.unit) patch.unit = values.unit;
+  }
   if (values.isActive !== service.isActive) patch.isActive = values.isActive;
 
   const showcaseText = {
     displayName: textValue(values.displayName),
     detailDescription: textValue(values.detailDescription),
-    schedule: textValue(values.schedule),
-    note: textValue(values.note),
   };
   for (const key of Object.keys(showcaseText) as (keyof typeof showcaseText)[]) {
     if (showcaseText[key] !== service.showcase[key]) showcasePatch[key] = showcaseText[key];
   }
   const cardStatus = values.cardStatus === "" ? null : values.cardStatus;
   if (cardStatus !== service.showcase.cardStatus) showcasePatch.cardStatus = cardStatus;
-  const details = values.details.map((item) => item.trim()).filter(Boolean);
-  if (JSON.stringify(details) !== JSON.stringify(service.showcase.details)) showcasePatch.details = details;
   if (Object.keys(showcasePatch).length > 0) patch.showcase = showcasePatch;
-  if (values.featured !== service.featured) patch.featured = values.featured;
-  if (values.featured && showcaseText.detailDescription === null) problems.detailDescription = "Нужен, пока карточка показывается";
+
+  const next: ServicePublicState = {
+    visible: values.visible,
+    representation: values.representation === "" ? null : values.representation,
+    category: values.category === "" ? null : values.category,
+    popupEnabled: values.popupEnabled,
+    popupDescription: textValue(values.popupDescription),
+    popupAction: values.popupAction,
+  };
+  for (const key of Object.keys(next) as (keyof ServicePublicState)[]) {
+    if (next[key] !== service.public[key]) (publicPatch as Record<string, unknown>)[key] = next[key];
+  }
+  if (Object.keys(publicPatch).length > 0) patch.public = publicPatch;
+
+  const facts = factChoices(values.facts, values.isActive);
+  if (JSON.stringify(facts) !== JSON.stringify(service.facts)) patch.facts = facts;
+
+  // ── Подсказки до сохранения (окончательно проверяет сервер) ─────────────────────────────
+  const cover = service.images[0] ?? null;
+  const shownKey = next.visible && next.representation === "key";
+  if (next.visible && next.representation === null) problems.representation = "Выберите представление, чтобы показывать услугу на сайте";
+  if (next.visible && next.representation === "ordinary" && next.category === null) problems.category = "Выберите категорию для обычной услуги";
+  if ((service.featured || shownKey) && showcaseText.detailDescription === null) {
+    problems.detailDescription = shownKey ? "Нужен ключевой услуге на сайте" : "Нужен, пока карточка стоит в прежнем блоке «Ключевые услуги»";
+  }
+  if (shownKey && !cover) problems.image = "Ключевой услуге нужно фото. Загрузка фото появится позже — пока выберите другое представление или не показывайте услугу.";
+  if (next.popupEnabled && next.popupDescription === null) problems.popupDescription = "Нужен, пока подробности включены";
+  const wasKey = service.public.visible && service.public.representation === "key";
+  const wasExpanded = service.public.visible && service.public.representation === "expanded";
+  const shownExpanded = next.visible && next.representation === "expanded";
+  if (wasKey !== shownKey && !keyCountAllowed(counts.key + (shownKey ? 1 : -1))) {
+    problems.composition = `${KEY_COMPOSITION_TEXT} После сохранения их стало бы ${counts.key + (shownKey ? 1 : -1)}. Состав блока целиком меняется отдельным инструментом — он появится на следующем шаге.`;
+  }
+  if (!wasExpanded && shownExpanded && counts.expanded + 1 > SERVICE_PUBLIC_LIMITS.expandedMax) {
+    problems.composition = `Расширенных услуг на сайте может быть не больше ${SERVICE_PUBLIC_LIMITS.expandedMax} — сейчас их уже ${counts.expanded}.`;
+  }
+  const factsProblem = patch.facts !== undefined || patch.isActive !== undefined ? serviceFactsProblem(facts, values.isActive) : null;
+  if (factsProblem?.code === "price_value_required") {
+    factProblems.price = "Услуга больше не предлагается в заявке — укажите стоимость для сайта сами или уберите этот факт";
+  } else if (factsProblem && "key" in factsProblem) {
+    factProblems[factsProblem.key] = factsProblem.code === "duplicate" ? "Выбран дважды" : "Заполните значение или уберите факт";
+  }
 
   const changed = Object.keys(patch).length > 0;
-  const hasProblems = Object.keys(problems).length > 0;
+  const hasProblems = Object.keys(problems).length > 0 || Object.keys(factProblems).length > 0;
   // Прошлые заявки показывают услугу по текущему списку: новое название и способ расчёта видны и в них
   const historyNote = service.usedInBookings && (patch.name !== undefined || patch.unit !== undefined);
 
@@ -197,7 +310,7 @@ export function ServiceEditor({ service }: { service: EditableService }) {
   }
 
   // ── Разметка ──────────────────────────────────────────────────────────────────────────
-  const input = (key: "name" | "price" | "displayName" | "schedule" | "note", max: number, props: { inputMode?: "numeric" } = {}) => (
+  const input = (key: "name" | "price" | "displayName", max: number, props: { inputMode?: "numeric" } = {}) => (
     <input
       id={`field-${key}`}
       value={values[key]}
@@ -209,9 +322,15 @@ export function ServiceEditor({ service }: { service: EditableService }) {
       className={fieldClass}
     />
   );
-  const canFeature = values.featured || showcaseText.detailDescription !== null;
-  const cover = service.images[0] ?? null;
   const cardTitle = showcaseText.displayName ?? (name || service.name);
+  // Состав блока ломает переключатель показа — ошибка под ним; иначе — под представлением
+  const compositionAtToggle = problems.composition !== undefined && values.representation === (service.public.representation ?? "");
+  const teaserHint =
+    next.representation === "key"
+      ? "Короткий текст ключевой карточки. Нужен, чтобы показывать её на сайте."
+      : next.representation === "ordinary"
+        ? "У обычной услуги в списке на сайте не показывается — пригодится, если сменить представление."
+        : "Короткий текст карточки. Ключевой услуге он обязателен.";
 
   return (
     <div className="flex flex-col gap-6 pb-24" onFocus={keepAboveSaveBar}>
@@ -221,7 +340,7 @@ export function ServiceEditor({ service }: { service: EditableService }) {
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold break-words">{service.name}</h1>
-          <ServiceBadges isActive={service.isActive} featured={service.featured} />
+          <ServiceBadges isActive={service.isActive} publicState={service.public} />
         </div>
       </div>
 
@@ -235,30 +354,79 @@ export function ServiceEditor({ service }: { service: EditableService }) {
         noValidate
       >
         <fieldset disabled={locked} aria-busy={locked} className="flex flex-col gap-6 min-w-0">
-          <Group title="В форме заявки" intro="Как гость выбирает услугу в заявке и как она считается в стоимости.">
+          <Group title="Предложение в заявке" intro="Как гость выбирает услугу в заявке и как она считается в стоимости.">
+            <Toggle
+              id="field-active"
+              checked={values.isActive}
+              onChange={(checked) => set("isActive", checked)}
+              label="Предлагать гостям в форме заявки"
+              hint={
+                values.isActive
+                  ? "Гость может добавить услугу к заявке на сайте, а вы — к брони в админке. Место в форме — в списке «Порядок в форме заявки»."
+                  : "Гостю не предлагается. Заявки и бронирования, где она уже выбрана, не меняются. Показ на сайте от этого не зависит."
+              }
+            />
+            {values.isActive ? (
+              <fieldset className="flex flex-col gap-3 min-w-0" aria-describedby="field-cost-hint">
+                <legend className="text-sm font-medium mb-1.5">Стоимость услуги</legend>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ["free", "Бесплатно"],
+                      ["paid", "Платно"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <label
+                      key={mode}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-black/10 px-4 text-sm cursor-pointer transition has-[:checked]:border-accent has-[:checked]:bg-accent-soft/50"
+                    >
+                      <input
+                        type="radio"
+                        name="field-cost-mode"
+                        value={mode}
+                        checked={values.costMode === mode}
+                        onChange={() => set("costMode", mode)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <p id="field-cost-hint" className={problems.cost ? "text-xs text-red-600" : "text-xs opacity-60"}>
+                  {problems.cost ??
+                    (values.costMode === "free"
+                      ? "Гость сможет добавить услугу без доплаты."
+                      : "Цена и способ расчёта попадут в заявку; новая цена — для новых заявок, у созданных сумма не меняется.")}
+                </p>
+                {values.costMode === "paid" && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field id="field-price" label="Цена, ₽" hint="Целое число больше 0." problem={problems.price}>
+                      {input("price", 9, { inputMode: "numeric" })}
+                    </Field>
+                    <Field id="field-unit" label="Как считать" hint="Разово за бронь, за каждую ночь, с каждого гостя или с гостя за ночь.">
+                      <select
+                        id="field-unit"
+                        value={values.unit}
+                        onChange={(e) => set("unit", e.target.value as ServiceUnit)}
+                        aria-describedby="field-unit-hint"
+                        className={fieldClass}
+                      >
+                        {SERVICE_UNITS.map((value) => (
+                          <option key={value} value={value}>
+                            {UNIT_LABELS[value]}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                )}
+              </fieldset>
+            ) : (
+              <p className="text-xs opacity-60">Стоимость и способ расчёта задаются, когда услуга предлагается в заявке.</p>
+            )}
             <Field id="field-name" label="Название" hint="Так услугу видит гость в форме заявки и в письмах, а вы — в заявках и бронированиях." problem={problems.name}>
               {input("name", SERVICE_LIMITS.name)}
             </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="field-price" label="Цена, ₽" hint="Целое число. Новая цена — для новых заявок; у созданных сумма не меняется." problem={problems.price}>
-                {input("price", 9, { inputMode: "numeric" })}
-              </Field>
-              <Field id="field-unit" label="Как считать" hint="Разово за бронь, за каждую ночь, с каждого гостя или с гостя за ночь.">
-                <select
-                  id="field-unit"
-                  value={values.unit}
-                  onChange={(e) => set("unit", e.target.value as ServiceUnit)}
-                  aria-describedby="field-unit-hint"
-                  className={fieldClass}
-                >
-                  {SERVICE_UNITS.map((value) => (
-                    <option key={value} value={value}>
-                      {UNIT_LABELS[value]}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
             {historyNote && (
               <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
                 Услуга уже есть в заявках. Прошлые заявки показывают её по текущему списку: новое название и способ расчёта
@@ -266,7 +434,7 @@ export function ServiceEditor({ service }: { service: EditableService }) {
                 меняется.
               </p>
             )}
-            <Field id="field-description" label="Короткое описание" hint="Сейчас видно только здесь, в админке. На странице «Услуги» показывается текст карточки ниже.">
+            <Field id="field-description" label="Короткое описание" hint="Видно только здесь, в админке.">
               <textarea
                 id="field-description"
                 rows={2}
@@ -277,27 +445,93 @@ export function ServiceEditor({ service }: { service: EditableService }) {
                 className={fieldClass}
               />
             </Field>
-            <Toggle
-              id="field-active"
-              checked={values.isActive}
-              onChange={(checked) => set("isActive", checked)}
-              label="Предлагать гостям в форме заявки"
-              hint={
-                values.isActive
-                  ? "Гость может добавить услугу к заявке на сайте, а вы — к брони в админке."
-                  : "Гостю не предлагается. Заявки и бронирования, где она уже выбрана, не меняются."
-              }
-            />
           </Group>
 
           <Group
-            title="Карточка на странице «Услуги»"
-            intro="Карточка в блоке «Ключевые услуги». Показывается независимо от формы заявки: у услуги, которую гостю сейчас не предлагают, карточка будет без цены."
+            title="На сайте"
+            intro="Как услуга показана на странице «Услуги». Не зависит от заявки: услугу можно показывать, не предлагая в заявке, и наоборот."
           >
-            <Field id="field-displayName" label="Заголовок карточки" hint={`Необязательно. Пусто — карточка показывает название услуги «${name || service.name}».`}>
-              {input("displayName", SERVICE_LIMITS.displayName)}
-            </Field>
-            <Field id="field-detailDescription" label="Текст карточки" hint="Нужен, чтобы показывать карточку." problem={problems.detailDescription}>
+            <p role="note" className="rounded-xl bg-black/5 px-4 py-3 text-sm max-w-3xl">
+              Страница «Услуги» пока показывается в прежнем виде: эти настройки сохраняются и появятся на сайте после её обновления.
+              {service.featured && " Заголовок, текст карточки и статус этой услуги уже видны на сайте — в прежнем блоке «Ключевые услуги»."}
+            </p>
+            <Toggle
+              id="field-visible"
+              checked={values.visible}
+              onChange={(checked) => set("visible", checked)}
+              label="Показывать на сайте"
+              hint={
+                values.visible
+                  ? "Услуга будет на странице «Услуги» в выбранном представлении."
+                  : "Услуги нет на сайте. Представление, категория, факты и подробности сохраняются и вернутся при включении."
+              }
+              problem={compositionAtToggle ? problems.composition : undefined}
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                id="field-representation"
+                label="Представление на сайте"
+                hint={representationHint(values.representation, counts.key)}
+                problem={problems.representation ?? (compositionAtToggle ? undefined : problems.composition)}
+              >
+                <select
+                  id="field-representation"
+                  value={values.representation}
+                  onChange={(e) => set("representation", e.target.value as ServiceRepresentation | "")}
+                  aria-invalid={problems.representation || (problems.composition && !compositionAtToggle) ? true : undefined}
+                  aria-describedby="field-representation-hint"
+                  className={fieldClass}
+                >
+                  <option value="">Не выбрано</option>
+                  {SERVICE_REPRESENTATIONS.map((value) => (
+                    <option key={value} value={value}>
+                      {SERVICE_REPRESENTATION_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {values.representation === "ordinary" && (
+                <Field id="field-category" label="Категория" hint="Список категорий — готовый; их названия и порядок на сайте настраиваются отдельно." problem={problems.category}>
+                  <select
+                    id="field-category"
+                    value={values.category}
+                    onChange={(e) => set("category", e.target.value as ServiceCategoryKey | "")}
+                    aria-invalid={problems.category ? true : undefined}
+                    aria-describedby="field-category-hint"
+                    className={fieldClass}
+                  >
+                    <option value="">Не выбрана</option>
+                    {SERVICE_CATEGORY_TYPES.map((type) => (
+                      <option key={type.key} value={type.key}>
+                        {type.defaultName}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="field-cardStatus" label="Статус услуги" hint="Метка на карточке. С ценой не сверяется — выберите ту, что верна для гостя.">
+                <select
+                  id="field-cardStatus"
+                  value={values.cardStatus}
+                  onChange={(e) => set("cardStatus", e.target.value as ServiceStatus | "")}
+                  aria-describedby="field-cardStatus-hint"
+                  className={fieldClass}
+                >
+                  <option value="">Без статуса</option>
+                  {CARD_STATUSES.map((value) => (
+                    <option key={value} value={value}>
+                      {CARD_STATUS_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="field-displayName" label="Заголовок на сайте" hint={`Необязательно. Пусто — на сайте название услуги «${name || service.name}».`}>
+                {input("displayName", SERVICE_LIMITS.displayName)}
+              </Field>
+            </div>
+            <Field id="field-detailDescription" label="Текст карточки" hint={teaserHint} problem={problems.detailDescription}>
               <textarea
                 id="field-detailDescription"
                 rows={4}
@@ -309,53 +543,6 @@ export function ServiceEditor({ service }: { service: EditableService }) {
                 className={fieldClass}
               />
             </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="field-cardStatus" label="Бейдж" hint="Метка на карточке. С ценой не сверяется — выберите ту, что верна для гостя.">
-                <select
-                  id="field-cardStatus"
-                  value={values.cardStatus}
-                  onChange={(e) => set("cardStatus", e.target.value as ServiceStatus | "")}
-                  aria-describedby="field-cardStatus-hint"
-                  className={fieldClass}
-                >
-                  <option value="">Без бейджа</option>
-                  {CARD_STATUSES.map((value) => (
-                    <option key={value} value={value}>
-                      {CARD_STATUS_LABELS[value]}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field id="field-schedule" label="Расписание" hint="Например: «Ежедневно 7:30–11:00». Необязательно.">
-                {input("schedule", SERVICE_LIMITS.schedule)}
-              </Field>
-            </div>
-            <fieldset className="flex flex-col gap-1.5">
-              <legend className="text-sm font-medium">Короткие факты</legend>
-              <p className="text-xs opacity-60">
-                До {SERVICE_LIMITS.details} коротких строк под текстом, например «По предварительной заявке». Цену сюда не пишите —
-                она показывается сама.
-              </p>
-              <div className="mt-1 grid gap-2 sm:grid-cols-2">
-                {values.details.map((detail, index) => (
-                  <input
-                    key={index}
-                    value={detail}
-                    maxLength={SERVICE_LIMITS.detail}
-                    aria-label={`Факт ${index + 1}`}
-                    onChange={(e) => {
-                      const next = [...values.details];
-                      next[index] = e.target.value;
-                      set("details", next);
-                    }}
-                    className={fieldClass}
-                  />
-                ))}
-              </div>
-            </fieldset>
-            <Field id="field-note" label="Примечание" hint="Мелкая строка под фактами. Необязательно.">
-              {input("note", SERVICE_LIMITS.note)}
-            </Field>
             <div className="flex flex-col gap-1.5">
               <p className="text-sm font-medium">Фото</p>
               {cover ? (
@@ -365,32 +552,66 @@ export function ServiceEditor({ service }: { service: EditableService }) {
                   </div>
                   <div className="text-xs opacity-70 max-w-sm flex flex-col gap-1">
                     <p>Описание фото для незрячих: «{cover.alt ?? cardTitle}».</p>
-                    <p className="opacity-80">
-                      Фото задано при настройке сайта. Заменить его можно будет после появления управления фотографиями.
-                    </p>
+                    <p className="opacity-80">Фото задано при настройке сайта. Заменить его можно будет после появления загрузки фотографий.</p>
                   </div>
                 </div>
               ) : (
-                <p className="text-xs opacity-60">Без фото — на сайте карточка будет только с текстом.</p>
+                <p className={problems.image ? "text-xs text-red-600" : "text-xs opacity-60"}>
+                  {problems.image ?? "Фото нет. Обычной услуге оно не обязательно; ключевой — нужно."}
+                </p>
               )}
             </div>
-            <Toggle
-              id="field-featured"
-              checked={values.featured}
-              disabled={!canFeature}
-              onChange={(checked) => set("featured", checked)}
-              label="Показывать в «Ключевых услугах»"
-              hint={
-                !canFeature
-                  ? "Чтобы показывать карточку, заполните текст карточки."
-                  : values.featured
-                    ? "Карточка на странице «Услуги». Её место в блоке — на странице «Услуги» в админке. Если выключить, карточка исчезнет, а тексты сохранятся."
-                    : "Карточки на сайте нет. Тексты сохраняются; при включении карточка встанет в конец блока."
-              }
+
+            <ServiceFactsEditor
+              facts={values.facts}
+              onChange={(facts) => set("facts", facts)}
+              isActive={values.isActive}
+              price={price}
+              unit={values.unit}
+              problems={factProblems}
             />
-            {values.featured && !values.isActive && (
-              <p className="text-sm opacity-70">Услуга не предлагается в форме заявки — карточка будет показываться без цены.</p>
-            )}
+
+            <fieldset className="flex flex-col gap-3 rounded-xl border border-black/10 p-4">
+              <legend className="px-1 text-sm font-medium">Подробности</legend>
+              <p className="text-xs opacity-60 max-w-3xl">
+                Окно с подробностями, которое гость откроет на странице «Услуги». На сайте оно появится позже — сейчас
+                текст и действие только сохраняются. Фото и факты — те же, что выше.
+              </p>
+              <Toggle
+                id="field-popupEnabled"
+                checked={values.popupEnabled}
+                onChange={(checked) => set("popupEnabled", checked)}
+                label="Показывать подробности"
+                hint={values.popupEnabled ? "Нужен текст подробностей." : "Выключено. Текст и действие сохраняются."}
+              />
+              <Field id="field-popupDescription" label="Текст подробностей" hint="Обычный текст без оформления." problem={problems.popupDescription}>
+                <textarea
+                  id="field-popupDescription"
+                  rows={4}
+                  maxLength={SERVICE_LIMITS.popupDescription}
+                  value={values.popupDescription}
+                  onChange={(e) => set("popupDescription", e.target.value)}
+                  aria-invalid={problems.popupDescription ? true : undefined}
+                  aria-describedby="field-popupDescription-hint"
+                  className={fieldClass}
+                />
+              </Field>
+              <Field id="field-popupAction" label="Действие после просмотра" hint="Кнопка под подробностями.">
+                <select
+                  id="field-popupAction"
+                  value={values.popupAction}
+                  onChange={(e) => set("popupAction", e.target.value as ServicePopupAction)}
+                  aria-describedby="field-popupAction-hint"
+                  className={`${fieldClass} sm:max-w-xs`}
+                >
+                  {SERVICE_POPUP_ACTIONS.map((value) => (
+                    <option key={value} value={value}>
+                      {SERVICE_POPUP_ACTION_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </fieldset>
           </Group>
         </fieldset>
 
@@ -494,6 +715,7 @@ function Toggle({
   onChange,
   label,
   hint,
+  problem,
 }: {
   id: string;
   checked: boolean;
@@ -501,6 +723,7 @@ function Toggle({
   onChange: (checked: boolean) => void;
   label: string;
   hint: string;
+  problem?: string;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -512,12 +735,13 @@ function Toggle({
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
           aria-describedby={`${id}-hint`}
+          aria-invalid={problem ? true : undefined}
           className="h-4 w-4 accent-[var(--accent)]"
         />
         {label}
       </label>
-      <p id={`${id}-hint`} className="text-xs opacity-60">
-        {hint}
+      <p id={`${id}-hint`} className={problem ? "text-xs text-red-600 max-w-3xl" : "text-xs opacity-60"}>
+        {problem ?? hint}
       </p>
     </div>
   );

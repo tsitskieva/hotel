@@ -432,6 +432,7 @@ interface AdminService {
   usedInBookings: boolean;
   inDeveloperBlocks: boolean;
   showcase: { displayName: string | null; detailDescription: string | null; details: string[] };
+  facts: { key: string; value: string | null }[];
 }
 
 function checkEditor(switched: string): void {
@@ -482,21 +483,48 @@ function checkEditor(switched: string): void {
     hidden.ok && !shownTitles().includes("Выезд до 18:00") && admin(created.id)!.showcase.detailDescription === "Освободим номер позже — по запросу." && bookable().includes(created.id)
   );
   const withdrawn = CARDS.find((c) => c.serviceId)!.serviceId!;
-  call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: false })`);
+  // Шаг C3: у ключевой из переноса есть «Стоимость» из цены заявки — снять с заявки молча нельзя
+  const silentWithdraw = call<{ ok: boolean; error?: string; problem?: { code: string } }>(
+    db,
+    `services.updateService(${q(withdrawn)}, { isActive: false })`
+  );
+  check(
+    "снять с заявки услугу с «Стоимостью» из цены, не задав её значение, — отказ (шаг C3)",
+    !silentWithdraw.ok &&
+      silentWithdraw.error === "facts_invalid" &&
+      silentWithdraw.problem?.code === "price_value_required" &&
+      bookable().includes(withdrawn)
+  );
+  const withoutPrice = JSON.stringify(admin(withdrawn)!.facts.filter((f) => f.key !== "price"));
+  call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: false, facts: ${withoutPrice} })`);
   const withdrawnCard = shownCards(db).find((c) => c.title === CARDS.find((x) => x.serviceId === withdrawn)!.title);
   check("снятая с предложения услуга — карточка на месте, без цены", withdrawnCard !== undefined && withdrawnCard.price === null && !bookable().includes(withdrawn));
   call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: true })`);
 
-  // Порядки
-  const ids = call<string[]>(db, "services.listServices().map((s) => s.id)");
+  // Порядки. Шаг C3: в «Порядке в форме заявки» только предлагаемые услуги
+  const ids = bookable();
   const reversed = [...ids].reverse();
+  const inactiveBefore = call<{ id: string; sortOrder: number }[]>(
+    db,
+    "db.prepare('SELECT id, sort_order AS sortOrder FROM services WHERE is_active = 0 ORDER BY id').all()"
+  );
   check(
-    "порядок формы заявки: весь список, новая позиция у всех",
+    "порядок формы заявки: предлагаемые в новом порядке, у непредлагаемых места прежние",
     call<string>(db, `services.reorderServices(${JSON.stringify(reversed)})`) === "ok" &&
-      isDeepStrictEqual(call<string[]>(db, "services.listServices().map((s) => s.id)"), reversed) &&
-      isDeepStrictEqual(bookable(), reversed.filter((id) => bookable().includes(id)))
+      isDeepStrictEqual(bookable(), reversed) &&
+      isDeepStrictEqual(
+        call<{ id: string; sortOrder: number }[]>(
+          db,
+          "db.prepare('SELECT id, sort_order AS sortOrder FROM services WHERE is_active = 0 ORDER BY id').all()"
+        ),
+        inactiveBefore
+      )
   );
   check("порядок формы: устаревший состав — stale", call<string>(db, `services.reorderServices(${JSON.stringify(reversed.slice(1))})`) === "stale");
+  check(
+    "порядок формы: непредлагаемая услуга в списке — stale",
+    call<string>(db, `services.reorderServices(${JSON.stringify([...reversed, "svc_amenity_elevator"])})`) === "stale"
+  );
   const keys = featuredKeys().map((k) => k.key);
   const moved = [...keys.slice(1), keys[0]!];
   check(

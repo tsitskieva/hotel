@@ -25,8 +25,7 @@ export type ServiceFactKey =
   | "bring";
 
 /**
- * Иконка типа факта. clock и wallet уже нарисованы (components/services/ServiceIcons.tsx);
- * остальные рисуются там же, когда факты начнёт показывать сайт.
+ * Иконка типа факта — components/services/ServiceIcons.tsx (serviceFactIcons).
  */
 export type ServiceFactIcon =
   | "clock"

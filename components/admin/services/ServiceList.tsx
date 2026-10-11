@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { formatServicePrice } from "@/components/booking/formatting";
+import { formatServiceCost, formatServicePrice } from "@/components/booking/formatting";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
-import { ServiceBadges, serviceErrorText } from "@/components/admin/services/serviceAdmin";
-import { SERVICE_LIMITS, SERVICE_UNITS, UNIT_LABELS } from "@/lib/serviceFields";
+import { KEY_COMPOSITION_TEXT, ServiceBadges, serviceErrorText } from "@/components/admin/services/serviceAdmin";
+import type { ServiceCategoryKey } from "@/lib/serviceCategories";
+import { SERVICE_LIMITS, SERVICE_UNITS, UNIT_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
 import type { ServiceUnit } from "@/types";
 
 export interface ServiceListItem {
@@ -15,25 +16,53 @@ export interface ServiceListItem {
   price: number;
   unit: ServiceUnit;
   isActive: boolean;
-  featured: boolean;
-}
-
-export interface FeaturedListItem {
-  key: string;
-  kind: "service" | "amenity";
-  refId: string;
-  title: string;
-  isActive: boolean | null;
+  publicState: { visible: boolean; representation: ServiceRepresentation | null; category: ServiceCategoryKey | null };
 }
 
 /**
- * «Услуги» (этап 9): все услуги в порядке формы заявки и отдельно — карточки «Ключевых услуг» в
- * порядке страницы. Правка самой услуги — на её странице.
+ * «Услуги» (шаг C3): все услуги с обоими контекстами — в заявке и на сайте — и отдельно порядок
+ * в форме заявки, только для предлагаемых. Правка самой услуги — на её странице.
  */
-export function ServiceList({ services, featured }: { services: ServiceListItem[]; featured: FeaturedListItem[] }) {
+export function ServiceList({ services, counts }: { services: ServiceListItem[]; counts: { key: number; expanded: number } }) {
+  const offered = services.filter((service) => service.isActive);
   return (
     <div className="flex flex-col gap-8">
       <AddService />
+
+      <section className="flex flex-col gap-3" aria-labelledby="services-all-heading">
+        <div>
+          <h2 id="services-all-heading" className="text-xl font-semibold">
+            Все услуги
+          </h2>
+          <p className="text-sm opacity-60 max-w-3xl">
+            Предлагается ли услуга в форме заявки и как она показана на сайте. Сейчас на сайте ключевых услуг: {counts.key},
+            расширенных: {counts.expanded}. {KEY_COMPOSITION_TEXT}
+          </p>
+        </div>
+        {services.length === 0 ? (
+          <div className="bg-card rounded-2xl shadow-sm p-8 text-center">
+            <p className="font-medium">Услуг пока нет</p>
+            <p className="mt-1 text-sm opacity-60">Добавьте первую — сначала она не предлагается гостям и не показывается на сайте.</p>
+          </div>
+        ) : (
+          <ul className="bg-card rounded-2xl shadow-sm divide-y divide-black/5">
+            {services.map((service) => (
+              <li key={service.id} className="flex flex-col gap-1.5 px-4 py-3 md:px-5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <Link href={`/admin/services/${service.id}`} className="font-medium hover:text-accent break-words">
+                    {service.name}
+                  </Link>
+                  {/* Цена важна, только пока услуга предлагается в заявке */}
+                  {service.isActive && <p className="mt-0.5 text-xs opacity-60">{priceLabel(service)}</p>}
+                </div>
+                <div className="flex flex-wrap gap-1.5 sm:justify-end">
+                  <ServiceBadges isActive={service.isActive} publicState={service.publicState} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section className="flex flex-col gap-3" aria-labelledby="services-order-heading">
         <div>
@@ -41,65 +70,35 @@ export function ServiceList({ services, featured }: { services: ServiceListItem[
             Порядок в форме заявки
           </h2>
           <p className="text-sm opacity-60 max-w-3xl">
-            Так предлагаемые услуги идут в форме заявки на сайте и при создании брони. Не предлагаемые гостю не видны.
+            Так предлагаемые услуги идут в форме заявки на сайте и при создании брони. Здесь только услуги, которые
+            предлагаются гостям; включённая услуга встаёт в конец.
           </p>
         </div>
-        {services.length === 0 ? (
+        {offered.length === 0 ? (
           <div className="bg-card rounded-2xl shadow-sm p-8 text-center">
-            <p className="font-medium">Услуг пока нет</p>
-            <p className="mt-1 text-sm opacity-60">Добавьте первую — сначала она не предлагается гостям, пока вы её не включите.</p>
+            <p className="font-medium">Гостям сейчас не предлагается ни одной услуги</p>
+            <p className="mt-1 text-sm opacity-60">Откройте услугу и включите «Предлагать гостям в форме заявки».</p>
           </div>
         ) : (
           <OrderedList
             url="/api/admin/services/order"
             body={(items) => ({ ids: items.map((item) => item.key) })}
-            items={services.map((service) => ({
+            items={offered.map((service) => ({
               key: service.id,
               title: service.name,
               href: `/admin/services/${service.id}`,
-              meta: service.unit === "once" ? `${formatServicePrice(service)} разово` : formatServicePrice(service),
-              badges: <ServiceBadges isActive={service.isActive} featured={service.featured} />,
-            }))}
-          />
-        )}
-      </section>
-
-      <section className="flex flex-col gap-3" aria-labelledby="featured-order-heading">
-        <div>
-          <h2 id="featured-order-heading" className="text-xl font-semibold">
-            «Ключевые услуги» на странице «Услуги»
-          </h2>
-          <p className="text-sm opacity-60 max-w-3xl">
-            Карточки в порядке страницы. Чтобы добавить услугу или убрать её карточку, откройте услугу и включите или
-            выключите «Показывать в „Ключевых услугах“». Возможности отеля (парковка, связь с командой и т. п.) здесь
-            можно только переставить — их карточки пока настраивает разработчик.
-          </p>
-        </div>
-        {featured.length === 0 ? (
-          <div className="bg-card rounded-2xl shadow-sm p-8 text-center">
-            <p className="font-medium">Карточек нет</p>
-            <p className="mt-1 text-sm opacity-60">Блока «Ключевые услуги» на странице «Услуги» сейчас нет.</p>
-          </div>
-        ) : (
-          <OrderedList
-            url="/api/admin/services/featured-order"
-            body={(items) => ({ keys: items.map((item) => item.key) })}
-            items={featured.map((item) => ({
-              key: item.key,
-              title: item.title,
-              href: item.kind === "service" ? `/admin/services/${item.refId}` : undefined,
-              meta:
-                item.kind === "amenity"
-                  ? "Возможность отеля — карточку пока настраивает разработчик"
-                  : item.isActive
-                    ? "Услуга"
-                    : "Услуга не предлагается в форме заявки — карточка без цены",
+              meta: priceLabel(service),
             }))}
           />
         )}
       </section>
     </div>
   );
+}
+
+function priceLabel(service: Pick<ServiceListItem, "price" | "unit">): string {
+  if (service.price === 0) return formatServiceCost(service);
+  return service.unit === "once" ? `${formatServicePrice(service)} разово` : formatServicePrice(service);
 }
 
 interface OrderedItem {

@@ -109,6 +109,14 @@ export function formatServicePrice(service: Pick<Service, "price" | "unit">): st
 }
 
 /**
+ * Стоимость услуги словами для витрины и админки (шаг C3): бесплатная — «Бесплатно», без «0 ₽» и
+ * способа расчёта; платная — как formatServicePrice. Расчёт заявки этого не касается.
+ */
+export function formatServiceCost(service: Pick<Service, "price" | "unit">): string {
+  return service.price === 0 ? "Бесплатно" : formatServicePrice(service);
+}
+
+/**
  * Календарные даты проживания печатаются мимо всех часовых поясов — и сервера, и браузера.
  * Дата «21 сентября» не момент времени: у неё нет часа, и сдвинуться на 20-е она не должна
  * ни при каком поясе. Поэтому разбор — полночь UTC, а печать — всегда с `timeZone: "UTC"`

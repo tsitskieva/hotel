@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { ServiceEditor } from "@/components/admin/services/ServiceEditor";
 import { requireSession } from "@/lib/auth/requireSession";
-import { getServiceForAdmin } from "@/lib/db/services";
+import { getServiceForAdmin, publishedCounts } from "@/lib/db/services";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Услуга" };
@@ -19,5 +19,5 @@ export default async function AdminServicePage({ params }: { params: Promise<{ i
     notFound();
   }
 
-  return <ServiceEditor key={service.id} service={service} />;
+  return <ServiceEditor key={service.id} service={service} counts={publishedCounts()} />;
 }

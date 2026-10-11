@@ -6,7 +6,15 @@ import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle"
 import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGroups";
 import { ROOM_FEATURE_LIMITS, ROOM_LIMITS } from "@/lib/roomCategoryFields";
 import { ROOM_CARD_CAPSULE_MAX, ROOM_CARD_SPEC_KEYS, ROOM_CARD_SPEC_VALUE_MAX, ROOM_CARD_SPECS_MAX } from "@/lib/roomCardSpecs";
-import { CARD_STATUSES, SERVICE_LIMITS, SERVICE_UNITS } from "@/lib/serviceFields";
+import {
+  CARD_STATUSES,
+  SERVICE_LIMITS,
+  SERVICE_POPUP_ACTIONS,
+  SERVICE_REPRESENTATIONS,
+  SERVICE_UNITS,
+} from "@/lib/serviceFields";
+import { SERVICE_CATEGORY_KEYS } from "@/lib/serviceCategories";
+import { SERVICE_FACTS_MAX, SERVICE_FACT_KEYS, SERVICE_FACT_VALUE_MAX } from "@/lib/serviceFacts";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 import type { RequestEditVersion } from "@/lib/requestEditVersion";
 import type { RequestInput, RequestRoom } from "@/types";
@@ -487,6 +495,23 @@ export const servicePatchSchema = z
         note: showcaseText(SERVICE_LIMITS.note).optional(),
       })
       .strict()
+      .optional(),
+    // Публичный контекст (шаг C3): правила по итоговому состоянию проверяет запись
+    public: z
+      .object({
+        visible: z.boolean().optional(),
+        representation: z.enum(SERVICE_REPRESENTATIONS).nullable().optional(),
+        category: z.enum(SERVICE_CATEGORY_KEYS).nullable().optional(),
+        popupEnabled: z.boolean().optional(),
+        popupDescription: showcaseText(SERVICE_LIMITS.popupDescription).optional(),
+        popupAction: z.enum(SERVICE_POPUP_ACTIONS).optional(),
+      })
+      .strict()
+      .optional(),
+    // Факты — весь набор по порядку; типы только из справочника. Повтор, лимит и «Стоимость» — запись
+    facts: z
+      .array(z.object({ key: z.enum(SERVICE_FACT_KEYS), value: z.string().trim().max(SERVICE_FACT_VALUE_MAX).nullable() }).strict())
+      .max(SERVICE_FACTS_MAX)
       .optional(),
   })
   .strict()
