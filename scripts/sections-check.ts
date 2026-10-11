@@ -3,6 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { siteConfig } from "@/config/site.config";
 import { hasReviews } from "@/lib/reviews";
+import { FOOTER_COLUMNS, HOTEL_GROUP, footerColumns, headerNavigation, isSectionActive } from "@/lib/siteNavigation";
 import { SECTION_DATA_CONDITIONS, getAvailableSections, isSectionAvailable, resolveSections } from "@/lib/siteSections";
 import type { SiteSectionConfig, SiteSectionKey } from "@/types";
 
@@ -19,7 +20,10 @@ import type { SiteSectionConfig, SiteSectionKey } from "@/types";
  * 4. есть ли страница раздела в коде, не влияет: разделы без страницы доступны;
  * 5. один ответ: getAvailableSections(), isSectionAvailable() и resolveSections() согласованы;
  * 6. условие «Чем заняться» подключается одной записью в условиях — список для потребителей
- *    меняется, а сами потребители — нет.
+ *    меняется, а сами потребители — нет;
+ * 7. раскладка навигации (lib/siteNavigation.ts): шапка — разделы и группа «Отель» на месте первого
+ *    доступного своего раздела, без пустой группы; подвал — две колонки прямых ссылок, без пустых;
+ *    активный раздел — по адресу и вложенным адресам.
  *
  * Падение — код 1. Обязательна при правке lib/siteSections.ts и siteConfig.sections.
  */
@@ -118,6 +122,56 @@ const leisure = (published: number) => ({ ...SECTION_DATA_CONDITIONS, thingsToDo
 check("сейчас условия нет — раздел решает только конфиг", SECTION_DATA_CONDITIONS.thingsToDo === undefined && available.includes("thingsToDo"));
 check("с условием и без опубликованных мест — раздела нет", !keys(resolveSections(siteConfig.sections, leisure(0))).includes("thingsToDo"));
 check("с условием и с опубликованными местами — раздел есть", keys(resolveSections(siteConfig.sections, leisure(3))).includes("thingsToDo"));
+
+console.log("\n7. Раскладка навигации:");
+const shape = (entries: ReturnType<typeof headerNavigation>) =>
+  entries.map((e) => (e.kind === "link" ? e.section.key : `${e.label}[${e.sections.map((s) => s.key).join(",")}]`)).join(" ");
+const allAvailable = resolveSections(all(), { reviews: () => true });
+check(
+  "шапка: Номера · Услуги · Ресторан · Чем заняться · Отель[Об отеле, Отзывы, Гостям] · Контакты",
+  shape(headerNavigation(allAvailable, "Отель")) === "rooms services restaurant thingsToDo Отель[about,reviews,guests] contacts",
+  shape(headerNavigation(allAvailable, "Отель"))
+);
+check(
+  "ресторан выключен — в шапке его нет, остальное на месте",
+  shape(headerNavigation(resolveSections(withEnabled("restaurant", false), { reviews: () => true }), "Отель")) ===
+    "rooms services thingsToDo Отель[about,reviews,guests] contacts"
+);
+check(
+  "отзывов нет — «Отель» без них",
+  shape(headerNavigation(resolveSections(all(), { reviews: () => false }), "Отель")) ===
+    "rooms services restaurant thingsToDo Отель[about,guests] contacts"
+);
+const noHotel = siteConfig.sections.map((s) => (HOTEL_GROUP.includes(s.key) ? { ...s, enabled: false } : s));
+check(
+  "ни одного раздела группы — «Отеля» нет вовсе",
+  shape(headerNavigation(resolveSections(noHotel, noConditions), "Отель")) === "rooms services restaurant thingsToDo contacts"
+);
+const onlyGuests = siteConfig.sections.map((s) => (s.key === "about" || s.key === "reviews" ? { ...s, enabled: false } : s));
+check(
+  "в группе один раздел — группа остаётся с ним, на своём месте",
+  shape(headerNavigation(resolveSections(onlyGuests, noConditions), "Отель")) === "rooms services restaurant thingsToDo Отель[guests] contacts"
+);
+check(
+  "подвал: две колонки прямых ссылок, без группы",
+  isDeepStrictEqual(
+    footerColumns(allAvailable).map((c) => keys(c)),
+    FOOTER_COLUMNS.map((c) => [...c])
+  )
+);
+check(
+  "подвал без ресторана и отзывов — пропуски без пустых мест",
+  isDeepStrictEqual(
+    footerColumns(resolveSections(withEnabled("restaurant", false), { reviews: () => false })).map((c) => keys(c)),
+    [["rooms", "services", "thingsToDo"], ["about", "guests", "contacts"]]
+  )
+);
+const firstColumnOff = siteConfig.sections.map((s) => (FOOTER_COLUMNS[0].includes(s.key) ? { ...s, enabled: false } : s));
+check("пустая колонка подвала выпадает", footerColumns(resolveSections(firstColumnOff, noConditions)).length === 1);
+check(
+  "активный раздел — по адресу и вложенным адресам, без ложных совпадений",
+  isSectionActive("/rooms", "/rooms") && isSectionActive("/rooms/standard", "/rooms") && !isSectionActive("/rooms-catalog", "/rooms") && !isSectionActive("/", "/rooms")
+);
 
 if (failures.length > 0) {
   console.log(`\nПРОВАЛ (${failures.length}).`);

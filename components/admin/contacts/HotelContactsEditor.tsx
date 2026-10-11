@@ -2,7 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FocusEvent, type ReactNode } from "react";
+import { LocationPicker } from "@/components/admin/contacts/LocationPicker";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
+import type { MapPoint } from "@/components/map/yandexLeaflet";
 import type { HotelContactField } from "@/lib/hotelContactFields";
 import { HOTEL_CONTACT_LIMITS } from "@/lib/hotelContactLimits";
 import type { PostalAddress } from "@/types";
@@ -15,11 +17,14 @@ export interface HotelContactsFormValues {
   whatsapp: string;
   vkUrl: string;
   address: PostalAddress;
+  /** Точка отеля на карте — выбирается на карте, не вводится; null — точки нет */
+  coordinates: MapPoint | null;
   yandexPlaceUrl: string;
 }
 
 type AddressKey = keyof PostalAddress;
-type FieldKey = Exclude<keyof HotelContactsFormValues, "address"> | AddressKey;
+type TextKey = Exclude<keyof HotelContactsFormValues, "address" | "coordinates">;
+type FieldKey = TextKey | AddressKey | "coordinates";
 
 const ADDRESS_KEYS: AddressKey[] = ["postalCode", "city", "street", "district"];
 
@@ -35,10 +40,12 @@ const SERVER_FIELD: Record<HotelContactField, FieldKey | null> = {
   street: "street",
   district: "district",
   yandexPlaceUrl: "yandexPlaceUrl",
-  coordinates: null,
+  coordinates: "coordinates",
 };
 
 const same = (a: string, b: string) => a.trim() === b.trim();
+const samePoint = (a: MapPoint | null, b: MapPoint | null) =>
+  a === b || (a !== null && b !== null && Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7);
 
 function sameValues(a: HotelContactsFormValues, b: HotelContactsFormValues): boolean {
   return (
@@ -48,6 +55,7 @@ function sameValues(a: HotelContactsFormValues, b: HotelContactsFormValues): boo
     same(a.whatsapp, b.whatsapp) &&
     same(a.vkUrl, b.vkUrl) &&
     same(a.yandexPlaceUrl, b.yandexPlaceUrl) &&
+    samePoint(a.coordinates, b.coordinates) &&
     ADDRESS_KEYS.every((key) => same(a.address[key], b.address[key]))
   );
 }
@@ -65,19 +73,23 @@ function errorText(data: Record<string, unknown>): string {
 }
 
 /**
- * Редактор контактов и адреса отеля. Пишет в ту же строку hotel_contacts, из которой их читает
- * весь сайт, — весь набор разом (PUT /api/admin/hotel-contacts). Форма лишь подсказывает:
- * правила и приведение к единому виду — на сервере (lib/hotelContactFields.ts). Точку на карте
- * форма не меняет — только показывает, где она.
+ * Редактор контактов, адреса и точки отеля на карте. Пишет в ту же строку hotel_contacts, из
+ * которой их читает весь сайт, — весь набор разом (PUT /api/admin/hotel-contacts). Форма лишь
+ * подсказывает: правила и приведение к единому виду — на сервере (lib/hotelContactFields.ts).
+ * Адрес, точка и ссылка на карточку в Яндекс Картах независимы: ни одно не меняет другое — форма
+ * только предупреждает, когда они могли разойтись.
  */
 export function HotelContactsEditor({
   initial,
-  pointUrl,
+  tilesApiKey,
+  markerLabel,
   phoneExample,
 }: {
   initial: HotelContactsFormValues & { updatedAt: string };
-  /** Ссылка на точку отеля в Яндекс Картах; null — точки нет */
-  pointUrl: string | null;
+  /** Ключ API Тайлов Яндекса для карты выбора точки (lib/mapTiles.ts); пустой — карты нет */
+  tilesApiKey: string;
+  /** Подпись метки отеля — как на карте главной */
+  markerLabel: string;
   phoneExample: string;
 }) {
   const router = useRouter();
@@ -107,6 +119,7 @@ export function HotelContactsEditor({
 
   const changed = !sameValues(values, initial);
   const addressChanged = ADDRESS_KEYS.some((key) => !same(values.address[key], initial.address[key]));
+  const pointChanged = !samePoint(values.coordinates, initial.coordinates);
 
   // Обязательные поля — подсказка сразу; остальное проверяет сервер
   const problems: Partial<Record<FieldKey, string>> = { ...serverErrors };
@@ -126,7 +139,7 @@ export function HotelContactsEditor({
     setMessage((current) => (current?.stale ? current : null));
   }
 
-  function set(key: Exclude<FieldKey, AddressKey>, value: string) {
+  function set(key: TextKey, value: string) {
     setValues((current) => ({ ...current, [key]: value }));
     clearProblem(key);
   }
@@ -136,10 +149,16 @@ export function HotelContactsEditor({
     clearProblem(key);
   }
 
+  function setPoint(point: MapPoint) {
+    setValues((current) => ({ ...current, coordinates: point }));
+    clearProblem("coordinates");
+  }
+
   async function save() {
     setBusy(true);
     setMessage(null);
-    const addressWasChanged = addressChanged;
+    const addressOnly = addressChanged && !pointChanged && initial.coordinates !== null;
+    const pointMoved = pointChanged;
     try {
       const res = await sendJson("/api/admin/hotel-contacts", "PUT", { ...values, updatedAt: initial.updatedAt });
       if (!res) return;
@@ -156,8 +175,9 @@ export function HotelContactsEditor({
       }
       setMessage({
         kind: "ok",
-        text:
-          addressWasChanged && pointUrl
+        text: pointMoved
+          ? "Сохранено, новые данные уже на сайте. Карта на главной показывает новую точку."
+          : addressOnly
             ? "Сохранено, новые данные уже на сайте. Точка на карте осталась прежней."
             : "Сохранено, новые данные уже на сайте.",
       });
@@ -170,7 +190,7 @@ export function HotelContactsEditor({
   }
 
   const input = (
-    key: Exclude<FieldKey, AddressKey>,
+    key: TextKey,
     props: { max: number; inputMode?: "tel" | "email" | "url"; placeholder?: string; className?: string }
   ) => (
     <input
@@ -285,15 +305,36 @@ export function HotelContactsEditor({
           <Field id="field-district" label="Район" hint="Необязательно. Строка под улицей в «Расположении» и подвале." problem={problems.district}>
             {addressInput("district")}
           </Field>
-          {addressChanged && pointUrl && (
+          {addressChanged && !pointChanged && initial.coordinates && (
             <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
-              Адрес изменён, а точка на карте пока осталась прежней. Если отель переехал, положение точки можно будет
-              изменить отдельно.
+              Адрес изменён, а точка на карте осталась прежней — сама она не переезжает. Если отель переехал,
+              передвиньте точку на карте ниже.
             </p>
           )}
         </Group>
 
-        <Group title="Яндекс Карты" intro="Куда ведут «Построить маршрут» и адрес в подвале.">
+        <Group
+          title="Точка на карте"
+          intro="По этой точке показывается карта на главной странице. Адрес и точка не связаны: изменение одного не меняет другое."
+        >
+          <LocationPicker
+            apiKey={tilesApiKey}
+            point={values.coordinates}
+            saved={initial.coordinates}
+            markerLabel={markerLabel}
+            disabled={locked}
+            onChange={setPoint}
+          />
+          {problems.coordinates && <p className="text-sm text-red-600">{problems.coordinates}</p>}
+          {pointChanged && !addressChanged && (
+            <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
+              Точка перемещена, а адрес отеля остался прежним — он не меняется вместе с точкой. Проверьте, что адрес
+              выше верный.
+            </p>
+          )}
+        </Group>
+
+        <Group title="Яндекс Карты" intro="Куда ведут «Построить маршрут» на главной и кнопка Яндекс Карт в подвале. На саму карту главной эта ссылка не влияет.">
           <Field
             id="field-yandexPlaceUrl"
             label="Ссылка на карточку объекта в Яндекс Картах"
@@ -302,20 +343,12 @@ export function HotelContactsEditor({
           >
             {input("yandexPlaceUrl", { max: HOTEL_CONTACT_LIMITS.url, inputMode: "url", placeholder: "https://yandex.ru/maps/-/…" })}
           </Field>
-          <div className="flex flex-col gap-1 text-sm">
-            <p className="font-medium">Точка на карте</p>
-            {pointUrl ? (
-              <p className="opacity-70">
-                Задана при настройке сайта —{" "}
-                <a href={pointUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
-                  посмотреть на Яндекс Картах<span className="sr-only"> (откроется в новой вкладке)</span>
-                </a>
-                . Изменить её здесь пока нельзя.
-              </p>
-            ) : (
-              <p className="opacity-70">Не задана — карты на главной нет. Задать точку здесь пока нельзя.</p>
-            )}
-          </div>
+          {pointChanged && values.yandexPlaceUrl.trim() !== "" && (
+            <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
+              Ссылка на карточку не меняется вместе с точкой. Если она вела на прежнее место, обновите её — или
+              очистите поле, и ссылка будет построена по новой точке.
+            </p>
+          )}
         </Group>
       </fieldset>
 

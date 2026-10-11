@@ -5,6 +5,7 @@ import { HotelContactsProvider } from "@/components/layout/HotelContactsProvider
 import { Footer } from "@/components/landing/Footer";
 import { NotFoundScreen } from "@/components/layout/NotFoundScreen";
 import { getHotelContacts } from "@/lib/hotelContacts";
+import { getAvailableSections } from "@/lib/siteSections";
 
 export const metadata: Metadata = {
   title: `${siteConfig.notFound.page.title} — ${siteConfig.business.name}`,
@@ -19,7 +20,7 @@ export default function NotFound() {
   const texts = siteConfig.notFound.page;
   return (
     <HotelContactsProvider contacts={getHotelContacts()}>
-      <Header />
+      <Header sections={getAvailableSections()} />
       <NotFoundScreen
         heading={texts.heading}
         body={texts.body}

@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { checkHotelContactsEdit, hotelContactsEditSchema } from "@/lib/hotelContactFields";
+import { checkHotelContacts, hotelContactsEditSchema } from "@/lib/hotelContactFields";
 import { getHotelContactsForAdmin, saveHotelContacts } from "@/lib/hotelContacts";
 
 /**
- * Сохранение контактов и адреса отеля из админки: весь набор разом, одной записью. Точку на карте
- * ручка не принимает (лишний ключ — 400). Тело читается и проверяется до обращения к базе; запись
+ * Сохранение контактов, адреса и точки отеля на карте из админки: весь набор разом, одной записью
+ * (лишний ключ — 400). Адрес и точка — независимые поля: ни одно не меняет другое. Тело читается
+ * и проверяется до обращения к базе; запись
  * сверяет версию формы (updatedAt): строку изменили после открытия формы — 409 `stale`, ничего не
  * пишется. После записи сайт обновляется сам (saveHotelContacts, lib/hotelContacts.ts).
  */
@@ -21,7 +22,7 @@ export async function PUT(request: NextRequest) {
   }
 
   const { updatedAt, ...fields } = parsed.data;
-  const checked = checkHotelContactsEdit(fields);
+  const checked = checkHotelContacts(fields);
   if (!checked.ok) {
     return NextResponse.json({ error: "invalid_fields", fields: checked.errors }, { status: 400 });
   }

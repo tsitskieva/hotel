@@ -46,7 +46,8 @@ export function hotelMapUrl(contacts: Pick<HotelContacts, "yandexPlaceUrl" | "co
 }
 
 export interface HotelSocialLink {
-  key: "telegram" | "whatsapp" | "vk";
+  /** map — «отель на Яндекс Картах» в ряду кнопок подвала (hotelMapUrl) */
+  key: "telegram" | "whatsapp" | "vk" | "map";
   /** Название сети — подпись для скринридера и ключ значка (socialIcons) */
   label: string;
   href: string;

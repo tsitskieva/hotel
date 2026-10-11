@@ -24,18 +24,20 @@ import type { HotelContacts } from "@/types";
  * нет: MAIL_PREVIEW_DIR во временной папке, SMTP заведомо нерабочий.
  *
  * Проверяет:
- * 1. без входа — 401; страница редактора показывает текущие контакты, полей координат нет;
- * 2. неверные значения — 400 с ошибками по полям, лишние ключи (в том числе координаты) — 400;
- *    в обоих случаях ничего не записано;
- * 3. сохранение: телефон, почта, Telegram, WhatsApp, VK, адрес, ссылка на карточку — приведены
- *    к единому виду, пустые необязательные — NULL; точка на карте, метка переноса и остальная
- *    база не меняются;
+ * 1. без входа — 401; страница редактора показывает текущие контакты, полей для ввода координат
+ *    нет (точку выбирают на карте);
+ * 2. неверные значения (в том числе точка вне диапазона) — 400 с ошибками по полям, лишние
+ *    ключи — 400; в обоих случаях ничего не записано;
+ * 3. сохранение только адреса и контактов: всё приведено к единому виду, пустые необязательные —
+ *    NULL; точка на карте, метка переноса и остальная база не меняются;
  * 4. новые данные сразу видны без новой сборки — и на заранее собранных страницах
  *    (`/legal/details`, 404), и на остальных (`/info/*`, главная, бронирование, номер, заявка);
  *    юридический адрес в реквизитах прежний;
  * 5. сохранение по устаревшей форме — 409, ничего не записано;
  * 6. каналы снимаются и добавляются, ссылка на карточку убирается (ссылка ведёт на точку) и
- *    возвращается;
+ *    возвращается — точка при этом не меняется;
+ * 8. сохранение только точки: адрес и ссылка на карточку прежние, главная получает новую точку,
+ *    без карточки «Построить маршрут» ведёт на новую точку; после перезагрузки точка та же;
  * 7. следующее письмо гостю — с новыми почтой (Ответ на) и телефоном в подписи.
  *
  * Падение — код 1. Обязательна при правке редактора контактов, его ручки и записи
@@ -227,6 +229,7 @@ function form(contacts: HotelContacts, updatedAt: string, patch: Record<string, 
     whatsapp: contacts.whatsapp ?? "",
     vkUrl: contacts.vkUrl ?? "",
     address: contacts.address,
+    coordinates: contacts.coordinates,
     yandexPlaceUrl: contacts.yandexPlaceUrl ?? "",
     ...patch,
   };
@@ -282,18 +285,21 @@ async function checkInvalid(original: HotelContacts, updatedAt: string): Promise
       yandexPlaceUrl: "https://maps.example.com/x",
       address: { ...original.address, street: "  " },
       phone: "12",
+      coordinates: { lat: 91, lng: 47.5 },
     })
   );
   const fields = Object.keys((bad.json.fields ?? {}) as object).sort();
   check(
-    "неверные почта, Telegram, VK, ссылка на карточку, пустая улица, телефон — 400 с ошибкой у каждого поля",
-    bad.status === 400 && isDeepStrictEqual(fields, ["email", "phone", "street", "telegram", "vkUrl", "yandexPlaceUrl"]),
+    "неверные почта, Telegram, VK, ссылка на карточку, пустая улица, телефон, точка — 400 с ошибкой у каждого поля",
+    bad.status === 400 &&
+      isDeepStrictEqual(fields, ["coordinates", "email", "phone", "street", "telegram", "vkUrl", "yandexPlaceUrl"]),
     `${bad.status} ${JSON.stringify(bad.json)}`
   );
   check("одно неверное поле — не записано ни одно (сохранение целиком)", fingerprint() === before);
 
   for (const [name, body] of [
-    ["координаты в запросе", { ...form(original, updatedAt), latitude: 1, longitude: 2 }],
+    ["координаты отдельными полями", { ...form(original, updatedAt), latitude: 1, longitude: 2 }],
+    ["лишнее поле у точки", form(original, updatedAt, { coordinates: { lat: 1, lng: 2, zoom: 16 } })],
     ["незнакомое поле", { ...form(original, updatedAt), legalAddress: "x" }],
     ["незнакомая часть адреса", form(original, updatedAt, { address: { ...original.address, country: "RU" } })],
     ["без версии формы", { ...form(original, updatedAt), updatedAt: undefined }],
@@ -430,10 +436,40 @@ async function checkChannels(original: HotelContacts): Promise<void> {
   const back = (await request("GET", "/info/privacy")).body;
   const placeUrl = original.yandexPlaceUrl ?? "https://yandex.ru/maps/-/CXqhNZOJ";
   check(
-    "Telegram добавлен, ссылка на карточку возвращена — адрес в подвале ведёт на неё",
+    "Telegram добавлен, ссылка на карточку возвращена — кнопка карты в подвале ведёт на неё",
     reply.status === 200 && admin().contacts.telegram === "panorama_hotel" && back.includes("https://t.me/panorama_hotel") && back.includes(html(placeUrl)),
     `${reply.status}`
   );
+  check("ссылка на карточку и каналы меняются — точка на карте прежняя", isDeepStrictEqual(admin().contacts.coordinates, original.coordinates));
+}
+
+async function checkPoint(original: HotelContacts): Promise<void> {
+  console.log("\n8. Точка на карте:");
+  const moved = { lat: 42.967289, lng: 47.503021 };
+  let current = admin();
+  const before = { address: current.contacts.address, placeUrl: current.contacts.yandexPlaceUrl };
+  let reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { coordinates: moved }));
+  const saved = admin().contacts;
+  check(
+    "сохранение только точки: точка новая, адрес и ссылка на карточку прежние",
+    reply.status === 200 &&
+      isDeepStrictEqual(saved.coordinates, moved) &&
+      isDeepStrictEqual(saved.address, before.address) &&
+      saved.yandexPlaceUrl === before.placeUrl,
+    `${reply.status} ${JSON.stringify(saved)}`
+  );
+  const home = (await request("GET", "/")).body;
+  check("главная получает новую точку для карты", home.includes(String(moved.lat)) && home.includes(String(moved.lng)));
+
+  current = admin();
+  reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { yandexPlaceUrl: "" }));
+  const homeNoPlace = (await request("GET", "/")).body;
+  check(
+    "без карточки «Построить маршрут» ведёт на новую точку",
+    reply.status === 200 && homeNoPlace.includes(html(coordinatesMapUrl(moved))) && !homeNoPlace.includes(html(coordinatesMapUrl(original.coordinates!)))
+  );
+  const page = await request("GET", "/admin/contacts");
+  check("после перезагрузки редактор показывает сохранённую точку", page.body.includes(String(moved.lat)) && page.body.includes(String(moved.lng)));
 }
 
 function checkMail(): void {
@@ -472,6 +508,7 @@ async function main(): Promise<void> {
     await checkStale(original.updatedAt);
     await checkChannels(original.contacts);
     checkMail();
+    await checkPoint(original.contacts);
   } finally {
     stopServer();
   }

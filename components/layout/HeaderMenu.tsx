@@ -1,24 +1,24 @@
 "use client";
 
-import type { Ref } from "react";
+import { useState, type Ref } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
-import type { HeaderNavItem } from "@/types";
 import { Button } from "@/components/ui/Button";
-import { MailIcon, PhoneIcon } from "@/components/layout/ContactIcons";
+import { PhoneIcon } from "@/components/layout/ContactIcons";
+import { ChevronIcon } from "@/components/layout/HeaderHotelMenu";
 import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { MENU_CLOSE_MS, MENU_EASE, MENU_OPEN_MS, MENU_SHIFT_IN, MENU_SHIFT_OUT } from "@/components/layout/menuMotion";
-import { PinIcon } from "@/components/landing/LocationIcons";
-import { SocialLinks } from "@/components/landing/SocialLinks";
-import { hotelMapUrl, hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
+import { socialIcons } from "@/components/landing/SocialIcons";
+import { hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
+import type { HeaderNavEntry } from "@/lib/siteNavigation";
 
 export const MENU_ID = "site-menu";
 
 interface Props {
   open: boolean;
-  items: HeaderNavItem[];
-  hrefFor: (item: HeaderNavItem) => string;
-  isActive: (item: HeaderNavItem) => boolean;
+  /** Пункты — те же, что в полной шапке (headerNavigation) */
+  entries: HeaderNavEntry[];
+  isActive: (path: string) => boolean;
   ctaHref: string;
   ctaLabel: string;
   ref: Ref<HTMLDivElement>;
@@ -29,77 +29,107 @@ interface Props {
 
 type PanelProps = Omit<Props, "open" | "onExitComplete">;
 
+const itemClass =
+  "flex min-h-14 w-full items-center justify-between gap-3 py-3 text-left font-heading text-2xl transition hover:text-accent " +
+  "focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent";
+
 const contactRowClass =
   "flex min-h-11 items-center gap-3 rounded-md text-base font-medium hover:underline underline-offset-4 " +
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 /**
- * «Связаться с отелем»: телефон, почта, короткий адрес ссылкой на карту и круглые иконки соцсетей.
- * Данные те же, что в подвале (контакты отеля из базы, useHotelContacts); чего у отеля нет — не выводится,
- * нет ничего — нет и блока. Идёт сразу под кнопкой, а не прижат к низу: на повёрнутом телефоне
- * он продолжает список и прокручивается вместе с панелью, не налезая на пункты.
+ * «Связаться с отелем»: Telegram, WhatsApp и телефон — контакты отеля из базы (useHotelContacts),
+ * те же, что в полной шапке. Чего у отеля нет — не выводится, нет ничего — нет и блока.
  * Ховер — подчёркивание, а не акцентный цвет: мелкий текст акцентом не красим (см. CLAUDE.md).
  */
 function MenuContacts() {
   const { business, header } = siteConfig;
   const contacts = useHotelContacts();
   const phone = contacts.phone.trim();
-  const email = contacts.email.trim();
-  const street = contacts.address.street.trim();
-  const mapUrl = hotelMapUrl(contacts);
-  const showAddress = Boolean(street && mapUrl);
-  const socials = hotelSocialLinks(contacts);
-  const hasSocials = socials.length > 0;
-
-  if (!phone && !email && !showAddress && !hasSocials) return null;
+  const messengers = hotelSocialLinks(contacts).filter((link) => link.key !== "vk");
+  if (!phone && messengers.length === 0) return null;
 
   return (
-    <section aria-labelledby="site-menu-contacts" className="mt-8 border-t border-foreground/10 pt-6">
+    <section aria-labelledby="site-menu-contacts" className="mt-8">
       <p id="site-menu-contacts" className="mb-2 text-xs uppercase tracking-wide text-foreground/70">
         {header.menuContactsHeading}
       </p>
-
-      {(phone || email || showAddress) && (
-        <ul>
-          {phone && (
-            <li>
-              <a href={telHref(phone)} aria-label={`Позвонить: ${phone}`} className={contactRowClass}>
-                <PhoneIcon className="h-5 w-5 shrink-0 text-foreground/70" />
-                <span className="min-w-0">{phone}</span>
-              </a>
-            </li>
-          )}
-          {email && (
-            <li>
-              <a href={`mailto:${email}`} aria-label={`Написать на почту: ${email}`} className={contactRowClass}>
-                <MailIcon className="h-5 w-5 shrink-0 text-foreground/70" />
-                <span className="min-w-0 break-all">{email}</span>
-              </a>
-            </li>
-          )}
-          {showAddress && (
-            <li>
+      <ul>
+        {messengers.map((link) => {
+          const Icon = socialIcons[link.label];
+          return (
+            <li key={link.key}>
               <a
-                href={mapUrl ?? undefined}
+                href={link.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`${street} — ${business.name} на карте (откроется в новой вкладке)`}
+                aria-label={`${link.label} — ${business.name} (откроется в новой вкладке)`}
                 className={contactRowClass}
               >
-                <PinIcon className="h-5 w-5 shrink-0 text-foreground/70" />
-                <span className="min-w-0">{street}</span>
+                {Icon && <Icon className="h-5 w-5 shrink-0 text-foreground/70" />}
+                <span className="min-w-0">{link.label}</span>
               </a>
             </li>
-          )}
-        </ul>
-      )}
-
-      {hasSocials && (
-        <div className="mt-3">
-          <SocialLinks tone="onLight" links={socials} />
-        </div>
-      )}
+          );
+        })}
+        {phone && (
+          <li>
+            <a href={telHref(phone)} aria-label={`Позвонить: ${phone}`} className={contactRowClass}>
+              <PhoneIcon className="h-5 w-5 shrink-0 text-foreground/70" />
+              <span className="min-w-0">{phone}</span>
+            </a>
+          </li>
+        )}
+      </ul>
     </section>
+  );
+}
+
+/** «Отель» в меню: раскрывающийся список разделов; раскрыт сразу, если открыт один из них */
+function MenuGroup({
+  entry,
+  isActive,
+}: {
+  entry: Extract<HeaderNavEntry, { kind: "group" }>;
+  isActive: (path: string) => boolean;
+}) {
+  const groupActive = entry.sections.some((section) => isActive(section.path));
+  const [expanded, setExpanded] = useState(groupActive);
+  const listId = `${MENU_ID}-hotel`;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={listId}
+        onClick={() => setExpanded((current) => !current)}
+        className={`${itemClass} ${groupActive ? "text-accent" : ""}`}
+      >
+        <span className="min-w-0 break-words">
+          {entry.label}
+          {groupActive && <span className="sr-only"> (текущий раздел)</span>}
+        </span>
+        <ChevronIcon open={expanded} className="h-6 w-6" />
+      </button>
+      <ul id={listId} hidden={!expanded} className="pb-3 pl-4">
+        {entry.sections.map((section) => {
+          const active = isActive(section.path);
+          return (
+            <li key={section.key}>
+              <a
+                href={section.path}
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-12 items-center text-lg transition hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+                  active ? "text-accent font-medium" : "text-foreground/85"
+                }`}
+              >
+                <span className="min-w-0 break-words">{section.label}</span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </li>
   );
 }
 
@@ -117,7 +147,7 @@ function MenuContacts() {
  * и при сдвиге всей панели открылась бы полоска страницы у нижнего края. Сдвинутая вверх
  * часть уходит под шапку (она выше по z) и не видна.
  */
-function MenuPanel({ items, hrefFor, isActive, ctaHref, ctaLabel, ref, onClick }: PanelProps) {
+function MenuPanel({ entries, isActive, ctaHref, ctaLabel, ref, onClick }: PanelProps) {
   const reduced = useReducedMotion();
   /* При «уменьшении движения» панель сразу рождается в конечном состоянии, без кадра прозрачности. */
   /* Уходящая панель ещё в разметке: inert убирает её из Tab и из нажатий, пока она гаснет. */
@@ -147,32 +177,31 @@ function MenuPanel({ items, hrefFor, isActive, ctaHref, ctaLabel, ref, onClick }
           <div className="md:max-w-md">
             <nav aria-label="Основная навигация">
               <ul className="border-y border-foreground/10 divide-y divide-foreground/10">
-                {items.map((item) => {
-                  const active = isActive(item);
-                  return (
-                    <li key={item.label}>
+                {entries.map((entry) =>
+                  entry.kind === "link" ? (
+                    <li key={entry.section.key}>
                       <a
-                        href={hrefFor(item)}
-                        aria-current={active ? "page" : undefined}
-                        className={`flex min-h-14 items-center py-3 font-heading text-2xl transition hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
-                          active ? "text-accent" : ""
-                        }`}
+                        href={entry.section.path}
+                        aria-current={isActive(entry.section.path) ? "page" : undefined}
+                        className={`${itemClass} ${isActive(entry.section.path) ? "text-accent" : ""}`}
                       >
-                        <span className="min-w-0 break-words">{item.label}</span>
+                        <span className="min-w-0 break-words">{entry.section.label}</span>
                       </a>
                     </li>
-                  );
-                })}
+                  ) : (
+                    <MenuGroup key="hotel-group" entry={entry} isActive={isActive} />
+                  )
+                )}
               </ul>
             </nav>
+
+            <MenuContacts />
 
             <div className="mt-8">
               <Button href={ctaHref} emphasis="strong" className="w-full">
                 {ctaLabel}
               </Button>
             </div>
-
-            <MenuContacts />
           </div>
         </div>
       </motion.div>

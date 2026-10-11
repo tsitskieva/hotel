@@ -217,8 +217,8 @@ export function checkHotelContacts(input: HotelContactsInput): HotelContactsChec
 
 /**
  * Тело запроса редактора контактов в админке (PUT /api/admin/hotel-contacts): ровно эти поля —
- * лишний ключ (в том числе координаты) отклоняется целиком. Здесь только форма запроса; смысл
- * полей проверяет checkHotelContactsEdit — те же правила, что у переноса из конфига.
+ * лишний ключ отклоняется целиком. Здесь только форма запроса; смысл полей проверяет
+ * checkHotelContacts — те же правила, что у переноса из конфига.
  */
 const editText = z.string().max(HOTEL_CONTACT_LIMITS.url);
 export const hotelContactsEditSchema = z.strictObject({
@@ -230,20 +230,7 @@ export const hotelContactsEditSchema = z.strictObject({
   whatsapp: editText,
   vkUrl: editText,
   address: z.strictObject({ postalCode: editText, city: editText, street: editText, district: editText }),
+  /** Точка отеля, выбранная на карте; null — точки нет */
+  coordinates: z.strictObject({ lat: z.number(), lng: z.number() }).nullable(),
   yandexPlaceUrl: editText,
 });
-
-/** Поля редактора: всё, кроме точки на карте */
-export type HotelContactsEditInput = Omit<HotelContactsInput, "coordinates">;
-
-export type HotelContactsEditCheck =
-  | { ok: true; value: Omit<HotelContacts, "coordinates"> }
-  | { ok: false; errors: Partial<Record<HotelContactField, string>> };
-
-/** Правила checkHotelContacts для полей редактора; точку на карте редактор не присылает и не меняет */
-export function checkHotelContactsEdit(input: HotelContactsEditInput): HotelContactsEditCheck {
-  const checked = checkHotelContacts({ ...input, coordinates: null });
-  if (!checked.ok) return checked;
-  const { phone, email, telegram, whatsapp, vkUrl, address, yandexPlaceUrl } = checked.value;
-  return { ok: true, value: { phone, email, telegram, whatsapp, vkUrl, address, yandexPlaceUrl } };
-}

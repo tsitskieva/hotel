@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { HotelContactsEditor } from "@/components/admin/contacts/HotelContactsEditor";
 import { requireSession } from "@/lib/auth/requireSession";
-import { coordinatesMapUrl } from "@/lib/hotelContactLinks";
 import { getHotelContactsForAdmin } from "@/lib/hotelContacts";
+import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { parseGuestPhone } from "@/lib/phone";
 
 export const dynamic = "force-dynamic";
@@ -23,8 +23,9 @@ export default async function AdminContactsPage() {
       <div>
         <h1 className="text-3xl font-semibold">Контакты и расположение</h1>
         <p className="mt-1 text-sm opacity-60 max-w-3xl">
-          Телефон, почта, мессенджеры и адрес отеля. Они показываются по всему сайту — в шапке, подвале, блоке
-          «Расположение», на странице заявки — и в письмах гостям. После сохранения новые данные сразу видны на сайте.
+          Телефон, почта, мессенджеры, адрес и точка отеля на карте. Они показываются по всему сайту — в шапке,
+          подвале, блоке «Расположение», на странице заявки — и в письмах гостям. После сохранения новые данные сразу
+          видны на сайте.
         </p>
       </div>
 
@@ -38,9 +39,11 @@ export default async function AdminContactsPage() {
           whatsapp: contacts.whatsapp ? (parseGuestPhone(contacts.whatsapp)?.display ?? contacts.whatsapp) : "",
           vkUrl: contacts.vkUrl ?? "",
           address: contacts.address,
+          coordinates: contacts.coordinates,
           yandexPlaceUrl: contacts.yandexPlaceUrl ?? "",
         }}
-        pointUrl={contacts.coordinates ? coordinatesMapUrl(contacts.coordinates) : null}
+        tilesApiKey={getYandexTilesApiKey()}
+        markerLabel={siteConfig.business.shortName}
         phoneExample={siteConfig.business.guestPhone.example}
       />
     </div>

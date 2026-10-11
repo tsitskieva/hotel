@@ -5,7 +5,6 @@ import {
   readHotelContactsRow,
   rowToHotelContacts,
   writeHotelContacts,
-  type HotelContactsEdit,
   type HotelContactsForAdmin,
   type HotelContactsWrite,
 } from "@/lib/db/hotelContacts";
@@ -38,15 +37,17 @@ export function getHotelContactsForAdmin(): HotelContactsForAdmin {
 }
 
 /**
- * Сохранить контакты владельца (значения уже проверены checkHotelContactsEdit) и обновить сайт.
+ * Сохранить контакты владельца, включая точку на карте (значения уже проверены checkHotelContacts),
+ * и обновить сайт.
  *
  * Контакты стоят на каждой странице — в шапке, подвале, на 404 — а часть страниц собрана заранее
  * (`/legal/details`, `/info/*`, `/_not-found`): без сброса они показывали бы старые данные до
  * следующей сборки. Поэтому после записи сбрасывается весь кеш страниц (`revalidatePath("/",
  * "layout")`): страницы пересобираются при следующем визите, новая сборка не нужна. Остальные
- * страницы и так собираются на каждый запрос, письма читают базу при отправке.
+ * страницы и так собираются на каждый запрос, письма читают базу при отправке, карта на главной
+ * берёт точку из базы при следующем показе.
  */
-export function saveHotelContacts(contacts: HotelContactsEdit, expectedUpdatedAt: string): HotelContactsWrite {
+export function saveHotelContacts(contacts: HotelContacts, expectedUpdatedAt: string): HotelContactsWrite {
   const result = writeHotelContacts(db, contacts, expectedUpdatedAt);
   if (result.ok) revalidatePath("/", "layout");
   return result;

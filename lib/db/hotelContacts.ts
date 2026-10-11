@@ -111,27 +111,21 @@ export function readHotelContactsForAdmin(database: Database.Database): HotelCon
   return row ? { contacts: rowToHotelContacts(row), updatedAt: row.updated_at } : undefined;
 }
 
-/** Что меняет владелец: всё, кроме точки на карте — её меняет отдельный выбор точки */
-export type HotelContactsEdit = Omit<HotelContacts, "coordinates">;
-
-/** Колонки, которые пишет редактор. latitude и longitude не пишутся никогда */
-const EDIT_COLUMNS = COLUMNS.filter((column) => column !== "latitude" && column !== "longitude");
-
 export type HotelContactsWrite = { ok: true; updatedAt: string } | { ok: false; error: "stale" | "not_found" };
 
 /**
- * Сохранить контакты владельца одним UPDATE в транзакции BEGIN IMMEDIATE. `expectedUpdatedAt` —
- * версия, с которой открыта форма: строку успели изменить (другая вкладка, другой администратор) —
- * отказ `stale`, ничего не пишется, чужие правки не затираются. Новая версия — момент записи
- * с миллисекундами, чтобы два сохранения подряд не получили одну версию. Точка на карте
- * (latitude, longitude) не меняется. Значения — уже проверенные checkHotelContactsEdit.
+ * Сохранить контакты владельца — всю строку, включая точку на карте, — одним UPDATE в транзакции
+ * BEGIN IMMEDIATE. `expectedUpdatedAt` — версия, с которой открыта форма: строку успели изменить
+ * (другая вкладка, другой администратор) — отказ `stale`, ничего не пишется, чужие правки не
+ * затираются. Новая версия — момент записи с миллисекундами, чтобы два сохранения подряд не
+ * получили одну версию. Значения — уже проверенные checkHotelContacts.
  */
 export function writeHotelContacts(
   database: Database.Database,
-  contacts: HotelContactsEdit,
+  contacts: HotelContacts,
   expectedUpdatedAt: string
 ): HotelContactsWrite {
-  const row = hotelContactsToRow({ ...contacts, coordinates: null });
+  const row = hotelContactsToRow(contacts);
   return database
     .transaction((): HotelContactsWrite => {
       const current = database.prepare("SELECT updated_at FROM hotel_contacts WHERE id = 1").pluck().get() as string | undefined;
@@ -139,12 +133,12 @@ export function writeHotelContacts(
       if (current !== expectedUpdatedAt) return { ok: false, error: "stale" };
       const updatedAt = database
         .prepare(
-          `UPDATE hotel_contacts SET ${EDIT_COLUMNS.map((c) => `${c} = @${c}`).join(", ")},
+          `UPDATE hotel_contacts SET ${COLUMNS.map((c) => `${c} = @${c}`).join(", ")},
              updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
            WHERE id = 1 RETURNING updated_at`
         )
         .pluck()
-        .get(Object.fromEntries(EDIT_COLUMNS.map((c) => [c, row[c]]))) as string;
+        .get(row) as string;
       return { ok: true, updatedAt };
     })
     .immediate();

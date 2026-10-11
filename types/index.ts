@@ -528,12 +528,6 @@ export interface FooterLink {
  * состояние, в том числе на вложенных адресах), `id` — секция главной (якорь, с других страниц
  * ведёт на главную к секции).
  */
-export interface HeaderNavItem {
-  label: string;
-  path?: string;
-  id?: string;
-}
-
 /** Разделы сайта — постоянные ключи; адрес и подпись — в siteConfig.sections */
 export type SiteSectionKey = "rooms" | "services" | "restaurant" | "thingsToDo" | "about" | "reviews" | "guests" | "contacts";
 
@@ -554,9 +548,12 @@ export interface SiteSectionConfig {
 }
 
 export interface HeaderSection {
-  /** Тот же список питает пункты в шапке и в мобильном меню: больше или меньше пунктов — просто правка данных */
-  navItems: HeaderNavItem[];
-  /** Заголовок блока контактов в мобильном меню (телефон, почта, адрес, соцсети — те же данные, что в подвале) */
+  /**
+   * Название группы «Отель ⌄» в шапке и мобильном меню. Сама группа — не страница: в ней разделы
+   * «Об отеле», «Отзывы», «Гостям» (состав — lib/siteNavigation.ts, HOTEL_GROUP)
+   */
+  hotelGroupLabel: string;
+  /** Заголовок блока контактов в мобильном меню (Telegram, WhatsApp, телефон) */
   menuContactsHeading: string;
 }
 
@@ -568,49 +565,31 @@ export interface FooterSocialLink {
 }
 
 export interface FooterSection {
-  /** Короткое описание под логотипом — одна строка, не абзац */
-  description: string;
+  /** Заголовок навигации подвала */
   navHeading: string;
-  navLinks: FooterLink[];
-  contactsHeading: string;
-  socialsHeading: string;
-  /** Выключатель опциональной колонки подписки — сетка перестраивается сама */
-  newsletterEnabled: boolean;
-  newsletter: {
-    heading: string;
-    description: string;
-    placeholder: string;
-    successMessage: string;
-  };
   /**
-   * Группа «Документы»: состав и подписи — данные отеля (раздел 12 файла состояния).
-   * Ссылка без адреса и без доступной заглушки не выводится; нет ни одной ссылки — нет и группы.
-   * Пункт, ведущий на LEGAL_DETAILS_PATH, выводится только при заполненном разделе `legal`.
+   * Ссылка на политику конфиденциальности в нижней строке. Пустой href — документа ещё нет:
+   * ссылка ведёт на заглушку (demoStubs) или не выводится вовсе (lib/links.ts, resolveLinkHref)
    */
-  documents: {
-    heading: string;
-    links: FooterLink[];
-  };
+  privacyLink: FooterLink;
   /** Строка студии в самом низу подвала — см. FooterStudio */
   studio: FooterStudio;
 }
 
 /**
- * Строка «сделано студией». Ссылка и тексты — данные; какой из двух текстов показан, решает
- * рубильник demoStubs.enabled: демо приглашает отель заказать такой же, сайт клиента
- * называет студию автором.
+ * Строка «Сделано с ❤️ в NorthScript →» внизу подвала. Адрес студии — данные проекта (студия),
+ * владелец отеля его не меняет.
  */
 export interface FooterStudio {
-  /** false — строки нет вовсе, независимо от демо-режима */
+  /** false — строки нет вовсе */
   enabled: boolean;
-  /** Название студии — текст ссылки, обычным шрифтом рядом со знаком */
+  /** Название студии — конец фразы ссылки */
   name: string;
   href: string;
-  /** Демо: «{demoLead} [знак] {name} — {demoCta} →»; тире и стрелку ставит вёрстка, в текст их не кладут */
-  demoLead: string;
-  demoCta: string;
-  /** Сайт клиента: «{clientLead} [знак] {name}» */
-  clientLead: string;
+  /** Видимое начало фразы, со знаком: «Сделано с ❤️ в» */
+  lead: string;
+  /** То же начало для скринридера, без эмодзи: «Сделано с любовью в» */
+  leadSpoken: string;
 }
 
 export type LocationDistanceIcon = "walk" | "briefcase" | "train" | "plane";
@@ -823,7 +802,7 @@ export interface SiteConfig {
   faq: FaqSection;
   /**
    * Разделы сайта: состав, порядок, адреса и подписи. Задаёт студия; навигация (шапка, меню,
-   * подвал) будет брать доступные разделы из getAvailableSections(), а не отсюда напрямую
+   * подвал) берёт доступные разделы из getAvailableSections(), а не отсюда напрямую
    */
   sections: SiteSectionConfig[];
   header: HeaderSection;

@@ -1,11 +1,12 @@
 import { siteConfig } from "@/config/site.config";
+import { PinIcon } from "@/components/landing/LocationIcons";
 import { socialIcons } from "@/components/landing/SocialIcons";
 import type { HotelSocialLink } from "@/lib/hotelContactLinks";
 
 /**
- * Круглые иконки соцсетей и мессенджеров отеля. Единственное место, где они рисуются:
- * подвал (на тёмном фоне) и мобильное меню (на светлом) передают один и тот же список —
- * hotelSocialLinks() из контактов отеля — и получают одну разметку. Пустой список — ничего не выводится.
+ * Круглые кнопки мессенджеров, соцсетей и карты отеля в подвале: список собирает подвал из контактов
+ * отеля (hotelSocialLinks + ссылка на карту). Подпись для скринридера — название сети и отеля, у
+ * каждой кнопки своя. Пустой список — ничего не выводится.
  *
  * Круг 40×40 — не меньше кнопки меню в шапке (размер sm общей Button).
  */
@@ -21,7 +22,8 @@ export function SocialLinks({ tone, links }: { tone: keyof typeof TONE_CLASS; li
   return (
     <ul className="flex flex-wrap items-center gap-3">
       {links.map((social) => {
-        const Icon = socialIcons[social.label];
+        // У карты нет брендового значка: метка, как у адреса в «Расположении»
+        const Icon = social.key === "map" ? PinIcon : socialIcons[social.label];
         return (
           <li key={social.label}>
             <a

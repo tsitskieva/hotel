@@ -4,36 +4,42 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { siteConfig } from "@/config/site.config";
-import type { HeaderNavItem } from "@/types";
+import { HeaderHotelMenu, topLinkClass } from "@/components/layout/HeaderHotelMenu";
 import { HeaderLogoLink } from "@/components/layout/HeaderLogoLink";
 import { HeaderMenu, MENU_ID } from "@/components/layout/HeaderMenu";
 import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { MENU_CLOSE_MS, MENU_EASE_CSS, MENU_OPEN_MS } from "@/components/layout/menuMotion";
+import { socialIcons } from "@/components/landing/SocialIcons";
 import { useHasBookingAnchor } from "@/components/booking/bookingAnchor";
 import { Button } from "@/components/ui/Button";
-import { telHref } from "@/lib/hotelContactLinks";
+import { hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
+import { headerNavigation, isSectionActive } from "@/lib/siteNavigation";
+import type { AvailableSection } from "@/lib/siteSections";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/* Зазор между центрированными пунктами и логотипом / правой группой: заметно больше зазора
-   между самими пунктами (gap-8), иначе меню читается как продолжение логотипа или телефона. */
+/* Зазор между пунктами и логотипом / правой группой: заметно больше зазора между самими
+   пунктами (gap-8), иначе меню читается как продолжение логотипа или телефона. */
 const NAV_GAP = 40;
 /* Минимальный просвет между логотипом и правой группой, когда пунктов в шапке уже нет. */
 const MIN_GAP = 12;
 
 /**
- * Что помещается в шапку. Уровень выбирается измерением, а не медиазапросом: подписи пунктов
- * и название отеля берутся из данных, и у другого отеля ширина пунктов другая — а «дыры»,
- * где нет ни пунктов, ни кнопки меню, быть не должно.
+ * Что помещается в шапку. Уровень выбирается измерением, а не медиазапросом: подписи разделов
+ * и название отеля берутся из данных, их состав зависит от доступных разделов, и у другого отеля
+ * ширина другая — а «дыры», где нет ни пунктов, ни кнопки меню, быть не должно.
  *
- * 0 — пункты в шапке, кнопки меню нет;
- * 1 — кнопка меню вместо пунктов, «Проверить даты» остаётся в шапке;
+ * 0 — пункты, мессенджеры, телефон и «Проверить даты» в шапке, кнопки меню нет;
+ * 1 — логотип, «Проверить даты» и кнопка меню; разделы, мессенджеры и телефон — в меню;
  * 2 — совсем узко: в шапке только логотип и кнопка меню, «Проверить даты» уходит в меню.
  *
  * null — до первого измерения (сервер и первый кадр): раскладку решают обычные брейкпоинты,
  * близкие к типичным данным, чтобы до гидратации шапка не ломалась и не прыгала.
  */
 type FitLevel = 0 | 1 | 2;
+
+/** Ширина, с которой до измерения показывается полная шапка — по замеру на демо-данных */
+const DESKTOP_FALLBACK = "min-[1320px]";
 
 /* Длительность и кривая переходов, синхронных с панелью: значок, кнопка и цвет шапки.
    Открытие — как у панели, закрытие — быстрее. */
@@ -76,18 +82,22 @@ function MenuIcon({ open }: { open: boolean }) {
   );
 }
 
-export function Header() {
+/**
+ * Шапка сайта. Разделы — уже доступные (getAvailableSections на сервере, проп `sections`): своих
+ * условий шапка не пишет, только раскладывает их (lib/siteNavigation.ts). Телефон и мессенджеры —
+ * контакты отеля из базы (useHotelContacts).
+ */
+export function Header({ sections }: { sections: AvailableSection[] }) {
   const pathname = usePathname();
   const isHome = pathname === "/";
-  const isInSection = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
+  const isActive = (path: string) => isSectionActive(pathname, path);
   const hasBookingAnchor = useHasBookingAnchor();
-  const { phone } = useHotelContacts();
+  const contacts = useHotelContacts();
+  const messengers = hotelSocialLinks(contacts).filter((link) => link.key !== "vk");
   const [scrolled, setScrolled] = useState(false);
 
-  const { navItems } = siteConfig.header;
+  const entries = headerNavigation(sections, siteConfig.header.hotelGroupLabel);
   const ctaHref = hasBookingAnchor ? "#booking" : "/rooms";
-  const hrefFor = (item: HeaderNavItem) => item.path ?? (isHome ? `#${item.id}` : `/#${item.id}`);
-  const isActive = (item: HeaderNavItem) => (item.path ? isInSection(item.path) : false);
 
   const [open, setOpen] = useState(false);
   /* Смена адреса (в том числе «Назад» браузера) закрывает меню. Состояние сбрасывается прямо
@@ -106,7 +116,7 @@ export function Header() {
   const headerRef = useRef<HTMLElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLDivElement>(null);
-  const navRef = useRef<HTMLElement>(null);
+  const navListRef = useRef<HTMLUListElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
   const burgerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -148,9 +158,9 @@ export function Header() {
 
     if (level === 1) return g.left - l.right >= MIN_GAP;
 
-    const nav = navRef.current?.getBoundingClientRect();
-    if (!nav) return true;
-    return nav.left - l.right >= NAV_GAP && g.left - nav.right >= NAV_GAP;
+    const list = navListRef.current?.getBoundingClientRect();
+    if (!list) return true;
+    return list.left - l.right >= NAV_GAP && g.left - list.right >= NAV_GAP;
   }
 
   useLayoutEffect(() => {
@@ -260,9 +270,10 @@ export function Header() {
     if ((e.target as Element).closest("a[href]")) setOpen(false);
   }
 
-  /* Раскладка до первого измерения (fit === null) и после него. */
-  const navClass = fit === null ? "hidden xl:flex" : fit === 0 ? "flex" : "hidden";
-  const burgerClass = fit === null ? "flex xl:hidden" : fit === 0 ? "hidden" : "flex";
+  /* Раскладка до первого измерения (fit === null) и после него. Разделы, мессенджеры и телефон —
+     только в полной шапке. */
+  const desktopClass = fit === null ? `hidden ${DESKTOP_FALLBACK}:flex` : fit === 0 ? "flex" : "hidden";
+  const burgerClass = fit === null ? `flex ${DESKTOP_FALLBACK}:hidden` : fit === 0 ? "hidden" : "flex";
   /* Пока меню открыто, в нём та же кнопка «Проверить даты» — в шапке её прячем: плавно гасим
      (visibility переключается в конце гашения) и делаем inert, чтобы она не ловила Tab и нажатия.
      invisible, а не hidden: место остаётся, логотип и кнопка меню не сдвигаются, а измерение шапки
@@ -291,33 +302,52 @@ export function Header() {
               <HeaderLogoLink />
             </div>
 
-            <nav
-              ref={navRef}
-              aria-label="Основная навигация"
-              className={`${navClass} items-center gap-8 text-base absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2`}
-            >
-              {navItems.map((item) => {
-                const active = isActive(item);
-                return (
-                  <a
-                    key={item.label}
-                    href={hrefFor(item)}
-                    aria-current={active ? "page" : undefined}
-                    className={`whitespace-nowrap transition hover:text-accent ${
-                      active
-                        ? "text-accent opacity-100 underline underline-offset-8 decoration-2"
-                        : "opacity-80 hover:opacity-100"
-                    }`}
-                  >
-                    {item.label}
-                  </a>
-                );
-              })}
+            <nav aria-label="Основная навигация" className={`${desktopClass} min-w-0 flex-1 justify-center`}>
+              <ul ref={navListRef} className="flex items-center gap-8 text-base">
+                {entries.map((entry) =>
+                  entry.kind === "link" ? (
+                    <li key={entry.section.key}>
+                      <a
+                        href={entry.section.path}
+                        aria-current={isActive(entry.section.path) ? "page" : undefined}
+                        className={topLinkClass(isActive(entry.section.path))}
+                      >
+                        {entry.section.label}
+                      </a>
+                    </li>
+                  ) : (
+                    <li key="hotel-group">
+                      <HeaderHotelMenu label={entry.label} sections={entry.sections} isActive={isActive} />
+                    </li>
+                  )
+                )}
+              </ul>
             </nav>
 
-            <div ref={rightRef} className="flex shrink-0 items-center gap-3 md:gap-8 lg:gap-12 text-sm">
-              <a href={telHref(phone)} className="hidden md:inline-block opacity-80 hover:opacity-100 transition">
-                {phone}
+            <div ref={rightRef} className="flex shrink-0 items-center gap-3 md:gap-6 text-sm">
+              {messengers.length > 0 && (
+                <ul className={`${desktopClass} items-center gap-2`}>
+                  {messengers.map((link) => {
+                    const Icon = socialIcons[link.label];
+                    return (
+                      <li key={link.key}>
+                        <a
+                          href={link.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${link.label} — ${siteConfig.business.name} (откроется в новой вкладке)`}
+                          className="flex h-9 w-9 items-center justify-center rounded-full border border-current/30 opacity-80 transition hover:opacity-100 hover:border-current/60"
+                        >
+                          {Icon && <Icon className="h-4 w-4" />}
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              <a href={telHref(contacts.phone)} className={`${desktopClass} whitespace-nowrap opacity-80 hover:opacity-100 transition`}>
+                {contacts.phone}
               </a>
 
               <div className={ctaClass} style={menuTiming(open)} inert={open}>
@@ -357,8 +387,7 @@ export function Header() {
       <HeaderMenu
         ref={panelRef}
         open={open}
-        items={navItems}
-        hrefFor={hrefFor}
+        entries={entries}
         isActive={isActive}
         ctaHref={ctaHref}
         ctaLabel={siteConfig.booking.cta.checkDates}
