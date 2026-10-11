@@ -625,7 +625,7 @@ export interface NearbyPlace {
  * адаптации под клиента поправят одно, забудут другое, и на сайте окажутся два разных адреса.
  */
 export interface PostalAddress {
-  /** Индекс; на демо — нули по формату, как телефон */
+  /** Индекс */
   postalCode: string;
   /** Населённый пункт в том виде, в каком он идёт в адресе: «г. Ставрополь» */
   city: string;
@@ -737,9 +737,11 @@ export interface SiteConfig {
     address: PostalAddress;
     distances: LocationDistance[];
     routeButtonLabel: string;
+    /** Точка отеля на карте блока, градусы WGS 84 */
+    coordinates: { lat: number; lng: number };
+    /** Начальный масштаб карты блока */
+    mapZoom: number;
     mapUrl: string;
-    mapImage: string;
-    mapAlt: string;
     nearbyEyebrow: string;
     nearbyHeading: string;
     nearbyLinkLabel: string;

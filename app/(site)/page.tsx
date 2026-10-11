@@ -12,6 +12,7 @@ import { BookingProvider } from "@/components/booking/BookingProvider";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
+import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { getActiveRooms } from "@/lib/rooms";
 import { hasReviews } from "@/lib/reviews";
 
@@ -28,7 +29,7 @@ export default function Home() {
       <Rooms />
       <About />
       <Care />
-      <Location />
+      <Location tilesApiKey={getYandexTilesApiKey()} />
       {/* Отзывов нет — уходят обе секции: тёмная зона подписана «из отзывов гостей»
           и без отзывов обещает то, чего под ней не будет. Соседи смыкаются сами. */}
       {hasReviews() && (

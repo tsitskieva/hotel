@@ -1,14 +1,15 @@
 "use client";
 
-import Image from "next/image";
 import { motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { NearbyPlaceCard } from "@/components/landing/NearbyPlaceCard";
 import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
+import { LocationMap } from "@/components/landing/LocationMap";
 import { fadeUpVariants, fadeInRowVariants, mapRevealVariants } from "@/components/landing/motionVariants";
 
-export function Location() {
+/** tilesApiKey — ключ API Тайлов Яндекса из .env (lib/mapTiles.ts), передаёт серверная страница */
+export function Location({ tilesApiKey }: { tilesApiKey: string }) {
   const { location } = siteConfig;
   const prefersReducedMotion = useReducedMotion();
 
@@ -90,19 +91,21 @@ export function Location() {
                ~454px страница ехала вбок. min-w-0 снимает автоминимум колонки, max-w-full не даёт
                элементу стать шире неё. Пропорция 4:3 остаётся ведущей, min-height — только пол
                высоты на самых узких экранах. */
-            className="lg:col-span-2 relative min-w-0 max-w-full rounded-[28px] overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full min-h-[280px] lg:min-h-[420px]"
+            className="lg:col-span-2 relative min-w-0 max-w-full rounded-[28px] overflow-hidden bg-accent-soft/30 aspect-[4/3] lg:aspect-auto lg:h-full min-h-[280px] lg:min-h-[420px]"
             initial="hidden"
             whileInView="show"
             viewport={{ once: true, amount: 0.2 }}
             variants={mapRevealVariants}
             custom={prefersReducedMotion}
           >
-            <Image
-              src={location.mapImage}
-              alt={location.mapAlt}
-              fill
-              unoptimized
-              className="object-cover"
+            {/* Размер задаёт обёртка: пока карта грузится, если ключа нет или тайлы недоступны,
+                область остаётся на месте, с фоном вместо карты. */}
+            <LocationMap
+              apiKey={tilesApiKey}
+              center={location.coordinates}
+              zoom={location.mapZoom}
+              markerLabel={siteConfig.business.shortName}
+              ariaLabel={`Карта: ${siteConfig.business.name}, ${location.address.street}`}
             />
           </motion.div>
         </div>
