@@ -26,7 +26,9 @@ import { PARTS, type Part } from "@/lib/contentBootstrap/types";
  *   service_showcase,    — удалены на этапе 9: витрину услуг, возможности отеля и «Ключевые
  *   hotel_amenities,       услуги» переносит lib/db/serviceShowcaseHandoff.ts при открытии базы
  *   placements_featured    тем же выводом модели (derive.ts), дальше витрину ведёт админка
- *   placements_catalog   — размещения «Ещё для вашего комфорта»                 → 10
+ *   placements_catalog   — удалена на шаге C5 «Страницы услуг»: список «Ещё для вашего комфорта»
+ *                          переносит в единую модель lib/db/servicePublicHandoff.ts (шаг C2) при
+ *                          открытии базы тем же выводом модели, дальше его ведёт админка
  *   placements_home      — размещения «Сервиса и заботы»                        → 10
  *
  * Правила, на которых держится независимость:
@@ -231,8 +233,7 @@ function hotelAmenityId(db: Database.Database, name: string): number | undefined
   return row?.id;
 }
 
-const PLACEMENT_BLOCKS: Record<"placements_catalog" | "placements_home", string> = {
-  placements_catalog: "services_catalog",
+const PLACEMENT_BLOCKS: Record<"placements_home", string> = {
   placements_home: "home_care",
 };
 
@@ -306,9 +307,7 @@ function syncInto(db: Database.Database, sources: ContentSources, parts: Set<Par
   const w = new Writer(db, parts);
 
   if (parts.has("room_photos")) syncRoomPhotos(w, model);
-  for (const part of ["placements_catalog", "placements_home"] as const) {
-    if (parts.has(part)) syncPlacements(w, model, part);
-  }
+  if (parts.has("placements_home")) syncPlacements(w, model, "placements_home");
   pruneMedia(w);
 
   const broken = db.pragma("foreign_key_check") as unknown[];

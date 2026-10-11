@@ -3,7 +3,7 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { ContactCta } from "@/components/layout/ContactCta";
-import { getKeyServiceCards } from "@/lib/showcase";
+import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
 import { ServicesHero } from "@/components/services/ServicesHero";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
@@ -12,7 +12,7 @@ import { BookingCta } from "@/components/services/BookingCta";
 
 const page = siteConfig.servicesPage;
 
-// «Ключевые услуги» и цены редактируются в админке — страница собирается на каждый запрос
+// «Ключевые услуги», список «Ещё для вашего комфорта» и цены редактируются в админке — страница собирается на каждый запрос
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -29,6 +29,9 @@ export default function ServicesPage() {
   // «Ключевые услуги» — из единой модели услуг (lib/showcase.ts): состав и порядок задаёт владелец,
   // стоимость — факт карточки из цены заявки. Заголовок и подпись секции — тексты страницы в конфиге
   const items = page?.featured ? getKeyServiceCards() : [];
+  // «Ещё для вашего комфорта» — тоже из единой модели: категории и обычные услуги ведёт владелец.
+  // Из конфига — только заголовки секции; список категорий в конфиге — источник переноса, не сайта
+  const catalog = page?.catalog ? getOrdinaryServiceCatalog() : [];
   const hasSupportBlocks = Boolean(page?.teaser || page?.help);
 
   return (
@@ -54,7 +57,14 @@ export default function ServicesPage() {
           />
         )}
 
-        {page?.catalog && <ServiceCatalog {...page.catalog} />}
+        {page?.catalog && (
+          <ServiceCatalog
+            eyebrow={page.catalog.eyebrow}
+            heading={page.catalog.heading}
+            subheading={page.catalog.subheading}
+            categories={catalog}
+          />
+        )}
 
         {hasSupportBlocks && (
           <div className="px-6 md:px-12 pt-20 md:pt-28">

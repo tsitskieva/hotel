@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { contentDecisions } from "@/config/content-bootstrap";
+import { servicePublicMigration } from "@/config/service-public-migration";
+import { configSources } from "@/lib/contentBootstrap/sources";
 import { db } from "@/lib/db";
-import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
 import type { ServicePopupAction, ServiceRepresentation, ServiceShowcaseFields } from "@/lib/serviceFields";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import {
@@ -89,14 +89,35 @@ export function getServiceById(id: string): ServiceRecord | undefined {
 
 // ── Витрина ─────────────────────────────────────────────────────────────────────────────────
 
-/** Блоки витрины, которые пока ведёт конфиг и команда переноса (этап 10) */
-const DEVELOPER_BLOCKS = ["services_catalog", "home_care"] as const;
+/** Блок витрины, который пока ведёт конфиг и команда переноса (этап 10) — «Сервис и забота» на главной */
+const DEVELOPER_BLOCKS = ["home_care"] as const;
+
 /**
- * Услуги, которыми стали возможности отеля (шаг C2, config/service-public-migration.ts). Каждую из
- * них сайт пока показывает из конфига — в списке «Ещё для вашего комфорта» или в «Сервисе и
- * заботе» на главной, а их строки размещения ссылаются на возможность, а не на услугу
+ * Услуги, которые упоминает «Сервис и забота» на главной, — по конфигу и решениям, без базы: на
+ * сервере строк этого блока ещё нет, а переход этапа 10 свяжет пункты с услугами так же, как вывод
+ * модели (lib/contentBootstrap/derive.ts): пункт, связанный решением с услугой, — эта услуга;
+ * иначе — возможность отеля (сведённая формулировка — по сведению), а ею стала услуга из карты C2
+ * (config/service-public-migration.ts). Список «Ещё для вашего комфорта» с шага C5 ведёт админка,
+ * поэтому услуги, которые были только в нём, удалять можно.
  */
-const MIGRATED_AMENITY_SERVICES = migratedAmenityServiceIds();
+function homeCareServiceIds(): Set<string> {
+  const { care, decisions } = configSources;
+  const canonical = new Map<string, string>();
+  for (const merge of decisions.hotelAmenityMerges) {
+    canonical.set(merge.name, merge.name);
+    for (const variant of merge.variants) canonical.set(variant.text, merge.name);
+  }
+  const serviceOfAmenity = new Map(servicePublicMigration.amenityServices.map((m) => [m.amenity, m.serviceId]));
+  const ids = new Set<string>();
+  for (const item of care) {
+    const link = decisions.serviceLinks.find((l) => l.block === "home_care" && l.text === item.title);
+    const id = link ? link.serviceId : serviceOfAmenity.get(canonical.get(item.title) ?? item.title);
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+export const HOME_CARE_SERVICES = homeCareServiceIds();
 
 function showcaseOf(row: ServiceRow): ServiceShowcaseFields {
   return {
@@ -128,20 +149,16 @@ function usedInBookings(id: string): boolean {
 }
 
 /**
- * Показывает ли услугу блок, которым админка пока не управляет: «Ещё для вашего комфорта» или
- * «Сервис и забота» (этап 10). Смотрим и базу, и решения переноса: на сервере и на новой базе
- * эти строки ещё не созданы, а переход этапа 10 свяжет пункты с услугой по этим решениям.
- * Удалить такую услугу — значит тихо убрать её из этих блоков и сломать их переход.
+ * Показывает ли услугу блок, которым админка пока не управляет: «Сервис и забота» на главной
+ * (этап 10). Смотрим и базу, и решения переноса: на сервере и на новой базе строки блока ещё не
+ * созданы, а переход этапа 10 свяжет пункты с услугой по этим решениям. Удалить такую услугу —
+ * значит тихо убрать её из блока и сломать его переход.
  */
 function inDeveloperBlocks(id: string): boolean {
   const placed = db
     .prepare(`SELECT 1 FROM showcase_placements WHERE service_id = ? AND block IN (${DEVELOPER_BLOCKS.map(() => "?").join(", ")})`)
     .get(id, ...DEVELOPER_BLOCKS);
-  return (
-    placed !== undefined ||
-    contentDecisions.serviceLinks.some((link) => link.serviceId === id) ||
-    MIGRATED_AMENITY_SERVICES.has(id)
-  );
+  return placed !== undefined || HOME_CARE_SERVICES.has(id);
 }
 
 /** Публичный контекст услуги (шаг C3) с местами в блоках — их задаёт запись, редактор только показывает */
@@ -299,13 +316,15 @@ const toColumn = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 
  *
  * Правила (решения владельца, шаги C2–C3):
  * - заявка и сайт независимы: «предлагать» и «показывать» не включают и не выключают друг друга;
- * - скрытая с сайта услуга хранит представление, категорию, порядки, факты и pop-up как есть;
+ * - скрытая с сайта услуга хранит представление, категорию, факты и pop-up как есть;
  * - показанной нужно представление, обычной — категория, ключевой — текст карточки и фото;
  * - показанных ключевых 0 или 2–4, расширенных до 3. Проверяется, только если правка меняет,
  *   показана ли эта услуга ключевой (расширенной): правка цены не упирается в чужой состав.
  *   Довести состав до допустимого по одной услуге нельзя — это инструмент блока (setKeyComposition);
  * - места показанных ключевых всегда 0..N−1 без пропусков: показанная по одной встаёт в конец
  *   блока, скрытая освобождает место (renumberShownKeys);
+ * - места показанных обычных в категории — так же 0..N−1: появилась в категории (показали, сделали
+ *   обычной, перенесли в другую) — в конец, ушла — места нет, остальные смыкаются (settleOrdinaryPlaces);
  * - «Стоимость» у предлагаемой услуги — из цены (значение не хранится); выключили «предлагать» —
  *   нужно ручное значение или убрать факт (иначе отказ); включили — ручное значение снимается;
  * - включили «предлагать» — услуга встаёт в конец формы заявки, порядок остальных не меняется;
@@ -395,13 +414,17 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
           .get() as { last: number };
         set.key_sort_order = last + 1;
       }
-      if (next.category !== null && (next.category !== row.category_key || row.category_sort_order === null)) {
+      // Место в категории есть только у показанной обычной: появилась в категории (показали, сделали
+      // обычной, перенесли) — в конец; ушла — места нет, оставшиеся смыкаются (settleOrdinaryPlaces)
+      const ordinaryBefore = shownOrdinaryIn({ visible: was.visible, representation: was.representation, category: was.category });
+      const ordinaryAfter = shownOrdinaryIn(next);
+      if (ordinaryAfter !== null && ordinaryAfter !== ordinaryBefore) {
         const { last } = db
-          .prepare("SELECT COALESCE(MAX(category_sort_order), -1) AS last FROM services WHERE category_key = ? AND id <> ?")
-          .get(next.category, id) as { last: number };
+          .prepare(`SELECT COALESCE(MAX(category_sort_order), -1) AS last FROM services WHERE ${SHOWN_ORDINARY} AND category_key = ? AND id <> ?`)
+          .get(ordinaryAfter, id) as { last: number };
         set.category_sort_order = last + 1;
       }
-      if (next.category === null && row.category_key !== null) set.category_sort_order = null;
+      if (ordinaryAfter === null) set.category_sort_order = null;
 
       const changed = Object.keys(set).filter((column) => (row as unknown as Record<string, unknown>)[column] !== set[column]);
       if (changed.length > 0) {
@@ -421,6 +444,7 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       }
 
       if (shownKeyBefore !== shownKeyAfter) renumberShownKeys();
+      if (ordinaryBefore !== ordinaryAfter) settleOrdinaryPlaces();
       return { ok: true };
     })
     .immediate();
@@ -541,7 +565,101 @@ export function setKeyComposition(ids: string[], expected: string[]): KeyComposi
          WHERE id = ? AND (public_visible IS NOT 1 OR representation IS NOT 'key' OR key_sort_order IS NOT ?)`
       );
       ids.forEach((id, index) => show.run(index, id, index));
+      // Обычная, выбранная в блок, ушла из списка «Ещё для вашего комфорта» — её место освобождается
+      settleOrdinaryPlaces();
       return { ok: true };
+    })
+    .immediate();
+}
+
+// ── «Ещё для вашего комфорта»: места обычных услуг в категориях ────────────────────────────
+
+/** Показанная на сайте обычная услуга с категорией — у неё есть место в списке (шаг C5) */
+const SHOWN_ORDINARY = "public_visible = 1 AND representation = 'ordinary' AND category_key IS NOT NULL";
+
+/** Категория, в списке которой услуга занимает место; null — места нет */
+function shownOrdinaryIn(state: Pick<ServicePublicState, "visible" | "representation" | "category">): ServiceCategoryKey | null {
+  return state.visible && state.representation === "ordinary" ? state.category : null;
+}
+
+/**
+ * Места в списке «Ещё для вашего комфорта» (шаг C5): у показанных обычных — 0..N−1 в каждой
+ * категории в нынешнем порядке, у остальных места нет (NULL). Категория услуги хранится всегда —
+ * у скрытой, ключевой, расширенной; вернувшаяся в список встаёт в конец своей категории.
+ * Выключенная категория мест не меняет: её услуги остаются показанными обычными и при включении
+ * встают как были. Вызывать внутри транзакции записи. Места — не содержимое: updated_at не трогает.
+ */
+function settleOrdinaryPlaces(): void {
+  db.prepare(`UPDATE services SET category_sort_order = NULL WHERE category_sort_order IS NOT NULL AND NOT (${SHOWN_ORDINARY})`).run();
+  const rows = db
+    .prepare(`SELECT id, category_key FROM services WHERE ${SHOWN_ORDINARY} ORDER BY category_key, category_sort_order IS NULL, category_sort_order, id`)
+    .all() as { id: string; category_key: string }[];
+  const update = db.prepare("UPDATE services SET category_sort_order = ? WHERE id = ? AND category_sort_order IS NOT ?");
+  let category = "";
+  let place = 0;
+  for (const row of rows) {
+    if (row.category_key !== category) {
+      category = row.category_key;
+      place = 0;
+    }
+    update.run(place, row.id, place);
+    place += 1;
+  }
+}
+
+/** Обычная услуга в списке админки: заголовок на сайте и название, если он другой */
+export interface OrdinaryServiceItem {
+  id: string;
+  /** Заголовок на сайте: display_name или название */
+  title: string;
+  name: string;
+}
+
+export interface OrdinaryCategoryContents {
+  /** Показанные на сайте обычные — по порядку в категории */
+  shown: OrdinaryServiceItem[];
+  /** Обычные этой категории, скрытые с сайта, — по названию */
+  hidden: OrdinaryServiceItem[];
+}
+
+/** Обычные услуги по категориям — для админки (показанные по порядку и скрытые) */
+export function listOrdinaryByCategory(): Map<ServiceCategoryKey, OrdinaryCategoryContents> {
+  const rows = db
+    .prepare(
+      `SELECT id, name, display_name, public_visible, category_key FROM services
+       WHERE representation = 'ordinary' AND category_key IS NOT NULL
+       ORDER BY category_sort_order IS NULL, category_sort_order, name COLLATE NOCASE, id`
+    )
+    .all() as { id: string; name: string; display_name: string | null; public_visible: number; category_key: ServiceCategoryKey }[];
+  const result = new Map<ServiceCategoryKey, OrdinaryCategoryContents>();
+  for (const row of rows) {
+    const contents = result.get(row.category_key) ?? { shown: [], hidden: [] };
+    const item = { id: row.id, title: row.display_name?.trim() ? row.display_name : row.name, name: row.name };
+    (row.public_visible ? contents.shown : contents.hidden).push(item);
+    result.set(row.category_key, contents);
+  }
+  return result;
+}
+
+/**
+ * Порядок показанных обычных услуг в категории — весь их список. Состав изменился с открытия
+ * страницы (услугу скрыли, перенесли, показали) — отказ `stale` без записи. Скрытые и другие
+ * категории не меняются. Одна транзакция BEGIN IMMEDIATE.
+ */
+export function reorderCategoryServices(category: ServiceCategoryKey, ids: string[]): "ok" | "stale" {
+  return db
+    .transaction(() => {
+      const current = (
+        db.prepare(`SELECT id FROM services WHERE ${SHOWN_ORDINARY} AND category_key = ? ORDER BY category_sort_order, id`).all(category) as {
+          id: string;
+        }[]
+      ).map((row) => row.id);
+      const known = new Set(current);
+      const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((id) => known.has(id));
+      if (!same) return "stale" as const;
+      const update = db.prepare("UPDATE services SET category_sort_order = ? WHERE id = ? AND category_sort_order IS NOT ?");
+      ids.forEach((id, index) => update.run(index, id, index));
+      return "ok" as const;
     })
     .immediate();
 }

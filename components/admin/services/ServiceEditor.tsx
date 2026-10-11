@@ -13,7 +13,7 @@ import {
   ServiceBadges,
   serviceErrorText,
 } from "@/components/admin/services/serviceAdmin";
-import { SERVICE_CATEGORY_TYPES, type ServiceCategoryKey } from "@/lib/serviceCategories";
+import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
 import {
   CARD_STATUSES,
@@ -116,7 +116,7 @@ function factChoices(facts: ServiceFactForm[], isActive: boolean): ServiceFactCh
 function representationHint(representation: ServiceRepresentation | "", keyCount: number): string {
   switch (representation) {
     case "ordinary":
-      return "Строка в списке «Ещё для вашего комфорта» — в выбранной категории.";
+      return "Строка в списке «Ещё для вашего комфорта» в выбранной категории: на сайте видно только заголовок. Статус, факты и подробности сохраняются — они пригодятся для подробного описания услуги.";
     case "key":
       return `Крупная карточка с фото в блоке «Ключевые услуги». ${KEY_COMPOSITION_TEXT} Сейчас показано: ${keyCount}. Состав и порядок блока — в разделе «Ключевые услуги» на странице «Услуги».`;
     case "expanded":
@@ -144,7 +144,22 @@ type ProblemKey =
  * выключенный показ ничего не стирает. Проверки на сервере (lib/db/services.ts) — основные: форма
  * только подсказывает.
  */
-export function ServiceEditor({ service, counts }: { service: EditableService; counts: { key: number; expanded: number } }) {
+/** Категория для выбора: название на сайте и показ, в порядке сайта */
+export interface CategoryOption {
+  key: ServiceCategoryKey;
+  name: string;
+  enabled: boolean;
+}
+
+export function ServiceEditor({
+  service,
+  counts,
+  categories,
+}: {
+  service: EditableService;
+  counts: { key: number; expanded: number };
+  categories: CategoryOption[];
+}) {
   const router = useRouter();
   const [saved, setSaved] = useState(service);
   const [values, setValues] = useState(() => toForm(service));
@@ -332,6 +347,12 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
         ? "У обычной услуги в списке на сайте не показывается — пригодится, если сменить представление."
         : "Короткий текст карточки. Ключевой услуге он обязателен.";
 
+  const chosenCategory = categories.find((category) => category.key === values.category);
+  const categoryHint =
+    chosenCategory && !chosenCategory.enabled
+      ? "Эта категория сейчас скрыта на сайте: услуга появится в списке, когда категорию снова включат."
+      : "Категории готовые; их названия, порядок и показ — в разделе «Ещё для вашего комфорта» на странице «Услуги». В другой категории услуга встаёт в конец.";
+
   return (
     <div className="flex flex-col gap-6 pb-24" onFocus={keepAboveSaveBar}>
       <div>
@@ -340,7 +361,11 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold break-words">{service.name}</h1>
-          <ServiceBadges isActive={service.isActive} publicState={service.public} />
+          <ServiceBadges
+            isActive={service.isActive}
+            publicState={service.public}
+            category={categories.find((category) => category.key === service.public.category)}
+          />
         </div>
       </div>
 
@@ -451,10 +476,6 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
             title="На сайте"
             intro="Как услуга показана на странице «Услуги». Не зависит от заявки: услугу можно показывать, не предлагая в заявке, и наоборот."
           >
-            <p role="note" className="rounded-xl bg-black/5 px-4 py-3 text-sm max-w-3xl">
-              Ключевые услуги показываются на сайте по этим настройкам. Список «Ещё для вашего комфорта» пока показывается в
-              прежнем виде: обычные услуги и их категории появятся в нём позже, настройки сохраняются.
-            </p>
             <Toggle
               id="field-visible"
               checked={values.visible}
@@ -491,7 +512,7 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
                 </select>
               </Field>
               {values.representation === "ordinary" && (
-                <Field id="field-category" label="Категория" hint="Список категорий — готовый; их названия и порядок на сайте настраиваются отдельно." problem={problems.category}>
+                <Field id="field-category" label="Категория" hint={categoryHint} problem={problems.category}>
                   <select
                     id="field-category"
                     value={values.category}
@@ -501,9 +522,9 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
                     className={fieldClass}
                   >
                     <option value="">Не выбрана</option>
-                    {SERVICE_CATEGORY_TYPES.map((type) => (
-                      <option key={type.key} value={type.key}>
-                        {type.defaultName}
+                    {categories.map((category) => (
+                      <option key={category.key} value={category.key}>
+                        {category.enabled ? category.name : `${category.name} — скрыта на сайте`}
                       </option>
                     ))}
                   </select>

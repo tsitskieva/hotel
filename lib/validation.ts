@@ -13,7 +13,7 @@ import {
   SERVICE_REPRESENTATIONS,
   SERVICE_UNITS,
 } from "@/lib/serviceFields";
-import { SERVICE_CATEGORY_KEYS } from "@/lib/serviceCategories";
+import { SERVICE_CATEGORY_KEYS, SERVICE_CATEGORY_NAME_MAX } from "@/lib/serviceCategories";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_KEYS, SERVICE_FACT_VALUE_MAX } from "@/lib/serviceFacts";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 import type { RequestEditVersion } from "@/lib/requestEditVersion";
@@ -530,6 +530,24 @@ export const keyCompositionSchema = z
     expected: z.array(z.string().min(1).max(64)).max(50),
   })
   .strict();
+
+/**
+ * Категория обычных услуг (шаг C5): своё название на сайте (пустое или null — по умолчанию) и
+ * показ. Совпадение с названием другой категории проверяет запись (lib/db/serviceCategories.ts)
+ */
+export const serviceCategoryPatchSchema = z
+  .object({
+    name: z.string().trim().max(SERVICE_CATEGORY_NAME_MAX).nullable().optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict()
+  .refine((patch) => patch.name !== undefined || patch.enabled !== undefined, "Нечего менять");
+
+/** Порядок категорий на сайте — все ключи справочника (набор проверяет запись) */
+export const serviceCategoryOrderSchema = z.object({ keys: z.array(z.enum(SERVICE_CATEGORY_KEYS)).max(50) }).strict();
+
+/** Порядок показанных обычных услуг в категории — весь их список (состав сверяет запись) */
+export const categoryServiceOrderSchema = z.object({ ids: z.array(z.string().min(1).max(64)).max(500) }).strict();
 
 export const loginSchema = z.object({
   email: z.string().trim().min(1).max(200),

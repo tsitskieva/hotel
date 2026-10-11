@@ -1,8 +1,10 @@
 import { formatServiceCost } from "@/components/booking/formatting";
 import { db } from "@/lib/db";
+import { listServiceCategories } from "@/lib/db/serviceCategories";
+import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { serviceFactType, type ServiceFactIcon, type ServiceFactKey } from "@/lib/serviceFacts";
 import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
-import type { ImageAsset, ServiceStatus, ServiceUnit } from "@/types";
+import type { ImageAsset, ServiceCategoryIcon, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
  * «Ключевые услуги» на странице «Услуги» — из единой модели услуг (задача «Страница услуг», шаг C4):
@@ -93,4 +95,47 @@ export function getKeyServiceCards(): KeyServiceCard[] {
     ];
   });
   return cards.length >= SERVICE_PUBLIC_LIMITS.keyMin ? cards : [];
+}
+
+/** Обычная услуга в списке «Ещё для вашего комфорта»: только заголовок (решение владельца, шаг C5) */
+export interface OrdinaryServiceRow {
+  id: string;
+  title: string;
+}
+
+export interface OrdinaryServiceCategory {
+  key: ServiceCategoryKey;
+  title: string;
+  icon: ServiceCategoryIcon;
+  items: OrdinaryServiceRow[];
+}
+
+/**
+ * Список «Ещё для вашего комфорта» на странице «Услуги» — из единой модели услуг (шаг C5): обычные
+ * услуги, показанные на сайте (public_visible = 1, representation = 'ordinary'), по категориям.
+ * Категории — включённые владельцем, в его порядке и с его названиями (lib/db/serviceCategories.ts);
+ * иконка — системная, у категории. Внутри категории — по category_sort_order. Заголовок строки —
+ * display_name или название; статус, стоимость, факты и подробности строка не показывает. Категория
+ * без показанных услуг не попадает; пустой список — блока нет. Прежний список из конфига
+ * (servicesPage.catalog.categories) сайт не читает: он только источник переноса C2.
+ */
+export function getOrdinaryServiceCatalog(): OrdinaryServiceCategory[] {
+  const rows = db
+    .prepare(
+      `SELECT id, name, display_name, category_key FROM services
+       WHERE public_visible = 1 AND representation = 'ordinary' AND category_key IS NOT NULL
+       ORDER BY category_sort_order, id`
+    )
+    .all() as { id: string; name: string; display_name: string | null; category_key: string }[];
+  return listServiceCategories()
+    .filter((category) => category.enabled)
+    .map((category) => ({
+      key: category.key,
+      title: category.name,
+      icon: category.icon,
+      items: rows
+        .filter((row) => row.category_key === category.key)
+        .map((row) => ({ id: row.id, title: row.display_name?.trim() ? row.display_name : row.name })),
+    }))
+    .filter((category) => category.items.length > 0);
 }

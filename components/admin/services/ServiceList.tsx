@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { formatServiceCost, formatServicePrice } from "@/components/booking/formatting";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { KeyCompositionEditor, type KeyCandidate } from "@/components/admin/services/KeyCompositionEditor";
-import { ServiceBadges, serviceErrorText } from "@/components/admin/services/serviceAdmin";
+import { OrdinaryCatalogEditor, type OrdinaryCategory } from "@/components/admin/services/OrdinaryCatalogEditor";
+import { ServiceBadges, serviceErrorText, type CategoryLabel } from "@/components/admin/services/serviceAdmin";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { SERVICE_LIMITS, SERVICE_UNITS, UNIT_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
 import type { ServiceUnit } from "@/types";
@@ -22,18 +23,23 @@ export interface ServiceListItem {
 
 /**
  * «Услуги» (шаг C3): все услуги с обоими контекстами — в заявке и на сайте — и отдельно порядок
- * в форме заявки, только для предлагаемых. Правка самой услуги — на её странице.
+ * в форме заявки, только для предлагаемых. Правка самой услуги — на её странице. Над ними —
+ * публичные блоки страницы «Услуги»: «Ключевые услуги» (C4) и «Ещё для вашего комфорта» (C5).
  */
 export function ServiceList({
   services,
   counts,
   keyCandidates,
   shownKeys,
+  categories,
+  categoryLabels,
 }: {
   services: ServiceListItem[];
   counts: { key: number; expanded: number };
   keyCandidates: KeyCandidate[];
   shownKeys: string[];
+  categories: OrdinaryCategory[];
+  categoryLabels: Partial<Record<ServiceCategoryKey, CategoryLabel>>;
 }) {
   const offered = services.filter((service) => service.isActive);
   return (
@@ -41,6 +47,8 @@ export function ServiceList({
       <AddService />
 
       <KeyCompositionEditor candidates={keyCandidates} shown={shownKeys} />
+
+      <OrdinaryCatalogEditor categories={categories} />
 
       <section className="flex flex-col gap-3" aria-labelledby="services-all-heading">
         <div>
@@ -69,7 +77,11 @@ export function ServiceList({
                   {service.isActive && <p className="mt-0.5 text-xs opacity-60">{priceLabel(service)}</p>}
                 </div>
                 <div className="flex flex-wrap gap-1.5 sm:justify-end">
-                  <ServiceBadges isActive={service.isActive} publicState={service.publicState} />
+                  <ServiceBadges
+                    isActive={service.isActive}
+                    publicState={service.publicState}
+                    category={service.publicState.category ? categoryLabels[service.publicState.category] : undefined}
+                  />
                 </div>
               </li>
             ))}

@@ -55,10 +55,11 @@ function scenarios() {
   const hidden = update(wifi, { public: { visible: false } });
   const hiddenRow = raw(wifi);
   check(
-    "скрыть с сайта: представление, категория, место, факты и подробности на месте",
+    "скрыть с сайта: представление, категория, факты и подробности на месте; места в списке нет (шаг C5)",
     hidden.ok &&
       hiddenRow.public_visible === 0 &&
-      ["representation", "category_key", "category_sort_order", "key_sort_order", "popup_enabled", "popup_description", "popup_action"].every(
+      hiddenRow.category_sort_order === null &&
+      ["representation", "category_key", "key_sort_order", "popup_enabled", "popup_description", "popup_action"].every(
         (c) => hiddenRow[c] === before.row[c]
       ) &&
       JSON.stringify(factsOf(wifi)) === JSON.stringify(before.facts),
@@ -67,9 +68,13 @@ function scenarios() {
   const shown = update(wifi, { public: { visible: true } });
   const shownRow = raw(wifi);
   check(
-    "вернуть на сайт: всё как было",
+    "вернуть на сайт: всё как было, в списке — в конце своей категории (шаг C5)",
     shown.ok &&
-      ["public_visible", "representation", "category_key", "category_sort_order", "popup_enabled", "popup_description", "popup_action"].every(
+      shownRow.category_sort_order ===
+        (db.prepare("SELECT MAX(category_sort_order) AS m FROM services WHERE public_visible = 1 AND representation = 'ordinary' AND category_key = ?").get(
+          shownRow.category_key
+        ) as { m: number }).m &&
+      ["public_visible", "representation", "category_key", "popup_enabled", "popup_description", "popup_action"].every(
         (c) => shownRow[c] === before.row[c]
       ) &&
       JSON.stringify(factsOf(wifi)) === JSON.stringify(before.facts)

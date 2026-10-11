@@ -39,7 +39,9 @@ import { roomHoldCondition } from "@/lib/roomHold";
  * проверки услуги и записи заявки. Заявка с сайта и ручная бронь параллельно с удалением, заявка
  * с задержанным телом: ни одна запись не ссылается на удалённую услугу, и хоть одна сторона
  * проходит. Попутно — новая услуга без конфига через настоящие ручки /api/admin/services: в
- * форме заявки и карточкой на /services; без входа ручки услуг — 401.
+ * форме заявки и карточкой на /services; без входа ручки услуг — 401. С шага C5 «Страницы услуг» —
+ * список «Ещё для вашего комфорта» через настоящие ручки категорий: переименование и выключение
+ * категории видны на /services, порядок услуг с устаревшим составом — 409 `stale`.
  *
  * Зачем сервер, а не прямые вызовы. Гонка живёт между `await` внутри ручки: в задаче 6 запись
  * читалась до `await request.json()`, и пока тело запроса шло по сети, два других запроса
@@ -832,6 +834,9 @@ async function newServicePages(): Promise<void> {
       ["DELETE", `/api/admin/services/${id}`, undefined],
       ["PUT", "/api/admin/services/order", { ids: [] }],
       ["PUT", "/api/admin/services/key-composition", { ids: [], expected: [] }],
+      ["PUT", "/api/admin/services/categories", { keys: [] }],
+      ["PATCH", "/api/admin/services/categories/trip", { enabled: false }],
+      ["PUT", "/api/admin/services/categories/trip/services", { ids: [] }],
     ] as const) {
       const r = await request(method, url, body);
       if (r.status !== 401) problems.push(`${method} ${url} без входа — ${r.status}`);
@@ -841,6 +846,50 @@ async function newServicePages(): Promise<void> {
   }
   if (problems.length > 0) failures.push(`${name}: ${problems.join("; ")}`);
   console.log(`  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: в форме заявки и карточкой на /services; без входа — 401`);
+}
+
+/**
+ * «Ещё для вашего комфорта» через настоящие ручки (шаг C5): своё название категории — на
+ * /services; выключенная категория пропадает вместе с услугами и возвращается; порядок услуг в
+ * категории с устаревшим составом — 409 `stale`, с верным — 200
+ */
+async function ordinaryCatalogRoutes(): Promise<void> {
+  const name = "«Ещё для вашего комфорта» через ручки";
+  const problems: string[] = [];
+  const rows = db
+    .prepare(
+      `SELECT id, name, display_name, category_key FROM services
+       WHERE public_visible = 1 AND representation = 'ordinary' AND category_key IS NOT NULL ORDER BY category_key, category_sort_order`
+    )
+    .all() as { id: string; name: string; display_name: string | null; category_key: string }[];
+  const category = rows[0]?.category_key;
+  if (!category) {
+    failures.push(`${name}: в копии базы нет показанных обычных услуг — проверять нечего`);
+    console.log(`  FAIL  ${name}: нет обычных услуг`);
+    return;
+  }
+  const inCategory = rows.filter((r) => r.category_key === category);
+  const label = `Проверка гонки: категория ${category}`;
+  const renamed = await request("PATCH", `/api/admin/services/categories/${category}`, { name: label });
+  const withName = await page("/services");
+  if (renamed.status !== 200 || !withName.html.includes(label)) problems.push(`переименование ${renamed.status}: на /services названия нет`);
+
+  const off = await request("PATCH", `/api/admin/services/categories/${category}`, { enabled: false });
+  const without = await page("/services");
+  const service = inCategory[0]!.display_name ?? inCategory[0]!.name;
+  if (off.status !== 200 || without.html.includes(label)) problems.push(`выключение ${off.status}: категория осталась на /services`);
+  const on = await request("PATCH", `/api/admin/services/categories/${category}`, { enabled: true, name: null });
+  const back = await page("/services");
+  if (on.status !== 200 || !back.html.includes(service)) problems.push(`включение ${on.status}: услуги «${service}» нет на /services`);
+
+  const ids = inCategory.map((r) => r.id);
+  const stale = await request("PUT", `/api/admin/services/categories/${category}/services`, { ids: ids.slice(1) });
+  if (stale.status !== 409 || stale.json.error !== "stale") problems.push(`устаревший состав: ${stale.status} ${JSON.stringify(stale.json)}`);
+  const reordered = await request("PUT", `/api/admin/services/categories/${category}/services`, { ids: [...ids].reverse() });
+  if (reordered.status !== 200) problems.push(`порядок: ${reordered.status} ${JSON.stringify(reordered.json)}`);
+
+  if (problems.length > 0) failures.push(`${name}: ${problems.join("; ")}`);
+  console.log(`  ${problems.length === 0 ? "PASS" : "FAIL"}  ${name}: название, выключение и возврат, порядок и stale`);
 }
 
 /** Страница целиком: статус и HTML (request() разбирает ответ как JSON) */
@@ -1568,6 +1617,7 @@ async function main() {
   console.log("\nУслуги:");
   await serviceDeletion();
   await newServicePages();
+  await ordinaryCatalogRoutes();
 
   console.log("\nЗаявки на несколько номеров через ручки админки:");
   await multiRoomScenarios();

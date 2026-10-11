@@ -8,14 +8,18 @@
  * Здесь, а не в sync.ts, потому что на них ссылается и вывод модели: причина отказа относится
  * к конкретным частям и останавливает только прогон, в который они входят.
  */
-export const PARTS = ["room_photos", "placements_catalog", "placements_home"] as const;
+export const PARTS = ["room_photos", "placements_home"] as const;
 
 /**
- * Части, закрытые этапом 9: витрину услуг, возможности отеля и «Ключевые услуги» переносит
- * открытие базы (lib/db/serviceShowcaseHandoff.ts) их же выводом модели — команда их больше
- * не пишет. Вывод модели знает их, чтобы отказ относился к нужным частям.
+ * Части, закрытые переходами при открытии базы, — команда их больше не пишет, вывод модели знает
+ * их, чтобы отказ относился к нужным частям:
+ * - этап 9: витрину услуг, возможности отеля и «Ключевые услуги» переносит
+ *   lib/db/serviceShowcaseHandoff.ts их же выводом модели;
+ * - шаг C5 «Страницы услуг»: список «Ещё для вашего комфорта» (`placements_catalog`) переносит в
+ *   единую модель lib/db/servicePublicHandoff.ts (шаг C2) — категории и места обычных услуг, —
+ *   дальше его ведёт админка. Строк showcase_placements этого блока сайт не читает.
  */
-export const HANDOFF_PARTS = ["service_showcase", "hotel_amenities", "placements_featured"] as const;
+export const HANDOFF_PARTS = ["service_showcase", "hotel_amenities", "placements_featured", "placements_catalog"] as const;
 
 /** Часть команды */
 export type Part = (typeof PARTS)[number];

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import Database from "better-sqlite3";
-import { BootstrapRefusal, sameText, type ContentSources } from "@/lib/contentBootstrap/derive";
+import { BootstrapRefusal, deriveModel, readLegacy, sameText, type ContentSources } from "@/lib/contentBootstrap/derive";
 import { dumpModel, type ModelDump } from "@/lib/contentBootstrap/dump";
 import { configSources } from "@/lib/contentBootstrap/sources";
 import { PARTS, runSync, type Part } from "@/lib/contentBootstrap/sync";
@@ -69,8 +69,12 @@ const MIGRATED_AMENITY_SERVICES = migratedAmenityServiceIds();
 
 /** Таблицы, которые пишет команда (целиком или частью строк); остальное — переходы и админка */
 const PART_TABLES = ["media", "room_category_media", "showcase_placements"];
-/** Размещения, которые пишет команда; «Ключевые услуги» с этапа 9 — переход и админка */
-const PART_BLOCKS = "('services_catalog', 'home_care')";
+/**
+ * Размещения, которые пишет команда; «Ключевые услуги» с этапа 9 — переход и админка, список «Ещё
+ * для вашего комфорта» с шага C5 — единая модель услуг (строк блока команда больше не пишет:
+ * они попадают в «прежнее», и проверка видит, если команда их создаст)
+ */
+const PART_BLOCKS = "('home_care')";
 
 const SOURCE = path.resolve(process.env.DATABASE_PATH ?? path.join("data", "hotel.db"));
 const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "panorama-content-check-"));
@@ -498,6 +502,11 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   }
   sources.care.forEach((item, i) => listItem("home_care", "", item.title, item.description, `«Сервис и забота» №${i + 1}`));
 
+  // Список «Ещё для вашего комфорта» с шага C5 — единая модель услуг (перенос C2, админка): его
+  // строк размещения нет ни у команды, ни у сайта. Пункты конфига выше по-прежнему сверяются с
+  // сущностями; сам список сверяют npm run check:service-model и check:ordinary-services
+  const catalogRefs = Object.values(want.services_catalog ?? {}).flat();
+  delete want.services_catalog;
   const blocks = new Set([...Object.keys(want), ...Object.keys(d.placements)]);
   for (const block of blocks) {
     const groups = new Set([...Object.keys(want[block] ?? {}), ...Object.keys(d.placements[block] ?? {})]);
@@ -518,7 +527,9 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
       (s) => sameText(configNames.get(s.id) ?? "", h.name) || (s.display_name !== null && sameText(s.display_name, h.name))
     );
     if (clash) fail(`возможность «${h.name}» дублирует услугу ${clash.id}`);
-    const shown = Object.values(d.placements).some((g) => Object.values(g).some((refs) => refs.some((r) => "hotelAmenity" in r && r.hotelAmenity === h.name)));
+    const shown =
+      catalogRefs.some((r) => "hotelAmenity" in r && r.hotelAmenity === h.name) ||
+      Object.values(d.placements).some((g) => Object.values(g).some((refs) => refs.some((r) => "hotelAmenity" in r && r.hotelAmenity === h.name)));
     if (!shown) fail(`возможность «${h.name}» нигде не показывается`);
   }
   for (const s of d.services) {
@@ -579,7 +590,6 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 const SLICES: Record<Part, (d: ModelDump) => unknown> = {
   room_photos: (d) => d.categories.map((c) => [c.id, c.photos]),
-  placements_catalog: (d) => d.placements.services_catalog ?? {},
   placements_home: (d) => d.placements.home_care ?? {},
 };
 
@@ -593,9 +603,6 @@ function corrupt(part: Part, d: ModelDump): string {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(cat)};
               DELETE FROM room_category_media WHERE category_id = ${q(cat)} AND sort_order = 100`;
-    case "placements_catalog":
-      return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog';
-              DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements WHERE block = 'services_catalog')`;
     case "placements_home":
       return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'home_care'`;
   }
@@ -607,9 +614,6 @@ function ownerEdit(part: Part, d: ModelDump): string {
   switch (part) {
     case "room_photos":
       return `UPDATE room_category_media SET sort_order = 100 - sort_order WHERE category_id = ${q(first)}`;
-    case "placements_catalog":
-      return `DELETE FROM showcase_placements WHERE id = (SELECT MAX(id) FROM showcase_placements WHERE block = 'services_catalog');
-              UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog'`;
     case "placements_home":
       return `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'home_care'`;
   }
@@ -1260,7 +1264,7 @@ async function main() {
     const was = withDb(db, fullDigest);
     let error: unknown;
     try {
-      apply(db, configSources, ["placements_catalog"]);
+      apply(db, configSources, ["placements_home"]);
     } catch (e) {
       error = e;
     }
@@ -1285,9 +1289,12 @@ async function main() {
   {
     // Владелец завёл услугу с названием пункта списка (как будет с «Детской кроваткой» в задаче 12)
     // или переименовал свою: названия услуг для разбора конфига — из конфига (этап 9), не отказ
-    const listed = Object.values(clean.placements.services_catalog ?? {}).flat().find((r) => "hotelAmenity" in r) as
-      | { hotelAmenity: string }
-      | undefined;
+    // Пункт списка «Ещё для вашего комфорта» — из вывода модели: строк этого блока команда с шага C5
+    // не пишет, список переносит в единую модель переход C2
+    const listed = withDb(applied, (x) => deriveModel(configSources, readLegacy(x), ["placements_catalog"]))
+      .placements.filter((p) => p.block === "services_catalog")
+      .map((p) => p.ref)
+      .find((r) => "hotelAmenity" in r) as { hotelAmenity: string } | undefined;
     const db = await clone(applied, "scoped-service");
     exec(
       db,
@@ -1296,7 +1303,7 @@ async function main() {
     );
     scoped("услуга владельца с названием пункта списка и переименованная", db, configSources, [
       [PARTS, false],
-      [["placements_catalog"], false],
+      [["placements_home"], false],
     ]);
     const pre = await clone(db, "scoped-service-pre");
     withDb(pre, beforeShowcase);
@@ -1325,7 +1332,7 @@ async function main() {
     const db = await clone(applied, "scoped-media");
     scoped("одно фото у номера и у возможности отеля с разными подписями", db, broken, [
       [["room_photos"], true],
-      [["placements_catalog", "placements_home"], false],
+      [["placements_home"], false],
     ]);
   }
   {
@@ -1353,7 +1360,7 @@ async function main() {
     ["факты карточки", `UPDATE services SET details = '[]' WHERE id = ${q(cardSvc)}`],
     ["название возможности", `UPDATE hotel_amenities SET name = name || '!' WHERE name = ${q(shownHa)}`],
     ["короткий текст возможности", `UPDATE hotel_amenities SET description = NULL WHERE name = ${q(shownHa)}`],
-    ["порядок размещений", `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'services_catalog'`],
+    ["порядок размещений", `UPDATE showcase_placements SET sort_order = 100 - sort_order WHERE block = 'home_care'`],
     ["пропавшее размещение", `DELETE FROM showcase_placements WHERE id = (SELECT MIN(id) FROM showcase_placements)`],
     ["дубль возможности", `INSERT INTO hotel_amenities (name) VALUES (${q(shownHa)})`],
     ["подпись фото карточки услуги (на связи)", `UPDATE service_media SET alt = alt || '!' WHERE alt IS NOT NULL`],

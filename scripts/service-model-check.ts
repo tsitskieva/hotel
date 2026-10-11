@@ -25,8 +25,9 @@ import { siteConfig } from "@/config/site.config";
  * 5. восемь первых открытий разом — один перенос, одна метка, без дублей;
  * 6. отказ (неизвестный факт, возможность без карты, одна ключевая) — без следов: ни услуг, ни
  *    фактов, ни метки;
- * 7. удаление: услугу из возможности отеля удалить нельзя (её показывает блок конфига), новую
- *    услугу владельца — можно.
+ * 7. удаление: услугу, которую упоминает «Сервис и забота» на главной (блок конфига), удалить
+ *    нельзя; услугу из возможности отеля, которая была только в списке «Ещё для вашего комфорта»
+ *    (его с шага C5 ведёт админка), и новую услугу владельца — можно.
  *
  * РАБОЧАЯ БАЗА ТОЛЬКО ЧИТАЕТСЯ: копия снимается через backup() во временную папку ОС, база
  * поднимается в дочернем процессе `scripts/ensure-admin.ts` — настоящим перезапуском. Писем нет.
@@ -475,7 +476,9 @@ async function main() {
   console.log("\nУдаление (на копии новой базы):");
   const del = await copyOf(fresh, "delete");
   const lift = runChild(del, `import { deleteService } from "./lib/db/services"; console.log(deleteService("svc_amenity_elevator"))`);
-  check("услугу из возможности отеля удалить нельзя (блок конфига)", lift === "in_developer_blocks", lift);
+  check("услугу из возможности отеля, бывшую только в списке «Ещё для вашего комфорта», удалить можно (шаг C5)", lift === "ok", lift);
+  const wifi = runChild(del, `import { deleteService } from "./lib/db/services"; console.log(deleteService("svc_amenity_wifi"))`);
+  check("обычную, которую упоминает «Сервис и забота» на главной, удалить нельзя", wifi === "in_developer_blocks", wifi);
   const parking = runChild(del, `import { deleteService } from "./lib/db/services"; console.log(deleteService("svc_amenity_parking"))`);
   check("ключевую из возможности отеля удалить нельзя", parking === "in_developer_blocks", parking);
   const own = runChild(

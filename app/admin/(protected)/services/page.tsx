@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { ServicesAmenitiesTabs } from "@/components/admin/ServicesAmenitiesTabs";
 import { ServiceList } from "@/components/admin/services/ServiceList";
 import { requireSession } from "@/lib/auth/requireSession";
-import { listServicesForAdmin, listShownKeyIds, publishedCounts } from "@/lib/db/services";
+import { listServiceCategories } from "@/lib/db/serviceCategories";
+import { listOrdinaryByCategory, listServicesForAdmin, listShownKeyIds, publishedCounts } from "@/lib/db/services";
 import { keyTeaserTooLong } from "@/lib/servicePublicRules";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +28,18 @@ export default async function AdminServicesPage() {
     hasTeaser: Boolean(service.showcase.detailDescription?.trim()),
     teaserTooLong: keyTeaserTooLong(service.showcase.detailDescription),
   }));
+  // «Ещё для вашего комфорта»: все системные категории в порядке сайта и их обычные услуги
+  const ordinary = listOrdinaryByCategory();
+  const categories = listServiceCategories().map((category) => ({
+    key: category.key,
+    name: category.name,
+    defaultName: category.defaultName,
+    customName: category.customName,
+    enabled: category.enabled,
+    shown: ordinary.get(category.key)?.shown ?? [],
+    hidden: ordinary.get(category.key)?.hidden ?? [],
+  }));
+  const categoryLabels = Object.fromEntries(categories.map(({ key, name, enabled }) => [key, { name, enabled }]));
   const services = all.map(({ id, name, price, unit, isActive, public: publicState }) => ({
     id,
     name,
@@ -48,7 +61,14 @@ export default async function AdminServicesPage() {
         </p>
       </div>
 
-      <ServiceList services={services} counts={publishedCounts()} keyCandidates={keyCandidates} shownKeys={listShownKeyIds()} />
+      <ServiceList
+        services={services}
+        counts={publishedCounts()}
+        keyCandidates={keyCandidates}
+        shownKeys={listShownKeyIds()}
+        categories={categories}
+        categoryLabels={categoryLabels}
+      />
     </div>
   );
 }

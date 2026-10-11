@@ -590,13 +590,14 @@ function checkEditor(switched: string): void {
   );
   check("сравнение — точное по элементу списка, не подстрокой", call<string>(db, `services.deleteService(${q(prefix.id)})`) === "ok");
 
-  const linked = contentDecisions.serviceLinks[0]?.serviceId;
+  // С шага C5 защищает только «Сервис и забота» на главной: список «Ещё для вашего комфорта» ведёт админка
+  const linked = contentDecisions.serviceLinks.find((link) => link.block === "home_care")?.serviceId;
   if (linked) {
     // Без истории — чтобы отказ был именно из-за блоков (письма по заявкам — вместе с ними)
     const used = `SELECT id FROM bookings WHERE EXISTS (SELECT 1 FROM json_each(bookings.upsell_ids) j WHERE j.value = ${q(linked)})`;
     exec(db, `DELETE FROM guest_emails WHERE booking_id IN (${used}); DELETE FROM bookings WHERE id IN (${used});`);
     check(
-      `услуга, которую упоминают «Ещё для вашего комфорта» / «Сервис и забота» (${linked}), — отказ in_developer_blocks, связи фото на месте`,
+      `услуга, которую упоминает «Сервис и забота» (${linked}), — отказ in_developer_blocks, связи фото на месте`,
       call<string>(db, `services.deleteService(${q(linked)})`) === "in_developer_blocks" && admin(linked) !== null &&
         linksOf(linked) === (CARDS.some((c) => c.serviceId === linked && c.image) ? 1 : 0)
     );

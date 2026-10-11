@@ -445,9 +445,14 @@ export interface FeaturedService {
   note?: string;
 }
 
-/** Ключ иконки категории; неизвестный или отсутствующий — категория без иконки */
+/** Ключ иконки системной категории услуг (lib/serviceCategories.ts) */
 export type ServiceCategoryIcon = "hotel" | "trip" | "work" | "request" | "wellness" | "family" | "food";
 
+/**
+ * Группа прежнего списка «Ещё для вашего комфорта» в конфиге. С шага C5 сайт её не читает: она
+ * только источник одноразового переноса в единую модель (lib/db/servicePublicHandoff.ts) на базе,
+ * где он ещё не прошёл. Список на сайте — категории и обычные услуги в базе.
+ */
 export interface ServiceCategory {
   id: string;
   title: string;
@@ -479,6 +484,7 @@ export interface ServicesPageSection {
     eyebrow?: string;
     heading: string;
     subheading?: string;
+    /** Только источник переноса (см. ServiceCategory); на сайте список — из базы */
     categories: ServiceCategory[];
   };
   /** Тизер SPA / ресторана / фитнеса */

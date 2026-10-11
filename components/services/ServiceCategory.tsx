@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { serviceCategoryIcons } from "@/components/services/ServiceIcons";
-import type { ServiceCategory } from "@/types";
+import type { OrdinaryServiceCategory } from "@/lib/showcase";
 
 /** Сколько из 12 колонок сетки занимает категория */
 export type CategorySpan = 12 | 6 | 4 | 3;
@@ -36,15 +36,15 @@ const lgListColumns: Record<CategorySpan, string> = {
 };
 
 interface Props {
-  category: ServiceCategory;
+  category: OrdinaryServiceCategory;
   smSpan: CategorySpan;
   lgSpan: CategorySpan;
   delay?: number;
 }
 
 export function ServiceCategoryColumn({ category, smSpan, lgSpan, delay = 0 }: Props) {
-  const Icon = category.icon ? serviceCategoryIcons[category.icon] : undefined;
-  const headingId = `services-category-${category.id}`;
+  const Icon = serviceCategoryIcons[category.icon];
+  const headingId = `services-category-${category.key}`;
 
   return (
     <motion.div
@@ -71,8 +71,8 @@ export function ServiceCategoryColumn({ category, smSpan, lgSpan, delay = 0 }: P
         className={`mt-4 gap-x-8 text-[15px] leading-snug ${smListColumns[smSpan]} ${lgListColumns[lgSpan]}`}
       >
         {category.items.map((item) => (
-          <li key={item} className="break-inside-avoid pb-2.5 opacity-80">
-            {item}
+          <li key={item.id} className="break-inside-avoid pb-2.5 opacity-80 break-words">
+            {item.title}
           </li>
         ))}
       </ul>

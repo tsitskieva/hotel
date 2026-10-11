@@ -111,11 +111,12 @@ function scenarios() {
   const swap = set([laundry, "breakfast", "transfer", "svc_amenity_parking"]);
   check("4 → другой состав 4 одним сохранением", swap.ok && JSON.stringify(cardIds()) === JSON.stringify([laundry, "breakfast", "transfer", "svc_amenity_parking"]), cardIds());
   check(
-    "обычная, выбранная в блок, — ключевая на сайте; категория, место в ней и факты на месте",
+    "обычная, выбранная в блок, — ключевая на сайте; категория и факты на месте, место в списке «Ещё для вашего комфорта» освобождено (шаг C5)",
     raw(laundry).representation === "key" &&
       raw(laundry).public_visible === 1 &&
       raw(laundry).category_key === laundryBefore.category &&
-      raw(laundry).category_sort_order === laundryBefore.categoryOrder &&
+      laundryBefore.categoryOrder !== null &&
+      raw(laundry).category_sort_order === null &&
       JSON.stringify(factsOf(laundry)) === laundryBefore.facts
   );
   check(

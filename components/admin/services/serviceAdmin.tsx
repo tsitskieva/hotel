@@ -1,4 +1,4 @@
-import { serviceCategoryType, type ServiceCategoryKey } from "@/lib/serviceCategories";
+import { SERVICE_CATEGORY_NAME_MAX, serviceCategoryType, type ServiceCategoryKey } from "@/lib/serviceCategories";
 import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
 import { SERVICE_PUBLIC_LIMITS, SERVICE_REPRESENTATION_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
 
@@ -8,9 +8,9 @@ import { SERVICE_PUBLIC_LIMITS, SERVICE_REPRESENTATION_LABELS, type ServiceRepre
 export const HAS_HISTORY_TEXT =
   "Удалить услугу нельзя: она есть в заявках или бронированиях, включая отменённые и отклонённые. Чтобы история оставалась понятной, такую услугу нельзя удалить полностью.";
 
-/** Почему услугу нельзя удалить: её показывают блоки, которые пока настраивает разработчик */
+/** Почему услугу нельзя удалить: её показывает блок, который пока настраивает разработчик */
 export const IN_DEVELOPER_BLOCKS_TEXT =
-  "Удалить услугу нельзя: её упоминают блоки «Ещё для вашего комфорта» на странице «Услуги» или «Сервис и забота» на главной — их пока настраивает разработчик.";
+  "Удалить услугу нельзя: её упоминает блок «Сервис и забота» на главной — его пока настраивает разработчик.";
 
 /** Состав блока «Ключевые услуги» — одна фраза для отказа и подсказки редактора */
 export const KEY_COMPOSITION_TEXT = `В блоке «Ключевые услуги» на сайте может быть 0 или от ${SERVICE_PUBLIC_LIMITS.keyMin} до ${SERVICE_PUBLIC_LIMITS.keyMax} услуг.`;
@@ -97,18 +97,48 @@ export function serviceErrorText(data: Record<string, unknown>): string {
   }
 }
 
+/** Отказ записи категории или порядка в ней словами владельца */
+export function serviceCategoryErrorText(data: Record<string, unknown>): string {
+  switch (data.error) {
+    case "name_taken":
+      return `Так уже называется другая категория${typeof data.key === "string" ? ` («${serviceCategoryType(data.key as ServiceCategoryKey).defaultName}»)` : ""}. Выберите другое название.`;
+    case "name_too_long":
+      return `Название — не длиннее ${SERVICE_CATEGORY_NAME_MAX} символов.`;
+    case "stale":
+      return "Услуги в категории изменились — обновите страницу и повторите.";
+    case "not_found":
+      return "Категория не найдена. Обновите страницу.";
+    case "invalid_input":
+      return "Не удалось сохранить: список устарел. Обновите страницу.";
+    default:
+      return "Не удалось сохранить. Попробуйте ещё раз.";
+  }
+}
+
 const BADGE = "inline-block whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium";
 
+/** Название категории на сайте и её показ — для подписей в админке */
+export interface CategoryLabel {
+  name: string;
+  enabled: boolean;
+}
+
 /** Как услуга показана на сайте — коротко для списка и заголовка */
-export function publicSummary(state: {
-  visible: boolean;
-  representation: ServiceRepresentation | null;
-  category: ServiceCategoryKey | null;
-}): string {
+export function publicSummary(
+  state: {
+    visible: boolean;
+    representation: ServiceRepresentation | null;
+    category: ServiceCategoryKey | null;
+  },
+  category?: CategoryLabel
+): string {
   if (!state.visible) return "Не показывается на сайте";
   if (state.representation === null) return "На сайте";
   const label = SERVICE_REPRESENTATION_LABELS[state.representation];
-  if (state.representation === "ordinary" && state.category) return `На сайте: ${label.toLowerCase()} · ${serviceCategoryType(state.category).defaultName}`;
+  if (state.representation === "ordinary" && state.category) {
+    const name = category?.name ?? serviceCategoryType(state.category).defaultName;
+    return `На сайте: ${label.toLowerCase()} · ${name}${category && !category.enabled ? " (категория скрыта)" : ""}`;
+  }
   return `На сайте: ${label.toLowerCase()}`;
 }
 
@@ -116,9 +146,12 @@ export function publicSummary(state: {
 export function ServiceBadges({
   isActive,
   publicState,
+  category,
 }: {
   isActive: boolean;
   publicState: { visible: boolean; representation: ServiceRepresentation | null; category: ServiceCategoryKey | null };
+  /** Категория обычной услуги: название владельца и показ */
+  category?: CategoryLabel;
 }) {
   return (
     <>
@@ -126,7 +159,7 @@ export function ServiceBadges({
         {isActive ? "Предлагается в заявке" : "Не предлагается в заявке"}
       </span>
       <span className={`${BADGE} ${publicState.visible ? "bg-accent-soft text-accent-deep" : "bg-black/5 text-black/60"}`}>
-        {publicSummary(publicState)}
+        {publicSummary(publicState, category)}
       </span>
     </>
   );
