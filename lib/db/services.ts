@@ -6,6 +6,7 @@ import type { ServicePopupAction, ServiceRepresentation, ServiceShowcaseFields }
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import {
   keyCountAllowed,
+  keyTeaserTooLong,
   normalizeServiceFacts,
   serviceFactsProblem,
   servicePublicProblems,
@@ -88,7 +89,6 @@ export function getServiceById(id: string): ServiceRecord | undefined {
 
 // ── Витрина ─────────────────────────────────────────────────────────────────────────────────
 
-const FEATURED = "services_featured";
 /** Блоки витрины, которые пока ведёт конфиг и команда переноса (этап 10) */
 const DEVELOPER_BLOCKS = ["services_catalog", "home_care"] as const;
 /**
@@ -107,10 +107,6 @@ function showcaseOf(row: ServiceRow): ServiceShowcaseFields {
     details: JSON.parse(row.details) as string[],
     note: row.note,
   };
-}
-
-function isFeatured(id: string): boolean {
-  return db.prepare("SELECT 1 FROM showcase_placements WHERE block = ? AND service_id = ?").get(FEATURED, id) !== undefined;
 }
 
 /** Фото карточки: первое — обложка; подпись — на связи (service_media.alt) */
@@ -188,8 +184,6 @@ export interface ServiceAdmin extends ServiceRecord {
   /** Публичный контекст (шаг C3) */
   public: ServicePublicAdmin;
   facts: ServiceFactChoice[];
-  /** Карточка показывается в «Ключевых услугах» */
-  featured: boolean;
   /** Фото карточки (только просмотр до этапа 11) */
   images: { path: string; alt: string | null }[];
   /** Встречалась в заявках — удалить нельзя */
@@ -206,7 +200,6 @@ function toAdmin(row: ServiceRow): ServiceAdmin {
     showcase: showcaseOf(row),
     public: publicOf(row),
     facts: factsOf(row.id),
-    featured: isFeatured(row.id),
     images: serviceImages(row.id),
     usedInBookings: usedInBookings(row.id),
     inDeveloperBlocks: inDeveloperBlocks(row.id),
@@ -260,8 +253,6 @@ export interface ServicePatch {
   /** Предлагать гостям в форме заявки */
   isActive?: boolean;
   showcase?: Partial<ServiceShowcaseFields>;
-  /** Показывать карточку в прежнем блоке «Ключевые услуги» (строка showcase_placements; сайт читает его до шага C4) */
-  featured?: boolean;
   /** Публичный контекст (шаг C3) */
   public?: Partial<ServicePublicState>;
   /** Факты — весь набор в новом порядке */
@@ -269,7 +260,7 @@ export interface ServicePatch {
 }
 
 export type ServicePatchError =
-  | { ok: false; error: "not_found" | "showcase_incomplete" | "price_choice_required" }
+  | { ok: false; error: "not_found" | "price_choice_required" }
   | { ok: false; error: ServicePublicProblem }
   /** Показанных ключевых стало бы 1 или больше 4; `count` — сколько было бы */
   | { ok: false; error: "key_count_invalid"; count: number }
@@ -312,7 +303,9 @@ const toColumn = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 
  * - показанной нужно представление, обычной — категория, ключевой — текст карточки и фото;
  * - показанных ключевых 0 или 2–4, расширенных до 3. Проверяется, только если правка меняет,
  *   показана ли эта услуга ключевой (расширенной): правка цены не упирается в чужой состав.
- *   Довести состав до допустимого по одной услуге нельзя — это инструмент блока (шаг C4);
+ *   Довести состав до допустимого по одной услуге нельзя — это инструмент блока (setKeyComposition);
+ * - места показанных ключевых всегда 0..N−1 без пропусков: показанная по одной встаёт в конец
+ *   блока, скрытая освобождает место (renumberShownKeys);
  * - «Стоимость» у предлагаемой услуги — из цены (значение не хранится); выключили «предлагать» —
  *   нужно ручное значение или убрать факт (иначе отказ); включили — ручное значение снимается;
  * - включили «предлагать» — услуга встаёт в конец формы заявки, порядок остальных не меняется;
@@ -326,9 +319,7 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       if (!row) return { ok: false, error: "not_found" };
 
       // ── итоговое состояние ──
-      const featured = patch.featured ?? isFeatured(id);
       const teaser = patch.showcase?.detailDescription !== undefined ? patch.showcase.detailDescription : row.detail_description;
-      if (featured && !teaser?.trim()) return { ok: false, error: "showcase_incomplete" };
 
       const wasActive = Boolean(row.is_active);
       const isActive = patch.isActive ?? wasActive;
@@ -395,8 +386,13 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         set.sort_order = last + 1;
       }
       // Новое место в блоке — в конце; прежнее хранится и у скрытой (вернётся на своё место)
-      if (next.representation === "key" && row.key_sort_order === null) {
-        const { last } = db.prepare("SELECT COALESCE(MAX(key_sort_order), -1) AS last FROM services").get() as { last: number };
+      // Показанная ключевой по одной — в конец блока (прежнее место могло достаться другой услуге)
+      const shownKeyBefore = was.visible && was.representation === "key";
+      const shownKeyAfter = next.visible && next.representation === "key";
+      if (shownKeyAfter && !shownKeyBefore) {
+        const { last } = db
+          .prepare("SELECT COALESCE(MAX(key_sort_order), -1) AS last FROM services WHERE public_visible = 1 AND representation = 'key'")
+          .get() as { last: number };
         set.key_sort_order = last + 1;
       }
       if (next.category !== null && (next.category !== row.category_key || row.category_sort_order === null)) {
@@ -424,17 +420,7 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         }
       }
 
-      if (patch.featured !== undefined && patch.featured !== isFeatured(id)) {
-        if (patch.featured) {
-          // В конец блока; порядок блока — общий у услуг и возможностей отеля
-          const { next: nextOrder } = db
-            .prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM showcase_placements WHERE block = ? AND group_key = ''")
-            .get(FEATURED) as { next: number };
-          db.prepare("INSERT INTO showcase_placements (block, group_key, service_id, sort_order) VALUES (?, '', ?, ?)").run(FEATURED, id, nextOrder);
-        } else {
-          db.prepare("DELETE FROM showcase_placements WHERE block = ? AND service_id = ?").run(FEATURED, id);
-        }
-      }
+      if (shownKeyBefore !== shownKeyAfter) renumberShownKeys();
       return { ok: true };
     })
     .immediate();
@@ -491,76 +477,71 @@ export function reorderServices(ids: string[]): "ok" | "stale" {
     .immediate();
 }
 
-// ── «Ключевые услуги» в админке ─────────────────────────────────────────────────────────────
+// ── «Ключевые услуги»: состав блока ────────────────────────────────────────────────────────
 
-/** Карточка блока: услуга (правится в редакторе) или возможность отеля (до этапа 10 — только порядок) */
-export interface FeaturedItemAdmin {
-  /** Строка блока: `service:<id>` или `amenity:<id>` */
-  key: string;
-  kind: "service" | "amenity";
-  /** id услуги или возможности */
-  refId: string;
-  title: string;
-  /** У услуги — предлагается ли гостям (снятая показывается без цены) */
-  isActive: boolean | null;
+/** Места показанных ключевых — 0..N−1 в нынешнем порядке. Вызывать внутри транзакции записи */
+function renumberShownKeys(): void {
+  const ids = (
+    db.prepare("SELECT id FROM services WHERE public_visible = 1 AND representation = 'key' ORDER BY key_sort_order, id").all() as { id: string }[]
+  ).map((row) => row.id);
+  const update = db.prepare("UPDATE services SET key_sort_order = ? WHERE id = ? AND key_sort_order IS NOT ?");
+  ids.forEach((id, index) => update.run(index, id, index));
 }
 
-function featuredKey(row: { service_id: string | null; hotel_amenity_id: number | null }): string {
-  return row.service_id !== null ? `service:${row.service_id}` : `amenity:${row.hotel_amenity_id}`;
+/** Показанные ключевые по порядку блока */
+export function listShownKeyIds(): string[] {
+  return (
+    db.prepare("SELECT id FROM services WHERE public_visible = 1 AND representation = 'key' ORDER BY key_sort_order, id").all() as { id: string }[]
+  ).map((row) => row.id);
 }
 
-export function listFeaturedForAdmin(): FeaturedItemAdmin[] {
-  const rows = db
-    .prepare(
-      `SELECT p.service_id, p.hotel_amenity_id, s.name, s.display_name, s.is_active, h.name AS amenity_name
-       FROM showcase_placements p
-       LEFT JOIN services s ON s.id = p.service_id
-       LEFT JOIN hotel_amenities h ON h.id = p.hotel_amenity_id
-       WHERE p.block = ? AND p.group_key = '' ORDER BY p.sort_order, p.id`
-    )
-    .all(FEATURED) as {
-    service_id: string | null;
-    hotel_amenity_id: number | null;
-    name: string | null;
-    display_name: string | null;
-    is_active: number | null;
-    amenity_name: string | null;
-  }[];
-  return rows.map((row) =>
-    row.service_id !== null
-      ? {
-          key: featuredKey(row),
-          kind: "service" as const,
-          refId: row.service_id,
-          title: row.display_name ?? row.name ?? row.service_id,
-          isActive: Boolean(row.is_active),
-        }
-      : {
-          key: featuredKey(row),
-          kind: "amenity" as const,
-          refId: String(row.hotel_amenity_id),
-          title: row.amenity_name ?? "",
-          isActive: null,
-        }
-  );
-}
+export type KeyCompositionResult =
+  | { ok: true }
+  /** Состав блока изменился с момента открытия страницы (другая вкладка, правка услуги) */
+  | { ok: false; error: "stale" }
+  | { ok: false; error: "key_count_invalid"; count: number }
+  | { ok: false; error: "duplicate"; id: string }
+  | { ok: false; error: "not_found"; id: string }
+  | { ok: false; error: "key_teaser_required" | "key_teaser_too_long" | "key_image_required"; id: string };
 
 /**
- * Порядок «Ключевых услуг» целиком — общий у услуг и возможностей отеля (решение этапа 9:
- * возможности можно двигать, но не править). Состав изменился — отказ.
+ * Состав и порядок блока «Ключевые услуги» целиком — канонический способ его менять (шаг C4).
+ * Одна транзакция BEGIN IMMEDIATE: проверить, что состав не менялся с открытия страницы
+ * (`expected` — показанные ключевые по порядку, как их видел владелец), что услуги есть и не
+ * повторяются, что их 0 или 2–4 и у каждой есть текст карточки (не длиннее 300) и фото; затем скрыть убранные
+ * (они остаются ключевыми со всеми данными — «убрать из блока» не значит сменить представление),
+ * показать выбранные ключевыми и записать места 0..N−1 по порядку. Любой отказ не пишет ничего.
+ * Заявку (is_active, цена, порядок в форме) не трогает. Обычная или расширенная, выбранная в блок,
+ * становится ключевой; её категория, факты, фото и подробности остаются как были.
  */
-export function reorderFeatured(keys: string[]): "ok" | "stale" {
+export function setKeyComposition(ids: string[], expected: string[]): KeyCompositionResult {
   return db
-    .transaction(() => {
-      const rows = db
-        .prepare("SELECT id, service_id, hotel_amenity_id FROM showcase_placements WHERE block = ? AND group_key = ''")
-        .all(FEATURED) as { id: number; service_id: string | null; hotel_amenity_id: number | null }[];
-      const byKey = new Map(rows.map((row) => [featuredKey(row), row.id]));
-      const same = keys.length === rows.length && new Set(keys).size === keys.length && keys.every((key) => byKey.has(key));
-      if (!same) return "stale" as const;
-      const update = db.prepare("UPDATE showcase_placements SET sort_order = ? WHERE id = ?");
-      keys.forEach((key, index) => update.run(index, byKey.get(key)!));
-      return "ok" as const;
+    .transaction((): KeyCompositionResult => {
+      const current = listShownKeyIds();
+      if (JSON.stringify(current) !== JSON.stringify(expected)) return { ok: false, error: "stale" };
+
+      const seen = new Set<string>();
+      for (const id of ids) {
+        if (seen.has(id)) return { ok: false, error: "duplicate", id };
+        seen.add(id);
+      }
+      if (!keyCountAllowed(ids.length)) return { ok: false, error: "key_count_invalid", count: ids.length };
+      for (const id of ids) {
+        const row = db.prepare("SELECT detail_description FROM services WHERE id = ?").get(id) as { detail_description: string | null } | undefined;
+        if (!row) return { ok: false, error: "not_found", id };
+        if (!row.detail_description?.trim()) return { ok: false, error: "key_teaser_required", id };
+        if (keyTeaserTooLong(row.detail_description)) return { ok: false, error: "key_teaser_too_long", id };
+        if (!db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id)) return { ok: false, error: "key_image_required", id };
+      }
+
+      const hide = db.prepare("UPDATE services SET public_visible = 0, updated_at = datetime('now') WHERE id = ?");
+      for (const id of current) if (!seen.has(id)) hide.run(id);
+      const show = db.prepare(
+        `UPDATE services SET public_visible = 1, representation = 'key', key_sort_order = ?, updated_at = datetime('now')
+         WHERE id = ? AND (public_visible IS NOT 1 OR representation IS NOT 'key' OR key_sort_order IS NOT ?)`
+      );
+      ids.forEach((id, index) => show.run(index, id, index));
+      return { ok: true };
     })
     .immediate();
 }

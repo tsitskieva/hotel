@@ -37,6 +37,8 @@ export type ServicePublicProblem =
   | "public_category_required"
   /** Ключевая на сайте без текста карточки */
   | "key_teaser_required"
+  /** Ключевая на сайте с текстом карточки длиннее SERVICE_PUBLIC_LIMITS.keyTeaserMax */
+  | "key_teaser_too_long"
   /** Ключевая на сайте без фото */
   | "key_image_required"
   /** Подробности включены без текста */
@@ -54,9 +56,15 @@ export function servicePublicProblems(state: ServicePublicState, card: { teaser:
   if (state.representation === "ordinary" && state.category === null) problems.push("public_category_required");
   if (state.representation === "key") {
     if (!card.teaser?.trim()) problems.push("key_teaser_required");
+    else if (keyTeaserTooLong(card.teaser)) problems.push("key_teaser_too_long");
     if (!card.hasImage) problems.push("key_image_required");
   }
   return problems;
+}
+
+/** Текст карточки длиннее, чем можно показать ключевой (длина — как у поля в браузере, после обрезки краёв) */
+export function keyTeaserTooLong(teaser: string | null | undefined): boolean {
+  return (teaser?.trim().length ?? 0) > SERVICE_PUBLIC_LIMITS.keyTeaserMax;
 }
 
 /** Допустимое число показанных ключевых: 0 или от keyMin до keyMax */

@@ -15,6 +15,29 @@ export const IN_DEVELOPER_BLOCKS_TEXT =
 /** Состав блока «Ключевые услуги» — одна фраза для отказа и подсказки редактора */
 export const KEY_COMPOSITION_TEXT = `В блоке «Ключевые услуги» на сайте может быть 0 или от ${SERVICE_PUBLIC_LIMITS.keyMin} до ${SERVICE_PUBLIC_LIMITS.keyMax} услуг.`;
 
+/** Отказ записи состава «Ключевых услуг» словами владельца; `title` — заголовок услуги по id */
+export function keyCompositionErrorText(data: Record<string, unknown>, title: (id: string) => string): string {
+  const name = typeof data.id === "string" ? `«${title(data.id)}»` : "";
+  switch (data.error) {
+    case "stale":
+      return "Состав блока изменили в другой вкладке или на странице услуги. Обновите страницу и выберите состав заново.";
+    case "key_count_invalid":
+      return `${KEY_COMPOSITION_TEXT} Сейчас выбрано: ${String(data.count)}.`;
+    case "duplicate":
+      return `Услуга ${name} выбрана дважды.`;
+    case "not_found":
+      return `Услуги ${name} больше нет — обновите страницу.`;
+    case "key_teaser_required":
+      return `У ${name} нет текста карточки — заполните его на странице услуги.`;
+    case "key_teaser_too_long":
+      return `У ${name} текст карточки длиннее ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов — сократите его на странице услуги.`;
+    case "key_image_required":
+      return `У ${name} нет фото — ключевой услуге оно нужно.`;
+    default:
+      return "Не удалось сохранить состав. Попробуйте ещё раз.";
+  }
+}
+
 /** Отказ записи фактов словами владельца */
 function factsErrorText(problem: { code?: string; key?: ServiceFactKey } | undefined): string {
   const label = problem?.key ? `«${serviceFactType(problem.key).label}»` : "";
@@ -45,12 +68,14 @@ export function serviceErrorText(data: Record<string, unknown>): string {
       return "Обычную услугу на сайте нужно отнести к категории — выберите её.";
     case "key_teaser_required":
       return "Ключевой услуге нужен текст карточки — заполните его или не показывайте услугу на сайте.";
+    case "key_teaser_too_long":
+      return `Текст ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов. Сократите его или не показывайте услугу ключевой.`;
     case "key_image_required":
       return "Ключевой услуге нужно фото, а у этой услуги его нет. Загрузка фото появится позже; пока выберите другое представление или не показывайте услугу на сайте.";
     case "popup_description_required":
       return "Чтобы показывать подробности, заполните их текст — или выключите подробности.";
     case "key_count_invalid":
-      return `${KEY_COMPOSITION_TEXT} После этого сохранения их стало бы ${String(data.count)}. Состав блока целиком меняется отдельным инструментом (появится на следующем шаге); по одной услуге его так изменить нельзя.`;
+      return `${KEY_COMPOSITION_TEXT} После этого сохранения их стало бы ${String(data.count)}. Состав блока целиком меняется в разделе «Ключевые услуги» на странице «Услуги»: там можно выбрать сразу несколько услуг.`;
     case "expanded_limit":
       return `Расширенных услуг на сайте может быть не больше ${SERVICE_PUBLIC_LIMITS.expandedMax}. Скройте одну из них или выберите другое представление.`;
     case "facts_invalid":

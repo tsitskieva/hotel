@@ -787,22 +787,35 @@ async function serviceDeletion(): Promise<void> {
   console.log(`  ${mirrorOk ? "PASS" : "FAIL"}  ${mirrorName}: заявка ${booked.status}, удаление ${refused.status}`);
 }
 
-/** Новая услуга без конфига через настоящие ручки: форма заявки и карточка на /services; без входа — 401 */
+/**
+ * Новая услуга без конфига через настоящие ручки: форма заявки и ключевая карточка на /services
+ * (состав блока — ручкой key-composition, шаг C4); без входа — 401
+ */
 async function newServicePages(): Promise<void> {
   const name = "Новая услуга без конфига";
   const title = "Проверка гонки: поздний выезд";
   const id = await bookableService(title);
   const text = "Освободим номер позже — по предварительной договорённости.";
-  const shown = await request("PATCH", `/api/admin/services/${id}`, {
-    featured: true,
+  const texts = await request("PATCH", `/api/admin/services/${id}`, {
     showcase: { displayName: "Поздний выезд для проверки", detailDescription: text, cardStatus: "on_request" },
+  });
+  // Фото — фикстурой в копии базы: загрузки фото ещё нет, а ключевой без фото нельзя
+  db.prepare("INSERT OR IGNORE INTO service_media (service_id, media_id, sort_order) VALUES (?, (SELECT id FROM media ORDER BY id LIMIT 1), 0)").run(id);
+  const current = (
+    db.prepare("SELECT id FROM services WHERE public_visible = 1 AND representation = 'key' ORDER BY key_sort_order, id").all() as { id: string }[]
+  ).map((r) => r.id);
+  const shown = await request("PUT", "/api/admin/services/key-composition", {
+    // Первые три нынешние и новая (при 0–1 нынешних состав из одной-двух — тогда отказ виден в отчёте)
+    ids: [...current.slice(0, 3), id],
+    expected: current,
   });
   const noText = await request("PATCH", `/api/admin/services/${id}`, { showcase: { detailDescription: null } });
   const services = await page("/services");
   const home = await page("/");
   const problems: string[] = [];
-  if (shown.status !== 200) problems.push(`показ ${shown.status} ${JSON.stringify(shown.json)}`);
-  if (noText.status !== 400 || noText.json.error !== "showcase_incomplete") problems.push(`очистка текста: ${noText.status} ${JSON.stringify(noText.json)}`);
+  if (texts.status !== 200) problems.push(`тексты ${texts.status} ${JSON.stringify(texts.json)}`);
+  if (shown.status !== 200) problems.push(`состав блока ${shown.status} ${JSON.stringify(shown.json)}`);
+  if (noText.status !== 400 || noText.json.error !== "key_teaser_required") problems.push(`очистка текста: ${noText.status} ${JSON.stringify(noText.json)}`);
   if (services.status !== 200 || !services.html.includes("Поздний выезд для проверки") || !services.html.includes(text)) {
     problems.push(`/services ${services.status}: карточки нет`);
   }
@@ -818,7 +831,7 @@ async function newServicePages(): Promise<void> {
       ["PATCH", `/api/admin/services/${id}`, { isActive: false }],
       ["DELETE", `/api/admin/services/${id}`, undefined],
       ["PUT", "/api/admin/services/order", { ids: [] }],
-      ["PUT", "/api/admin/services/featured-order", { keys: [] }],
+      ["PUT", "/api/admin/services/key-composition", { ids: [], expected: [] }],
     ] as const) {
       const r = await request(method, url, body);
       if (r.status !== 401) problems.push(`${method} ${url} без входа — ${r.status}`);

@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { ServicesAmenitiesTabs } from "@/components/admin/ServicesAmenitiesTabs";
 import { ServiceList } from "@/components/admin/services/ServiceList";
 import { requireSession } from "@/lib/auth/requireSession";
-import { listServicesForAdmin, publishedCounts } from "@/lib/db/services";
+import { listServicesForAdmin, listShownKeyIds, publishedCounts } from "@/lib/db/services";
+import { keyTeaserTooLong } from "@/lib/servicePublicRules";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Услуги" };
@@ -14,7 +15,19 @@ export default async function AdminServicesPage() {
     redirect("/admin/login");
   }
 
-  const services = listServicesForAdmin().map(({ id, name, price, unit, isActive, public: publicState }) => ({
+  const all = listServicesForAdmin();
+  // Для блока «Ключевые услуги»: что нужно карточке и как услуга показана сейчас
+  const keyCandidates = all.map((service) => ({
+    id: service.id,
+    title: service.showcase.displayName?.trim() ? service.showcase.displayName : service.name,
+    name: service.name,
+    visible: service.public.visible,
+    representation: service.public.representation,
+    hasImage: service.images.length > 0,
+    hasTeaser: Boolean(service.showcase.detailDescription?.trim()),
+    teaserTooLong: keyTeaserTooLong(service.showcase.detailDescription),
+  }));
+  const services = all.map(({ id, name, price, unit, isActive, public: publicState }) => ({
     id,
     name,
     price,
@@ -35,7 +48,7 @@ export default async function AdminServicesPage() {
         </p>
       </div>
 
-      <ServiceList services={services} counts={publishedCounts()} />
+      <ServiceList services={services} counts={publishedCounts()} keyCandidates={keyCandidates} shownKeys={listShownKeyIds()} />
     </div>
   );
 }

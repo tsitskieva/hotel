@@ -240,19 +240,58 @@ function expectedCards(dbPath: string, cards: FeaturedService[] = CARDS): ShownC
   });
 }
 
-/** Что показывает страница «Услуги» сейчас — тем же кодом, что у сайта */
+/**
+ * Прежний блок «Ключевые услуги», каким его записал переход этапа 9: строки services_featured по
+ * порядку, услуга — колонки витрины и первое фото с подписью на связи, возможность отеля — её строка
+ * и фото с подписью файла; цена — у предлагаемой услуги. С шага C4 сайт этот блок не читает (ключевые
+ * — из единой модели, lib/showcase.ts), а данные этапа 9 остаются источником переноса C2 — их и
+ * сверяет эта проверка. Чтение повторяет прежний код сайта.
+ */
 function shownCards(dbPath: string): ShownCard[] {
-  const cards = call<{ card: FeaturedService; price: { price: number; unit: string } | null }[]>(dbPath, "showcase.getFeaturedCards()");
-  return cards.map(({ card, price }) => ({
-    title: card.title,
-    description: card.description,
-    image: card.image ? { src: card.image.src, alt: card.image.alt } : null,
-    status: card.status ?? null,
-    schedule: card.schedule ?? null,
-    details: card.details ?? [],
-    note: card.note ?? null,
-    price,
-  }));
+  return withDb(dbPath, (db) => {
+    const rows = db
+      .prepare("SELECT service_id, hotel_amenity_id FROM showcase_placements WHERE block = 'services_featured' AND group_key = '' ORDER BY sort_order, id")
+      .all() as { service_id: string | null; hotel_amenity_id: number | null }[];
+    return rows.flatMap((row): ShownCard[] => {
+      if (row.service_id !== null) {
+        const s = db.prepare("SELECT * FROM services WHERE id = ?").get(row.service_id) as Record<string, unknown> | undefined;
+        if (!s || !String(s.detail_description ?? "").trim()) return [];
+        const title = String(s.display_name ?? "").trim() ? String(s.display_name) : String(s.name);
+        const cover = db
+          .prepare("SELECT m.path, l.alt FROM service_media l JOIN media m ON m.id = l.media_id WHERE l.service_id = ? ORDER BY l.sort_order, l.media_id LIMIT 1")
+          .get(row.service_id) as { path: string; alt: string | null } | undefined;
+        return [
+          {
+            title,
+            description: String(s.detail_description),
+            image: cover ? { src: cover.path, alt: cover.alt?.trim() ? cover.alt : title } : null,
+            status: (s.card_status as string | null) ?? null,
+            schedule: (s.schedule as string | null) ?? null,
+            details: JSON.parse(String(s.details)) as string[],
+            note: (s.note as string | null) ?? null,
+            price: s.is_active ? { price: Number(s.price), unit: String(s.unit) } : null,
+          },
+        ];
+      }
+      const h = db
+        .prepare("SELECT h.*, m.path, m.alt AS media_alt FROM hotel_amenities h LEFT JOIN media m ON m.id = h.media_id WHERE h.id = ?")
+        .get(row.hotel_amenity_id) as Record<string, unknown> | undefined;
+      if (!h || !String(h.detail_description ?? "").trim()) return [];
+      const title = String(h.name);
+      return [
+        {
+          title,
+          description: String(h.detail_description),
+          image: h.path ? { src: String(h.path), alt: String(h.media_alt ?? "").trim() ? String(h.media_alt) : title } : null,
+          status: (h.card_status as string | null) ?? null,
+          schedule: (h.schedule as string | null) ?? null,
+          details: JSON.parse(String(h.details)) as string[],
+          note: (h.note as string | null) ?? null,
+          price: null,
+        },
+      ];
+    });
+  });
 }
 
 // ── 1. переход на трёх видах базы ─────────────────────────────────────────────
@@ -399,7 +438,9 @@ function checkMarker(switched: string): void {
   check("после метки переход с другим конфигом не меняет ничего", fingerprint(db) === was);
 
   const transfer = CARDS.find((c) => c.serviceId && c.serviceId !== CARDS[0]?.serviceId)?.serviceId ?? CARDS.find((c) => c.serviceId)!.serviceId!;
-  const edit = call<{ ok: boolean }>(db, `services.updateService(${q(transfer)}, { featured: false, showcase: { detailDescription: "Текст владельца" } })`);
+  // Строка прежнего блока снята прямо в базе (прежнего переключателя в админке с шага C4 нет), текст — правкой
+  exec(db, `DELETE FROM showcase_placements WHERE block = 'services_featured' AND service_id = ${q(transfer)}`);
+  const edit = call<{ ok: boolean }>(db, `services.updateService(${q(transfer)}, { showcase: { detailDescription: "Текст владельца" } })`);
   exec(db, "UPDATE service_media SET alt = 'Подпись владельца'");
   const run = init(db);
   const after = withDb(db, (x) => ({
@@ -415,7 +456,7 @@ function checkMarker(switched: string): void {
 
   const empty = copy(switched, "marker-empty");
   exec(empty, "DELETE FROM showcase_placements WHERE block = 'services_featured'");
-  check("сайт не читает витрину из конфига: строк блока нет — карточек нет", shownCards(empty).length === 0);
+  check("переход не читает витрину из конфига после метки: строк блока нет — их нет", shownCards(empty).length === 0);
   init(empty);
   check("и повторное открытие их не возвращает", shownCards(empty).length === 0);
 }
@@ -428,7 +469,7 @@ interface AdminService {
   id: string;
   name: string;
   isActive: boolean;
-  featured: boolean;
+  public: { visible: boolean; representation: string | null };
   usedInBookings: boolean;
   inDeveloperBlocks: boolean;
   showcase: { displayName: string | null; detailDescription: string | null; details: string[] };
@@ -438,16 +479,15 @@ interface AdminService {
 function checkEditor(switched: string): void {
   console.log("\n6. Редактор:");
   const db = copy(switched, "editor");
-  const featuredKeys = () => call<{ key: string; kind: string }[]>(db, "services.listFeaturedForAdmin()");
   const admin = (id: string) => call<AdminService | null>(db, `services.getServiceForAdmin(${q(id)})`);
-  const shownTitles = () => shownCards(db).map((c) => c.title);
+  const keyCards = () => call<{ id: string; title: string; facts: { key: string }[] }[]>(db, "showcase.getKeyServiceCards()");
   const bookable = () => call<string[]>(db, "services.listActiveServices().map((s) => s.id)");
 
   const created = call<{ id: string; isActive: boolean }>(db, `services.createService({ name: "Поздний выезд", description: "", price: 1500, unit: "once" })`);
   const fresh = admin(created.id)!;
   check(
-    "новая услуга — не предлагается и без карточки, в конце порядка формы",
-    !fresh.isActive && !fresh.featured && !bookable().includes(created.id) &&
+    "новая услуга — не предлагается и не показывается на сайте, в конце порядка формы",
+    !fresh.isActive && !fresh.public.visible && fresh.public.representation === null && !bookable().includes(created.id) &&
       call<string[]>(db, "services.listServices().map((s) => s.id)").at(-1) === created.id
   );
   const quoteNew = call<{ ok: boolean; error?: string }>(
@@ -456,31 +496,14 @@ function checkEditor(switched: string): void {
   );
   check("заявка с невключённой услугой — service_inactive", !quoteNew.ok && quoteNew.error === "service_inactive", JSON.stringify(quoteNew));
 
-  const was = fingerprint(db);
-  const refused = call<Patch>(db, `services.updateService(${q(created.id)}, { featured: true, name: "Не должно записаться", isActive: true })`);
-  check("показ без текста карточки — отказ showcase_incomplete, не записано ничего (и остальные поля той же правки)", !refused.ok && refused.error === "showcase_incomplete" && fingerprint(db) === was);
-
-  const shown = call<Patch>(db, `services.updateService(${q(created.id)}, { featured: true, showcase: { detailDescription: "Освободим номер позже — по запросу." } })`);
-  check(
-    "текст и показ — карточка в конце блока, без цены (услуга не предлагается), без фото",
-    shown.ok && featuredKeys().at(-1)?.key === `service:${created.id}` &&
-      isDeepStrictEqual(shownCards(db).at(-1), {
-        title: "Поздний выезд", description: "Освободим номер позже — по запросу.", image: null, status: null, schedule: null, details: [], note: null, price: null,
-      }),
-    JSON.stringify(shownCards(db).at(-1))
+  const offered = call<Patch>(
+    db,
+    `services.updateService(${q(created.id)}, { isActive: true, showcase: { displayName: "Выезд до 18:00", detailDescription: "Освободим номер позже — по запросу." } })`
   );
-  const cleared = call<Patch>(db, `services.updateService(${q(created.id)}, { showcase: { detailDescription: null } })`);
-  check("очистить текст показываемой карточки — отказ", !cleared.ok && cleared.error === "showcase_incomplete");
-
-  const offered = call<Patch>(db, `services.updateService(${q(created.id)}, { isActive: true, showcase: { displayName: "Выезд до 18:00" } })`);
   check(
-    "«предлагать» и «показывать» независимы: включённая — в форме заявки, карточка с ценой и заголовком карточки",
-    offered.ok && bookable().includes(created.id) && shownCards(db).at(-1)?.price?.price === 1500 && shownTitles().at(-1) === "Выезд до 18:00"
-  );
-  const hidden = call<Patch>(db, `services.updateService(${q(created.id)}, { featured: false })`);
-  check(
-    "скрыть карточку: с сайта ушла, тексты сохранены, в форме заявки осталась",
-    hidden.ok && !shownTitles().includes("Выезд до 18:00") && admin(created.id)!.showcase.detailDescription === "Освободим номер позже — по запросу." && bookable().includes(created.id)
+    "«предлагать» и «показывать» независимы: предлагаемая в заявке, на сайте её нет, тексты сохранены",
+    offered.ok && bookable().includes(created.id) && !keyCards().some((c) => c.id === created.id) &&
+      admin(created.id)!.showcase.detailDescription === "Освободим номер позже — по запросу."
   );
   const withdrawn = CARDS.find((c) => c.serviceId)!.serviceId!;
   // Шаг C3: у ключевой из переноса есть «Стоимость» из цены заявки — снять с заявки молча нельзя
@@ -497,8 +520,11 @@ function checkEditor(switched: string): void {
   );
   const withoutPrice = JSON.stringify(admin(withdrawn)!.facts.filter((f) => f.key !== "price"));
   call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: false, facts: ${withoutPrice} })`);
-  const withdrawnCard = shownCards(db).find((c) => c.title === CARDS.find((x) => x.serviceId === withdrawn)!.title);
-  check("снятая с предложения услуга — карточка на месте, без цены", withdrawnCard !== undefined && withdrawnCard.price === null && !bookable().includes(withdrawn));
+  const withdrawnCard = keyCards().find((c) => c.id === withdrawn);
+  check(
+    "снятая с предложения ключевая — карточка на сайте на месте, «Стоимости» нет (её убрали)",
+    withdrawnCard !== undefined && !withdrawnCard.facts.some((f) => f.key === "price") && !bookable().includes(withdrawn)
+  );
   call<Patch>(db, `services.updateService(${q(withdrawn)}, { isActive: true })`);
 
   // Порядки. Шаг C3: в «Порядке в форме заявки» только предлагаемые услуги
@@ -525,24 +551,18 @@ function checkEditor(switched: string): void {
     "порядок формы: непредлагаемая услуга в списке — stale",
     call<string>(db, `services.reorderServices(${JSON.stringify([...reversed, "svc_amenity_elevator"])})`) === "stale"
   );
-  const keys = featuredKeys().map((k) => k.key);
-  const moved = [...keys.slice(1), keys[0]!];
-  check(
-    "порядок «Ключевых услуг» общий у услуг и возможностей: первая карточка (и возможность) уходит в конец",
-    call<string>(db, `services.reorderFeatured(${JSON.stringify(moved)})`) === "ok" && isDeepStrictEqual(featuredKeys().map((k) => k.key), moved) &&
-      shownTitles()[shownTitles().length - 1] === CARDS[0]!.title
-  );
-  check("порядок блока: устаревший состав — stale", call<string>(db, `services.reorderFeatured(${JSON.stringify(moved.slice(1))})`) === "stale");
-  check("возможность отеля в блоке — только переставить: правки возможностей в админке услуг нет", featuredKeys().some((k) => k.kind === "amenity"));
+  // Состав и порядок «Ключевых услуг» — npm run check:key-services (шаг C4)
 
   console.log("\n7. Удаление:");
   const linksOf = (id: string) => scalar<number>(db, `SELECT COUNT(*) FROM service_media WHERE service_id = ${q(id)}`);
-  call<Patch>(db, `services.updateService(${q(created.id)}, { featured: true })`);
+  // Строка прежнего блока (данные этапа 9 остаются в базе) — удаление услуги снимает и её
+  exec(db, `INSERT INTO showcase_placements (block, group_key, service_id, sort_order) VALUES ('services_featured', '', ${q(created.id)}, 99)`);
   const mediaBefore = scalar<number>(db, "SELECT COUNT(*) FROM media");
   check(
-    "никогда не использованная — удаляется вместе с карточкой, строки media остаются",
+    "никогда не использованная — удаляется вместе со строками размещения, строки media остаются",
     call<string>(db, `services.deleteService(${q(created.id)})`) === "ok" && admin(created.id) === null &&
-      !featuredKeys().some((k) => k.key === `service:${created.id}`) && scalar<number>(db, "SELECT COUNT(*) FROM media") === mediaBefore
+      scalar<number>(db, `SELECT COUNT(*) FROM showcase_placements WHERE service_id = ${q(created.id)}`) === 0 &&
+      scalar<number>(db, "SELECT COUNT(*) FROM media") === mediaBefore
   );
   const deletedQuote = call<{ ok: boolean; error?: string }>(
     db,

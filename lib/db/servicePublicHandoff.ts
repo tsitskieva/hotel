@@ -7,6 +7,7 @@ import { showcaseSwitched } from "@/lib/db/serviceShowcaseHandoff";
 import { isServiceCategoryKey, type ServiceCategoryKey } from "@/lib/serviceCategories";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_VALUE_MAX, isServiceFactKey, type ServiceFactKey } from "@/lib/serviceFacts";
 import { CARD_STATUSES, SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
+import { keyTeaserTooLong } from "@/lib/servicePublicRules";
 
 /**
  * Перенос публичного содержимого услуг в единую модель (задача «Страница услуг», шаг C2).
@@ -204,6 +205,7 @@ function plan(database: Database.Database, sources: ContentSources, map: Service
       ? amenity.media_id !== null
       : database.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(serviceId) !== undefined;
     if (!teaser?.trim()) reasons.push(`ключевая «${serviceId}» без текста карточки`);
+    else if (keyTeaserTooLong(teaser)) reasons.push(`ключевая «${serviceId}»: текст карточки длиннее ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов — сократить решает владелец`);
     if (!hasImage) reasons.push(`ключевая «${serviceId}» без фото — ключевой нужно фото`);
     publicOf.set(serviceId, { representation: "key", keySortOrder: index, category: null, categorySortOrder: null });
   });

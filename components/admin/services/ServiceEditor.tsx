@@ -51,8 +51,6 @@ export interface EditableService {
   showcase: ServiceShowcaseFields;
   public: ServicePublicState;
   facts: ServiceFactChoice[];
-  /** Стоит в прежнем блоке «Ключевые услуги», который сайт читает до шага C4 */
-  featured: boolean;
   images: { path: string; alt: string | null }[];
   usedInBookings: boolean;
   inDeveloperBlocks: boolean;
@@ -120,7 +118,7 @@ function representationHint(representation: ServiceRepresentation | "", keyCount
     case "ordinary":
       return "Строка в списке «Ещё для вашего комфорта» — в выбранной категории.";
     case "key":
-      return `Крупная карточка с фото в блоке «Ключевые услуги». ${KEY_COMPOSITION_TEXT} Сейчас показано: ${keyCount}.`;
+      return `Крупная карточка с фото в блоке «Ключевые услуги». ${KEY_COMPOSITION_TEXT} Сейчас показано: ${keyCount}. Состав и порядок блока — в разделе «Ключевые услуги» на странице «Услуги».`;
     case "expanded":
       return `Отдельный крупный блок на странице. Его оформление появится позже — пока такая услуга на сайте не видна. Показанных расширенных может быть до ${SERVICE_PUBLIC_LIMITS.expandedMax}.`;
     default:
@@ -237,8 +235,10 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
   const shownKey = next.visible && next.representation === "key";
   if (next.visible && next.representation === null) problems.representation = "Выберите представление, чтобы показывать услугу на сайте";
   if (next.visible && next.representation === "ordinary" && next.category === null) problems.category = "Выберите категорию для обычной услуги";
-  if ((service.featured || shownKey) && showcaseText.detailDescription === null) {
-    problems.detailDescription = shownKey ? "Нужен ключевой услуге на сайте" : "Нужен, пока карточка стоит в прежнем блоке «Ключевые услуги»";
+  const teaserLength = showcaseText.detailDescription?.length ?? 0;
+  if (shownKey && showcaseText.detailDescription === null) problems.detailDescription = "Нужен ключевой услуге на сайте";
+  else if (shownKey && teaserLength > SERVICE_PUBLIC_LIMITS.keyTeaserMax) {
+    problems.detailDescription = `Для ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов, сейчас ${teaserLength}. Сократите текст.`;
   }
   if (shownKey && !cover) problems.image = "Ключевой услуге нужно фото. Загрузка фото появится позже — пока выберите другое представление или не показывайте услугу.";
   if (next.popupEnabled && next.popupDescription === null) problems.popupDescription = "Нужен, пока подробности включены";
@@ -246,7 +246,7 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
   const wasExpanded = service.public.visible && service.public.representation === "expanded";
   const shownExpanded = next.visible && next.representation === "expanded";
   if (wasKey !== shownKey && !keyCountAllowed(counts.key + (shownKey ? 1 : -1))) {
-    problems.composition = `${KEY_COMPOSITION_TEXT} После сохранения их стало бы ${counts.key + (shownKey ? 1 : -1)}. Состав блока целиком меняется отдельным инструментом — он появится на следующем шаге.`;
+    problems.composition = `${KEY_COMPOSITION_TEXT} После сохранения их стало бы ${counts.key + (shownKey ? 1 : -1)}. Состав блока целиком меняется в разделе «Ключевые услуги» на странице «Услуги».`;
   }
   if (!wasExpanded && shownExpanded && counts.expanded + 1 > SERVICE_PUBLIC_LIMITS.expandedMax) {
     problems.composition = `Расширенных услуг на сайте может быть не больше ${SERVICE_PUBLIC_LIMITS.expandedMax} — сейчас их уже ${counts.expanded}.`;
@@ -327,7 +327,7 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
   const compositionAtToggle = problems.composition !== undefined && values.representation === (service.public.representation ?? "");
   const teaserHint =
     next.representation === "key"
-      ? "Короткий текст ключевой карточки. Нужен, чтобы показывать её на сайте."
+      ? `Короткий текст ключевой карточки, до ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов: сейчас ${teaserLength}. Нужен, чтобы показывать её на сайте.`
       : next.representation === "ordinary"
         ? "У обычной услуги в списке на сайте не показывается — пригодится, если сменить представление."
         : "Короткий текст карточки. Ключевой услуге он обязателен.";
@@ -452,8 +452,8 @@ export function ServiceEditor({ service, counts }: { service: EditableService; c
             intro="Как услуга показана на странице «Услуги». Не зависит от заявки: услугу можно показывать, не предлагая в заявке, и наоборот."
           >
             <p role="note" className="rounded-xl bg-black/5 px-4 py-3 text-sm max-w-3xl">
-              Страница «Услуги» пока показывается в прежнем виде: эти настройки сохраняются и появятся на сайте после её обновления.
-              {service.featured && " Заголовок, текст карточки и статус этой услуги уже видны на сайте — в прежнем блоке «Ключевые услуги»."}
+              Ключевые услуги показываются на сайте по этим настройкам. Список «Ещё для вашего комфорта» пока показывается в
+              прежнем виде: обычные услуги и их категории появятся в нём позже, настройки сохраняются.
             </p>
             <Toggle
               id="field-visible"

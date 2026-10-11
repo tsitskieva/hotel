@@ -67,7 +67,17 @@ export const SERVICE_POPUP_ACTION_LABELS: Record<ServicePopupAction, string> = {
  * Сколько показанных на сайте услуг может быть у представления: ключевых 0 или от keyMin до keyMax,
  * расширенных до expandedMax. Скрытая с сайта услуга лимит не занимает
  */
-export const SERVICE_PUBLIC_LIMITS = { keyMin: 2, keyMax: 4, expandedMax: 3 } as const;
+export const SERVICE_PUBLIC_LIMITS = {
+  keyMin: 2,
+  keyMax: 4,
+  expandedMax: 3,
+  /**
+   * Текст показанной ключевой карточки — не длиннее (решение владельца, шаг C4): карточка краткая.
+   * Само поле хранит до SERVICE_LIMITS.detailDescription: скрытая или не ключевая услуга длинный текст
+   * не теряет, но показать её ключевой, пока текст длиннее, нельзя
+   */
+  keyTeaserMax: 300,
+} as const;
 
 /** Витрина услуги — карточка на странице «Услуги». Пустое поле — null */
 export interface ServiceShowcaseFields {

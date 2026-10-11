@@ -107,8 +107,7 @@ function scenarios() {
   const fifth = update(laundry, { public: { representation: "key" } });
   check("пятая показанная ключевая — отказ", !fifth.ok && fifth.error === "key_count_invalid" && fifth.count === 5, fifth);
   const hiddenKey = update(laundry, { public: { visible: false, representation: "key" } });
-  check("скрытая ключевая сохраняется и не занимает место", hiddenKey.ok && publishedCounts().key === 4 && raw(laundry).key_sort_order !== null);
-  const laundryKeyOrder = raw(laundry).key_sort_order;
+  check("скрытая ключевая сохраняется и не занимает место", hiddenKey.ok && publishedCounts().key === 4 && raw(laundry).representation === "key");
   const edited = update(laundry, { showcase: { detailDescription: "Новый текст скрытой ключевой" } });
   check("правка скрытой ключевой при 4 показанных — можно", edited.ok);
   check("скрыть одну из 4 — можно (3)", update("svc_amenity_support", { public: { visible: false } }).ok && publishedCounts().key === 3);
@@ -117,7 +116,9 @@ function scenarios() {
   check("оставить одну — отказ, ничего не записано", !one.ok && one.error === "key_count_invalid" && one.count === 1 && raw("transfer").public_visible === 1, one);
   check("вернуть до 3 — можно", update("svc_amenity_parking", { public: { visible: true } }).ok && publishedCounts().key === 3);
   check("до 4 — можно", update(laundry, { public: { visible: true } }).ok && publishedCounts().key === 4);
-  check("скрытая ключевая вернулась на своё место", raw(laundry).key_sort_order === laundryKeyOrder);
+  // Шаг C4: места показанных — 0..N−1; показанная по одной встаёт в конец блока
+  const shownOrders = (db.prepare("SELECT key_sort_order AS o FROM services WHERE public_visible = 1 AND representation = 'key' ORDER BY o").all() as { o: number }[]).map((r) => r.o);
+  check("показанная по одной — в конце блока, места показанных 0..N−1", raw(laundry).key_sort_order === 3 && JSON.stringify(shownOrders) === "[0,1,2,3]", shownOrders);
   // 0 — допустимый состав: его ставит инструмент блока (C4); здесь — фикстурой, с возвратом того же состава
   const shownKeys = (db.prepare("SELECT id FROM services WHERE public_visible = 1 AND representation = 'key'").all() as { id: string }[]).map((r) => r.id);
   db.prepare("UPDATE services SET public_visible = 0 WHERE representation = 'key'").run();

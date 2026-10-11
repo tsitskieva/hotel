@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatServiceCost, formatServicePrice } from "@/components/booking/formatting";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
-import { KEY_COMPOSITION_TEXT, ServiceBadges, serviceErrorText } from "@/components/admin/services/serviceAdmin";
+import { KeyCompositionEditor, type KeyCandidate } from "@/components/admin/services/KeyCompositionEditor";
+import { ServiceBadges, serviceErrorText } from "@/components/admin/services/serviceAdmin";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { SERVICE_LIMITS, SERVICE_UNITS, UNIT_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
 import type { ServiceUnit } from "@/types";
@@ -23,11 +24,23 @@ export interface ServiceListItem {
  * «Услуги» (шаг C3): все услуги с обоими контекстами — в заявке и на сайте — и отдельно порядок
  * в форме заявки, только для предлагаемых. Правка самой услуги — на её странице.
  */
-export function ServiceList({ services, counts }: { services: ServiceListItem[]; counts: { key: number; expanded: number } }) {
+export function ServiceList({
+  services,
+  counts,
+  keyCandidates,
+  shownKeys,
+}: {
+  services: ServiceListItem[];
+  counts: { key: number; expanded: number };
+  keyCandidates: KeyCandidate[];
+  shownKeys: string[];
+}) {
   const offered = services.filter((service) => service.isActive);
   return (
     <div className="flex flex-col gap-8">
       <AddService />
+
+      <KeyCompositionEditor candidates={keyCandidates} shown={shownKeys} />
 
       <section className="flex flex-col gap-3" aria-labelledby="services-all-heading">
         <div>
@@ -36,7 +49,7 @@ export function ServiceList({ services, counts }: { services: ServiceListItem[];
           </h2>
           <p className="text-sm opacity-60 max-w-3xl">
             Предлагается ли услуга в форме заявки и как она показана на сайте. Сейчас на сайте ключевых услуг: {counts.key},
-            расширенных: {counts.expanded}. {KEY_COMPOSITION_TEXT}
+            расширенных: {counts.expanded}.
           </p>
         </div>
         {services.length === 0 ? (

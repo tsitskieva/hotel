@@ -484,7 +484,6 @@ export const servicePatchSchema = z
     price: servicePrice.optional(),
     unit: serviceUnit.optional(),
     isActive: z.boolean().optional(),
-    featured: z.boolean().optional(),
     showcase: z
       .object({
         displayName: showcaseText(SERVICE_LIMITS.displayName).optional(),
@@ -520,9 +519,16 @@ export const servicePatchSchema = z
 /** Порядок услуг в форме заявки — весь список */
 export const serviceOrderSchema = z.object({ ids: z.array(z.string().min(1).max(64)).max(500) }).strict();
 
-/** Порядок «Ключевых услуг» — весь блок: `service:<id>` или `amenity:<id>` */
-export const featuredOrderSchema = z
-  .object({ keys: z.array(z.string().regex(/^(service:.{1,64}|amenity:\d{1,12})$/)).max(500) })
+/**
+ * Состав блока «Ключевые услуги» целиком (шаг C4): `ids` — новый состав по порядку, `expected` —
+ * показанные ключевые, какими их видел владелец при открытии страницы (защита от устаревшей вкладки).
+ * Число, повтор, существование и данные карточек проверяет запись (lib/db/services.ts)
+ */
+export const keyCompositionSchema = z
+  .object({
+    ids: z.array(z.string().min(1).max(64)).max(50),
+    expected: z.array(z.string().min(1).max(64)).max(50),
+  })
   .strict();
 
 export const loginSchema = z.object({

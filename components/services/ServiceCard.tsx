@@ -3,13 +3,11 @@
 import { motion } from "motion/react";
 import { CoverImage } from "@/components/layout/CoverImage";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
-import { ClockIcon, WalletIcon } from "@/components/services/ServiceIcons";
-import type { FeaturedService } from "@/types";
+import { serviceFactIcons } from "@/components/services/ServiceIcons";
+import type { KeyServiceCard } from "@/lib/showcase";
 
-export interface ServiceCardData extends FeaturedService {
-  /** Строка цены, уже посчитанная на сервере по записи услуги в БД (см. services/page.tsx) */
-  priceLabel?: string;
-}
+/** Карточка ключевой услуги — из lib/showcase.ts (единая модель услуг) */
+export type ServiceCardData = KeyServiceCard;
 
 interface Props {
   service: ServiceCardData;
@@ -41,8 +39,7 @@ function Badge({ label, onPhoto }: { label: string; onPhoto: boolean }) {
  * окажутся горизонтальная и вертикальная карточки рядом.
  */
 export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay = 0 }: Props) {
-  const { image, title, description, schedule, priceLabel, details = [], note } = service;
-  const hasMeta = Boolean(schedule || priceLabel || details.length > 0);
+  const { image, title, description, facts } = service;
 
   return (
     <motion.article
@@ -88,32 +85,21 @@ export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay
           </h3>
           <p className="mt-3 text-base opacity-75 leading-relaxed max-w-[34rem]">{description}</p>
 
-          {hasMeta && (
+          {/* Факты — по порядку владельца; иконка и подпись у типа системные. Стоимость выделена, как раньше цена */}
+          {facts.length > 0 && (
             <ul className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-              {schedule && (
-                <li className="flex items-center gap-2">
-                  <ClockIcon className="w-[18px] h-[18px] shrink-0 text-accent" />
-                  <span className="sr-only">Время работы: </span>
-                  {schedule}
-                </li>
-              )}
-              {priceLabel && (
-                <li className="flex items-center gap-2 font-semibold">
-                  <WalletIcon className="w-[18px] h-[18px] shrink-0 text-accent" />
-                  <span className="sr-only">Стоимость: </span>
-                  {priceLabel}
-                </li>
-              )}
-              {details.map((detail) => (
-                <li key={detail} className="flex items-center gap-2 opacity-80">
-                  <span className="w-1 h-1 rounded-full bg-accent shrink-0" aria-hidden />
-                  {detail}
-                </li>
-              ))}
+              {facts.map((fact) => {
+                const Icon = serviceFactIcons[fact.icon];
+                return (
+                  <li key={fact.key} className={`flex items-center gap-2 min-w-0 ${fact.key === "price" ? "font-semibold" : ""}`}>
+                    <Icon className="w-[18px] h-[18px] shrink-0 text-accent" />
+                    <span className="sr-only">{fact.label}: </span>
+                    <span className="break-words">{fact.value}</span>
+                  </li>
+                );
+              })}
             </ul>
           )}
-
-          {note && <p className="mt-3 text-xs opacity-70 leading-relaxed">{note}</p>}
         </div>
       </div>
     </motion.article>

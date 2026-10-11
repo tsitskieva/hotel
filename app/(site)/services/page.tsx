@@ -3,14 +3,12 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { ContactCta } from "@/components/layout/ContactCta";
-import { formatServicePrice } from "@/components/booking/formatting";
-import { getFeaturedCards } from "@/lib/showcase";
+import { getKeyServiceCards } from "@/lib/showcase";
 import { ServicesHero } from "@/components/services/ServicesHero";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
 import { FeatureTeaser } from "@/components/services/FeatureTeaser";
 import { BookingCta } from "@/components/services/BookingCta";
-import type { ServiceCardData } from "@/components/services/ServiceCard";
 
 const page = siteConfig.servicesPage;
 
@@ -23,21 +21,14 @@ export const metadata: Metadata = {
 };
 
 /**
- * Карточки «Ключевых услуг» — из базы (задача 20, этап 9, lib/showcase.ts). Цена — из той же
- * записи услуги, по которой считают форма бронирования и сервер; у услуги, снятой с предложения,
- * карточка без цены. Заголовок и подпись секции — тексты страницы в конфиге.
- */
-function featuredItems(): ServiceCardData[] {
-  return getFeaturedCards().map(({ card, price }) => (price ? { ...card, priceLabel: formatServicePrice(price) } : card));
-}
-
-/**
  * Продающая страница услуг: сначала сервисы, влияющие на выбор отеля, затем справочник
  * мелочей. Каждая секция опциональна — нет данных, нет секции, соседние смыкаются: вертикальный
  * отступ у каждой секции только сверху, нижний держит обёртка.
  */
 export default function ServicesPage() {
-  const items = page?.featured ? featuredItems() : [];
+  // «Ключевые услуги» — из единой модели услуг (lib/showcase.ts): состав и порядок задаёт владелец,
+  // стоимость — факт карточки из цены заявки. Заголовок и подпись секции — тексты страницы в конфиге
+  const items = page?.featured ? getKeyServiceCards() : [];
   const hasSupportBlocks = Boolean(page?.teaser || page?.help);
 
   return (

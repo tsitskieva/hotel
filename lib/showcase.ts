@@ -1,121 +1,96 @@
+import { formatServiceCost } from "@/components/booking/formatting";
 import { db } from "@/lib/db";
-import type { FeaturedService, ImageAsset, Service, ServiceStatus } from "@/types";
+import { serviceFactType, type ServiceFactIcon, type ServiceFactKey } from "@/lib/serviceFacts";
+import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
+import type { ImageAsset, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
- * «Ключевые услуги» на странице «Услуги» — из базы (задача 20, этап 9). Строки блока
- * showcase_placements по порядку; блок смешанный: услуга (витрина в services, фото в
- * service_media) или возможность отеля (hotel_amenities — до этапа 10 только читается). Конфиг
- * витрины после перехода не читается (lib/db/serviceShowcaseHandoff.ts). Пишет —
- * lib/db/services.ts.
+ * «Ключевые услуги» на странице «Услуги» — из единой модели услуг (задача «Страница услуг», шаг C4):
+ * услуги, показанные на сайте ключевыми (public_visible = 1, representation = 'key'), в порядке
+ * key_sort_order. Заголовок — display_name или название, текст — detail_description, фото — первое
+ * в service_media, статус — card_status, факты — service_facts по порядку. Прежний блок
+ * (showcase_placements, hotel_amenities, колонки schedule / details / note) сайт не читает.
+ * Состав и порядок пишет lib/db/services.ts (setKeyComposition и правка услуги).
  */
 
-export interface FeaturedCard {
-  card: FeaturedService;
-  /**
-   * Цена для строки карточки — только у услуги, которая сейчас предлагается гостям: снятая с
-   * предложения показывается без цены (её нельзя добавить к заявке)
-   */
-  price: Pick<Service, "price" | "unit"> | null;
+/** Факт на карточке: подпись для чтения с экрана, значение, системная иконка */
+export interface KeyServiceFact {
+  key: ServiceFactKey;
+  label: string;
+  value: string;
+  icon: ServiceFactIcon;
+}
+
+export interface KeyServiceCard {
+  id: string;
+  title: string;
+  description: string;
+  image?: ImageAsset;
+  status?: ServiceStatus;
+  facts: KeyServiceFact[];
 }
 
 interface Row {
-  id: number;
-  service_id: string | null;
-  hotel_amenity_id: number | null;
+  id: string;
+  name: string;
+  price: number;
+  unit: ServiceUnit;
+  is_active: number;
+  display_name: string | null;
+  detail_description: string | null;
+  card_status: string | null;
 }
 
-function image(path: string | undefined, alt: string | null | undefined, focal: string | null | undefined, title: string): ImageAsset | undefined {
-  if (!path) return undefined;
-  // Подпись не задана — подписью служит заголовок карточки
-  return { src: path, alt: alt?.trim() ? alt : title, ...(focal ? { focal } : {}) };
+function factsOf(row: Row): KeyServiceFact[] {
+  const facts = db.prepare("SELECT fact_key AS key, value FROM service_facts WHERE service_id = ? ORDER BY sort_order").all(row.id) as {
+    key: ServiceFactKey;
+    value: string | null;
+  }[];
+  return facts.flatMap(({ key, value }) => {
+    const type = serviceFactType(key);
+    // «Стоимость» предлагаемой услуги — из её цены в заявке (бесплатная — «Бесплатно»), иначе — значение владельца
+    const shown = type.source === "booking_price" && row.is_active ? formatServiceCost({ price: row.price, unit: row.unit }) : value?.trim();
+    return shown ? [{ key, label: type.label, value: shown, icon: type.icon }] : [];
+  });
 }
 
-function details(json: string): string[] {
-  return JSON.parse(json) as string[];
-}
-
-function serviceCard(id: string): FeaturedCard | null {
-  const s = db.prepare("SELECT * FROM services WHERE id = ?").get(id) as
-    | {
-        id: string;
-        name: string;
-        price: number;
-        unit: Service["unit"];
-        is_active: number;
-        display_name: string | null;
-        detail_description: string | null;
-        card_status: string | null;
-        schedule: string | null;
-        details: string;
-        note: string | null;
-      }
-    | undefined;
-  // Без текста карточку не показать (это держит запись, здесь — защитно)
-  if (!s || !s.detail_description?.trim()) return null;
-  const title = s.display_name?.trim() ? s.display_name : s.name;
-  const cover = db
+function cover(id: string, title: string): ImageAsset | undefined {
+  const row = db
     .prepare(
       `SELECT m.path, m.focal, l.alt FROM service_media l JOIN media m ON m.id = l.media_id
        WHERE l.service_id = ? ORDER BY l.sort_order, l.media_id LIMIT 1`
     )
     .get(id) as { path: string; focal: string | null; alt: string | null } | undefined;
-  return {
-    card: {
-      id: `service-${s.id}`,
-      status: (s.card_status as ServiceStatus | null) ?? undefined,
-      title,
-      description: s.detail_description,
-      image: image(cover?.path, cover?.alt, cover?.focal, title),
-      schedule: s.schedule ?? undefined,
-      details: details(s.details),
-      note: s.note ?? undefined,
-    },
-    price: s.is_active ? { price: s.price, unit: s.unit } : null,
-  };
+  if (!row) return undefined;
+  // Подпись фото — у карточки (service_media.alt); не задана — заголовок карточки
+  return { src: row.path, alt: row.alt?.trim() ? row.alt : title, ...(row.focal ? { focal: row.focal } : {}) };
 }
 
-function amenityCard(id: number): FeaturedCard | null {
-  const h = db
-    .prepare(
-      `SELECT h.*, m.path, m.alt, m.focal FROM hotel_amenities h LEFT JOIN media m ON m.id = h.media_id WHERE h.id = ?`
-    )
-    .get(id) as
-    | {
-        id: number;
-        name: string;
-        detail_description: string | null;
-        card_status: string | null;
-        schedule: string | null;
-        details: string;
-        note: string | null;
-        path: string | null;
-        alt: string | null;
-        focal: string | null;
-      }
-    | undefined;
-  if (!h || !h.detail_description?.trim()) return null;
-  return {
-    card: {
-      id: `amenity-${h.id}`,
-      status: (h.card_status as ServiceStatus | null) ?? undefined,
-      title: h.name,
-      description: h.detail_description,
-      image: image(h.path ?? undefined, h.alt, h.focal, h.name),
-      schedule: h.schedule ?? undefined,
-      details: details(h.details),
-      note: h.note ?? undefined,
-    },
-    price: null,
-  };
-}
-
-/** Карточки «Ключевых услуг» в порядке блока */
-export function getFeaturedCards(): FeaturedCard[] {
+/**
+ * Карточки блока по порядку. Состав 0 или 2–4 держит запись; показанная одна (база в недопустимом
+ * состоянии, например после ручной правки) — блока нет, как при 0: одиночная «ключевая» карточка
+ * не то, что задумано. Карточка без текста не показывается (его тоже требует запись).
+ */
+export function getKeyServiceCards(): KeyServiceCard[] {
   const rows = db
-    .prepare("SELECT id, service_id, hotel_amenity_id FROM showcase_placements WHERE block = 'services_featured' AND group_key = '' ORDER BY sort_order, id")
+    .prepare(
+      `SELECT id, name, price, unit, is_active, display_name, detail_description, card_status FROM services
+       WHERE public_visible = 1 AND representation = 'key' ORDER BY key_sort_order, id`
+    )
     .all() as Row[];
-  return rows.flatMap((row) => {
-    const card = row.service_id !== null ? serviceCard(row.service_id) : amenityCard(row.hotel_amenity_id!);
-    return card ? [card] : [];
+  const cards = rows.flatMap((row): KeyServiceCard[] => {
+    if (!row.detail_description?.trim()) return [];
+    const title = row.display_name?.trim() ? row.display_name : row.name;
+    return [
+      {
+        id: row.id,
+        title,
+        description: row.detail_description,
+        image: cover(row.id, title),
+        status: (row.card_status as ServiceStatus | null) ?? undefined,
+        facts: factsOf(row),
+      },
+    ];
   });
+  return cards.length >= SERVICE_PUBLIC_LIMITS.keyMin ? cards : [];
 }
