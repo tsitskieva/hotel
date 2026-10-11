@@ -90,7 +90,37 @@ const SHOWCASE_TABLES = ["service_media", "hotel_amenities", "showcase_placement
  * Площадь и Вместимость (lib/db/roomCardSpecsHandoff.ts)
  */
 const CARD_SPECS_TABLES = ["room_category_specs"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES];
+/**
+ * Перенос услуг в единую модель (шаг C2, lib/db/servicePublicHandoff.ts): факты ключевых услуг.
+ * Ещё он дописывает услуги из возможностей отеля (svc_amenity_*), их фото и публичные колонки
+ * services — это сверяется ниже по отдельности, состав — npm run check:service-model.
+ * service_categories он не наполняет
+ */
+const SERVICE_MODEL_TABLES = ["service_facts"];
+/** Колонки services, которые пишет перенос в единую модель у прежних услуг */
+const SERVICE_MODEL_COLUMNS = ["public_visible", "representation", "category_key", "category_sort_order", "key_sort_order"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES];
+
+/**
+ * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
+ * если витрина не переключена — и колонки витрины (этап 9). Услуги svc_amenity_* дописывает C2
+ */
+function keptServices(db: Database.Database, cols: string[], showcaseSwitched: boolean): { count: number; hash: string } {
+  const kept = cols.filter(
+    (c) => !SERVICE_MODEL_COLUMNS.includes(c) && (showcaseSwitched || !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c))
+  );
+  const rows = db.prepare(`SELECT ${kept.map((c) => `"${c}"`).join(", ")} FROM services WHERE id NOT LIKE 'svc_amenity_%' ORDER BY rowid`).raw().all();
+  return { count: rows.length, hash: createHash("sha1").update(JSON.stringify(rows)).digest("hex") };
+}
+
+/** Прежние связи фото услуг — без связей услуг из возможностей отеля (шаг C2) */
+function keptServiceMedia(db: Database.Database, cols: string[]): { count: number; hash: string } {
+  const rows = db
+    .prepare(`SELECT ${cols.map((c) => `"${c}"`).join(", ")} FROM service_media WHERE service_id NOT LIKE 'svc_amenity_%' ORDER BY rowid`)
+    .raw()
+    .all();
+  return { count: rows.length, hash: createHash("sha1").update(JSON.stringify(rows)).digest("hex") };
+}
 
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
@@ -98,7 +128,8 @@ const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE featur
 const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
 
 /** Метки переключений в legacy_handoff после инициализации */
-const HANDOFF_KEYS = "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_showcase";
+const HANDOFF_KEYS =
+  "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_public_model,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -331,10 +362,17 @@ function checkUpdate(before: string, updated: string): boolean {
     cardSpecsSwitched:
       tables(db).includes("legacy_handoff") &&
       count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key IN ('room_card_specs', 'room_card_layout')") === 2,
-    // Без колонок витрины — то, что переход этапа 9 у services не меняет
+    publicSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_public_model'") > 0,
+    // Без того, что у прежних услуг пишут переходы этапа 9 и шага C2
     serviceCore: tables(db).includes("services")
-      ? rowsDigest(db, "services", columns(db, "services").filter((c) => !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c)))
+      ? keptServices(
+          db,
+          columns(db, "services"),
+          tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_showcase'") > 0
+        )
       : null,
+    serviceMediaCore: tables(db).includes("service_media") ? keptServiceMedia(db, columns(db, "service_media")) : null,
     // Без колонок блока и только прежние строки media — то, что переход этапа 8 не меняет
     featureFree: tables(db).includes("room_categories")
       ? rowsDigest(db, "room_categories", columns(db, "room_categories").filter((c) => !c.startsWith("feature_")))
@@ -392,6 +430,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.showcaseSwitched ? [] : [...SHOWCASE_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Характеристики карточки (задача 11), если не переключены: строки характеристик и метка
         ...(was.cardSpecsSwitched ? [] : [...CARD_SPECS_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+        // Единая модель услуг (шаг C2), если не перенесена: факты и метка; услуги и фото — ниже
+        ...(was.publicSwitched ? [] : [...SERVICE_MODEL_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
       ]),
     ];
     let rows = 0;
@@ -403,9 +443,12 @@ function checkUpdate(before: string, updated: string): boolean {
       if (!was.featureSwitched && table === "room_categories" && was.featureFree) {
         before = { ...before, ...was.featureFree };
         after = rowsDigest(db, table, before.cols.filter((c) => !c.startsWith("feature_")));
-      } else if (!was.showcaseSwitched && table === "services" && was.serviceCore) {
+      } else if ((!was.showcaseSwitched || !was.publicSwitched) && table === "services" && was.serviceCore) {
         before = { ...before, ...was.serviceCore };
-        after = rowsDigest(db, table, before.cols.filter((c) => !Object.keys(SERVICE_SHOWCASE_COLUMNS).includes(c)));
+        after = keptServices(db, before.cols, was.showcaseSwitched);
+      } else if (!was.publicSwitched && table === "service_media" && was.serviceMediaCore) {
+        before = { ...before, ...was.serviceMediaCore };
+        after = keptServiceMedia(db, before.cols);
       } else if ((!was.featureSwitched || !was.showcaseSwitched) && table === "media") {
         const ids = was.mediaIds.join(",") || "NULL";
         const list = before.cols.map((c) => `"${c}"`).join(", ");
@@ -539,7 +582,8 @@ function checkShowcaseFromConfig(db: Database.Database): void {
     .map((r) => (r.service_id ? `service:${r.service_id}` : `amenity:${r.name}`))
     .join("|");
   check("«Ключевые услуги» переключены: карточки конфига по порядку", got === want, `в базе ${got}, в конфиге ${want}`);
-  const wrong = (db.prepare("SELECT id, display_name, detail_description FROM services").all() as {
+  // Услуги из возможностей отеля (шаг C2) — не витрина этапа 9, их сверяет npm run check:service-model
+  const wrong = (db.prepare("SELECT id, display_name, detail_description FROM services WHERE id NOT LIKE 'svc_amenity_%'").all() as {
     id: string;
     display_name: string | null;
     detail_description: string | null;
@@ -604,10 +648,14 @@ function checkServicePublicDefaults(db: Database.Database): void {
     check("у services есть колонки публичной модели", false, `нет: ${absent.join(", ")}`);
     return;
   }
+  // Перенос в единую модель (шаг C2) пишет только показ, представление, категорию и порядки;
+  // pop-up не задаёт никому, а у услуг, которые не показывает, оставляет умолчания. Состав — npm run check:service-model
   const rows = db.prepare(`SELECT id, ${cols.join(", ")} FROM services`).all() as Record<string, unknown>[];
-  const off = rows.filter((row) => cols.some((c) => row[c] !== SERVICE_PUBLIC_DEFAULTS[c])).map((row) => String(row.id));
+  const off = rows
+    .filter((row) => cols.some((c) => (row.public_visible === 1 && SERVICE_MODEL_COLUMNS.includes(c) ? false : row[c] !== SERVICE_PUBLIC_DEFAULTS[c])))
+    .map((row) => String(row.id));
   check(
-    `публичная модель услуг не наполнена: у всех ${rows.length} услуг умолчания`,
+    `публичная модель услуг: pop-up не задан, у непоказанных — умолчания (${rows.length} услуг, показано ${rows.filter((r) => r.public_visible === 1).length})`,
     rows.length > 0 && off.length === 0,
     off.length > 0 ? `не умолчания: ${off.join(", ")}` : "услуг нет"
   );
@@ -810,7 +858,7 @@ function checkConstraints(fresh: string): void {
     check(
       "удаление услуги снимает её фото, факты и размещения, изображения остаются",
       count(db, "SELECT COUNT(*) AS n FROM service_media") === 0 &&
-        count(db, "SELECT COUNT(*) AS n FROM service_facts") === 0 &&
+        count(db, `SELECT COUNT(*) AS n FROM service_facts WHERE service_id = '${service}'`) === 0 &&
         count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE service_id IS NOT NULL") === 0 &&
         count(db, "SELECT COUNT(*) AS n FROM media") === 5
     );

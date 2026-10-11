@@ -14,7 +14,11 @@ import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 import { ShowcaseHandoffRefusal, handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
+import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
 import type { ResolvedRoom, Room } from "@/types";
+
+/** Услуги, которыми перенос в единую модель (шаг C2) делает возможности отеля */
+const MIGRATED_AMENITY_SERVICES = migratedAmenityServiceIds();
 
 /**
  * Перенос текущего отеля в новую модель (задача 20, этап 4): `npm run content:bootstrap`.
@@ -519,6 +523,9 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   }
   for (const s of d.services) {
     if (usedServices.has(s.id)) continue;
+    // Услуга из возможности отеля (перенос в единую модель, шаг C2) — та же возможность в новой
+    // модели: её карточку несёт сама возможность выше, услугу сверяет npm run check:service-model
+    if (MIGRATED_AMENITY_SERVICES.has(s.id)) continue;
     const empty = s.display_name === null && s.detail_description === null && s.card_status === null && s.schedule === null &&
       s.note === null && s.details.length === 0 && s.media.length === 0;
     if (!empty) fail(`у услуги ${s.id} нет карточки, а витрина заполнена`);

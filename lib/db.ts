@@ -8,6 +8,7 @@ import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
+import { handoffServicePublicModel } from "@/lib/db/servicePublicHandoff";
 import { handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
 
 declare global {
@@ -64,6 +65,10 @@ function prepareDatabase(database: Database.Database) {
   // Витрина услуг, возможности отеля и «Ключевые услуги»: один раз — из конфига в базу, дальше
   // конфиг витрины не читается (этап 9). После услуг (ensureServicesSeeded) и категорий
   handoffServiceShowcase(database);
+  // Единая модель услуг (шаг C2): один раз — возможности отеля в услуги, «Ключевые услуги» и список
+  // «Ещё для вашего комфорта» в публичные поля и факты услуг. Сайт и админка её пока не читают.
+  // После витрины: берёт её возможности отеля и «Ключевые услуги»
+  handoffServicePublicModel(database);
   // Характеристики карточки номера (lib/db/roomCardSpecsHandoff.ts): два одноразовых шага со
   // своими метками. Первый ('room_card_specs') включает Вместимость (значение — из системной
   // вместимости при чтении) и Площадь — ручное значение, один раз скопированное из старой колонки

@@ -20,6 +20,7 @@
     "check:first-run": "tsx scripts/first-run-check.ts",
     "check:schema": "tsx scripts/schema-check.ts",
     "check:services": "tsx scripts/services-check.ts",
+    "check:service-model": "tsx scripts/service-model-check.ts",
     "check:content": "tsx scripts/content-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
     "check:requests": "tsx --env-file-if-exists=.env scripts/requests-check.ts",

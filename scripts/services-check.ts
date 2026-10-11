@@ -142,7 +142,13 @@ function untouchable(dbPath: string, roomsSwitched = hasHandoff(dbPath, "room_ov
     createHash("sha1")
       .update(
         JSON.stringify([
-          db.prepare("SELECT id, name, description, price, unit, photo, is_active, sort_order, created_at, updated_at FROM services ORDER BY id").all(),
+          // Услуги из возможностей отеля дописывает перенос в единую модель (шаг C2) — их сверяет
+          // npm run check:service-model; прежние услуги он не трогает
+          db
+            .prepare(
+              "SELECT id, name, description, price, unit, photo, is_active, sort_order, created_at, updated_at FROM services WHERE id NOT LIKE 'svc_amenity_%' ORDER BY id"
+            )
+            .all(),
           db.prepare("SELECT * FROM bookings ORDER BY id").all(),
           ...(roomsSwitched ? roomTables(db) : []),
         ])
@@ -171,11 +177,17 @@ function hasHandoff(dbPath: string, key: string): boolean {
   );
 }
 
-/** Как до перехода витрины (на сервере до выкладки этапа 9): ни витрины, ни возможностей, ни размещений, ни метки */
+/**
+ * Как до перехода витрины (на сервере до выкладки этапа 9): ни витрины, ни возможностей, ни размещений, ни метки.
+ * И без переноса в единую модель (шаг C2) — он идёт после этапа 9 и на сервере ещё не был
+ */
 function beforeShowcase(dbPath: string): void {
   exec(
     dbPath,
-    `DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
+    `DELETE FROM service_facts; DELETE FROM services WHERE id LIKE 'svc_amenity_%';
+     UPDATE services SET public_visible = 0, representation = NULL, key_sort_order = NULL, category_key = NULL, category_sort_order = NULL;
+     DELETE FROM legacy_handoff WHERE key = 'service_public_model';
+     DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
      UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL;
      DELETE FROM media WHERE id NOT IN (SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL)
        AND id NOT IN (SELECT media_id FROM room_category_media);
@@ -256,7 +268,12 @@ function checkHandoff(label: string, start: string, opener: "init" | "fresh" = "
   check(`${label}: «Ключевые услуги» — карточки конфига по порядку, цена из записи услуги`, isDeepStrictEqual(shown, expected), JSON.stringify(shown).slice(0, 600));
   if (opener === "init") check(`${label}: ядро услуг и заявки (у переключённой — и категории, блок, фото, удобства) не изменились`, untouchable(start, roomsSwitched) === before);
   const links = withDb(start, (db) =>
-    db.prepare("SELECT l.service_id AS id, m.path, l.alt, m.alt AS fileAlt FROM service_media l JOIN media m ON m.id = l.media_id ORDER BY l.service_id").all()
+    // Связи услуг из возможностей отеля (шаг C2) сверяет npm run check:service-model
+    db
+      .prepare(
+        "SELECT l.service_id AS id, m.path, l.alt, m.alt AS fileAlt FROM service_media l JOIN media m ON m.id = l.media_id WHERE l.service_id NOT LIKE 'svc_amenity_%' ORDER BY l.service_id"
+      )
+      .all()
   ) as { id: string; path: string; alt: string | null; fileAlt: string | null }[];
   const wantLinks = CARDS.filter((c) => c.serviceId && c.image)
     .map((c) => ({ id: c.serviceId!, path: c.image!.src, alt: c.image!.alt }))
@@ -319,7 +336,8 @@ function checkOwnerRename(server: string): void {
     ids.map((id, i) => `UPDATE services SET name = ${q(amenityNames[i % amenityNames.length]!)} WHERE id = ${q(id)};`).join("\n") +
       `INSERT INTO services (id, name, description, price, unit, sort_order) VALUES ('svc_owner', 'Хранение багажа', '', 300, 'once', 99);`
   );
-  const names = () => withDb(db, (x) => x.prepare("SELECT id, name FROM services ORDER BY id").all());
+  // Услуги из возможностей отеля дописывает перенос в единую модель (шаг C2) — названия прежних не меняет
+  const names = () => withDb(db, (x) => x.prepare("SELECT id, name FROM services WHERE id NOT LIKE 'svc_amenity_%' ORDER BY id").all());
   const was = names();
   const expected = expectedCards(db);
   const run = init(db);

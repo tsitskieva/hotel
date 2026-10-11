@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { contentDecisions } from "@/config/content-bootstrap";
 import { db } from "@/lib/db";
+import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
 import type { ServiceShowcaseFields } from "@/lib/serviceFields";
 import type { ServiceRecord, ServiceStatus, ServiceUnit } from "@/types";
 
@@ -70,6 +71,12 @@ export function getServiceById(id: string): ServiceRecord | undefined {
 const FEATURED = "services_featured";
 /** Блоки витрины, которые пока ведёт конфиг и команда переноса (этап 10) */
 const DEVELOPER_BLOCKS = ["services_catalog", "home_care"] as const;
+/**
+ * Услуги, которыми стали возможности отеля (шаг C2, config/service-public-migration.ts). Каждую из
+ * них сайт пока показывает из конфига — в списке «Ещё для вашего комфорта» или в «Сервисе и
+ * заботе» на главной, а их строки размещения ссылаются на возможность, а не на услугу
+ */
+const MIGRATED_AMENITY_SERVICES = migratedAmenityServiceIds();
 
 function showcaseOf(row: ServiceRow): ServiceShowcaseFields {
   return {
@@ -114,7 +121,11 @@ function inDeveloperBlocks(id: string): boolean {
   const placed = db
     .prepare(`SELECT 1 FROM showcase_placements WHERE service_id = ? AND block IN (${DEVELOPER_BLOCKS.map(() => "?").join(", ")})`)
     .get(id, ...DEVELOPER_BLOCKS);
-  return placed !== undefined || contentDecisions.serviceLinks.some((link) => link.serviceId === id);
+  return (
+    placed !== undefined ||
+    contentDecisions.serviceLinks.some((link) => link.serviceId === id) ||
+    MIGRATED_AMENITY_SERVICES.has(id)
+  );
 }
 
 export interface ServiceAdmin extends ServiceRecord {

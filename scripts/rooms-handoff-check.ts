@@ -271,12 +271,16 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
   ],
 };
 
-/** Схема после открытия отличается от `before` только аддитивной схемой C1, новые таблицы пусты */
-function additiveOnly(dbPath: string, before: Record<string, string[]>): boolean {
+/**
+ * Схема после открытия отличается от `before` только аддитивной схемой C1; новые таблицы пусты,
+ * кроме тех, что наполняет однократный переход (`filledByHandoff`, шаг C2 — service_facts)
+ */
+function additiveOnly(dbPath: string, before: Record<string, string[]>, filledByHandoff: string[] = []): boolean {
   const after = shapeOf(dbPath);
   const newTables = Object.keys(after).filter((t) => !(t in before));
   if (!newTables.every((t) => ADDITIVE_TABLES.includes(t))) return false;
-  if (newTables.some((t) => withDb(dbPath, (db) => db.prepare(`SELECT 1 FROM "${t}" LIMIT 1`).get() !== undefined))) return false;
+  const mustBeEmpty = newTables.filter((t) => !filledByHandoff.includes(t));
+  if (mustBeEmpty.some((t) => withDb(dbPath, (db) => db.prepare(`SELECT 1 FROM "${t}" LIMIT 1`).get() !== undefined))) return false;
   return Object.entries(before).every(([t, cols]) => {
     const now = after[t];
     if (!now || !isDeepStrictEqual(now.slice(0, cols.length), cols)) return false;
@@ -288,9 +292,23 @@ function exec(dbPath: string, sql: string): void {
   withDb(dbPath, (db) => db.exec(sql));
 }
 
-/** Состояние «до этапа 5»: ни снимка, ни категорий (как на сервере до выкладки) */
+/**
+ * Состояние «до этапа 5»: ни снимка, ни категорий (как на сервере до выкладки). И без переноса в
+ * единую модель услуг (шаг C2): он идёт после этапа 9, его услуг в такой базе быть не может, а
+ * переход этапа 9 без метки приводит витрину всех услуг к конфигу — и перенесённые услуги
+ * разошлись бы с картой (перенос тогда отказывает, а не возвращает метку)
+ */
 function unswitch(dbPath: string, keepCategories = false): void {
   exec(dbPath, `DELETE FROM legacy_handoff;${keepCategories ? "" : " DELETE FROM room_categories;"}`);
+  // База до шага C1 переноса не знает — снимать нечего
+  const hasModel = withDb(dbPath, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'service_facts'").get() !== undefined);
+  if (hasModel) {
+    exec(
+      dbPath,
+      `DELETE FROM service_facts; DELETE FROM services WHERE id LIKE 'svc_amenity_%';
+       UPDATE services SET public_visible = 0, representation = NULL, key_sort_order = NULL, category_key = NULL, category_sort_order = NULL;`
+    );
+  }
 }
 
 const ids = (rooms: { id: string }[]) => rooms.map((r) => r.id).join(",");
@@ -809,14 +827,25 @@ function checkStage6(fresh: string, switched: string): void {
       // Задача 11, карточка номера: однократный переход характеристик (Площадь и Вместимость)
       const cardSpecsSwitchedBefore =
         handoff(working, "room_card_specs") !== undefined && handoff(working, "room_card_layout") !== undefined;
+      // Перенос в единую модель услуг (шаг C2): дописывает услуги из возможностей отеля, их фото,
+      // факты и публичные колонки services — состав сверяет npm run check:service-model
+      const publicSwitchedBefore = handoff(working, "service_public_model") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
         ...(cardSpecsSwitchedBefore ? [] : ["room_category_specs"]),
+        ...(publicSwitchedBefore ? [] : ["services", "service_media", "service_facts"]),
       ];
+      // Ядро прежних услуг не меняет никто из переходов
       const serviceCore = () =>
         withDb(working, (x) =>
-          JSON.stringify(x.prepare("SELECT id, name, description, price, unit, photo, is_active, sort_order, created_at, updated_at FROM services ORDER BY id").all())
+          JSON.stringify(
+            x
+              .prepare(
+                "SELECT id, name, description, price, unit, photo, is_active, sort_order, created_at, updated_at FROM services WHERE id NOT LIKE 'svc_amenity_%' ORDER BY id"
+              )
+              .all()
+          )
         );
       const serviceCoreBefore = serviceCore();
       const categories = (withFeature: boolean) =>
@@ -844,7 +873,7 @@ function checkStage6(fresh: string, switched: string): void {
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
         `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг и характеристик карточки и аддитивной схемы услуг (шаг C1)`,
-        fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
+        fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore, handoffTables) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);
       init(working);

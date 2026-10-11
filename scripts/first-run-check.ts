@@ -6,6 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { servicePublicMigration } from "@/config/service-public-migration";
 import { siteConfig } from "@/config/site.config";
 import { hotelToday, shiftDays } from "@/lib/dates";
 
@@ -115,7 +116,10 @@ function checkRoomCategories(dbPath: string): void {
     ).map((r) => r.ref),
     serviceLinks: (
       db
-        .prepare("SELECT l.service_id || ':' || m.path || ':' || COALESCE(l.alt, '') AS link FROM service_media l JOIN media m ON m.id = l.media_id ORDER BY l.service_id")
+        // Связи услуг из возможностей отеля (шаг C2) сверяет npm run check:service-model
+        .prepare(
+          "SELECT l.service_id || ':' || m.path || ':' || COALESCE(l.alt, '') AS link FROM service_media l JOIN media m ON m.id = l.media_id WHERE l.service_id NOT LIKE 'svc_amenity_%' ORDER BY l.service_id"
+        )
         .all() as { link: string }[]
     ).map((r) => r.link),
   }));
@@ -128,8 +132,9 @@ function checkRoomCategories(dbPath: string): void {
     JSON.stringify(state.rows)
   );
   check(
-    "база переключена (снимок, исходные значения, метки переходов удобств, «Главного в номере», витрины и характеристик карточки)",
-    state.handoff.join(",") === "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_showcase",
+    "база переключена (снимок, исходные значения, метки переходов удобств, «Главного в номере», витрины, единой модели услуг и характеристик карточки)",
+    state.handoff.join(",") ===
+      "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_public_model,service_showcase",
     state.handoff.join(",")
   );
   const names = new Set(siteConfig.rooms.flatMap((r) => r.amenityCategories.flatMap((g) => g.items)));
@@ -191,7 +196,13 @@ async function checkEnsureAdmin(): Promise<void> {
   const users = usersOf(dbPath);
   check("одна учётная запись из ADMIN_EMAIL", users.length === 1 && users[0].email === ADMIN.email, JSON.stringify(users.map((u) => u.email)));
   const services = readDb(dbPath, (db) => (db.prepare("SELECT COUNT(*) AS n FROM services").get() as { n: number }).n);
-  check(`услуги из конфига (${siteConfig.services.length})`, services === siteConfig.services.length, `в базе ${services}`);
+  // Плюс услуги, которыми перенос в единую модель (шаг C2) делает возможности отеля
+  const migrated = servicePublicMigration.amenityServices.length;
+  check(
+    `услуги из конфига (${siteConfig.services.length}) и из возможностей отеля (${migrated})`,
+    services === siteConfig.services.length + migrated,
+    `в базе ${services}`
+  );
   checkRoomCategories(dbPath);
 
   const again = await ensureAdmin(dbPath, { ADMIN_PASSWORD: "другой-пароль-после-первого-запуска" });
