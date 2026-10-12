@@ -7,6 +7,7 @@ import { peakLoadFrom } from "@/lib/roomCategoryGuards";
 import {
   missingForFeature,
   missingForPublish,
+  ROOM_MEDIA_MAX,
   type RoomCategoryFieldKey,
   type RoomCategoryFields,
   type RoomFeatureAdmin,
@@ -20,6 +21,7 @@ import {
   type RoomCardSpecsProblem,
 } from "@/lib/roomCardSpecs";
 import { roomHoldCondition } from "@/lib/roomHold";
+import { sameMediaState, type MediaStateEntry, type ServiceMediaImage, type ServiceMediaPatch } from "@/lib/serviceMedia";
 import { slugify, uniqueSlug } from "@/lib/slug";
 import {
   readRoomBaseline,
@@ -28,14 +30,15 @@ import {
   type RoomBaseline,
 } from "@/lib/db/roomCategoriesHandoff";
 import { placeholders } from "@/lib/db/sql";
-import type { BookingStatus } from "@/types";
+import type { BookingStatus, RoomPhoto } from "@/types";
 
 /**
- * Категории номеров в room_categories (задача 20, этапы 5–6): всё, кроме фото — они до этапа 11
- * берутся из конфига (lib/rooms.ts). Выбор удобств категории (этап 7) и «Главное в номере»
- * (этап 8, колонки feature_*) пишутся здесь же, в транзакции правки; сам каталог удобств —
- * lib/db/amenities.ts. Фото блока (feature_media_id) админка не пишет: до этапа 11 его ставит
- * только перенос из конфига (lib/db/roomFeatureHandoff.ts). Характеристики карточки номера
+ * Категории номеров в room_categories (задача 20, этапы 5–6). Выбор удобств категории (этап 7) и
+ * «Главное в номере» (этап 8, колонки feature_*) пишутся здесь же, в транзакции правки; сам каталог
+ * удобств — lib/db/amenities.ts. Фото категории (C7, room_category_media) — упорядоченный список
+ * связей с подписью на связи, пишется в той же транзакции правки (`media`). Фото блока
+ * (feature_media_id) админка не пишет: его ставит только перенос из конфига
+ * (lib/db/roomFeatureHandoff.ts). Характеристики карточки номера
  * (room_category_specs, библиотека — lib/roomCardSpecs.ts) — тоже здесь, в транзакции правки.
  *
  * Жизненный цикл: черновик (`draft`, не продаётся, хранится частично заполненным) →
@@ -106,6 +109,44 @@ export function listPublishedRoomCategories(): RoomCategoryRow[] {
     .all() as RoomCategoryRow[];
 }
 
+/**
+ * Фото опубликованных категорий по порядку владельца (первое — главное). Подпись — у связи, не
+ * задана — null: сайт подставляет название номера. Одним запросом на все категории
+ */
+export function roomPhotosByCategory(): Map<string, RoomPhoto[]> {
+  const rows = db
+    .prepare(
+      `SELECT l.category_id AS categoryId, m.path AS src, l.alt FROM room_category_media l
+       JOIN media m ON m.id = l.media_id
+       ORDER BY l.category_id, l.sort_order, l.media_id`
+    )
+    .all() as { categoryId: string; src: string; alt: string | null }[];
+  const result = new Map<string, RoomPhoto[]>();
+  for (const { categoryId, src, alt } of rows) {
+    const list = result.get(categoryId) ?? [];
+    list.push({ src, alt: alt?.trim() ? alt : null });
+    result.set(categoryId, list);
+  }
+  return result;
+}
+
+/** Фото категории для редактора: файл и связь (mediaId и alt — то, на что опирается expected правки) */
+function roomImages(id: string): ServiceMediaImage[] {
+  return db
+    .prepare(
+      `SELECT l.media_id AS mediaId, m.path, l.alt FROM room_category_media l JOIN media m ON m.id = l.media_id
+       WHERE l.category_id = ? ORDER BY l.sort_order, l.media_id`
+    )
+    .all(id) as ServiceMediaImage[];
+}
+
+/** Состояние связей, как его сверяет `expected`: порядок, id и подписи как в базе */
+function mediaStateOf(id: string): MediaStateEntry[] {
+  return (db.prepare("SELECT media_id AS mediaId, alt FROM room_category_media WHERE category_id = ? ORDER BY sort_order, media_id").all(id) as MediaStateEntry[]).map(
+    ({ mediaId, alt }) => ({ mediaId, alt })
+  );
+}
+
 /** Исходные цена и описание категорий, зафиксированные при переключении */
 export function getRoomBaseline(): RoomBaseline {
   return readRoomBaseline(db);
@@ -150,6 +191,8 @@ export interface RoomCategoryAdmin {
   feature: RoomFeatureAdmin;
   /** Характеристики карточки в выбранном порядке; у автоматических значения нет */
   cardSpecs: RoomCardSpecChoice[];
+  /** Фото по порядку: первое — главное. mediaId и alt — состояние связи, на которое опирается expected правки */
+  images: ServiceMediaImage[];
 }
 
 function fieldsFromRow(row: RoomCategoryRow): RoomCategoryFields {
@@ -164,7 +207,8 @@ function adminFromRow(
   row: AdminCategoryRow,
   withHistory: Set<string>,
   amenityIds: number[],
-  cardSpecs: RoomCardSpecChoice[]
+  cardSpecs: RoomCardSpecChoice[],
+  images: ServiceMediaImage[]
 ): RoomCategoryAdmin {
   return {
     id: row.id,
@@ -178,6 +222,7 @@ function adminFromRow(
     amenityIds,
     feature: { ...featureFromRow(row), image: row.feature_image },
     cardSpecs,
+    images,
   };
 }
 
@@ -235,13 +280,13 @@ export function listRoomCategoriesForAdmin(): RoomCategoryAdmin[] {
   const history = categoriesWithHistory();
   const amenities = amenityIdsByCategory();
   const specs = cardSpecsByCategory();
-  return rows.map((row) => adminFromRow(row, history, amenities.get(row.id) ?? [], specs.get(row.id) ?? []));
+  return rows.map((row) => adminFromRow(row, history, amenities.get(row.id) ?? [], specs.get(row.id) ?? [], roomImages(row.id)));
 }
 
 export function getRoomCategoryForAdmin(id: string): RoomCategoryAdmin | undefined {
   const row = readAdminRow(id);
   return row
-    ? adminFromRow(row, categoriesWithHistory(), categoryAmenityIds(id), cardSpecsByCategory(id).get(id) ?? [])
+    ? adminFromRow(row, categoriesWithHistory(), categoryAmenityIds(id), cardSpecsByCategory(id).get(id) ?? [], roomImages(id))
     : undefined;
 }
 
@@ -401,7 +446,13 @@ export type RoomCategoryUpdateResult =
   /** Блок «Главное в номере» показывается, а заголовка или текста у него в итоге нет */
   | { ok: false; error: "feature_incomplete"; fields: ("heading" | "text")[] }
   /** Характеристики карточки: больше 4, повтор типа или ручная без значения */
-  | { ok: false; error: "card_specs_invalid"; problem: RoomCardSpecsProblem };
+  | { ok: false; error: "card_specs_invalid"; problem: RoomCardSpecsProblem }
+  /** Фото категории изменили в другой вкладке: `current` — их актуальный список */
+  | { ok: false; error: "media_conflict"; current: ServiceMediaImage[] }
+  /** Новое фото не найдено или выведено из оборота (убрано уборкой) */
+  | { ok: false; error: "media_missing" | "media_trashed"; mediaId: number }
+  /** Одно фото дважды или больше предела */
+  | { ok: false; error: "media_duplicate" | "media_too_many" };
 
 /**
  * Правка категории: поля, если прислан — весь набор выбранных удобств, и если прислан — меняемые
@@ -413,6 +464,8 @@ export type RoomCategoryPatch = Partial<RoomCategoryFields> & {
   feature?: Partial<RoomFeatureFields>;
   /** Весь набор характеристик карточки в выбранном порядке */
   cardSpecs?: RoomCardSpecChoice[];
+  /** Фото: новый список по порядку (первое — главное) и тот, на который опирался редактор */
+  media?: ServiceMediaPatch;
 };
 
 const FEATURE_COLUMN: Record<keyof RoomFeatureFields, string> = {
@@ -469,7 +522,11 @@ function capacityConflicts(roomId: string, capacity: number, now: Date): Conflic
  * черновика тоже; на продажу и обязательность они не влияют. Характеристики карточки
  * (`cardSpecs`) — набор целиком, не больше 4, ручным нужно значение. «Главное в номере» (`feature`) — только присланные поля;
  * показ проверяется по итоговому блоку (строка + правка): включённому нужны заголовок и текст,
- * выключенный хранится и неполным. На публикацию и продажу блок не влияет. `now` — для проверок.
+ * выключенный хранится и неполным. На публикацию и продажу блок не влияет. Фото (`media`) — весь
+ * список по порядку с подписями на связях, у черновика тоже: сначала сверяется `expected` с базой
+ * (изменили в другой вкладке — `media_conflict`, ничего не записано), потом проверяется итоговый
+ * список; файл из списка не удаляется — ненужные файлы убирает уборка (lib/db/mediaLifecycle.ts).
+ * На публикацию и продажу фото не влияют. `now` — для проверок.
  */
 export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now: Date = new Date()): RoomCategoryUpdateResult {
   return db
@@ -477,8 +534,27 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
       const row = readAdminRow(roomId);
       if (!row) return { ok: false, error: "not_found" };
       const published = row.status === "published";
-      const { amenityIds, feature, cardSpecs, ...fields } = patch;
+      const { amenityIds, feature, cardSpecs, media, ...fields } = patch;
       const next: Partial<RoomCategoryFields> = { ...fields };
+
+      // Фото — первыми и до любой записи: транзакция, вернувшая отказ, всё равно фиксируется.
+      // Устаревшая вкладка узнаёт об этом до остальных проверок и ничего не теряет
+      const currentMedia = media ? mediaStateOf(roomId) : [];
+      if (media) {
+        if (!sameMediaState(currentMedia, media.expected)) return { ok: false, error: "media_conflict", current: roomImages(roomId) };
+        const ids = media.items.map((item) => item.mediaId);
+        if (new Set(ids).size !== ids.length) return { ok: false, error: "media_duplicate" };
+        if (ids.length > ROOM_MEDIA_MAX) return { ok: false, error: "media_too_many" };
+        // Уже привязанное остаётся допустимым; новое должно существовать и быть в обороте
+        // (привязка из корзины отклоняется и триггером базы — здесь понятный ответ до записи)
+        const linked = new Set(currentMedia.map((entry) => entry.mediaId));
+        for (const mediaId of ids) {
+          if (linked.has(mediaId)) continue;
+          const found = db.prepare("SELECT trashed_at FROM media WHERE id = ?").get(mediaId) as { trashed_at: string | null } | undefined;
+          if (!found) return { ok: false, error: "media_missing", mediaId };
+          if (found.trashed_at !== null) return { ok: false, error: "media_trashed", mediaId };
+        }
+      }
 
       if (published) {
         if (next.slug !== undefined && next.slug !== row.slug) return { ok: false, error: "slug_locked" };
@@ -539,6 +615,20 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
            SET ${featureKeys.map((key) => `${FEATURE_COLUMN[key]} = @${FEATURE_COLUMN[key]}`).join(", ")}, updated_at = datetime('now')
            WHERE id = @roomId`
         ).run(values);
+      }
+      if (media && !sameMediaState(currentMedia, media.items)) {
+        const keep = new Set(media.items.map((item) => item.mediaId));
+        const linked = new Set(currentMedia.map((entry) => entry.mediaId));
+        for (const entry of currentMedia) {
+          if (!keep.has(entry.mediaId)) db.prepare("DELETE FROM room_category_media WHERE category_id = ? AND media_id = ?").run(roomId, entry.mediaId);
+        }
+        const update = db.prepare("UPDATE room_category_media SET sort_order = ?, alt = ? WHERE category_id = ? AND media_id = ?");
+        const insert = db.prepare("INSERT INTO room_category_media (category_id, media_id, sort_order, alt) VALUES (?, ?, ?, ?)");
+        media.items.forEach((item, index) => {
+          if (linked.has(item.mediaId)) update.run(index, item.alt, roomId, item.mediaId);
+          else insert.run(roomId, item.mediaId, index, item.alt);
+        });
+        db.prepare("UPDATE room_categories SET updated_at = datetime('now') WHERE id = ?").run(roomId);
       }
       if (published && (next.pricePerNight !== undefined || next.description !== undefined)) mirrorCurrent(roomId);
       return { ok: true };

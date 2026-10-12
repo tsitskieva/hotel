@@ -8,6 +8,7 @@ import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
+import { handoffRoomPhotos } from "@/lib/db/roomPhotosHandoff";
 import { handoffServicePublicModel } from "@/lib/db/servicePublicHandoff";
 import { handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
 
@@ -62,6 +63,9 @@ function prepareDatabase(database: Database.Database) {
   // «Главное в номере»: один раз — из конфига в колонки категории, дальше конфиг не читается
   // (этап 8). После категорий: блок — колонки их строк
   handoffRoomFeatures(database);
+  // Фото категорий: один раз — из конфига в связи категорий, дальше конфиг не читается (C7). После
+  // категорий и «Главного в номере»: общая с блоком строка media находится, а не создаётся заново
+  handoffRoomPhotos(database);
   // Витрина услуг, возможности отеля и «Ключевые услуги»: один раз — из конфига в базу, дальше
   // конфиг витрины не читается (этап 9). После услуг (ensureServicesSeeded) и категорий
   handoffServiceShowcase(database);

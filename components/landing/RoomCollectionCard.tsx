@@ -7,6 +7,7 @@ import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { imageMaskVariants } from "@/components/landing/motionVariants";
+import { isSvg, roomPhotoAlt } from "@/lib/roomPhotos";
 import type { ResolvedRoom } from "@/types";
 
 export function RoomCollectionCard({
@@ -37,7 +38,14 @@ export function RoomCollectionCard({
         }`}
       >
         <Link href={`/rooms/${room.slug}`} className="relative block w-full h-full">
-          <Image src={room.photo} alt={room.name} fill unoptimized className="object-cover" />
+          <Image
+            src={room.photo}
+            alt={roomPhotoAlt(room.photos[0], room.name)}
+            fill
+            unoptimized={isSvg(room.photo)}
+            sizes={isFeatured ? "(min-width: 1024px) 66vw, 100vw" : "(min-width: 1024px) 33vw, 100vw"}
+            className="object-cover"
+          />
         </Link>
       </motion.div>
 

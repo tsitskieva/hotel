@@ -3,10 +3,12 @@
 import Image from "next/image";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { RoomCardLink } from "@/components/room-card/RoomCardLink";
+import { isSvg, roomPhotoAlt } from "@/lib/roomPhotos";
+import type { RoomPhoto } from "@/types";
 
 interface Props {
-  /** Первое — главное. Одно фото (или заглушка) — без листания и индикатора */
-  images: string[];
+  /** Первое — главное. Одно фото (или заглушка) — без листания и индикатора. alt — подпись владельца */
+  images: RoomPhoto[];
   roomName: string;
   /** Страница категории: клик по фото ведёт туда, как и название; нет — фото не ссылка */
   href: string | undefined;
@@ -41,7 +43,15 @@ export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, pri
   if (total <= 1) {
     return (
       <RoomCardLink href={href} carryStay={carryStay} tabIndex={-1} className="relative block h-full w-full">
-        <Image src={images[0]} alt={roomName} fill unoptimized priority={priority} sizes="(min-width: 1024px) 50vw, 100vw" className={imageClass} />
+        <Image
+          src={images[0]!.src}
+          alt={roomPhotoAlt(images[0], roomName)}
+          fill
+          unoptimized={isSvg(images[0]!.src)}
+          priority={priority}
+          sizes="(min-width: 1024px) 50vw, 100vw"
+          className={imageClass}
+        />
       </RoomCardLink>
     );
   }
@@ -91,9 +101,9 @@ export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, pri
         className="flex h-full w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain [scrollbar-width:none]
           focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-accent [&::-webkit-scrollbar]:hidden"
       >
-        {images.map((src, i) => (
+        {images.map((photo, i) => (
           <RoomCardLink
-            key={`${src}-${i}`}
+            key={`${photo.src}-${i}`}
             href={href}
             carryStay={carryStay}
             tabIndex={-1}
@@ -101,10 +111,10 @@ export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, pri
             className="relative block h-full w-full shrink-0 snap-start snap-always"
           >
             <Image
-              src={src}
-              alt={`${roomName} — фото ${i + 1} из ${total}`}
+              src={photo.src}
+              alt={roomPhotoAlt(photo, `${roomName} — фото ${i + 1} из ${total}`)}
               fill
-              unoptimized
+              unoptimized={isSvg(photo.src)}
               priority={priority && i === 0}
               loading={priority && i === 0 ? undefined : warm || i === 0 ? "eager" : "lazy"}
               draggable={false}

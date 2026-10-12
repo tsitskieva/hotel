@@ -276,6 +276,8 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
   ],
   // C7, M1: жизненный цикл загрузок; M2: размеры, вес и тип мастера. Пустоту у прежних строк проверяют check:schema и check:media-lifecycle
   media: ["orphaned_at", "trashed_at", "width", "height", "bytes", "mime"],
+  // C7: подпись фото категории на связи; у существующих связей пусто
+  room_category_media: ["alt"],
 };
 
 /**
@@ -837,11 +839,14 @@ function checkStage6(fresh: string, switched: string): void {
       // Перенос в единую модель услуг (шаг C2): дописывает услуги из возможностей отеля, их фото,
       // факты и публичные колонки services — состав сверяет npm run check:service-model
       const publicSwitchedBefore = handoff(working, "service_public_model") !== undefined;
+      // Фото категорий (C7): однократный переход из конфига в связи галереи и новые строки media
+      const photosSwitchedBefore = handoff(working, "room_photos") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
         ...(cardSpecsSwitchedBefore ? [] : ["room_category_specs"]),
         ...(publicSwitchedBefore ? [] : ["services", "service_media", "service_facts"]),
+        ...(photosSwitchedBefore ? [] : ["room_category_media", "sqlite_sequence"]),
       ];
       // Ядро прежних услуг не меняет никто из переходов
       const serviceCore = () =>
@@ -875,12 +880,12 @@ function checkStage6(fresh: string, switched: string): void {
       // Переход блока может только дописать колонки feature_* и новые строки media; прошедшая его
       // база не меняется совсем
       const mediaAfter = mediaRows();
-      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore
+      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore && photosSwitchedBefore
         ? isDeepStrictEqual(mediaAfter, mediaBefore)
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», витрины услуг и характеристик карточки и аддитивной схемы услуг (шаг C1)`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг и характеристик карточки и аддитивной схемы услуг (шаг C1)`,
         fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore, handoffTables) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);

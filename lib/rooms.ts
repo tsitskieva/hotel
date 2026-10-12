@@ -1,12 +1,11 @@
-import { siteConfig } from "@/config/site.config";
 import { publishedCategoryAmenities } from "@/lib/db/amenities";
-import { cardSpecsByCategory, listPublishedRoomCategories, type RoomCategoryRow } from "@/lib/db/rooms";
+import { cardSpecsByCategory, listPublishedRoomCategories, roomPhotosByCategory, type RoomCategoryRow } from "@/lib/db/rooms";
 import { resolveRoomCardSpecs } from "@/lib/roomCardSpecs";
 import type { LegacyRoomField, ResolvedRoom, Room, RoomFeature } from "@/types";
 
 /**
- * Заглушка вместо фото у категории, для которой своих фото ещё нет (создана в админке; загрузка
- * фото — этап 11 задачи 20). Нейтральный тон без акцента — подходит любой теме отеля.
+ * Заглушка вместо фото у категории, у которой своих фото нет (ещё не добавлены в админке или все
+ * убраны). Нейтральный тон без акцента — подходит любой теме отеля.
  */
 export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
 
@@ -21,9 +20,11 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  * room_category_specs, значение Вместимости — из системной вместимости категории. «Главное в номере» (`feature`) — колонки
  * feature_* категории (этап 8), и тексты, и фото (feature_media_id → media): есть, только если
  * показ включён и заполнены заголовок и текст; фото нет — блок без фото. Из конфига блок и его
- * фото не берутся никогда. Пока не переключены и берутся из config/site.config.ts по id
- * категории только фото категории (`photo`, `gallery`) — до этапа 11. У категории, созданной в
- * админке, записи в конфиге нет: вместо фото — заглушка (`hasPhotos: false`).
+ * фото не берутся никогда. Фото категории (C7) — связи room_category_media по порядку владельца,
+ * один список для карточки, каталога, главной, страницы номера и бронирования: первое — главное
+ * (`photo`), остальные — `gallery`, оба вместе с подписями связей — `photos`. Нет связей — заглушка
+ * (`hasPhotos: false`, `photos` пуст). Из конфига фото не берутся: он переносится один раз
+ * (lib/db/roomPhotosHandoff.ts).
  * Остальные поля конфига категорий здесь не читаются: правка конфига меняет их только на новой
  * базе (lib/db/roomCategoriesHandoff.ts).
  *
@@ -32,7 +33,7 @@ export const ROOM_PHOTO_PLACEHOLDER = "/images/rooms/placeholder.svg";
  * bookings.room_id); публичная страница ищет категорию по slug.
  */
 export function getRooms(): ResolvedRoom[] {
-  const legacy = new Map(siteConfig.rooms.map((room) => [room.id, room]));
+  const photos = roomPhotosByCategory();
   const amenities = publishedCategoryAmenities();
   const specs = cardSpecsByCategory();
 
@@ -45,7 +46,7 @@ export function getRooms(): ResolvedRoom[] {
       console.error(`[rooms] категория ${row.id} не показана: не заполнены обязательные поля`);
       return [];
     }
-    const parts = legacy.get(row.id);
+    const own = photos.get(row.id) ?? [];
     return [
       {
         ...core,
@@ -53,9 +54,10 @@ export function getRooms(): ResolvedRoom[] {
         amenities: amenities.get(row.id)?.list ?? [],
         cardSpecs: resolveRoomCardSpecs(specs.get(row.id) ?? [], core),
         ...featureFromRow(row),
-        photo: parts?.photo ?? ROOM_PHOTO_PLACEHOLDER,
-        gallery: parts?.gallery ?? [],
-        hasPhotos: parts !== undefined,
+        photo: own[0]?.src ?? ROOM_PHOTO_PLACEHOLDER,
+        gallery: own.slice(1).map((photo) => photo.src),
+        hasPhotos: own.length > 0,
+        photos: own,
         isActive: row.is_active === 1,
       },
     ];

@@ -16,7 +16,31 @@ import { preflightProblem, UPLOAD_ACCEPT, uploadImage } from "@/lib/media/upload
  * остаётся на экране, пока её не закроют, и в список фото не попадает. Родитель узнаёт, что идёт
  * загрузка (`onBusyChange`), и не даёт сохранить форму, пока она не закончилась.
  * Перетаскивания нет: порядок меняют кнопками — они работают с клавиатуры и читаются скринридером.
+ *
+ * Тексты про владельца списка (`texts`) по умолчанию — для услуги; номера передают свои.
+ * `confirmRemove` включает двухшаговое «Убрать»: «Убрать? Да / Нет» на месте кнопки. Выключено
+ * по умолчанию — у услуг «Убрать» остаётся одним нажатием (правка всё равно уходит только по
+ * «Сохранить»).
  */
+
+/** Что в подписях относится к владельцу списка (услуга, категория номера) */
+export interface MediaListTexts {
+  /** «…не больше N фото на услугу» */
+  limit: (max: number) => string;
+  /** Пояснение под полем подписи после «Пусто — на сайте будет …» */
+  altScope: string;
+  /** aria-label кнопки «Убрать» */
+  removeLabel: (position: number) => string;
+  /** Что даёт первое фото — в строке под кнопкой «Добавить» */
+  primaryNote: string;
+}
+
+const SERVICE_TEXTS: MediaListTexts = {
+  limit: (max) => `можно не больше ${max} фото на услугу.`,
+  altScope: "Описание относится только к этой услуге.",
+  removeLabel: (position) => `Убрать фото ${position} из услуги`,
+  primaryNote: "Первое фото — главное: оно показывается на карточке и в окне подробностей.",
+};
 
 interface Job {
   key: number;
@@ -47,14 +71,33 @@ interface Props {
   altMax: number;
   problem?: string;
   onBusyChange?: (busy: boolean) => void;
+  texts?: MediaListTexts;
+  /** «Убрать» просит подтверждение прямо в строке фото */
+  confirmRemove?: boolean;
 }
 
 let counter = 0;
 
-export function MediaListField({ id, label, hint, items, onChange, fallbackAlt, max, altMax, problem, onBusyChange }: Props) {
+export function MediaListField({
+  id,
+  label,
+  hint,
+  items,
+  onChange,
+  fallbackAlt,
+  max,
+  altMax,
+  problem,
+  onBusyChange,
+  texts = SERVICE_TEXTS,
+  confirmRemove = false,
+}: Props) {
   const [jobs, setJobs] = useState<Job[]>([]);
+  // Фото, у которого сейчас спрашивают «Убрать?» (только при confirmRemove)
+  const [confirming, setConfirming] = useState<number | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   const addInput = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<number | null>(null);
 
@@ -134,7 +177,7 @@ export function MediaListField({ id, label, hint, items, onChange, fallbackAlt, 
       }
       if (replaceId === undefined) {
         if (room <= 0) {
-          notify("error", `«${file.name}»: можно не больше ${max} фото на услугу.`);
+          notify("error", `«${file.name}»: ${texts.limit(max)}`);
           continue;
         }
         room--;
@@ -163,7 +206,12 @@ export function MediaListField({ id, label, hint, items, onChange, fallbackAlt, 
       return copy;
     });
 
-  const remove = (mediaId: number) => onChange((current) => current.filter((photo) => photo.mediaId !== mediaId));
+  const remove = (mediaId: number) => {
+    setConfirming(null);
+    onChange((current) => current.filter((photo) => photo.mediaId !== mediaId));
+    // Убранная строка уносит фокус с собой — возвращаем его на «Добавить фото», а не в начало страницы
+    if (confirmRemove) setTimeout(() => addButton.current?.focus(), 0);
+  };
   const setAlt = (mediaId: number, alt: string) => onChange((current) => current.map((photo) => (photo.mediaId === mediaId ? { ...photo, alt } : photo)));
 
   const uploading = jobs.filter((job) => job.status === "uploading");
@@ -215,7 +263,7 @@ export function MediaListField({ id, label, hint, items, onChange, fallbackAlt, 
                     onChange={(e) => setAlt(photo.mediaId, e.target.value)}
                     className={fieldClass}
                   />
-                  <span className="opacity-60">Пусто — на сайте будет «{fallbackAlt}». Описание относится только к этой услуге.</span>
+                  <span className="opacity-60">Пусто — на сайте будет «{fallbackAlt}». {texts.altScope}</span>
                 </label>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Поднять фото ${index + 1} выше`} className={secondaryButton}>
@@ -241,9 +289,37 @@ export function MediaListField({ id, label, hint, items, onChange, fallbackAlt, 
                   >
                     Заменить
                   </button>
-                  <button type="button" onClick={() => remove(photo.mediaId)} aria-label={`Убрать фото ${index + 1} из услуги`} className={`${secondaryButton} text-red-700`}>
-                    Убрать
-                  </button>
+                  {confirmRemove && confirming === photo.mediaId ? (
+                    <span role="group" aria-label={`Убрать фото ${index + 1}?`} className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="font-medium">Убрать?</span>
+                      <button
+                        type="button"
+                        ref={(el) => el?.focus()}
+                        onClick={() => setConfirming(null)}
+                        aria-label={`Нет, оставить фото ${index + 1}`}
+                        className={secondaryButton}
+                      >
+                        Нет
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => remove(photo.mediaId)}
+                        aria-label={`Да, убрать фото ${index + 1}`}
+                        className={`${secondaryButton} text-red-700`}
+                      >
+                        Да
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => (confirmRemove ? setConfirming(photo.mediaId) : remove(photo.mediaId))}
+                      aria-label={texts.removeLabel(index + 1)}
+                      className={`${secondaryButton} text-red-700`}
+                    >
+                      Убрать
+                    </button>
+                  )}
                 </div>
               </div>
             </li>
@@ -252,11 +328,11 @@ export function MediaListField({ id, label, hint, items, onChange, fallbackAlt, 
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => addInput.current?.click()} disabled={full} className={secondaryButton}>
+        <button ref={addButton} type="button" onClick={() => addInput.current?.click()} disabled={full} className={secondaryButton}>
           Добавить фото
         </button>
         <span className="text-xs opacity-60">
-          {items.length} из {max}. Подходят JPEG, PNG и WebP. Первое фото — главное: оно показывается на карточке и в окне подробностей.
+          {items.length} из {max}. Подходят JPEG, PNG и WebP. {texts.primaryNote}
         </span>
       </div>
       <input

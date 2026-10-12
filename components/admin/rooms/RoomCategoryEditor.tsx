@@ -19,6 +19,7 @@ import {
 } from "@/components/admin/rooms/roomAdmin";
 import { CategoryAmenitiesPicker, type PickerAmenity } from "@/components/admin/rooms/CategoryAmenitiesPicker";
 import { CardSpecsEditor, type CardSpecForm } from "@/components/admin/rooms/CardSpecsEditor";
+import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
 import {
   PUBLISH_RECOMMENDED_FIELDS,
   PUBLISH_REQUIRED_FIELDS,
@@ -27,6 +28,8 @@ import {
   ROOM_FEATURE_LIMITS,
   ROOM_FIELD_LABELS,
   ROOM_LIMITS,
+  ROOM_MEDIA_ALT_MAX,
+  ROOM_MEDIA_MAX,
   missingForPublish,
   type RoomCategoryFieldKey,
   type RoomCategoryFields,
@@ -40,6 +43,7 @@ import {
   type RoomCardSpecChoice,
   type RoomCardSpecKey,
 } from "@/lib/roomCardSpecs";
+import { buildMediaPatch, toPhotoForms, type ServiceMediaImage } from "@/lib/serviceMedia";
 import { SLUG_PATTERN, slugify } from "@/lib/slug";
 
 /** Категория для редактора — из lib/db/rooms.ts (RoomCategoryAdmin) */
@@ -55,12 +59,17 @@ export interface EditableCategory {
   feature: RoomFeatureAdmin;
   /** Характеристики карточки в выбранном порядке */
   cardSpecs: RoomCardSpecChoice[];
+  /** Фото по порядку: первое — главное */
+  images: ServiceMediaImage[];
 }
 
-/** Фото пока не редактируются: что о них сказать владельцу */
-export interface CategoryExtras {
-  photos: number;
-}
+/** Тексты списка фото для категории номера (общий компонент по умолчанию говорит про услугу) */
+const ROOM_PHOTO_TEXTS: MediaListTexts = {
+  limit: (max) => `можно не больше ${max} фото на категорию.`,
+  altScope: "У второго и следующих фото пустое описание превратится в «название — вид N». Описание относится только к этой категории.",
+  removeLabel: (position) => `Убрать фото ${position} из категории`,
+  primaryNote: "Первое фото — главное: оно на карточке номера, в каталоге, на главной и первым на странице номера.",
+};
 
 type FeatureTextKey = "eyebrow" | "heading" | "text";
 const FEATURE_TEXT_KEYS: readonly FeatureTextKey[] = ["eyebrow", "heading", "text"];
@@ -137,12 +146,10 @@ function numberProblem(key: NumberKey, value: number): string | null {
  */
 export function RoomCategoryEditor({
   category,
-  extras,
   groupSuggestions,
   amenityCatalog,
 }: {
   category: EditableCategory;
-  extras: CategoryExtras | null;
   groupSuggestions: string[];
   amenityCatalog: PickerAmenity[];
 }) {
@@ -153,6 +160,14 @@ export function RoomCategoryEditor({
   const [amenityIds, setAmenityIds] = useState(category.amenityIds);
   const [specs, setSpecs] = useState(() => toSpecForm(category.cardSpecs));
   const [feature, setFeature] = useState(() => toFeatureForm(category.feature));
+  const [photos, setPhotos] = useState(() => toPhotoForms(category.images));
+  // Фото так, как их отдал сервер: от них считается, менял ли владелец фото, и они же уходят в
+  // PATCH как expected. Обновляются приходом новой версии или явным «Показать актуальные фото»
+  const [mediaBase, setMediaBase] = useState<ServiceMediaImage[]>(category.images);
+  // Идёт загрузка фото: сохранять рано — файла ещё нет в списке
+  const [uploadBusy, setUploadBusy] = useState(false);
+  // Сервер ответил 409: фото изменили в другой вкладке; здесь — их актуальный список
+  const [staleMedia, setStaleMedia] = useState<ServiceMediaImage[] | null>(null);
   // Поля блока раскрыты: у блока есть данные или владелец нажал «Заполнить блок»
   const [featureOpen, setFeatureOpen] = useState(() => hasFeatureData(category.feature));
   const [slugEdited, setSlugEdited] = useState(false);
@@ -184,11 +199,14 @@ export function RoomCategoryEditor({
     setSpecs(toSpecForm(category.cardSpecs));
     setFeature(toFeatureForm(category.feature));
     setFeatureOpen(hasFeatureData(category.feature));
+    setPhotos(toPhotoForms(category.images));
+    setMediaBase(category.images);
+    setStaleMedia(null);
     setSlugEdited(false);
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
-  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds" | "feature" | "cardSpecs", unknown>> = {};
+  const patch: Partial<Record<RoomCategoryFieldKey | "amenityIds" | "feature" | "cardSpecs" | "media", unknown>> = {};
   const problems: Partial<Record<RoomCategoryFieldKey, string>> = {};
   for (const key of Object.keys(values) as RoomCategoryFieldKey[]) {
     if (key === "keyFeatures") {
@@ -228,6 +246,9 @@ export function RoomCategoryEditor({
     if (feature.enabled && key !== "eyebrow" && value === null) featureProblems[key] = "Нужно, пока блок показывается";
   }
   if (Object.keys(featurePatch).length > 0) patch.feature = featurePatch;
+  // Фото уходят в PATCH, только если владелец их менял; вместе с тем, на что он опирался
+  const mediaPatch = buildMediaPatch(mediaBase, photos);
+  if (mediaPatch) patch.media = mediaPatch;
   const changed = Object.keys(patch).length > 0;
   const hasProblems =
     Object.keys(problems).length > 0 || Object.keys(featureProblems).length > 0 || Object.keys(specProblems).length > 0;
@@ -270,6 +291,12 @@ export function RoomCategoryEditor({
     return run("save", async () => {
       const res = await sendJson(`/api/admin/rooms/${category.id}`, "PATCH", patch);
       if (!res) return false;
+      if (res.status === 409 && res.data.error === "media_conflict") {
+        // Форму не трогаем: набранный текст и свои правки фото остаются на месте, ничего не записано
+        setStaleMedia(Array.isArray(res.data.current) ? (res.data.current as ServiceMediaImage[]) : []);
+        setMessage({ kind: "error", text: roomErrorText(res.data) });
+        return false;
+      }
       if (res.status !== 200) {
         setMessage({
           kind: "error",
@@ -278,9 +305,19 @@ export function RoomCategoryEditor({
         });
         return false;
       }
+      setStaleMedia(null);
       setMessage({ kind: "ok", text: "Сохранено" });
       return true;
     });
+  }
+
+  /** Взять фото, какими они сейчас на сервере; набранный текст и остальные поля не трогаются */
+  function takeCurrentPhotos() {
+    if (!staleMedia) return;
+    setMediaBase(staleMedia);
+    setPhotos(toPhotoForms(staleMedia));
+    setStaleMedia(null);
+    setMessage(null);
   }
 
   function publish() {
@@ -376,7 +413,7 @@ export function RoomCategoryEditor({
             <PublishChecklist
               missing={missing}
               recommendedMissing={recommendedMissing}
-              extras={extras}
+              noPhotos={category.images.length === 0}
               noAmenities={category.amenityIds.length === 0}
             />
             <div className="flex flex-wrap items-center gap-3">
@@ -505,6 +542,34 @@ export function RoomCategoryEditor({
           />
         </FieldGroup>
 
+        <FieldGroup title="Фото">
+          <MediaListField
+            id="field-photos"
+            label="Фото номера"
+            hint="Один список для всего сайта: карточка номера, каталог, главная, страница номера и бронирование показывают одни и те же фото в этом порядке. Описание нужно для незрячих посетителей и показывается там, где фото не загрузилось. Убранное фото остаётся в хранилище и удаляется автоматически, если нигде не используется. Блок «Главное в номере» ниже ведёт своё фото отдельно."
+            items={photos}
+            onChange={(update) => {
+              setPhotos((current) => update(current));
+              setMessage(null);
+            }}
+            fallbackAlt={values.name.trim() || title}
+            max={ROOM_MEDIA_MAX}
+            altMax={ROOM_MEDIA_ALT_MAX}
+            onBusyChange={setUploadBusy}
+            texts={ROOM_PHOTO_TEXTS}
+            confirmRemove
+          />
+          {mediaPatch && !staleMedia && <p className="text-xs text-amber-800">Изменения фото ещё не сохранены — нажмите «Сохранить».</p>}
+          {staleMedia && (
+            <div role="alert" className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between">
+              <p>Фото этой категории изменили в другой вкладке. Ничего не сохранено; набранный текст и ваши правки остались в форме.</p>
+              <button type="button" onClick={takeCurrentPhotos} disabled={locked} className={secondaryButton}>
+                Показать актуальные фото
+              </button>
+            </div>
+          )}
+        </FieldGroup>
+
         <FieldGroup title="Тексты для сайта">
           {field("tagline", text("tagline", { max: 200 }), "Под названием на странице номера")}
           <div className="grid gap-4 sm:grid-cols-2">
@@ -564,7 +629,6 @@ export function RoomCategoryEditor({
           />
         </FieldGroup>
 
-        {extras && <ExtrasNote extras={extras} />}
         </fieldset>
 
         {/* Сохранение — внизу экрана, чтобы не листать форму */}
@@ -578,15 +642,15 @@ export function RoomCategoryEditor({
                 <button type="button" ref={(el) => el?.focus()} onClick={() => setConfirm(null)} disabled={locked} className={secondaryButton}>
                   Нет
                 </button>
-                <button type="button" onClick={save} disabled={locked} className={primaryButton}>
+                <button type="button" onClick={save} disabled={locked || uploadBusy} className={primaryButton}>
                   Да, сохранить
                 </button>
               </div>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <button type="submit" disabled={locked || !changed || hasProblems} className={primaryButton}>
-                {pending === "save" ? "Сохраняем…" : "Сохранить"}
+              <button type="submit" disabled={locked || uploadBusy || !changed || hasProblems} className={primaryButton}>
+                {pending === "save" ? "Сохраняем…" : uploadBusy ? "Идёт загрузка фото…" : "Сохранить"}
               </button>
               {changed && (
                 <button
@@ -597,6 +661,8 @@ export function RoomCategoryEditor({
                     setSpecs(toSpecForm(category.cardSpecs));
                     setFeature(toFeatureForm(category.feature));
                     setFeatureOpen(hasFeatureData(category.feature));
+                    setPhotos(toPhotoForms(mediaBase));
+                    setStaleMedia(null);
                     setSlugEdited(false);
                     setMessage(null);
                   }}
@@ -676,15 +742,14 @@ function publishErrorText(data: Record<string, unknown>): string {
 function PublishChecklist({
   missing,
   recommendedMissing,
-  extras,
+  noPhotos,
   noAmenities,
 }: {
   missing: RoomCategoryFieldKey[];
   recommendedMissing: RoomCategoryFieldKey[];
-  extras: CategoryExtras | null;
+  noPhotos: boolean;
   noAmenities: boolean;
 }) {
-  const noPhotos = extras !== null && extras.photos === 0;
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <div>
@@ -723,7 +788,14 @@ function PublishChecklist({
                 — не выбраны, блока удобств на странице номера не будет
               </li>
             )}
-            {noPhotos && <li>Фото — пока их нет, на сайте будет нейтральная заглушка</li>}
+            {noPhotos && (
+              <li>
+                <a href="#field-photos-label" className="text-accent hover:underline">
+                  Фото
+                </a>{" "}
+                — пока их нет, на сайте будет нейтральная заглушка
+              </li>
+            )}
           </ul>
         </div>
       )}
@@ -731,25 +803,10 @@ function PublishChecklist({
   );
 }
 
-function ExtrasNote({ extras }: { extras: CategoryExtras }) {
-  return (
-    <section className="rounded-2xl border border-black/10 p-5 md:p-6 text-sm flex flex-col gap-1" aria-label="Фото">
-      <h2 className="text-base font-semibold">Фото</h2>
-      {extras.photos > 0 ? (
-        <p className="opacity-70">Заданы при настройке сайта: {extras.photos}. Менять их здесь пока нельзя.</p>
-      ) : (
-        <p className="opacity-70">
-          Пока нет: на сайте вместо фото — нейтральная заглушка. Управление фото появится в админке позже.
-        </p>
-      )}
-    </section>
-  );
-}
-
 /**
  * «Главное в номере» (этап 8): необязательный блок страницы номера. Три независимых состояния —
  * сохранённые тексты, показ на сайте и фото. Выключенный показ скрывает блок, ничего не стирая.
- * Фото до этапа 11 только просматривается.
+ * Фото блока пока только просматривается (оно отдельное от списка фото категории).
  */
 function FeatureSection({
   state,

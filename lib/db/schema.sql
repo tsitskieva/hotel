@@ -313,12 +313,17 @@ CREATE TABLE IF NOT EXISTS room_categories (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_room_categories_slug ON room_categories(slug) WHERE slug IS NOT NULL;
 
--- Фото категории по порядку. Первое — главное: сайт и сейчас показывает [photo, ...gallery].
--- «Сделать главным» — переставить в начало. Нет строк — заглушка.
+-- Фото категории по порядку. Первое — главное (обложка карточки, каталога, главной и страницы
+-- номера); отдельного «главного» нет — его переставляют в начало. Нет строк — заглушка.
+-- alt — подпись фото в этой категории (C7, фото категорий): подпись относится к месту показа, а не к
+-- файлу (одно и то же фото может стоять в другой категории или в «Главном в номере» с другой
+-- подписью). NULL — подпись не задана: сайт подставляет название номера. Последней колонкой: на
+-- старой базе её добавляет lib/db/migrate.ts.
 CREATE TABLE IF NOT EXISTS room_category_media (
   category_id TEXT NOT NULL REFERENCES room_categories(id) ON DELETE CASCADE,
   media_id    INTEGER NOT NULL REFERENCES media(id),
   sort_order  INTEGER NOT NULL,
+  alt         TEXT,
   PRIMARY KEY (category_id, media_id)
 );
 

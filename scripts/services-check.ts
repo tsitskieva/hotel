@@ -44,7 +44,7 @@ import type { FeaturedService } from "@/types";
  *    отказ; заявка с удалённой услугой — `unknown_service`;
  * 8. история: смена цены не меняет сумму прошлой заявки;
  * 9. общие строки media: фото блока «Главное в номере» в карточке услуги со своей подписью —
- *    строка блока не меняется, подпись карточки — своя; прогон `room_photos` строку не трогает.
+ *    строка блока не меняется, подпись карточки — своя; прогон команды (`placements_home`) строку не трогает.
  *
  * Падение — код 1. Обязательна при правке lib/db/services.ts, lib/showcase.ts,
  * lib/db/serviceShowcaseHandoff.ts, lib/serviceFields.ts, /api/admin/services/**, страниц
@@ -137,7 +137,7 @@ function fingerprint(dbPath: string, except: string[] = []): string {
  * переключены (этапы 5–8), — и категории с блоком, фото категорий, строки media блока и галереи,
  * удобства. У непереключённой базы (как на сервере сейчас) их при открытии пишут переходы этапов 5–8
  */
-function untouchable(dbPath: string, roomsSwitched = hasHandoff(dbPath, "room_overrides")): string {
+function untouchable(dbPath: string, roomsSwitched = hasHandoff(dbPath, "room_overrides"), photosSwitched = true): string {
   return withDb(dbPath, (db) =>
     createHash("sha1")
       .update(
@@ -150,21 +150,28 @@ function untouchable(dbPath: string, roomsSwitched = hasHandoff(dbPath, "room_ov
             )
             .all(),
           db.prepare("SELECT * FROM bookings ORDER BY id").all(),
-          ...(roomsSwitched ? roomTables(db) : []),
+          ...(roomsSwitched ? roomTables(db, photosSwitched) : []),
         ])
       )
       .digest("hex")
   );
 }
 
-function roomTables(db: Database.Database): unknown[] {
+/**
+ * Галерея категорий переключается переходом C7 (метка 'room_photos'): у базы без метки при открытии
+ * связи и их строки media появляются — их сверяет check:room-media, здесь они не «неприкосновенные».
+ * Колонки связей — явные: `alt` дописан C7
+ */
+function roomTables(db: Database.Database, photosSwitched: boolean): unknown[] {
   return [
           db.prepare("SELECT * FROM room_categories ORDER BY id").all(),
-          db.prepare("SELECT * FROM room_category_media ORDER BY category_id, media_id").all(),
+          ...(photosSwitched ? [db.prepare("SELECT category_id, media_id, sort_order FROM room_category_media ORDER BY category_id, media_id").all()] : []),
           db
             .prepare(
               // Колонки media до C7: жизненный цикл загрузок (M1) дописывает пустые orphaned_at, trashed_at
-              `SELECT id, source, path, alt, focal, created_at FROM media WHERE id IN (SELECT feature_media_id FROM room_categories UNION SELECT media_id FROM room_category_media) ORDER BY id`
+              `SELECT id, source, path, alt, focal, created_at FROM media WHERE id IN (SELECT feature_media_id FROM room_categories${
+                photosSwitched ? " UNION SELECT media_id FROM room_category_media" : ""
+              }) ORDER BY id`
             )
             .all(),
           db.prepare("SELECT * FROM amenities ORDER BY id").all(),
@@ -299,14 +306,15 @@ function shownCards(dbPath: string): ShownCard[] {
 
 function checkHandoff(label: string, start: string, opener: "init" | "fresh" = "init"): string {
   const roomsSwitched = hasHandoff(start, "room_overrides");
-  const before = opener === "init" ? untouchable(start, roomsSwitched) : "";
+  const photosSwitched = hasHandoff(start, "room_photos");
+  const before = opener === "init" ? untouchable(start, roomsSwitched, photosSwitched) : "";
   const expected = opener === "init" ? expectedCards(start) : [];
   const run = opener === "init" ? init(start) : { code: 0, out: "" };
   if (opener === "fresh") expected.push(...expectedCards(start));
   check(`${label}: открытие без ошибок, метка записана`, run.code === 0 && marker(start) === 1, run.out.slice(-400));
   const shown = shownCards(start);
   check(`${label}: «Ключевые услуги» — карточки конфига по порядку, цена из записи услуги`, isDeepStrictEqual(shown, expected), JSON.stringify(shown).slice(0, 600));
-  if (opener === "init") check(`${label}: ядро услуг и заявки (у переключённой — и категории, блок, фото, удобства) не изменились`, untouchable(start, roomsSwitched) === before);
+  if (opener === "init") check(`${label}: ядро услуг и заявки (у переключённой — и категории, блок, фото, удобства) не изменились`, untouchable(start, roomsSwitched, photosSwitched) === before);
   const links = withDb(start, (db) =>
     // Связи услуг из возможностей отеля (шаг C2) сверяет npm run check:service-model
     db
@@ -649,14 +657,14 @@ function checkSharedMedia(server: string): void {
   );
   const shown = shownCards(db).find((c) => c.image?.src === shared);
   check("на сайте у карточки — её подпись", shown?.image?.alt === "Подпись карточки услуги", JSON.stringify(shown?.image));
-  withDb(db, (x) => runSync(x, configSources, ["room_photos"]));
+  withDb(db, (x) => runSync(x, configSources, ["placements_home"]));
   check(
-    "прогон room_photos строку не меняет и не удаляет, связь карточки цела",
+    "прогон команды (placements_home) строку блока не меняет и не удаляет, связь карточки цела",
     isDeepStrictEqual(featureRow(), wasRow) && scalar<number>(db, `SELECT COUNT(*) FROM service_media WHERE service_id = ${q(card.serviceId!)}`) === 1
   );
 
-  // Фото только карточки (его нет ни в галереях, ни в блоках): прогон room_photos, который
-  // удаляет ничьи демо-строки, его не трогает — держит связь карточки
+  // Фото только карточки (его нет ни в галереях, ни в блоках): прогон команды его не трогает —
+  // держит связь карточки
   const own = "/images/rooms/shared/room-bed-detail.png";
   const solo = copy(serverBefore(db), "shared-solo");
   const soloSources = structuredClone(configSources);
@@ -664,9 +672,9 @@ function checkSharedMedia(server: string): void {
   withDb(solo, (x) => handoffServiceShowcase(x, soloSources));
   const row = () => withDb(solo, (x) => x.prepare("SELECT id, alt, focal FROM media WHERE path = ?").get(own));
   const soloRow = row();
-  withDb(solo, (x) => runSync(x, configSources, ["room_photos"]));
+  withDb(solo, (x) => runSync(x, configSources, ["placements_home"]));
   check(
-    "строку, которую держит только карточка услуги, прогон room_photos не удаляет и не переподписывает",
+    "строку, которую держит только карточка услуги, прогон команды не удаляет и не переподписывает",
     soloRow !== undefined && isDeepStrictEqual(row(), soloRow),
     JSON.stringify(row())
   );

@@ -55,7 +55,7 @@ export default async function BookingPage({
     pricePerNight: room.pricePerNight,
     unitsCount: room.unitsCount,
     photo: room.photo,
-    gallery: room.gallery,
+    photos: room.photos,
     cardSpecs: room.cardSpecs,
     amenities: room.amenities,
   }));

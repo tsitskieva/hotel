@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useMemo } from "react";
 import { siteConfig } from "@/config/site.config";
+import { isSvg } from "@/lib/roomPhotos";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import { useBookingTotals } from "@/components/booking/useBookingTotals";
@@ -177,7 +178,7 @@ export function BookingSummaryCard({ variant, wide, requestId, totalOverride }: 
         {wide && room.photo && (
           <span className="hidden lg:block relative shrink-0 w-16 h-16 rounded-lg overflow-hidden">
             {/* alt пустой намеренно: название номера стоит рядом текстом */}
-            <Image src={room.photo} alt="" fill unoptimized className="object-cover" />
+            <Image src={room.photo} alt="" fill unoptimized={isSvg(room.photo)} sizes="64px" className="object-cover" />
           </span>
         )}
         <div className="min-w-0">

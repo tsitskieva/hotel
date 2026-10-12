@@ -70,6 +70,9 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // пусто: её ставит переход витрины (lib/db/serviceShowcaseHandoff.ts) из конфига; код до
   // этапа 9 колонку не знает и вставляет связи без неё.
   { table: "service_media", column: "alt", ddl: "ALTER TABLE service_media ADD COLUMN alt TEXT" },
+  // Подпись фото в категории номера (C7) — тоже на связи. У существующих связей пусто (сайт берёт
+  // название номера); код до этой колонки её не знает и вставляет связи без неё.
+  { table: "room_category_media", column: "alt", ddl: "ALTER TABLE room_category_media ADD COLUMN alt TEXT" },
   // Номер заявки и дети по номерам (задача 11). Заполнение request_id, индекс и триггер — в
   // ensureRequestIds; children у старых строк пусто: сколько там было детей, база не знает.
   { table: "bookings", column: "request_id", ddl: "ALTER TABLE bookings ADD COLUMN request_id INTEGER" },

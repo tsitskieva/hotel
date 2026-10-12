@@ -16,7 +16,8 @@ import {
  * что сейчас лежит в старой таблице services. Ядро категорий (часть `rooms`) удалено на этапе 5:
  * категории создаёт и переключает lib/db/roomCategoriesHandoff.ts; удобства номеров (часть
  * `room_amenities`) — на этапе 7: каталог наполняет lib/db/roomAmenitiesHandoff.ts; «Главное в
- * номере» (часть `room_feature`) — на этапе 8: блок переносит lib/db/roomFeatureHandoff.ts. Витрину услуг,
+ * номере» (часть `room_feature`) — на этапе 8: блок переносит lib/db/roomFeatureHandoff.ts; фото категорий
+ * (часть `room_photos`) — в C7: lib/db/roomPhotosHandoff.ts, тем же выводом модели. Витрину услуг,
  * возможности отеля и «Ключевые услуги» (части `service_showcase`, `hotel_amenities`,
  * `placements_featured`) с этапа 9 переносит lib/db/serviceShowcaseHandoff.ts тем же выводом модели. Чистая функция: ничего не
  * пишет, соединение только читает. Не импортирует `@/lib/db` — вызывать её можно и там, где

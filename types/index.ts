@@ -105,16 +105,22 @@ export type LegacyRoomField = "area" | "layoutDetail" | "layoutLabel" | "signatu
 
 /**
  * Номер, каким его видят сайт и админка: категория из базы (room_categories), удобства — из
- * каталога в базе (этап 7), «Главное в номере» — из базы (этап 8), фото пока из конфига
- * (lib/rooms.ts). У категории, созданной в админке, записи в конфиге нет: вместо фото — заглушка.
+ * каталога в базе (этап 7), «Главное в номере» — из базы (этап 8), фото категории — тоже из базы
+ * (room_category_media, C7; lib/rooms.ts). У категории без фото — заглушка.
  */
 export interface ResolvedRoom extends Omit<Room, LegacyRoomField> {
   /** Адрес страницы номера: /rooms/<slug>. Внутри сайта и в бронях категорию называет id */
   slug: string;
   /** Снят с продажи в админке — на сайте не показывается и забронировать нельзя */
   isActive: boolean;
-  /** false — своих фото нет: `photo` — заглушка, `gallery` пуст (до этапа 11 задачи 20) */
+  /** false — своих фото нет: `photo` — заглушка, `gallery` и `photos` пусты */
   hasPhotos: boolean;
+  /**
+   * Фото категории по порядку владельца, с подписями связи; первое — главное. Тот же список, что
+   * `photo` + `gallery` (они остались для потребителей, которым нужны только адреса). Пусто — своих
+   * фото нет
+   */
+  photos: RoomPhoto[];
   /**
    * Характеристики первого уровня на карточке: 0–4, в выбранном владельцем порядке, значения
    * готовы к показу (lib/roomCardSpecs.ts). Пусто — блока на карточке нет
@@ -125,6 +131,12 @@ export interface ResolvedRoom extends Omit<Room, LegacyRoomField> {
    * номера». Тот же выбор, что `amenityCategories` страницы номера
    */
   amenities: string[];
+}
+
+/** Фото категории номера: адрес и подпись связи (room_category_media.alt); null — подпись не задана */
+export interface RoomPhoto {
+  src: string;
+  alt: string | null;
 }
 
 export type ServiceUnit = "once" | "per_night" | "per_person" | "per_person_per_night";

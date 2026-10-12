@@ -262,7 +262,8 @@ class Apply {
 /** Желаемая витрина из конфига; отказ — исключение без записи */
 function derive(database: Database.Database, sources: ContentSources): DesiredModel {
   try {
-    return deriveModel(sources, readLegacy(database), HANDOFF_PARTS);
+    // Фото категорий переносит свой переход (roomPhotosHandoff.ts): его отказ витрину не останавливает
+    return deriveModel(sources, readLegacy(database), HANDOFF_PARTS.filter((part) => part !== "room_photos"));
   } catch (error) {
     if (error instanceof BootstrapRefusal) throw new ShowcaseHandoffRefusal(error.reasons);
     throw error;

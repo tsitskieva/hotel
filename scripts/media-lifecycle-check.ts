@@ -223,7 +223,10 @@ function checkPreserved(before: string, updated: string): void {
         AND (o.sort_order < l.sort_order OR (o.sort_order = l.sort_order AND o.media_id < l.media_id))) ORDER BY service_id`;
   const read = (p: string) => open(p, (db) => [media, links, covers].map((q) => JSON.stringify(db.prepare(q).all())), true);
   const [a, b] = [read(before), read(updated)];
-  check(`строки media не изменились (${JSON.parse(a[0]!).length})`, a[0] === b[0]);
+  // Переход фото категорий (C7) добавляет новые строки media (фото галерей из конфига); прежние не меняются
+  const keptIds = (JSON.parse(a[0]!) as { id: number }[]).map((r) => r.id);
+  const bKept = JSON.stringify((JSON.parse(b[0]!) as { id: number }[]).filter((r) => keptIds.includes(r.id)));
+  check(`строки media не изменились (${keptIds.length})`, a[0] === bKept);
   check(`фото услуг: состав, порядок и подписи не изменились (${JSON.parse(a[1]!).length})`, a[1] === b[1]);
   check("обложка каждой услуги (первое фото) та же", a[2] === b[2]);
   open(

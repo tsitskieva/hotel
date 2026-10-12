@@ -102,7 +102,9 @@ const CARD_SPECS_TABLES = ["room_category_specs"];
 const SERVICE_MODEL_TABLES = ["service_facts"];
 /** Колонки services, которые пишет перенос в единую модель у прежних услуг */
 const SERVICE_MODEL_COLUMNS = ["public_visible", "representation", "category_key", "category_sort_order", "key_sort_order"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES];
+/** Фото категорий (C7, lib/db/roomPhotosHandoff.ts): связи из конфига; строки media создаёт он же */
+const PHOTO_TABLES = ["room_category_media"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES];
 
 /**
  * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
@@ -127,12 +129,12 @@ function keptServiceMedia(db: Database.Database, cols: string[]): { count: numbe
 
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
-/** Строки media, которые создают переключения (этапы 8 и 9): фото блока, карточек услуг и возможностей */
-const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
+/** Строки media, которые создают переключения (этап 8, 9 и C7): фото блока, галереи категорий, карточек услуг и возможностей */
+const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
 
 /** Метки переключений в legacy_handoff после инициализации */
 const HANDOFF_KEYS =
-  "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,service_public_model,service_showcase";
+  "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_public_model,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -166,6 +168,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   ],
   room_categories: ["sort_order"],
   service_media: ["alt"],
+  // C7: подпись фото категории на связи. У существующих связей пусто — сайт берёт название номера
+  room_category_media: ["alt"],
   // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто
   bookings: ["request_id", "children"],
   // Задача 11, карточка номера: порядок удобств в категории. У существующих связей пусто
@@ -233,9 +237,9 @@ function columns(db: Database.Database, table: string): string[] {
 }
 
 /** Строки таблицы по заданным колонкам, в порядке rowid — отпечатком */
-function rowsDigest(db: Database.Database, table: string, cols: string[]): { count: number; hash: string } {
+function rowsDigest(db: Database.Database, table: string, cols: string[], where = ""): { count: number; hash: string } {
   const list = cols.map((c) => `"${c}"`).join(", ");
-  const rows = db.prepare(`SELECT ${list} FROM "${table}" ORDER BY rowid`).raw().all();
+  const rows = db.prepare(`SELECT ${list} FROM "${table}" ${where} ORDER BY rowid`).raw().all();
   return { count: rows.length, hash: createHash("sha1").update(JSON.stringify(rows)).digest("hex") };
 }
 
@@ -365,6 +369,8 @@ function checkUpdate(before: string, updated: string): boolean {
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_feature'") > 0,
     showcaseSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_showcase'") > 0,
+    photosSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'room_photos'") > 0,
     cardSpecsSwitched:
       tables(db).includes("legacy_handoff") &&
       count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key IN ('room_card_specs', 'room_card_layout')") === 2,
@@ -383,6 +389,8 @@ function checkUpdate(before: string, updated: string): boolean {
     featureFree: tables(db).includes("room_categories")
       ? rowsDigest(db, "room_categories", columns(db, "room_categories").filter((c) => !c.startsWith("feature_")))
       : null,
+    // Счётчики автонумерации без media: фото категорий (C7) создают строки media, и счётчик растёт
+    sequenceFree: tables(db).includes("sqlite_sequence") ? rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name <> 'media'") : null,
     mediaIds: tables(db).includes("media") ? (db.prepare("SELECT id FROM media ORDER BY id").all() as { id: number }[]).map((r) => r.id) : [],
   }));
   // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
@@ -434,6 +442,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.amenitiesSwitched ? [] : [...AMENITY_TABLES, ...(was.switched ? HANDOFF_TABLES : [])]),
         ...(was.featureSwitched || !was.switched ? [] : HANDOFF_TABLES),
         ...(was.showcaseSwitched ? [] : [...SHOWCASE_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+        // Фото категорий (C7), если не переключены: связи галереи, новые строки media и метка
+        ...(was.photosSwitched ? [] : [...PHOTO_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Характеристики карточки (задача 11), если не переключены: строки характеристик и метка
         ...(was.cardSpecsSwitched ? [] : [...CARD_SPECS_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Единая модель услуг (шаг C2), если не перенесена: факты и метка; услуги и фото — ниже
@@ -455,7 +465,10 @@ function checkUpdate(before: string, updated: string): boolean {
       } else if (!was.publicSwitched && table === "service_media" && was.serviceMediaCore) {
         before = { ...before, ...was.serviceMediaCore };
         after = keptServiceMedia(db, before.cols);
-      } else if ((!was.featureSwitched || !was.showcaseSwitched) && table === "media") {
+      } else if (!was.photosSwitched && table === "sqlite_sequence" && was.sequenceFree) {
+        before = { ...before, ...was.sequenceFree };
+        after = rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name <> 'media'");
+      } else if ((!was.featureSwitched || !was.showcaseSwitched || !was.photosSwitched) && table === "media") {
         const ids = was.mediaIds.join(",") || "NULL";
         const list = before.cols.map((c) => `"${c}"`).join(", ");
         const kept = db.prepare(`SELECT ${list} FROM media WHERE id IN (${ids}) ORDER BY rowid`).raw().all();
@@ -475,7 +488,7 @@ function checkUpdate(before: string, updated: string): boolean {
     checkServicePublicDefaults(db);
     checkRequestIds(db, addedTo.bookings?.includes("request_id") ?? false);
 
-    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched);
+    checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched, was.photosSwitched);
     checkIntegrity(db);
   });
   return true;
@@ -496,7 +509,8 @@ function checkStoreEmpty(
   switchedBefore = false,
   amenitiesSwitchedBefore = false,
   featureSwitchedBefore = false,
-  showcaseSwitchedBefore = false
+  showcaseSwitchedBefore = false,
+  photosSwitchedBefore = false
 ): void {
   const present = tables(db);
   const absent = [...STORE_TABLES, ...HANDOFF_TABLES].filter((t) => !present.includes(t));
@@ -508,7 +522,7 @@ function checkStoreEmpty(
       count(db, t === "media" ? `SELECT COUNT(*) AS n FROM media WHERE id NOT IN (${HANDOFF_MEDIA})` : `SELECT COUNT(*) AS n FROM "${t}"`) > 0
   );
   check(
-    `инициализация не наполняет новые таблицы хранилища, кроме категорий, удобств, витрины и их фото (${untouched.length})`,
+    `инициализация не наполняет новые таблицы хранилища, кроме категорий, удобств, витрины, фото категорий и их фото (${untouched.length})`,
     filled.length === 0,
     `есть строки: ${filled.join(", ")}`
   );
@@ -536,6 +550,25 @@ function checkStoreEmpty(
       return JSON.stringify(row) !== JSON.stringify(want);
     });
     check("«Главное в номере» переключено: блоки и их фото — из конфига", wrong.length === 0, `расходятся: ${wrong.map((r) => r.id).join(", ")}`);
+  }
+  if (present.includes("room_category_media") && !photosSwitchedBefore) {
+    // Фото конфига (C7) — у категорий из конфига, которые есть в базе, ровно этим списком и порядком
+    const inDb = new Set((db.prepare("SELECT id FROM room_categories").all() as { id: string }[]).map((r) => r.id));
+    const wrong = siteConfig.rooms
+      .filter((room) => inDb.has(room.id))
+      .filter((room) => {
+        const got = (
+          db
+            .prepare(
+              `SELECT m.path, l.alt FROM room_category_media l JOIN media m ON m.id = l.media_id WHERE l.category_id = ? ORDER BY l.sort_order`
+            )
+            .all(room.id) as { path: string; alt: string | null }[]
+        );
+        const want = [room.photo, ...room.gallery].filter(Boolean);
+        return got.map((r) => r.path).join("|") !== want.join("|") || got.some((r) => r.alt !== null);
+      })
+      .map((room) => room.id);
+    check("фото категорий переключены: список и порядок — из конфига, подписи на связях пусты", wrong.length === 0, `расходятся: ${wrong.join(", ")}`);
   }
   if (present.includes("room_categories") && !switchedBefore) {
     const ids = (db.prepare("SELECT id FROM room_categories WHERE status = 'published' ORDER BY sort_order, id").all() as { id: string }[])
@@ -730,7 +763,7 @@ function checkFilled(updated: string): string | null {
   const rows = open(filled, (db) => STORE_TABLES.reduce((n, t) => n + count(db, `SELECT COUNT(*) AS n FROM "${t}"`), 0));
   check("хранилище наполнено", rows > 0, "строк нет");
   const photos = open(filled, (db) => count(db, "SELECT COUNT(*) AS n FROM room_category_media"));
-  check("перенос привязал фото к переключённым категориям", photos > 0, "фото категорий нет");
+  check("фото категорий привязаны к переключённым категориям (переход при открытии базы)", photos > 0, "фото категорий нет");
   return filled;
 }
 
@@ -786,6 +819,7 @@ function checkConstraints(fresh: string): void {
     // Новая база уже держит фото «Главного в номере» (переход этапа 8) — фикстура начинает с пустой media
     db.exec(`
       UPDATE room_categories SET feature_media_id = NULL;
+      DELETE FROM room_category_media;
       DELETE FROM media;
       INSERT INTO media (id, source, path) VALUES (1, 'static_demo', '/a.png'), (2, 'static_demo', '/b.png'),
         (3, 'uploaded', 'u/c.webp'), (4, 'uploaded', 'u/d.webp'), (5, 'uploaded', 'u/e.webp');

@@ -11,7 +11,7 @@ import type { ResolvedRoom } from "@/types";
 /** Что карточка знает о категории — общее для каталога, «Других номеров» и /booking */
 export type RoomCardRoom = Pick<
   ResolvedRoom,
-  "id" | "slug" | "name" | "contextLabel" | "description" | "photo" | "gallery" | "cardSpecs" | "amenities"
+  "id" | "slug" | "name" | "contextLabel" | "description" | "photo" | "photos" | "cardSpecs" | "amenities"
 >;
 
 interface Props {
@@ -74,7 +74,8 @@ export function RoomCard({
   children,
 }: Props) {
   const titleId = useId();
-  const images = [room.photo, ...room.gallery];
+  // Нет своих фото — одна заглушка (`photo`); есть — список владельца, первое главное
+  const images = room.photos.length > 0 ? room.photos : [{ src: room.photo, alt: null }];
   const ownerCapsule = room.contextLabel.trim();
   const shownCapsule = capsule !== undefined ? capsule : ownerCapsule ? { text: ownerCapsule, tone: "owner" as const } : null;
 

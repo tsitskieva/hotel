@@ -5,15 +5,17 @@ import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { RoomLightbox } from "@/components/rooms/RoomLightbox";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { roomPhotoAlt } from "@/lib/roomPhotos";
 import type { ImageAsset, ResolvedRoom } from "@/types";
 
 export function RoomGallery({ room }: { room: ResolvedRoom }) {
   /* Лайтбокс принимает кадры с собственными alt: на странице номера они выводятся из названия,
-     в других разделах (например, «Об отеле») приходят из данных. */
-  const photos: ImageAsset[] = [
-    { src: room.photo, alt: room.name },
-    ...room.gallery.map((src, i) => ({ src, alt: `${room.name} — вид ${i + 2}` })),
-  ];
+     в других разделах (например, «Об отеле») приходят из данных. Подпись, заданная владельцем у
+     фото (C7), заменяет вычисленную. */
+  const photos: ImageAsset[] = room.photos.map((photo, i) => ({
+    src: photo.src,
+    alt: roomPhotoAlt(photo, i === 0 ? room.name : `${room.name} — вид ${i + 1}`),
+  }));
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   // Плитка, с которой открыли: на неё возвращается фокус при закрытии.
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -28,7 +30,7 @@ export function RoomGallery({ room }: { room: ResolvedRoom }) {
     triggerRef.current?.focus();
   }
 
-  /* Своих фото у категории ещё нет (создана в админке, загрузка фото — этап 11): одна широкая
+  /* Своих фото у категории нет (не добавлены в админке или все убраны): одна широкая
      плитка-заглушка без счётчика «Все фото» и без лайтбокса — листать нечего. Заглушка не фото
      номера, поэтому alt пустой. */
   if (!room.hasPhotos) {
@@ -59,7 +61,14 @@ export function RoomGallery({ room }: { room: ResolvedRoom }) {
           onClick={(e) => openLightbox(0, e.currentTarget)}
           className="group relative rounded-2xl overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full cursor-zoom-in"
         >
-          <Image src={photos[0]!.src} alt={photos[0]!.alt} fill unoptimized priority className="object-cover" />
+          <Image
+            src={photos[0]!.src}
+            alt={photos[0]!.alt}
+            fill
+            priority
+            sizes="(min-width: 1024px) 60vw, 100vw"
+            className="object-cover"
+          />
           <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
           <span
             className="absolute bottom-4 right-4 flex items-center gap-1.5 rounded-full bg-black/60 text-white
@@ -77,7 +86,7 @@ export function RoomGallery({ room }: { room: ResolvedRoom }) {
               onClick={(e) => openLightbox(i + 1, e.currentTarget)}
               className="group relative rounded-2xl overflow-hidden aspect-square cursor-zoom-in"
             >
-              <Image src={photo.src} alt={photo.alt} fill unoptimized className="object-cover" />
+              <Image src={photo.src} alt={photo.alt} fill sizes="25vw" className="object-cover" />
               <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
             </button>
           ))}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { stayLabel } from "@/components/admin/bookings/bookingFormat";
 import { formatNightLabel, guestsWord, roomsWord } from "@/components/booking/formatting";
-import { ROOM_FIELD_LABELS, type RoomCategoryFieldKey } from "@/lib/roomCategoryFields";
+import { ROOM_FIELD_LABELS, ROOM_MEDIA_MAX, type RoomCategoryFieldKey } from "@/lib/roomCategoryFields";
 import type { BookingStatus } from "@/types";
 
 /** Общее для списка категорий и редактора (задача 20, этап 6) */
@@ -113,6 +113,16 @@ export function roomErrorText(data: Record<string, unknown>, attempted?: { units
       return "Чтобы показывать «Главное в номере» на странице номера, заполните заголовок и текст блока — или выключите показ.";
     case "card_specs_invalid":
       return "Характеристики карточки: не больше 4, каждая один раз, и у каждой, кроме вместимости, должно быть значение.";
+    case "media_conflict":
+      return "Фото этой категории изменили в другой вкладке. Ничего не сохранено. Нажмите «Показать актуальные фото» — набранный текст останется — и повторите правки фото.";
+    case "media_missing":
+      return "Одного из фото больше нет на сервере. Загрузите его заново.";
+    case "media_trashed":
+      return "Это фото уже удалено из хранилища (оно долго не использовалось). Загрузите его заново.";
+    case "media_duplicate":
+      return "Одно и то же фото добавлено дважды — оставьте одно.";
+    case "media_too_many":
+      return `Слишком много фото у одной категории: не больше ${ROOM_MEDIA_MAX}. Уберите лишние.`;
     case "not_found":
       return "Категория не найдена — возможно, её удалили. Обновите страницу.";
     case "invalid_input":

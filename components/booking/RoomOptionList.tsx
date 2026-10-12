@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useId, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
+import { isSvg } from "@/lib/roomPhotos";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { useBooking } from "@/components/booking/BookingProvider";
 import {
@@ -158,7 +159,7 @@ export function RoomOptionList() {
                   <span className="relative shrink-0 block w-[68px] h-[52px] md:w-24 md:h-[70px] rounded-lg overflow-hidden">
                     {/* alt пустой намеренно: название номера стоит рядом текстом,
                         дублировать его для скринридера незачем. */}
-                    <Image src={room.photo} alt="" fill unoptimized className="object-cover" />
+                    <Image src={room.photo} alt="" fill unoptimized={isSvg(room.photo)} sizes="(min-width: 768px) 96px, 68px" className="object-cover" />
                   </span>
 
                   {/* До md цена уходит под описание: в 390px отдельная колонка

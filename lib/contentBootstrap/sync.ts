@@ -4,11 +4,9 @@ import {
   deriveModel,
   readLegacy,
   type ContentSources,
-  type DesiredMedia,
   type DesiredModel,
 } from "@/lib/contentBootstrap/derive";
 import { PARTS, type Part } from "@/lib/contentBootstrap/types";
-import { mediaReferenceKeys, type MediaReferenceKey } from "@/lib/db/mediaReferences";
 
 /**
  * Перенос в новую модель по частям (задача 20, этап 4). Каждая часть пишет только свои таблицы
@@ -18,7 +16,9 @@ import { mediaReferenceKeys, type MediaReferenceKey } from "@/lib/db/mediaRefere
  *
  *   rooms                — удалена на этапе 5: строки room_categories создаёт и переключает
  *                          lib/db/roomCategoriesHandoff.ts при открытии базы
- *   room_photos          — room_category_media                                  → этап 11
+ *   room_photos          — удалена в C7 «Фото категорий номеров»: фото категорий переносит
+ *                          lib/db/roomPhotosHandoff.ts при открытии базы тем же выводом модели,
+ *                          дальше их ведёт админка (связи room_category_media)
  *   room_amenities       — удалена на этапе 7: каталог удобств наполняет и переключает
  *                          lib/db/roomAmenitiesHandoff.ts при открытии базы
  *   room_feature         — удалена на этапе 8: колонки feature_* категорий и фото блока
@@ -35,23 +35,13 @@ import { mediaReferenceKeys, type MediaReferenceKey } from "@/lib/db/mediaRefere
  * Правила, на которых держится независимость:
  * - чужую строку часть не создаёт, не меняет и не удаляет; нужной строки нет — связь пропускается
  *   с предупреждением, а если без неё нельзя — отказ без записи;
- * - фото трогают только категории, которые есть в конфиге;
- * - изображение добавляется, если его нет (одна строка media на путь — её же переиспользуют все);
- *   подпись и кадрирование меняются, только если на него не ссылается владелец вне прогона;
- *   демо-изображение, на которое не ссылается никто, удаляется прогоном `room_photos` — из частей
- *   команды на изображения ссылается только она;
- * - «Главное в номере» (с этапа 8), фото карточек услуг и возможностей отеля (с этапа 9) —
- *   владельцы вне любого прогона: строку media, на которую они ссылаются, перенос не меняет и
- *   не удаляет (галерея категории может держать ту же строку — связи галереи `room_photos` ведёт
- *   как раньше);
- * - строку, на которую ссылается владелец вне прогона, не удаляет никто (каскад задел бы чужое).
+ * - изображения оставшаяся часть не пишет вообще (фото категорий, «Главное в номере», карточки
+ *   услуг и возможности отеля ведут свои владельцы — переходы и админка).
  *
  * Модуль не импортирует `@/lib/db`: соединение — параметр (правило задачи 19).
  */
 
 export { PARTS, type Part } from "@/lib/contentBootstrap/types";
-
-const STATIC = "static_demo";
 
 export interface Changes {
   [table: string]: { inserted: number; updated: number; deleted: number };
@@ -70,30 +60,12 @@ const SHOWCASE_COLUMNS = ["display_name", "detail_description", "card_status", "
 const REQUIRED_TABLES = [
   "media",
   "room_categories",
-  "room_category_media",
   "service_media",
   "hotel_amenities",
   "showcase_placements",
   "services",
   "legacy_handoff",
 ];
-
-/**
- * Владельцы изображений вне команды: ни в один прогон не входят (этапы 8 и 9). Их строки media
- * перенос не переподписывает и не удаляет
- */
-const FEATURE_OWNER = "«Главное в номере»";
-const SERVICE_OWNER = "карточка услуги";
-const HOTEL_AMENITY_OWNER = "возможность отеля";
-type MediaOwner = Part | typeof FEATURE_OWNER | typeof SERVICE_OWNER | typeof HOTEL_AMENITY_OWNER;
-
-/** Владелец для каждого места из реестра (lib/db/mediaReferences.ts): новое место без владельца не соберётся */
-const MEDIA_OWNER_OF: Record<MediaReferenceKey, MediaOwner> = {
-  room_gallery: "room_photos",
-  room_feature: FEATURE_OWNER,
-  service: SERVICE_OWNER,
-  hotel_amenity: HOTEL_AMENITY_OWNER,
-};
 
 /** Схема этапа 3 на месте — иначе отказ: команда не создаёт и не мигрирует структуру */
 export function assertSchema(db: Database.Database): void {
@@ -133,98 +105,6 @@ class Writer {
 
   has(...parts: Part[]): boolean {
     return parts.every((p) => this.parts.has(p));
-  }
-
-  /**
-   * Кто ссылается на изображение. Кроме галереи категорий (`room_photos`), все — владельцы вне
-   * прогона: «Главное в номере» (этап 8), карточки услуг и возможности отеля (этап 9)
-   */
-  mediaOwners(id: number): Set<MediaOwner> {
-    return new Set(mediaReferenceKeys(this.db, id).map((key) => MEDIA_OWNER_OF[key]));
-  }
-
-  /** Изображение по пути: добавить, если нет; подпись — только если никто вне прогона его не держит */
-  media(desired: DesiredMedia): number {
-    const row = this.db
-      .prepare("SELECT id, alt, focal FROM media WHERE source = ? AND path = ?")
-      .get(STATIC, desired.path) as { id: number; alt: string | null; focal: string | null } | undefined;
-    if (!row) {
-      const result = this.db
-        .prepare("INSERT INTO media (source, path, alt, focal) VALUES (?, ?, ?, ?)")
-        .run(STATIC, desired.path, desired.alt, desired.focal);
-      this.count("media", "inserted");
-      return Number(result.lastInsertRowid);
-    }
-    if (row.alt !== desired.alt || row.focal !== desired.focal) {
-      const outside = [...this.mediaOwners(row.id)].filter((p) => !this.parts.has(p as Part));
-      if (outside.length > 0) {
-        this.warnings.push(
-          `подпись изображения ${desired.path} отличается от источника, но его использует ${outside.join(", ")} вне прогона — не меняю`
-        );
-      } else {
-        this.db.prepare("UPDATE media SET alt = ?, focal = ? WHERE id = ?").run(desired.alt, desired.focal, row.id);
-        this.count("media", "updated");
-      }
-    }
-    return row.id;
-  }
-
-  existingCategories(): Set<string> {
-    return new Set((this.db.prepare("SELECT id FROM room_categories").all() as { id: string }[]).map((r) => r.id));
-  }
-}
-
-/** Упорядоченный набор ссылок (фото категории): привести строки к желаемому списку */
-function syncOrderedLinks(
-  w: Writer,
-  table: "room_category_media",
-  ownerColumn: "category_id",
-  ownerId: string,
-  mediaIds: number[]
-) {
-  const current = new Map(
-    (
-      w.db.prepare(`SELECT media_id, sort_order FROM ${table} WHERE ${ownerColumn} = ?`).all(ownerId) as {
-        media_id: number;
-        sort_order: number;
-      }[]
-    ).map((r) => [r.media_id, r.sort_order])
-  );
-  for (const [mediaId] of current) {
-    if (!mediaIds.includes(mediaId)) {
-      w.db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} = ? AND media_id = ?`).run(ownerId, mediaId);
-      w.count(table, "deleted");
-    }
-  }
-  mediaIds.forEach((mediaId, sortOrder) => {
-    const was = current.get(mediaId);
-    if (was === undefined) {
-      w.db.prepare(`INSERT INTO ${table} (${ownerColumn}, media_id, sort_order) VALUES (?, ?, ?)`).run(ownerId, mediaId, sortOrder);
-      w.count(table, "inserted");
-    } else if (was !== sortOrder) {
-      w.db.prepare(`UPDATE ${table} SET sort_order = ? WHERE ${ownerColumn} = ? AND media_id = ?`).run(sortOrder, ownerId, mediaId);
-      w.count(table, "updated");
-    }
-  });
-}
-
-function configCategories(w: Writer, model: DesiredModel, what: string): Set<string> {
-  const existing = w.existingCategories();
-  const present = new Set<string>();
-  // По одной записи фото на каждую категорию конфига
-  for (const { categoryId: id } of model.photos) {
-    if (existing.has(id)) present.add(id);
-    else w.warnings.push(`${what}: категории ${id} нет в новой модели — не создаю, пропускаю`);
-  }
-  return present;
-}
-
-function syncRoomPhotos(w: Writer, model: DesiredModel) {
-  const present = configCategories(w, model, "фото");
-  for (const { categoryId, paths } of model.photos) {
-    if (!present.has(categoryId)) continue;
-    const ids = paths.map((p) => w.media(model.media.get(p)!));
-    syncOrderedLinks(w, "room_category_media", "category_id", categoryId, ids);
   }
 }
 
@@ -287,19 +167,6 @@ function syncPlacements(w: Writer, model: DesiredModel, part: keyof typeof PLACE
   }
 }
 
-/** Демо-изображения, на которые никто не ссылается, — в прогоне `room_photos` (единственной части с фото) */
-function pruneMedia(w: Writer) {
-  if (!w.has("room_photos")) return;
-  const rows = w.db.prepare("SELECT id FROM media WHERE source = ?").all(STATIC) as { id: number }[];
-  for (const { id } of rows) {
-    // Нужное галерее к этому моменту привязано; строки владельцев вне прогона (блок, карточки
-    // услуг, возможности отеля) держат их ссылки — такие не удаляются
-    if (w.mediaOwners(id).size > 0) continue;
-    w.db.prepare("DELETE FROM media WHERE id = ?").run(id);
-    w.count("media", "deleted");
-  }
-}
-
 /**
  * Привести выбранные части новой модели к источникам. Вызывать внутри транзакции: снимок старых
  * таблиц и запись должны относиться к одному моменту (см. runSync).
@@ -309,9 +176,7 @@ function syncInto(db: Database.Database, sources: ContentSources, parts: Set<Par
   const model = deriveModel(sources, readLegacy(db), parts);
   const w = new Writer(db, parts);
 
-  if (parts.has("room_photos")) syncRoomPhotos(w, model);
   if (parts.has("placements_home")) syncPlacements(w, model, "placements_home");
-  pruneMedia(w);
 
   const broken = db.pragma("foreign_key_check") as unknown[];
   if (broken.length > 0) throw new BootstrapRefusal([`после переноса нарушены внешние ключи (${broken.length})`]);

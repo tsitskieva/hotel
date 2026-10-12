@@ -4,7 +4,7 @@ import { parseGuestPhone } from "@/lib/phone";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
 import { AMENITY_NAME_MAX, ROOM_AMENITY_GROUP_KEYS } from "@/lib/roomAmenityGroups";
-import { ROOM_FEATURE_LIMITS, ROOM_LIMITS } from "@/lib/roomCategoryFields";
+import { ROOM_FEATURE_LIMITS, ROOM_LIMITS, ROOM_MEDIA_ALT_MAX, ROOM_MEDIA_MAX } from "@/lib/roomCategoryFields";
 import { ROOM_CARD_CAPSULE_MAX, ROOM_CARD_SPEC_KEYS, ROOM_CARD_SPEC_VALUE_MAX, ROOM_CARD_SPECS_MAX } from "@/lib/roomCardSpecs";
 import {
   CARD_STATUSES,
@@ -360,6 +360,18 @@ export const roomCategoryCreateSchema = z.object({
   name: z.string().trim().min(1, "Укажите название").max(80, "Не длиннее 80 символов"),
 });
 
+/** Идентификатор строки media (INTEGER PRIMARY KEY) */
+const serviceMediaId = z.number().int().positive().max(2_147_483_647);
+
+/** Текст витрины: обрезан по краям, пустой — «нет» (null) */
+const showcaseText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .transform((value) => (value === null || value === "" ? null : value));
+
 /**
  * Правка категории номера (задача 20, этап 6): только присланные поля; null или пустая строка —
  * очистить. Обязательность для публикации здесь не проверяется — её проверяет запись
@@ -428,6 +440,18 @@ export const roomCategoryPatchSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * Фото категории (C7): новое состояние по порядку и `expected` — каким его видел редактор.
+     * Существование, повтор, допустимость привязки и сверку expected проверяет запись по итоговому
+     * состоянию (lib/db/rooms.ts)
+     */
+    media: z
+      .object({
+        items: z.array(z.object({ mediaId: serviceMediaId, alt: showcaseText(ROOM_MEDIA_ALT_MAX) }).strict()).max(ROOM_MEDIA_MAX),
+        expected: z.array(z.object({ mediaId: serviceMediaId, alt: z.string().max(2000).nullable() }).strict()).max(50),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -465,17 +489,7 @@ export const serviceCreateSchema = z
   .object({ name: serviceName, description: serviceDescription.default(""), price: servicePrice, unit: serviceUnit })
   .strict();
 
-/** Текст витрины: обрезан по краям, пустой — «нет» (null) */
-const showcaseText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .nullable()
-    .transform((value) => (value === null || value === "" ? null : value));
 
-/** Идентификатор строки media (INTEGER PRIMARY KEY) */
-const serviceMediaId = z.number().int().positive().max(2_147_483_647);
 
 /**
  * Правка услуги (этап 9): только присланные поля — ядро, «предлагать гостям», витрина и показ

@@ -6,6 +6,8 @@ import { roomCategoryPatchSchema } from "@/lib/validation";
 /**
  * Правка категории номера (задача 20, этап 6): только присланные поля. Тело читается до
  * обращения к базе: проверка записей и запись идут одним синхронным куском (lib/db/rooms.ts).
+ * Фото (C7): `media` с `expected` — несовпадение с базой это 409 `media_conflict` без записи (в
+ * ответе `current` — актуальный список); остальные отказы по фото — 400.
  */
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
@@ -25,7 +27,14 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const status =
       error === "not_found"
         ? 404
-        : error === "slug_locked" || error === "required_missing" || error === "feature_incomplete" || error === "card_specs_invalid"
+        : error === "slug_locked" ||
+            error === "required_missing" ||
+            error === "feature_incomplete" ||
+            error === "card_specs_invalid" ||
+            error === "media_missing" ||
+            error === "media_trashed" ||
+            error === "media_duplicate" ||
+            error === "media_too_many"
           ? 400
           : 409;
     return NextResponse.json({ error, ...details }, { status });

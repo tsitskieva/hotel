@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { isSvg } from "@/lib/roomPhotos";
 import type { ResolvedRoom } from "@/types";
 
 /**
@@ -16,7 +17,7 @@ export type BookingRoom = Pick<
   | "pricePerNight"
   | "unitsCount"
   | "photo"
-  | "gallery"
+  | "photos"
   | "cardSpecs"
   | "amenities"
 >;
@@ -40,7 +41,7 @@ export function RoomPhoto({
         src={room.photo}
         alt=""
         fill
-        unoptimized
+        unoptimized={isSvg(room.photo)}
         priority={priority}
         sizes="(min-width: 768px) 200px, 100vw"
         className={`object-cover ${dimmed ? "opacity-60" : ""}`}
