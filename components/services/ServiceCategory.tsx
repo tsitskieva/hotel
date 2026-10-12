@@ -3,6 +3,7 @@
 import { motion } from "motion/react";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { serviceCategoryIcons } from "@/components/services/ServiceIcons";
+import { useServicePopup } from "@/components/services/ServicePopup";
 import type { OrdinaryServiceCategory } from "@/lib/showcase";
 
 /** Сколько из 12 колонок сетки занимает категория */
@@ -43,6 +44,7 @@ interface Props {
 }
 
 export function ServiceCategoryColumn({ category, smSpan, lgSpan, delay = 0 }: Props) {
+  const { open } = useServicePopup();
   const Icon = serviceCategoryIcons[category.icon];
   const headingId = `services-category-${category.key}`;
 
@@ -71,8 +73,25 @@ export function ServiceCategoryColumn({ category, smSpan, lgSpan, delay = 0 }: P
         className={`mt-4 gap-x-8 text-[15px] leading-snug ${smListColumns[smSpan]} ${lgListColumns[lgSpan]}`}
       >
         {category.items.map((item) => (
-          <li key={item.id} className="break-inside-avoid pb-2.5 opacity-80 break-words">
-            {item.title}
+          // С подробностями (шаг C6) вся строка — кнопка окна: «›» после названия, отклик на наведение
+          // и фокус. Без подробностей — та же статичная строка, что раньше
+          <li key={item.id} className="break-inside-avoid pb-2.5 opacity-80 break-words has-[button:hover]:opacity-100 has-[button:focus-visible]:opacity-100">
+            {item.popup ? (
+              <button
+                type="button"
+                onClick={(event) => item.popup && open(item.popup, event.currentTarget)}
+                aria-haspopup="dialog"
+                className="group/row flex w-full cursor-pointer items-baseline gap-1.5 rounded-sm text-left transition-colors
+                  hover:text-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <span className="min-w-0 break-words decoration-accent/40 underline-offset-4 group-hover/row:underline">{item.title}</span>
+                <span aria-hidden className="shrink-0 text-accent-deep transition-transform group-hover/row:translate-x-0.5 motion-reduce:transition-none">
+                  ›
+                </span>
+              </button>
+            ) : (
+              item.title
+            )}
           </li>
         ))}
       </ul>

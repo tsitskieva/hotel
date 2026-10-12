@@ -1,0 +1,131 @@
+import { db } from "@/lib/db";
+import { createService, updateService, type ServicePatch } from "@/lib/db/services";
+import { getKeyServiceCards, getOrdinaryServiceCatalog, type ServicePopup } from "@/lib/showcase";
+
+/**
+ * Сценарии окна подробностей услуги (шаг C6) на копии новой базы после переноса C2. Запускает
+ * scripts/service-popup-check.ts с DATABASE_PATH копии; сценарии идут по порядку на одной базе.
+ * Результат — JSON-строка в stdout.
+ */
+
+const results: { name: string; ok: boolean; detail?: string }[] = [];
+function check(name: string, ok: boolean, detail?: unknown): void {
+  results.push({ name, ok, ...(ok || detail === undefined ? {} : { detail: JSON.stringify(detail).slice(0, 700) }) });
+}
+
+function update(id: string, patch: ServicePatch) {
+  const result = updateService(id, patch);
+  if (!result.ok) throw new Error(`${id}: ${JSON.stringify(result)}`);
+}
+const keyCard = (id: string) => getKeyServiceCards().find((c) => c.id === id);
+const row = (id: string) => getOrdinaryServiceCatalog().flatMap((c) => c.items).find((i) => i.id === id);
+const anywhere = (id: string): ServicePopup | undefined => keyCard(id)?.popup ?? row(id)?.popup;
+
+function scenarios() {
+  // ── 1. исходно подробности выключены ──
+  check("исходно ни у одной ключевой нет окна", getKeyServiceCards().every((c) => !("popup" in c)));
+  check(
+    "исходно строки списка статичные: только id и заголовок",
+    getOrdinaryServiceCatalog().every((c) => c.items.every((i) => JSON.stringify(Object.keys(i)) === '["id","title"]'))
+  );
+
+  // ── 2. ключевая с подробностями ──
+  const before = keyCard("breakfast")!;
+  update("breakfast", { public: { popupEnabled: true, popupDescription: "  Полный рассказ о завтраке.\nВторой абзац.  ", popupAction: "contact" } });
+  const card = keyCard("breakfast")!;
+  const popup = card.popup!;
+  check(
+    "ключевая: окно — заголовок карточки, свой текст (не тизер), фото, статус, действие «связаться»",
+    popup !== undefined &&
+      popup.title === card.title &&
+      popup.description === "Полный рассказ о завтраке.\nВторой абзац." &&
+      popup.description !== card.description &&
+      JSON.stringify(popup.image) === JSON.stringify(card.image) &&
+      popup.status === "paid" &&
+      popup.action === "contact",
+    popup
+  );
+  check(
+    "ключевая: в окне все факты услуги, на карточке — первые 2 из них в том же порядке",
+    popup.facts.length === 3 && card.facts.length === 2 && JSON.stringify(popup.facts.slice(0, 2)) === JSON.stringify(card.facts),
+    { popup: popup.facts, card: card.facts }
+  );
+  check(
+    "ключевая: «Стоимость» из цены заявки, как на карточке",
+    popup.facts.find((f) => f.key === "price")?.value === "500 ₽ с человека за ночь",
+    popup.facts
+  );
+  const { popup: _drop, ...cardWithoutPopup } = card;
+  void _drop;
+  check("карточка сама не изменилась (тизер, фото, статус, факты)", JSON.stringify(cardWithoutPopup) === JSON.stringify(before));
+
+  update("breakfast", { public: { popupEnabled: false } });
+  check("выключили — у карточки нет окна", !("popup" in keyCard("breakfast")!));
+  check(
+    "выключение не стирает текст и действие",
+    (db.prepare("SELECT popup_description AS d, popup_action AS a FROM services WHERE id = 'breakfast'").get() as { d: string; a: string }).a === "contact"
+  );
+
+  // ── 3. обычная: без фото, без статуса, без фактов, без действия ──
+  const laundry = "svc_amenity_laundry";
+  update(laundry, { public: { popupEnabled: true, popupDescription: "Стирка и глажка за сутки.", popupAction: "none" } });
+  const plain = row(laundry)!.popup!;
+  check(
+    "обычная: окно без фото, статуса и фактов — этих полей нет",
+    plain !== undefined && !("image" in plain) && !("status" in plain) && plain.facts.length === 0 && plain.action === "none" && plain.title === "Прачечная",
+    plain
+  );
+  check("строка списка — по-прежнему только заголовок, плюс окно", JSON.stringify(Object.keys(row(laundry)!)) === '["id","title","popup"]');
+  check("соседние строки без подробностей — статичные", getOrdinaryServiceCatalog().flatMap((c) => c.items).filter((i) => i.id !== laundry).every((i) => !("popup" in i)));
+
+  // ── 4. заголовок, статус, 4 факта по порядку, длинное значение ──
+  const long = "Только по предварительной записи у стойки, не позднее чем за сутки до нужного дня";
+  update(laundry, {
+    showcase: { displayName: "Прачечная и глажка", cardStatus: "on_request" },
+    facts: [
+      { key: "restriction", value: long.slice(0, 80) },
+      { key: "hours", value: "Ежедневно 9:00–18:00" },
+      { key: "location", value: "Цокольный этаж" },
+      { key: "price", value: "от 300 ₽ за вещь" },
+    ],
+  });
+  const full = row(laundry)!.popup!;
+  check("заголовок окна — заголовок на сайте", full.title === "Прачечная и глажка" && row(laundry)!.title === "Прачечная и глажка");
+  check("статус окна — статус услуги", full.status === "on_request");
+  check("4 факта в порядке владельца", JSON.stringify(full.facts.map((f) => f.key)) === '["restriction","hours","location","price"]', full.facts);
+  check(
+    "факт — системная подпись и иконка, значение владельца",
+    full.facts[1]!.label === "Время работы" && full.facts[1]!.icon === "clock" && full.facts[1]!.value === "Ежедневно 9:00–18:00"
+  );
+  check("«Стоимость» непредлагаемой услуги — ручное значение владельца", full.facts[3]!.value === "от 300 ₽ за вещь");
+
+  // ── 5. «Стоимость» предлагаемой: бесплатно и платно ──
+  const free = createService({ name: "Утюг в номер", description: "", price: 0, unit: "once" });
+  update(free.id, {
+    isActive: true,
+    price: 0,
+    public: { visible: true, representation: "ordinary", category: "hotel", popupEnabled: true, popupDescription: "Принесём утюг.", popupAction: "none" },
+    facts: [{ key: "price", value: null }],
+  });
+  check("бесплатная предлагаемая — «Бесплатно», не «0 ₽»", anywhere(free.id)?.facts[0]?.value === "Бесплатно", anywhere(free.id));
+  update(free.id, { price: 1500, unit: "per_night" });
+  const paid = anywhere(free.id)?.facts[0]?.value;
+  check("платная предлагаемая — цена из заявки тем же форматом", paid !== undefined && /1\s?500\s₽/.test(paid) && paid !== "Бесплатно", paid);
+
+  // ── 6. исключения ──
+  update(free.id, { public: { representation: "expanded" } });
+  check("расширенная с подробностями — ни в ключевых, ни в списке", anywhere(free.id) === undefined && !getOrdinaryServiceCatalog().some((c) => c.items.some((i) => i.id === free.id)));
+  update(free.id, { public: { representation: "ordinary", visible: false } });
+  check("скрытая с сайта — окна нет", anywhere(free.id) === undefined);
+
+  // ── 7. запись: включить без текста нельзя; неизвестное действие — «ничего» ──
+  const refused = updateService(laundry, { public: { popupDescription: null } });
+  check("включённые подробности без текста — отказ записи", !refused.ok && refused.error === "popup_description_required", refused);
+  db.prepare("UPDATE services SET popup_action = 'call_me' WHERE id = ?").run(laundry);
+  check("неизвестное действие в базе — кнопки нет (none)", row(laundry)!.popup!.action === "none");
+  db.prepare("UPDATE services SET popup_description = '   ' WHERE id = ?").run(laundry);
+  check("текст из одних пробелов (ручная правка базы) — окна нет", !("popup" in row(laundry)!));
+}
+
+scenarios();
+console.log(`@@${JSON.stringify(results)}`);

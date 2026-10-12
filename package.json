@@ -24,6 +24,7 @@
     "check:service-admin": "tsx scripts/service-admin-check.ts",
     "check:key-services": "tsx scripts/key-services-check.ts",
     "check:ordinary-services": "tsx scripts/ordinary-services-check.ts",
+    "check:service-popup": "tsx scripts/service-popup-check.ts",
     "check:content": "tsx scripts/content-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
     "check:requests": "tsx --env-file-if-exists=.env scripts/requests-check.ts",

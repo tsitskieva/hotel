@@ -116,7 +116,7 @@ function factChoices(facts: ServiceFactForm[], isActive: boolean): ServiceFactCh
 function representationHint(representation: ServiceRepresentation | "", keyCount: number): string {
   switch (representation) {
     case "ordinary":
-      return "Строка в списке «Ещё для вашего комфорта» в выбранной категории: на сайте видно только заголовок. Статус, факты и подробности сохраняются — они пригодятся для подробного описания услуги.";
+      return "Строка в списке «Ещё для вашего комфорта» в выбранной категории: в списке видно только заголовок. Если включить подробности, строка откроет окно с текстом подробностей, фото, статусом и фактами.";
     case "key":
       return `Крупная карточка с фото в блоке «Ключевые услуги». ${KEY_COMPOSITION_TEXT} Сейчас показано: ${keyCount}. Состав и порядок блока — в разделе «Ключевые услуги» на странице «Услуги».`;
     case "expanded":
@@ -124,6 +124,18 @@ function representationHint(representation: ServiceRepresentation | "", keyCount
     default:
       return "Как услуга выглядит на странице «Услуги». Нужно, чтобы показывать её на сайте.";
   }
+}
+
+/**
+ * Где на сайте видны факты — по представлению и по тому, включены ли подробности. Без подробностей
+ * не обещаем окно, которого нет
+ */
+function factsNote(representation: ServiceRepresentation | null, popupEnabled: boolean): string | undefined {
+  const inPopup = popupEnabled ? "в окне подробностей — все." : "остальные видны в окне подробностей, если его включить.";
+  if (representation === "key") return `На ключевой карточке — первые ${SERVICE_PUBLIC_LIMITS.keyCardFacts} факта по порядку; ${inPopup}`;
+  if (representation === "ordinary")
+    return popupEnabled ? "В строке списка факты не показываются — все они в окне подробностей." : "В строке списка факты не показываются; они видны в окне подробностей, если его включить.";
+  return undefined;
 }
 
 type ProblemKey =
@@ -342,7 +354,7 @@ export function ServiceEditor({
   const compositionAtToggle = problems.composition !== undefined && values.representation === (service.public.representation ?? "");
   const teaserHint =
     next.representation === "key"
-      ? `Короткий текст ключевой карточки, до ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов: сейчас ${teaserLength}. Нужен, чтобы показывать её на сайте.`
+      ? `Короткий текст ключевой карточки, до ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов: сейчас ${teaserLength}. На карточке видны не больше двух строк. Нужен, чтобы показывать её на сайте.`
       : next.representation === "ordinary"
         ? "У обычной услуги в списке на сайте не показывается — пригодится, если сменить представление."
         : "Короткий текст карточки. Ключевой услуге он обязателен.";
@@ -584,6 +596,7 @@ export function ServiceEditor({
             </div>
 
             <ServiceFactsEditor
+              note={factsNote(next.representation, next.popupEnabled)}
               facts={values.facts}
               onChange={(facts) => set("facts", facts)}
               isActive={values.isActive}
@@ -595,8 +608,9 @@ export function ServiceEditor({
             <fieldset className="flex flex-col gap-3 rounded-xl border border-black/10 p-4">
               <legend className="px-1 text-sm font-medium">Подробности</legend>
               <p className="text-xs opacity-60 max-w-3xl">
-                Окно с подробностями, которое гость откроет на странице «Услуги». На сайте оно появится позже — сейчас
-                текст и действие только сохраняются. Фото и факты — те же, что выше.
+                Окно, которое гость откроет на странице «Услуги», нажав на ключевую карточку или строку обычной
+                услуги. В окне — заголовок, фото, статус и факты услуги (те же, что выше) и этот текст; текст
+                карточки в окне не повторяется. У расширенной услуги окно не используется.
               </p>
               <Toggle
                 id="field-popupEnabled"
@@ -617,7 +631,7 @@ export function ServiceEditor({
                   className={fieldClass}
                 />
               </Field>
-              <Field id="field-popupAction" label="Действие после просмотра" hint="Кнопка под подробностями.">
+              <Field id="field-popupAction" label="Действие после просмотра" hint="Кнопка под подробностями. «Связаться с отелем» ведёт на страницу контактов отеля.">
                 <select
                   id="field-popupAction"
                   value={values.popupAction}

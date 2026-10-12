@@ -652,6 +652,12 @@ export const siteConfig: SiteConfig = {
       paid: "За доплату",
       on_request: "По запросу",
     },
+    popup: {
+      closeLabel: "Закрыть",
+      contactLabel: "Связаться с отелем",
+      // Страница контактов — единое место всех каналов связи; пока её нет, адрес отдаёт 404 (решение владельца, C6)
+      contactHref: "/contacts",
+    },
     hero: {
       eyebrow: "СЕРВИС И ЗАБОТА",
       heading: "Услуги отеля",

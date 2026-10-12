@@ -24,10 +24,12 @@ export const featuredSpanClass: Record<FeaturedSpan, string> = {
 
 /**
  * Пропорции фото подобраны так, чтобы в паре 11:9 оба фото были одной высоты:
- * 3/2 × 9/11 ≈ 27/22. На tablet ячейки пары равны, на mobile пар нет — у всех 3/2.
+ * 2/1 × 9/11 = 18/11. На tablet ячейки пары равны, на mobile пар нет — у всех 2/1.
+ * Фото ниже прежнего 3/2: под ним в карточке текст и факты (правка C6, по референсу владельца).
+ * Широкая карточка во всю строку на lg горизонтальная — фото во всю высоту (ServiceCard).
  */
 export const featuredMediaClass: Record<FeaturedSpan, string> = {
-  wide: "aspect-[3/2]",
-  narrow: "aspect-[3/2] lg:aspect-[27/22]",
-  full: "aspect-[3/2]",
+  wide: "aspect-[2/1]",
+  narrow: "aspect-[2/1] lg:aspect-[18/11]",
+  full: "aspect-[2/1]",
 };

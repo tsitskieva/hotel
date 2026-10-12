@@ -19,11 +19,11 @@ interface Props {
 }
 
 /* Ширина фото в слоте: пара — 55% / 45% контейнера на lg, половина на tablet; широкая —
-   половина контейнера в горизонтальной раскладке; на mobile фото во всю ширину. */
+   половина контейнера в горизонтальной раскладке на lg, во всю ширину ниже; на mobile фото во всю ширину. */
 const mediaSizes: Record<FeaturedSpan, string> = {
   wide: "(min-width: 1024px) 55vw, (min-width: 768px) 50vw, 100vw",
   narrow: "(min-width: 1024px) 45vw, (min-width: 768px) 50vw, 100vw",
-  full: "(min-width: 768px) 50vw, 100vw",
+  full: "(min-width: 1024px) 50vw, 100vw",
 };
 
 export function FeaturedServices({ heading, caption, items, statusLabels }: Props) {
@@ -47,7 +47,7 @@ export function FeaturedServices({ heading, caption, items, statusLabels }: Prop
           )}
         </motion.div>
 
-        <div className="mt-8 md:mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-20 gap-x-6 lg:gap-x-8 gap-y-12 md:gap-y-16">
+        <div className="mt-8 md:mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-20 gap-6 lg:gap-8">
           {items.map((service, index) => {
             const span = featuredSpan(index, items.length);
             return (

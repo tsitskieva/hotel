@@ -53,12 +53,11 @@ function scenarios() {
     breakfast
   );
   check(
-    "карточка: факты по порядку, «Стоимость» из цены заявки",
+    "карточка: первые 2 факта по порядку (третий — только в окне подробностей), «Стоимость» из цены заявки",
     JSON.stringify(breakfast?.facts.map((f) => [f.key, f.value, f.icon])) ===
       JSON.stringify([
         ["hours", "Ежедневно 7:30–11:00", "clock"],
         ["price", "500 ₽ с человека за ночь", "wallet"],
-        ["booking", "Ранний завтрак по запросу", "booking"],
       ]),
     breakfast?.facts
   );
@@ -173,7 +172,12 @@ function scenarios() {
       { key: "location", value: "Ресторан на втором этаже" },
     ],
   });
-  check("четыре факта на карточке", getKeyServiceCards()[0]?.facts.length === 4);
+  // Услуга хранит четыре факта; карточка показывает первые 2 по порядку, окно подробностей — все
+  check(
+    "четыре факта у услуги — на карточке первые 2 по порядку",
+    JSON.stringify(getKeyServiceCards()[0]?.facts.map((f) => f.key)) === JSON.stringify(["hours", "price"]),
+    getKeyServiceCards()[0]?.facts
+  );
 
   // ── текст ключевой карточки — до 300 символов (на сайте сейчас: завтрак, парковка, прачечная) ──
   const t300 = "а".repeat(300);

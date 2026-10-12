@@ -38,6 +38,7 @@ const FACT_HINTS: Record<ServiceFactKey, string> = {
  * лимит, повтор и значения проверяет и сервер (lib/servicePublicRules.ts, lib/db/services.ts).
  */
 export function ServiceFactsEditor({
+  note,
   facts,
   onChange,
   isActive,
@@ -45,6 +46,8 @@ export function ServiceFactsEditor({
   unit,
   problems,
 }: {
+  /** Где эти факты видны на сайте при нынешних настройках услуги */
+  note?: string;
   facts: ServiceFactForm[];
   onChange: (facts: ServiceFactForm[]) => void;
   /** «Предлагать в заявке» из формы: от него зависит «Стоимость» */
@@ -95,6 +98,7 @@ export function ServiceFactsEditor({
         <p className="text-xs opacity-60 max-w-3xl">
           До {SERVICE_FACTS_MAX} коротких фактов: время работы, запись, ограничения. Подпись и иконка — готовые, порядок —
           как в списке. Ни одного не выбрано — фактов на сайте нет.
+          {note && ` ${note}`}
         </p>
       </div>
 

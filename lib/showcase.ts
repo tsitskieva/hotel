@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { listServiceCategories } from "@/lib/db/serviceCategories";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { serviceFactType, type ServiceFactIcon, type ServiceFactKey } from "@/lib/serviceFacts";
-import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
+import { SERVICE_PUBLIC_LIMITS, type ServicePopupAction } from "@/lib/serviceFields";
 import type { ImageAsset, ServiceCategoryIcon, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
@@ -23,16 +23,43 @@ export interface KeyServiceFact {
   icon: ServiceFactIcon;
 }
 
+/**
+ * Подробности услуги в окне на странице «Услуги» (шаг C6) — у ключевой и у обычной одинаковые.
+ * Есть, только если владелец включил подробности (popup_enabled) и задал их текст (его требует
+ * запись). Заголовок, фото, статус и факты — те же, что у услуги на сайте; текст — свой
+ * (popup_description), не текст карточки: тизер ключевой в окне не повторяется.
+ */
+export interface ServicePopup {
+  title: string;
+  description: string;
+  image?: ImageAsset;
+  status?: ServiceStatus;
+  facts: KeyServiceFact[];
+  action: ServicePopupAction;
+}
+
 export interface KeyServiceCard {
   id: string;
   title: string;
   description: string;
   image?: ImageAsset;
   status?: ServiceStatus;
+  /** Первые SERVICE_PUBLIC_LIMITS.keyCardFacts фактов услуги; все — в окне подробностей */
   facts: KeyServiceFact[];
+  /** Подробности; нет — карточка не открывает окно */
+  popup?: ServicePopup;
 }
 
-interface Row {
+/** Колонки подробностей — общие у читателей ключевых и обычных */
+const POPUP_COLUMNS = "popup_enabled, popup_description, popup_action";
+
+interface PopupRow {
+  popup_enabled: number;
+  popup_description: string | null;
+  popup_action: string;
+}
+
+interface Row extends PopupRow {
   id: string;
   name: string;
   price: number;
@@ -69,6 +96,23 @@ function cover(id: string, title: string): ImageAsset | undefined {
 }
 
 /**
+ * Подробности услуги (шаг C6): только у включённых и с текстом. Факты — те же, что у карточки
+ * (factsOf: порядок владельца, «Стоимость» из цены заявки — «Бесплатно» у бесплатной), фото —
+ * обложка услуги, статус — card_status. Действие — из справочника (none / contact), неизвестное — none
+ */
+function popupOf(row: Row, title: string, image: ImageAsset | undefined, facts: KeyServiceFact[]): ServicePopup | undefined {
+  if (!row.popup_enabled || !row.popup_description?.trim()) return undefined;
+  return {
+    title,
+    description: row.popup_description.trim(),
+    ...(image ? { image } : {}),
+    ...(row.card_status ? { status: row.card_status as ServiceStatus } : {}),
+    facts,
+    action: row.popup_action === "contact" ? "contact" : "none",
+  };
+}
+
+/**
  * Карточки блока по порядку. Состав 0 или 2–4 держит запись; показанная одна (база в недопустимом
  * состоянии, например после ручной правки) — блока нет, как при 0: одиночная «ключевая» карточка
  * не то, что задумано. Карточка без текста не показывается (его тоже требует запись).
@@ -76,31 +120,41 @@ function cover(id: string, title: string): ImageAsset | undefined {
 export function getKeyServiceCards(): KeyServiceCard[] {
   const rows = db
     .prepare(
-      `SELECT id, name, price, unit, is_active, display_name, detail_description, card_status FROM services
+      `SELECT id, name, price, unit, is_active, display_name, detail_description, card_status, ${POPUP_COLUMNS} FROM services
        WHERE public_visible = 1 AND representation = 'key' ORDER BY key_sort_order, id`
     )
     .all() as Row[];
   const cards = rows.flatMap((row): KeyServiceCard[] => {
     if (!row.detail_description?.trim()) return [];
     const title = row.display_name?.trim() ? row.display_name : row.name;
+    const image = cover(row.id, title);
+    const facts = factsOf(row);
+    const popup = popupOf(row, title, image, facts);
     return [
       {
         id: row.id,
         title,
         description: row.detail_description,
-        image: cover(row.id, title),
+        image,
         status: (row.card_status as ServiceStatus | null) ?? undefined,
-        facts: factsOf(row),
+        // Карточка — первые факты по порядку владельца; окно подробностей — все
+        facts: facts.slice(0, SERVICE_PUBLIC_LIMITS.keyCardFacts),
+        ...(popup ? { popup } : {}),
       },
     ];
   });
   return cards.length >= SERVICE_PUBLIC_LIMITS.keyMin ? cards : [];
 }
 
-/** Обычная услуга в списке «Ещё для вашего комфорта»: только заголовок (решение владельца, шаг C5) */
+/**
+ * Обычная услуга в списке «Ещё для вашего комфорта»: на странице — только заголовок (решение
+ * владельца, шаг C5); с включёнными подробностями строка открывает окно (шаг C6)
+ */
 export interface OrdinaryServiceRow {
   id: string;
   title: string;
+  /** Подробности; нет — строка статичная */
+  popup?: ServicePopup;
 }
 
 export interface OrdinaryServiceCategory {
@@ -115,18 +169,19 @@ export interface OrdinaryServiceCategory {
  * услуги, показанные на сайте (public_visible = 1, representation = 'ordinary'), по категориям.
  * Категории — включённые владельцем, в его порядке и с его названиями (lib/db/serviceCategories.ts);
  * иконка — системная, у категории. Внутри категории — по category_sort_order. Заголовок строки —
- * display_name или название; статус, стоимость, факты и подробности строка не показывает. Категория
+ * display_name или название; статус, стоимость и факты строка не показывает — они есть только в
+ * подробностях, если владелец их включил (popup, шаг C6). Категория
  * без показанных услуг не попадает; пустой список — блока нет. Прежний список из конфига
  * (servicesPage.catalog.categories) сайт не читает: он только источник переноса C2.
  */
 export function getOrdinaryServiceCatalog(): OrdinaryServiceCategory[] {
   const rows = db
     .prepare(
-      `SELECT id, name, display_name, category_key FROM services
-       WHERE public_visible = 1 AND representation = 'ordinary' AND category_key IS NOT NULL
+      `SELECT id, name, price, unit, is_active, display_name, detail_description, card_status, category_key, ${POPUP_COLUMNS}
+       FROM services WHERE public_visible = 1 AND representation = 'ordinary' AND category_key IS NOT NULL
        ORDER BY category_sort_order, id`
     )
-    .all() as { id: string; name: string; display_name: string | null; category_key: string }[];
+    .all() as (Row & { category_key: string })[];
   return listServiceCategories()
     .filter((category) => category.enabled)
     .map((category) => ({
@@ -135,7 +190,12 @@ export function getOrdinaryServiceCatalog(): OrdinaryServiceCategory[] {
       icon: category.icon,
       items: rows
         .filter((row) => row.category_key === category.key)
-        .map((row) => ({ id: row.id, title: row.display_name?.trim() ? row.display_name : row.name })),
+        .map((row): OrdinaryServiceRow => {
+          const title = row.display_name?.trim() ? row.display_name : row.name;
+          // Фото и факты читаются только для строки с подробностями: статичной строке они не нужны
+          const popup = row.popup_enabled ? popupOf(row, title, cover(row.id, title), factsOf(row)) : undefined;
+          return { id: row.id, title, ...(popup ? { popup } : {}) };
+        }),
     }))
     .filter((category) => category.items.length > 0);
 }

@@ -468,6 +468,11 @@ export interface ServicesPageSection {
   meta: { title: string; description: string };
   /** Подписи бейджей статуса услуги */
   statusLabels: Record<ServiceStatus, string>;
+  /**
+   * Окно подробностей услуги (шаг C6): кнопка закрытия и действие «Связаться с отелем». Адрес —
+   * страница контактов, единое место всех каналов связи отеля
+   */
+  popup: { closeLabel: string; contactLabel: string; contactHref: string };
   hero?: {
     eyebrow?: string;
     heading: string;

@@ -109,6 +109,30 @@ h4 {
   }
 }
 
+/* Окно подробностей услуги: на телефоне лист поднимается снизу, на широком экране окно проявляется.
+   Без анимации при «уменьшить движение» */
+@keyframes service-popup-in {
+  from {
+    transform: translateY(0.75rem) scale(0.985);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .service-popup[open] {
+    animation: service-popup-in 0.22s ease-out;
+  }
+  @media (max-width: 639.98px) {
+    .service-popup[open] {
+      animation-name: catalog-sheet-up;
+    }
+  }
+}
+
 /* react-day-picker: держим тёплую акцентную палитру вместо дефолтной синей.
    !important нужен, т.к. библиотека импортирует свой style.css с теми же
    переменными на .rdp-root и порядок бандлинга не гарантирует, что этот

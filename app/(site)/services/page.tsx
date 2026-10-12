@@ -9,6 +9,7 @@ import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
 import { FeatureTeaser } from "@/components/services/FeatureTeaser";
 import { BookingCta } from "@/components/services/BookingCta";
+import { ServicePopupProvider } from "@/components/services/ServicePopup";
 
 const page = siteConfig.servicesPage;
 
@@ -48,22 +49,27 @@ export default function ServicesPage() {
           </div>
         </div>
 
-        {page?.featured && (
-          <FeaturedServices
-            heading={page.featured.heading}
-            caption={page.featured.caption}
-            items={items}
-            statusLabels={page.statusLabels}
-          />
-        )}
+        {/* Окно подробностей — одно на оба блока: ключевые карточки и строки списка (шаг C6) */}
+        {page && (
+          <ServicePopupProvider labels={page.popup} statusLabels={page.statusLabels}>
+            {page.featured && (
+              <FeaturedServices
+                heading={page.featured.heading}
+                caption={page.featured.caption}
+                items={items}
+                statusLabels={page.statusLabels}
+              />
+            )}
 
-        {page?.catalog && (
-          <ServiceCatalog
-            eyebrow={page.catalog.eyebrow}
-            heading={page.catalog.heading}
-            subheading={page.catalog.subheading}
-            categories={catalog}
-          />
+            {page.catalog && (
+              <ServiceCatalog
+                eyebrow={page.catalog.eyebrow}
+                heading={page.catalog.heading}
+                subheading={page.catalog.subheading}
+                categories={catalog}
+              />
+            )}
+          </ServicePopupProvider>
         )}
 
         {hasSupportBlocks && (
