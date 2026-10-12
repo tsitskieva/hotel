@@ -1,9 +1,9 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FocusEvent, type ReactNode } from "react";
+import { MediaListField } from "@/components/admin/media/MediaListField";
 import { dangerButton, fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { ServiceFactsEditor, type ServiceFactForm } from "@/components/admin/services/ServiceFactsEditor";
 import {
@@ -38,6 +38,7 @@ import {
   type ServiceFactChoice,
   type ServicePublicState,
 } from "@/lib/servicePublicRules";
+import { buildMediaPatch, SERVICE_MEDIA_ALT_MAX, SERVICE_MEDIA_MAX, toPhotoForms, type PhotoForm, type ServiceMediaImage } from "@/lib/serviceMedia";
 import type { ServiceStatus, ServiceUnit } from "@/types";
 
 /** Услуга для редактора — из lib/db/services.ts (ServiceAdmin) */
@@ -51,7 +52,7 @@ export interface EditableService {
   showcase: ServiceShowcaseFields;
   public: ServicePublicState;
   facts: ServiceFactChoice[];
-  images: { path: string; alt: string | null }[];
+  images: ServiceMediaImage[];
   usedInBookings: boolean;
   inDeveloperBlocks: boolean;
 }
@@ -75,6 +76,8 @@ interface FormValues {
   popupEnabled: boolean;
   popupDescription: string;
   popupAction: ServicePopupAction;
+  /** Фото по порядку: первое — главное. Правятся в форме, пишутся по «Сохранить» */
+  photos: PhotoForm[];
 }
 
 function toForm(service: EditableService): FormValues {
@@ -95,6 +98,7 @@ function toForm(service: EditableService): FormValues {
     popupEnabled: service.public.popupEnabled,
     popupDescription: service.public.popupDescription ?? "",
     popupAction: service.public.popupAction,
+    photos: toPhotoForms(service.images),
   };
 }
 
@@ -175,6 +179,13 @@ export function ServiceEditor({
   const router = useRouter();
   const [saved, setSaved] = useState(service);
   const [values, setValues] = useState(() => toForm(service));
+  // Фото так, как их отдал сервер: от них считается, менял ли владелец фото, и они же уходят в
+  // PATCH как expected. Обновляются приходом новой версии или явным «Показать актуальные фото»
+  const [mediaBase, setMediaBase] = useState<ServiceMediaImage[]>(service.images);
+  // Идёт загрузка фото: сохранять рано — файла ещё нет в списке
+  const [uploadBusy, setUploadBusy] = useState(false);
+  // Сервер ответил 409: фото изменили в другой вкладке; здесь — их актуальный список
+  const [staleMedia, setStaleMedia] = useState<ServiceMediaImage[] | null>(null);
   const [busy, setBusy] = useState<null | "save" | "delete">(null);
   // Пока идёт запрос и пока страница получает новую версию, форма заперта: иначе правки,
   // набранные в это время, затёр бы приход новой версии (сброс формы ниже)
@@ -198,6 +209,8 @@ export function ServiceEditor({
   if (saved !== service) {
     setSaved(service);
     setValues(toForm(service));
+    setMediaBase(service.images);
+    setStaleMedia(null);
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
@@ -256,9 +269,11 @@ export function ServiceEditor({
 
   const facts = factChoices(values.facts, values.isActive);
   if (JSON.stringify(facts) !== JSON.stringify(service.facts)) patch.facts = facts;
+  // Фото уходят в PATCH, только если владелец их менял; вместе с тем, на что он опирался
+  const mediaPatch = buildMediaPatch(mediaBase, values.photos);
+  if (mediaPatch) patch.media = mediaPatch;
 
   // ── Подсказки до сохранения (окончательно проверяет сервер) ─────────────────────────────
-  const cover = service.images[0] ?? null;
   const shownKey = next.visible && next.representation === "key";
   if (next.visible && next.representation === null) problems.representation = "Выберите представление, чтобы показывать услугу на сайте";
   if (next.visible && next.representation === "ordinary" && next.category === null) problems.category = "Выберите категорию для обычной услуги";
@@ -267,7 +282,7 @@ export function ServiceEditor({
   else if (shownKey && teaserLength > SERVICE_PUBLIC_LIMITS.keyTeaserMax) {
     problems.detailDescription = `Для ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов, сейчас ${teaserLength}. Сократите текст.`;
   }
-  if (shownKey && !cover) problems.image = "Ключевой услуге нужно фото. Загрузка фото появится позже — пока выберите другое представление или не показывайте услугу.";
+  if (shownKey && values.photos.length === 0) problems.image = "Ключевой услуге нужно фото. Добавьте его ниже или не показывайте услугу ключевой.";
   if (next.popupEnabled && next.popupDescription === null) problems.popupDescription = "Нужен, пока подробности включены";
   const wasKey = service.public.visible && service.public.representation === "key";
   const wasExpanded = service.public.visible && service.public.representation === "expanded";
@@ -313,10 +328,17 @@ export function ServiceEditor({
     return run("save", async () => {
       const res = await sendJson(`/api/admin/services/${service.id}`, "PATCH", patch);
       if (!res) return false;
+      if (res.status === 409 && res.data.error === "media_conflict") {
+        // Форму не трогаем: набранный текст и свои правки фото остаются на месте, ничего не записано
+        setStaleMedia(Array.isArray(res.data.current) ? (res.data.current as ServiceMediaImage[]) : []);
+        setMessage({ kind: "error", text: serviceErrorText(res.data) });
+        return false;
+      }
       if (res.status !== 200) {
         setMessage({ kind: "error", text: serviceErrorText(res.data) });
         return false;
       }
+      setStaleMedia(null);
       setMessage({ kind: "ok", text: "Сохранено" });
       return true;
     });
@@ -334,6 +356,15 @@ export function ServiceEditor({
       router.push("/admin/services");
       return false;
     });
+  }
+
+  /** Взять фото, какими они сейчас на сервере; набранный текст и остальные поля не трогаются */
+  function takeCurrentPhotos() {
+    if (!staleMedia) return;
+    setMediaBase(staleMedia);
+    setValues((current) => ({ ...current, photos: toPhotoForms(staleMedia) }));
+    setStaleMedia(null);
+    setMessage(null);
   }
 
   // ── Разметка ──────────────────────────────────────────────────────────────────────────
@@ -384,7 +415,7 @@ export function ServiceEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!changed || hasProblems || locked) return;
+          if (!changed || hasProblems || locked || uploadBusy) return;
           void save();
         }}
         className="flex flex-col gap-6"
@@ -576,22 +607,30 @@ export function ServiceEditor({
                 className={fieldClass}
               />
             </Field>
-            <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium">Фото</p>
-              {cover ? (
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-                  <div className="relative w-40 aspect-[4/3] rounded-xl overflow-hidden bg-black/5 shrink-0">
-                    <Image src={cover.path} alt={cover.alt ?? cardTitle} fill unoptimized className="object-cover" />
-                  </div>
-                  <div className="text-xs opacity-70 max-w-sm flex flex-col gap-1">
-                    <p>Описание фото для незрячих: «{cover.alt ?? cardTitle}».</p>
-                    <p className="opacity-80">Фото задано при настройке сайта. Заменить его можно будет после появления загрузки фотографий.</p>
-                  </div>
+            <div className="flex flex-col gap-2">
+              <MediaListField
+                id="field-photos"
+                label="Фото"
+                hint="Первое фото — главное. Описание нужно для незрячих посетителей и показывается там, где фото не загрузилось. Убранное фото остаётся в хранилище и удаляется автоматически, если нигде не используется."
+                items={values.photos}
+                onChange={(update) => {
+                  setValues((current) => ({ ...current, photos: update(current.photos) }));
+                  setMessage(null);
+                }}
+                fallbackAlt={cardTitle}
+                max={SERVICE_MEDIA_MAX}
+                altMax={SERVICE_MEDIA_ALT_MAX}
+                problem={problems.image}
+                onBusyChange={setUploadBusy}
+              />
+              {mediaPatch && !staleMedia && <p className="text-xs text-amber-800">Изменения фото ещё не сохранены — нажмите «Сохранить».</p>}
+              {staleMedia && (
+                <div role="alert" className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between">
+                  <p>Фото этой услуги изменили в другой вкладке. Ничего не сохранено; набранный текст и ваши правки остались в форме.</p>
+                  <button type="button" onClick={takeCurrentPhotos} disabled={locked} className={secondaryButton}>
+                    Показать актуальные фото
+                  </button>
                 </div>
-              ) : (
-                <p className={problems.image ? "text-xs text-red-600" : "text-xs opacity-60"}>
-                  {problems.image ?? "Фото нет. Обычной услуге оно не обязательно; ключевой — нужно."}
-                </p>
               )}
             </div>
 
@@ -653,14 +692,15 @@ export function ServiceEditor({
         {/* Сохранение — внизу экрана, чтобы не листать форму */}
         <div ref={saveBar} className="sticky bottom-0 z-10 -mx-1 rounded-2xl bg-card/95 backdrop-blur shadow-md p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" disabled={locked || !changed || hasProblems} className={primaryButton}>
-              {pending === "save" ? "Сохраняем…" : "Сохранить"}
+            <button type="submit" disabled={locked || uploadBusy || !changed || hasProblems} className={primaryButton}>
+              {pending === "save" ? "Сохраняем…" : uploadBusy ? "Идёт загрузка фото…" : "Сохранить"}
             </button>
             {changed && (
               <button
                 type="button"
                 onClick={() => {
-                  setValues(toForm(service));
+                  setValues({ ...toForm(service), photos: toPhotoForms(mediaBase) });
+                  setStaleMedia(null);
                   setMessage(null);
                 }}
                 disabled={locked}

@@ -15,6 +15,7 @@ import {
 } from "@/lib/serviceFields";
 import { SERVICE_CATEGORY_KEYS, SERVICE_CATEGORY_NAME_MAX } from "@/lib/serviceCategories";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_KEYS, SERVICE_FACT_VALUE_MAX } from "@/lib/serviceFacts";
+import { SERVICE_MEDIA_ALT_MAX, SERVICE_MEDIA_MAX } from "@/lib/serviceMedia";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 import type { RequestEditVersion } from "@/lib/requestEditVersion";
 import type { RequestInput, RequestRoom } from "@/types";
@@ -473,6 +474,9 @@ const showcaseText = (max: number) =>
     .nullable()
     .transform((value) => (value === null || value === "" ? null : value));
 
+/** Идентификатор строки media (INTEGER PRIMARY KEY) */
+const serviceMediaId = z.number().int().positive().max(2_147_483_647);
+
 /**
  * Правка услуги (этап 9): только присланные поля — ядро, «предлагать гостям», витрина и показ
  * в «Ключевых услугах». Показ без текста карточки отклоняет запись (lib/db/services.ts).
@@ -511,6 +515,15 @@ export const servicePatchSchema = z
     facts: z
       .array(z.object({ key: z.enum(SERVICE_FACT_KEYS), value: z.string().trim().max(SERVICE_FACT_VALUE_MAX).nullable() }).strict())
       .max(SERVICE_FACTS_MAX)
+      .optional(),
+    // Фото (C7, M4): новое состояние и `expected` — каким его видел редактор. Существование,
+    // повтор, допустимость привязки и сверку expected проверяет запись по итоговому состоянию
+    media: z
+      .object({
+        items: z.array(z.object({ mediaId: serviceMediaId, alt: showcaseText(SERVICE_MEDIA_ALT_MAX) }).strict()).max(SERVICE_MEDIA_MAX),
+        expected: z.array(z.object({ mediaId: serviceMediaId, alt: z.string().max(2000).nullable() }).strict()).max(50),
+      })
+      .strict()
       .optional(),
   })
   .strict()

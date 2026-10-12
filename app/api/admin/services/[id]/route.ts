@@ -4,8 +4,9 @@ import { deleteService, getServiceForAdmin, updateService } from "@/lib/db/servi
 import { servicePatchSchema } from "@/lib/validation";
 
 /**
- * Правка услуги: только присланные поля — ядро, «предлагать гостям», витрина, публичный контекст
- * и факты (шаг C3). Тело читается до обращения к базе: проверка и запись идут одним синхронным
+ * Правка услуги: только присланные поля — ядро, «предлагать гостям», витрина, публичный контекст,
+ * факты (шаг C3) и фото (C7, M4: состав, порядок, подписи; сверяются с `expected` в той же транзакции,
+ * несовпадение — 409 `media_conflict` без записи). Тело читается до обращения к базе: проверка и запись идут одним синхронным
  * куском (lib/db/services.ts).
  */
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +26,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     // Подробности отказа (сколько ключевых вышло бы, что не так с фактами) — для текста владельцу
     const { ok, ...body } = result;
     void ok;
-    return NextResponse.json(body, { status: result.error === "not_found" ? 404 : 400 });
+    // Фото изменили в другой вкладке — 409 с актуальным списком; ничего не записано
+    const status = result.error === "not_found" ? 404 : result.error === "media_conflict" ? 409 : 400;
+    return NextResponse.json(body, { status });
   }
   return NextResponse.json({ service: getServiceForAdmin(id) });
 }

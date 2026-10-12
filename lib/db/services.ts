@@ -16,6 +16,7 @@ import {
   type ServicePublicState,
 } from "@/lib/servicePublicRules";
 import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
+import { sameMediaState, SERVICE_MEDIA_MAX, type MediaStateEntry, type ServiceMediaImage, type ServiceMediaPatch } from "@/lib/serviceMedia";
 import type { ServiceRecord, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
@@ -131,13 +132,20 @@ function showcaseOf(row: ServiceRow): ServiceShowcaseFields {
 }
 
 /** Фото карточки: первое — обложка; подпись — на связи (service_media.alt) */
-function serviceImages(id: string): { path: string; alt: string | null }[] {
+function serviceImages(id: string): ServiceMediaImage[] {
   return db
     .prepare(
-      `SELECT m.path, l.alt FROM service_media l JOIN media m ON m.id = l.media_id
+      `SELECT l.media_id AS mediaId, m.path, l.alt FROM service_media l JOIN media m ON m.id = l.media_id
        WHERE l.service_id = ? ORDER BY l.sort_order, l.media_id`
     )
-    .all(id) as { path: string; alt: string | null }[];
+    .all(id) as ServiceMediaImage[];
+}
+
+/** Состояние фото для сверки и записи: порядок и подписи связей (тот же порядок, что у serviceImages) */
+function mediaStateOf(id: string): MediaStateEntry[] {
+  return (db.prepare("SELECT media_id AS mediaId, alt FROM service_media WHERE service_id = ? ORDER BY sort_order, media_id").all(id) as MediaStateEntry[]).map(
+    ({ mediaId, alt }) => ({ mediaId, alt })
+  );
 }
 
 /**
@@ -201,8 +209,8 @@ export interface ServiceAdmin extends ServiceRecord {
   /** Публичный контекст (шаг C3) */
   public: ServicePublicAdmin;
   facts: ServiceFactChoice[];
-  /** Фото карточки (только просмотр до этапа 11) */
-  images: { path: string; alt: string | null }[];
+  /** Фото услуги по порядку: первое — главное. mediaId и alt — состояние связи, на которое опирается expected правки */
+  images: ServiceMediaImage[];
   /** Встречалась в заявках — удалить нельзя */
   usedInBookings: boolean;
   /** Её показывает блок, который пока настраивает разработчик, — удалить нельзя */
@@ -274,6 +282,11 @@ export interface ServicePatch {
   public?: Partial<ServicePublicState>;
   /** Факты — весь набор в новом порядке */
   facts?: ServiceFactChoice[];
+  /**
+   * Фото (C7, M4): новое состояние целиком и `expected` — каким его видел редактор. Не прислано —
+   * фото не трогаются и не сверяются. Сверка и запись — в той же транзакции, что весь PATCH
+   */
+  media?: ServiceMediaPatch;
 }
 
 export type ServicePatchError =
@@ -283,7 +296,12 @@ export type ServicePatchError =
   | { ok: false; error: "key_count_invalid"; count: number }
   /** Показанных расширенных стало бы больше 3 */
   | { ok: false; error: "expanded_limit"; count: number }
-  | { ok: false; error: "facts_invalid"; problem: ServiceFactsProblem };
+  | { ok: false; error: "facts_invalid"; problem: ServiceFactsProblem }
+  /** Фото услуги изменились после того, как редактор их получил: `current` — актуальные; ничего не записано */
+  | { ok: false; error: "media_conflict"; current: ServiceMediaImage[] }
+  /** Нет такого изображения; оно в корзине (его вывела уборка); один файл дважды; слишком много фото */
+  | { ok: false; error: "media_missing" | "media_trashed"; mediaId: number }
+  | { ok: false; error: "media_duplicate" | "media_too_many" };
 
 export type ServicePatchResult = { ok: true } | ServicePatchError;
 
@@ -337,6 +355,28 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       const row = db.prepare("SELECT * FROM services WHERE id = ?").get(id) as ServiceRow | undefined;
       if (!row) return { ok: false, error: "not_found" };
 
+      // ── фото: сверка с тем, что видел редактор, — первой, до остальных проверок ──
+      // Не совпало (изменили состав, порядок или подпись) — отказ без записи: ни фото, ни текстов
+      // этой же правки. Остальные поля services это не касается: их правила прежние
+      const currentMedia = patch.media ? mediaStateOf(id) : [];
+      if (patch.media && !sameMediaState(currentMedia, patch.media.expected)) {
+        return { ok: false, error: "media_conflict", current: serviceImages(id) };
+      }
+      if (patch.media) {
+        const ids = patch.media.items.map((item) => item.mediaId);
+        if (new Set(ids).size !== ids.length) return { ok: false, error: "media_duplicate" };
+        if (ids.length > SERVICE_MEDIA_MAX) return { ok: false, error: "media_too_many" };
+        // Допустимость привязки — по тому, что в базе сейчас: новые связи только на существующие
+        // изображения не из корзины (то же правит триггер базы для любого писателя)
+        const linked = new Set(currentMedia.map((entry) => entry.mediaId));
+        for (const mediaId of ids) {
+          if (linked.has(mediaId)) continue;
+          const media = db.prepare("SELECT trashed_at FROM media WHERE id = ?").get(mediaId) as { trashed_at: string | null } | undefined;
+          if (!media) return { ok: false, error: "media_missing", mediaId };
+          if (media.trashed_at !== null) return { ok: false, error: "media_trashed", mediaId };
+        }
+      }
+
       // ── итоговое состояние ──
       const teaser = patch.showcase?.detailDescription !== undefined ? patch.showcase.detailDescription : row.detail_description;
 
@@ -351,7 +391,8 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         popupDescription: patch.public?.popupDescription !== undefined ? patch.public.popupDescription : was.popupDescription,
         popupAction: patch.public?.popupAction ?? was.popupAction,
       };
-      const hasImage = db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id) !== undefined;
+      // Есть ли фото — по итоговому состоянию: присланное в этой же правке или прежнее
+      const hasImage = patch.media ? patch.media.items.length > 0 : db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id) !== undefined;
       const [problem] = servicePublicProblems(next, { teaser, hasImage });
       if (problem) return { ok: false, error: problem };
 
@@ -426,7 +467,29 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       }
       if (ordinaryAfter === null) set.category_sort_order = null;
 
+      // Фото: связи убранных снимаются (файл остаётся — его удалит уборка, если он нигде не нужен),
+      // у остальных пишутся место и подпись, новые добавляются. Подпись — на связи, не на файле
+      let mediaChanged = false;
+      if (patch.media && !sameMediaState(currentMedia, patch.media.items)) {
+        mediaChanged = true;
+        const keep = new Set(patch.media.items.map((item) => item.mediaId));
+        const linked = new Set(currentMedia.map((entry) => entry.mediaId));
+        for (const entry of currentMedia) {
+          if (!keep.has(entry.mediaId)) db.prepare("DELETE FROM service_media WHERE service_id = ? AND media_id = ?").run(id, entry.mediaId);
+        }
+        const update = db.prepare("UPDATE service_media SET sort_order = ?, alt = ? WHERE service_id = ? AND media_id = ?");
+        const insert = db.prepare("INSERT INTO service_media (service_id, media_id, sort_order, alt) VALUES (?, ?, ?, ?)");
+        patch.media.items.forEach((item, index) => {
+          if (linked.has(item.mediaId)) update.run(index, item.alt, id, item.mediaId);
+          else insert.run(id, item.mediaId, index, item.alt);
+        });
+      }
+
       const changed = Object.keys(set).filter((column) => (row as unknown as Record<string, unknown>)[column] !== set[column]);
+      if (changed.length === 0 && mediaChanged) {
+        // Фото — содержимое услуги: время правки обновляется, даже если колонки services не менялись
+        db.prepare("UPDATE services SET updated_at = datetime('now') WHERE id = ?").run(id);
+      }
       if (changed.length > 0) {
         db.prepare(`UPDATE services SET ${changed.map((c) => `${c} = @${c}`).join(", ")}, updated_at = datetime('now') WHERE id = @id`).run({
           id,
