@@ -169,33 +169,58 @@ export interface RegisteredUpload {
   outcome: "created" | "revived" | "existing";
 }
 
+/** Описание сохранённого мастера загрузки (lib/media/process.ts); один путь — одно содержимое */
+export interface UploadedMediaMetadata {
+  width: number;
+  height: number;
+  bytes: number;
+  mime: string;
+}
+
 /**
  * Записать загрузку по её пути (один путь — одно содержимое) под одной блокировкой с `placeFile`,
  * который кладёт файл на место. Новая или вернувшаяся из корзины строка ждёт привязки
  * (orphaned_at = сейчас: без привязки её снова выведет очистка после паузы); используемая
- * остаётся без пометки. `placeFile` бросил — ничего не записано
+ * остаётся без пометки. `placeFile` бросил — ничего не записано.
+ *
+ * `metadata` (M2) описывает сохранённый файл: пишется в новую строку и в возвращаемую в оборот
+ * (содержимое по пути то же — размеры те же). `onFailure` вызывается под той же блокировкой записи,
+ * если `placeFile` или запись строки не удались, до отката: так вызывающий код убирает только что
+ * положенный им файл, пока никто другой не мог начать на него ссылаться
  */
 export function registerUploadedMedia(
   database: Database.Database,
   mediaPath: string,
-  options: Clock & { placeFile?: () => void } = {}
+  options: Clock & { placeFile?: () => void; metadata?: UploadedMediaMetadata; onFailure?: () => void } = {}
 ): RegisteredUpload {
   if (mediaPath.trim() === "") throw new Error("[media] пустой путь загрузки");
+  const meta = options.metadata ?? null;
   return immediate(database, () => {
-    const now = nowOf(database, options);
-    options.placeFile?.();
-    const row = database.prepare("SELECT id, trashed_at FROM media WHERE source = ? AND path = ?").get(UPLOADED, mediaPath) as
-      | { id: number; trashed_at: string | null }
-      | undefined;
-    if (!row) {
-      const result = database
-        .prepare("INSERT INTO media (source, path, orphaned_at) VALUES (?, ?, ?)")
-        .run(UPLOADED, mediaPath, now);
-      return { id: Number(result.lastInsertRowid), outcome: "created" };
+    try {
+      const now = nowOf(database, options);
+      options.placeFile?.();
+      const row = database.prepare("SELECT id, trashed_at FROM media WHERE source = ? AND path = ?").get(UPLOADED, mediaPath) as
+        | { id: number; trashed_at: string | null }
+        | undefined;
+      if (!row) {
+        const result = database
+          .prepare("INSERT INTO media (source, path, orphaned_at, width, height, bytes, mime) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(UPLOADED, mediaPath, now, meta?.width ?? null, meta?.height ?? null, meta?.bytes ?? null, meta?.mime ?? null);
+        return { id: Number(result.lastInsertRowid), outcome: "created" as const };
+      }
+      const orphanedAt = isMediaReferenced(database, row.id) ? null : now;
+      database
+        .prepare(
+          `UPDATE media SET trashed_at = NULL, orphaned_at = ?,
+             width = COALESCE(?, width), height = COALESCE(?, height), bytes = COALESCE(?, bytes), mime = COALESCE(?, mime)
+           WHERE id = ?`
+        )
+        .run(orphanedAt, meta?.width ?? null, meta?.height ?? null, meta?.bytes ?? null, meta?.mime ?? null, row.id);
+      return { id: row.id, outcome: row.trashed_at === null ? ("existing" as const) : ("revived" as const) };
+    } catch (error) {
+      options.onFailure?.();
+      throw error;
     }
-    const orphanedAt = isMediaReferenced(database, row.id) ? null : now;
-    database.prepare("UPDATE media SET trashed_at = NULL, orphaned_at = ? WHERE id = ?").run(orphanedAt, row.id);
-    return { id: row.id, outcome: row.trashed_at === null ? "existing" : "revived" };
   });
 }
 

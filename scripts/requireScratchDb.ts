@@ -20,7 +20,8 @@ function real(p: string): string {
   }
 }
 
-const root = real(path.join(os.tmpdir(), "x")).slice(0, -2);
+// Со слешем на конце: «…/T-чужая» не должна проходить как «…/T»
+const root = real(path.join(os.tmpdir(), "x")).slice(0, -1);
 if (!given || !real(given).startsWith(root)) {
   console.error(
     `Отказ: сценарий пишет в базу и запускается только через свою проверку (npm run check:…) на копии ` +

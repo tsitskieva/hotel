@@ -112,6 +112,12 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // очистка не трогает, загрузок до C7 нет. Порядок — как в schema.sql (npm run check:schema)
   { table: "media", column: "orphaned_at", ddl: "ALTER TABLE media ADD COLUMN orphaned_at TEXT" },
   { table: "media", column: "trashed_at", ddl: "ALTER TABLE media ADD COLUMN trashed_at TEXT" },
+  // Мастер загрузки (C7, M2): размеры и размер файла. У существующих строк пусто — демо-файлы не
+  // переписываются; порядок — как в schema.sql (npm run check:schema)
+  { table: "media", column: "width", ddl: "ALTER TABLE media ADD COLUMN width INTEGER" },
+  { table: "media", column: "height", ddl: "ALTER TABLE media ADD COLUMN height INTEGER" },
+  { table: "media", column: "bytes", ddl: "ALTER TABLE media ADD COLUMN bytes INTEGER" },
+  { table: "media", column: "mime", ddl: "ALTER TABLE media ADD COLUMN mime TEXT" },
 ];
 
 /**

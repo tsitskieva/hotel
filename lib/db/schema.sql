@@ -233,6 +233,14 @@ CREATE TABLE IF NOT EXISTS media (
   -- добавляет lib/db/migrate.ts в том же порядке; код до C7 их не знает, NULL — «в обороте».
   orphaned_at TEXT,
   trashed_at  TEXT,
+  -- Сохранённый мастер загрузки (C7, M2; lib/media/upload.ts): размеры в пикселях, размер файла
+  -- в байтах и тип содержимого. Описывают файл, лежащий в MEDIA_DIR, а не исходник владельца. NULL —
+  -- у демо-изображений и у строк, созданных до M2: их файлы не переписываются. На старой базе
+  -- колонки добавляет lib/db/migrate.ts в том же порядке.
+  width       INTEGER,
+  height      INTEGER,
+  bytes       INTEGER,
+  mime        TEXT,
   UNIQUE (source, path)
 );
 

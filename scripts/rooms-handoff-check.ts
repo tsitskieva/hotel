@@ -274,8 +274,8 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
     "popup_description",
     "popup_action",
   ],
-  // C7, M1: жизненный цикл загрузок. Пустоту у прежних строк проверяют check:schema и check:media-lifecycle
-  media: ["orphaned_at", "trashed_at"],
+  // C7, M1: жизненный цикл загрузок; M2: размеры, вес и тип мастера. Пустоту у прежних строк проверяют check:schema и check:media-lifecycle
+  media: ["orphaned_at", "trashed_at", "width", "height", "bytes", "mime"],
 };
 
 /**
