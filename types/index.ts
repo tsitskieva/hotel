@@ -472,7 +472,18 @@ export interface ServicesPageSection {
    * Окно подробностей услуги (шаг C6): кнопка закрытия и действие «Связаться с отелем». Адрес —
    * страница контактов, единое место всех каналов связи отеля
    */
-  popup: { closeLabel: string; contactLabel: string; contactHref: string };
+  popup: {
+    closeLabel: string;
+    contactLabel: string;
+    contactHref: string;
+    /**
+     * Листание фото в окне (необязательно, по умолчанию — русские тексты компонента): подписи кнопок
+     * и подпись положения для чтения с экрана, в `photoPositionLabel` подставляются {current} и {total}
+     */
+    previousPhotoLabel?: string;
+    nextPhotoLabel?: string;
+    photoPositionLabel?: string;
+  };
   hero?: {
     eyebrow?: string;
     heading: string;

@@ -28,11 +28,17 @@ export interface KeyServiceFact {
  * Есть, только если владелец включил подробности (popup_enabled) и задал их текст (его требует
  * запись). Заголовок, фото, статус и факты — те же, что у услуги на сайте; текст — свой
  * (popup_description), не текст карточки: тизер ключевой в окне не повторяется.
+ *
+ * Фото: `image` — главное (первое в списке услуги, как на карточке); `images` — весь список услуги
+ * в порядке владельца с подписью каждой связи, главное первым. В окне фото листаются, пока их
+ * больше одного. Это публичные поля (адрес, подпись, кадрирование): идентификаторы и размеры
+ * из админской модели в окно не передаются. Нет фото — `image` нет, `images` пуст.
  */
 export interface ServicePopup {
   title: string;
   description: string;
   image?: ImageAsset;
+  images: ImageAsset[];
   status?: ServiceStatus;
   facts: KeyServiceFact[];
   action: ServicePopupAction;
@@ -83,29 +89,33 @@ function factsOf(row: Row): KeyServiceFact[] {
   });
 }
 
-function cover(id: string, title: string): ImageAsset | undefined {
-  const row = db
+/**
+ * Все фото услуги в порядке владельца (service_media.sort_order): первое — обложка карточки, весь
+ * список — в окне подробностей. Подпись — у связи (service_media.alt), не задана — заголовок карточки
+ */
+function photosOf(id: string, title: string): ImageAsset[] {
+  const rows = db
     .prepare(
       `SELECT m.path, m.focal, l.alt FROM service_media l JOIN media m ON m.id = l.media_id
-       WHERE l.service_id = ? ORDER BY l.sort_order, l.media_id LIMIT 1`
+       WHERE l.service_id = ? ORDER BY l.sort_order, l.media_id`
     )
-    .get(id) as { path: string; focal: string | null; alt: string | null } | undefined;
-  if (!row) return undefined;
-  // Подпись фото — у карточки (service_media.alt); не задана — заголовок карточки
-  return { src: row.path, alt: row.alt?.trim() ? row.alt : title, ...(row.focal ? { focal: row.focal } : {}) };
+    .all(id) as { path: string; focal: string | null; alt: string | null }[];
+  return rows.map((row) => ({ src: row.path, alt: row.alt?.trim() ? row.alt : title, ...(row.focal ? { focal: row.focal } : {}) }));
 }
 
 /**
  * Подробности услуги (шаг C6): только у включённых и с текстом. Факты — те же, что у карточки
  * (factsOf: порядок владельца, «Стоимость» из цены заявки — «Бесплатно» у бесплатной), фото —
- * обложка услуги, статус — card_status. Действие — из справочника (none / contact), неизвестное — none
+ * весь список услуги (главное — обложка), статус — card_status. Действие — из справочника
+ * (none / contact), неизвестное — none
  */
-function popupOf(row: Row, title: string, image: ImageAsset | undefined, facts: KeyServiceFact[]): ServicePopup | undefined {
+function popupOf(row: Row, title: string, photos: ImageAsset[], facts: KeyServiceFact[]): ServicePopup | undefined {
   if (!row.popup_enabled || !row.popup_description?.trim()) return undefined;
   return {
     title,
     description: row.popup_description.trim(),
-    ...(image ? { image } : {}),
+    ...(photos[0] ? { image: photos[0] } : {}),
+    images: photos,
     ...(row.card_status ? { status: row.card_status as ServiceStatus } : {}),
     facts,
     action: row.popup_action === "contact" ? "contact" : "none",
@@ -127,9 +137,10 @@ export function getKeyServiceCards(): KeyServiceCard[] {
   const cards = rows.flatMap((row): KeyServiceCard[] => {
     if (!row.detail_description?.trim()) return [];
     const title = row.display_name?.trim() ? row.display_name : row.name;
-    const image = cover(row.id, title);
+    const photos = photosOf(row.id, title);
+    const image = photos[0];
     const facts = factsOf(row);
-    const popup = popupOf(row, title, image, facts);
+    const popup = popupOf(row, title, photos, facts);
     return [
       {
         id: row.id,
@@ -193,7 +204,7 @@ export function getOrdinaryServiceCatalog(): OrdinaryServiceCategory[] {
         .map((row): OrdinaryServiceRow => {
           const title = row.display_name?.trim() ? row.display_name : row.name;
           // Фото и факты читаются только для строки с подробностями: статичной строке они не нужны
-          const popup = row.popup_enabled ? popupOf(row, title, cover(row.id, title), factsOf(row)) : undefined;
+          const popup = row.popup_enabled ? popupOf(row, title, photosOf(row.id, title), factsOf(row)) : undefined;
           return { id: row.id, title, ...(popup ? { popup } : {}) };
         }),
     }))

@@ -35,6 +35,7 @@
     "media:restore": "tsx scripts/media-restore.ts",
     "check:media-maintenance": "tsx scripts/media-maintenance-check.ts",
     "check:service-media": "tsx scripts/service-media-check.ts",
+    "check:service-gallery": "tsx scripts/service-gallery-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
     "check:requests": "tsx --env-file-if-exists=.env scripts/requests-check.ts",
     "check:booking-draft": "tsx scripts/booking-draft-check.ts",
