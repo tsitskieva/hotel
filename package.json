@@ -26,6 +26,7 @@
     "check:ordinary-services": "tsx scripts/ordinary-services-check.ts",
     "check:service-popup": "tsx scripts/service-popup-check.ts",
     "check:content": "tsx scripts/content-check.ts",
+    "check:media-lifecycle": "tsx scripts/media-lifecycle-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
     "check:requests": "tsx --env-file-if-exists=.env scripts/requests-check.ts",
     "check:booking-draft": "tsx scripts/booking-draft-check.ts",

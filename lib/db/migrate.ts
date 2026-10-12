@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { fromSqliteTimestamp, toSqliteTimestamp } from "@/lib/dates";
 import { DB_PATH } from "@/lib/db/path";
+import { ensureMediaLinkGuards } from "@/lib/db/mediaReferences";
 import { repairRequestIntegrity } from "@/lib/db/requestIntegrity";
 import { upsertGuest } from "@/lib/db/upsertGuest";
 import { createGuestToken } from "@/lib/guestLink";
@@ -107,6 +108,10 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     column: "popup_action",
     ddl: "ALTER TABLE services ADD COLUMN popup_action TEXT NOT NULL DEFAULT 'none'",
   },
+  // Жизненный цикл загрузок (C7, M1). У существующих строк пусто — «в обороте»: демо-изображения
+  // очистка не трогает, загрузок до C7 нет. Порядок — как в schema.sql (npm run check:schema)
+  { table: "media", column: "orphaned_at", ddl: "ALTER TABLE media ADD COLUMN orphaned_at TEXT" },
+  { table: "media", column: "trashed_at", ddl: "ALTER TABLE media ADD COLUMN trashed_at TEXT" },
 ];
 
 /**
@@ -470,6 +475,10 @@ export function runMigrations(db: Database.Database, schemaSql: string): void {
   }
 
   linkBookingsToGuests(db);
+
+  // Защита привязки изображений (C7, M1): после addMissingColumns — триггеры читают
+  // media.trashed_at и пишут media.orphaned_at
+  ensureMediaLinkGuards(db);
 
   // После addMissingColumns: заполнять колонки можно только когда они уже есть
   backfillRequestHolds(db);

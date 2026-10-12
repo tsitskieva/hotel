@@ -8,6 +8,7 @@ import {
   type DesiredModel,
 } from "@/lib/contentBootstrap/derive";
 import { PARTS, type Part } from "@/lib/contentBootstrap/types";
+import { mediaReferenceKeys, type MediaReferenceKey } from "@/lib/db/mediaReferences";
 
 /**
  * Перенос в новую модель по частям (задача 20, этап 4). Каждая часть пишет только свои таблицы
@@ -86,6 +87,14 @@ const SERVICE_OWNER = "карточка услуги";
 const HOTEL_AMENITY_OWNER = "возможность отеля";
 type MediaOwner = Part | typeof FEATURE_OWNER | typeof SERVICE_OWNER | typeof HOTEL_AMENITY_OWNER;
 
+/** Владелец для каждого места из реестра (lib/db/mediaReferences.ts): новое место без владельца не соберётся */
+const MEDIA_OWNER_OF: Record<MediaReferenceKey, MediaOwner> = {
+  room_gallery: "room_photos",
+  room_feature: FEATURE_OWNER,
+  service: SERVICE_OWNER,
+  hotel_amenity: HOTEL_AMENITY_OWNER,
+};
+
 /** Схема этапа 3 на месте — иначе отказ: команда не создаёт и не мигрирует структуру */
 export function assertSchema(db: Database.Database): void {
   const tables = new Set(
@@ -131,13 +140,7 @@ class Writer {
    * прогона: «Главное в номере» (этап 8), карточки услуг и возможности отеля (этап 9)
    */
   mediaOwners(id: number): Set<MediaOwner> {
-    const owners = new Set<MediaOwner>();
-    const any = (sql: string) => this.db.prepare(sql).get(id) !== undefined;
-    if (any("SELECT 1 FROM room_category_media WHERE media_id = ?")) owners.add("room_photos");
-    if (any("SELECT 1 FROM room_categories WHERE feature_media_id = ?")) owners.add(FEATURE_OWNER);
-    if (any("SELECT 1 FROM service_media WHERE media_id = ?")) owners.add(SERVICE_OWNER);
-    if (any("SELECT 1 FROM hotel_amenities WHERE media_id = ?")) owners.add(HOTEL_AMENITY_OWNER);
-    return owners;
+    return new Set(mediaReferenceKeys(this.db, id).map((key) => MEDIA_OWNER_OF[key]));
   }
 
   /** Изображение по пути: добавить, если нет; подпись — только если никто вне прогона его не держит */

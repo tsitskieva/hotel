@@ -9,6 +9,7 @@ import {
 } from "@/lib/contentBootstrap/derive";
 import { configSources } from "@/lib/contentBootstrap/sources";
 import { HANDOFF_PARTS } from "@/lib/contentBootstrap/types";
+import { mediaReferenceKeys, type MediaReferenceKey } from "@/lib/db/mediaReferences";
 import { readHandoff, writeHandoff } from "@/lib/db/roomCategoriesHandoff";
 
 /**
@@ -67,14 +68,19 @@ export class ShowcaseHandoffRefusal extends Error {
 
 /** Кто, кроме `except`, ссылается на строку media */
 function mediaUsers(database: Database.Database, mediaId: number, except: "service" | "amenity"): string[] {
-  const users: string[] = [];
-  const any = (sql: string) => database.prepare(sql).get(mediaId) !== undefined;
-  if (any("SELECT 1 FROM room_category_media WHERE media_id = ?")) users.push("галерея категории");
-  if (any("SELECT 1 FROM room_categories WHERE feature_media_id = ?")) users.push("«Главное в номере»");
-  if (except !== "service" && any("SELECT 1 FROM service_media WHERE media_id = ?")) users.push("карточка услуги");
-  if (except !== "amenity" && any("SELECT 1 FROM hotel_amenities WHERE media_id = ?")) users.push("возможность отеля");
-  return users;
+  const skip: MediaReferenceKey = except === "service" ? "service" : "hotel_amenity";
+  return mediaReferenceKeys(database, mediaId)
+    .filter((key) => key !== skip)
+    .map((key) => MEDIA_USER_OF[key]);
 }
+
+/** Подпись для каждого места из реестра (lib/db/mediaReferences.ts) */
+const MEDIA_USER_OF: Record<MediaReferenceKey, string> = {
+  room_gallery: "галерея категории",
+  room_feature: "«Главное в номере»",
+  service: "карточка услуги",
+  hotel_amenity: "возможность отеля",
+};
 
 class Apply {
   readonly log: string[] = [];

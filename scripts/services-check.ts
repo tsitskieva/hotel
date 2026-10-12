@@ -163,7 +163,8 @@ function roomTables(db: Database.Database): unknown[] {
           db.prepare("SELECT * FROM room_category_media ORDER BY category_id, media_id").all(),
           db
             .prepare(
-              `SELECT * FROM media WHERE id IN (SELECT feature_media_id FROM room_categories UNION SELECT media_id FROM room_category_media) ORDER BY id`
+              // Колонки media до C7: жизненный цикл загрузок (M1) дописывает пустые orphaned_at, trashed_at
+              `SELECT id, source, path, alt, focal, created_at FROM media WHERE id IN (SELECT feature_media_id FROM room_categories UNION SELECT media_id FROM room_category_media) ORDER BY id`
             )
             .all(),
           db.prepare("SELECT * FROM amenities ORDER BY id").all(),

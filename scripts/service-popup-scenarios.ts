@@ -1,3 +1,4 @@
+import "./requireScratchDb";
 import { db } from "@/lib/db";
 import { createService, updateService, type ServicePatch } from "@/lib/db/services";
 import { getKeyServiceCards, getOrdinaryServiceCatalog, type ServicePopup } from "@/lib/showcase";

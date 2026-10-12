@@ -6,6 +6,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { contentDecisions } from "@/config/content-bootstrap";
 import { siteConfig } from "@/config/site.config";
+import { MEDIA_REFERENCES } from "@/lib/db/mediaReferences";
 
 /**
  * Хранилище управляемого содержимого (задача 20) на обновлённой и на новой базе.
@@ -72,6 +73,8 @@ const STORE_TABLES = [
   // Публичная модель услуги (шаг C1): факты и настройки системных категорий. Инициализация их не наполняет
   "service_facts",
   "service_categories",
+  // Аренда резервной копии (C7, M1). Инициализация её не наполняет
+  "media_lease",
 ];
 
 /**
@@ -167,6 +170,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   bookings: ["request_id", "children"],
   // Задача 11, карточка номера: порядок удобств в категории. У существующих связей пусто
   room_category_amenities: ["sort_order"],
+  // C7, M1: жизненный цикл загрузок. У существующих строк пусто — «в обороте»
+  media: ["orphaned_at", "trashed_at"],
 };
 
 /** Колонки витрины услуги и что в них лежит у существующей услуги сразу после обновления */
@@ -689,6 +694,12 @@ function checkSameStructure(fresh: string, updated: string): void {
     const a = open(fresh, (db) => structure(db, table));
     const b = open(updated, (db) => structure(db, table));
     check(table, a === b, `новая: ${a}\nобновлённая: ${b}`);
+  }
+  // Защитные триггеры мест показа изображений (C7, M1): строятся из реестра при инициализации
+  for (const { table } of MEDIA_REFERENCES) {
+    const a = open(fresh, (db) => triggers(db, table));
+    const b = open(updated, (db) => triggers(db, table));
+    check(`${table}: защитные триггеры изображений`, a === b && a.includes("trg_media_link_"), `новая: ${a}\nобновлённая: ${b}`);
   }
   // bookings (задача 11) — без позиции колонок: старые колонки дописывались миграциями до
   // задачи 20 в другом порядке, чем в schema.sql. Сверяются определения колонок, индексы

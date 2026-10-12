@@ -1,3 +1,4 @@
+import "./requireScratchDb";
 import { db } from "@/lib/db";
 import { listActiveServices, getServiceForAdmin, publishedCounts, updateService, type ServicePatch } from "@/lib/db/services";
 import { formatServiceCost } from "@/components/booking/formatting";

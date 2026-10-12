@@ -1,3 +1,4 @@
+import "./requireScratchDb";
 import { db } from "@/lib/db";
 import { quoteStay } from "@/lib/bookingQuote";
 import { hotelToday, shiftDays } from "@/lib/dates";

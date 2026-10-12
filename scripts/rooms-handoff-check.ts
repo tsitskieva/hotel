@@ -257,7 +257,12 @@ function shapeOf(dbPath: string): Record<string, string[]> {
  * схему уже переключённой базы, — эти пустые таблицы и эти колонки services. Их умолчания и
  * одинаковость с новой базой проверяет npm run check:schema
  */
-const ADDITIVE_TABLES = ["service_facts", "service_categories"];
+const ADDITIVE_TABLES = [
+  "service_facts",
+  "service_categories",
+  // C7, M1: аренда резервной копии — пустая
+  "media_lease",
+];
 const ADDITIVE_COLUMNS: Record<string, string[]> = {
   services: [
     "public_visible",
@@ -269,6 +274,8 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
     "popup_description",
     "popup_action",
   ],
+  // C7, M1: жизненный цикл загрузок. Пустоту у прежних строк проверяют check:schema и check:media-lifecycle
+  media: ["orphaned_at", "trashed_at"],
 };
 
 /**
@@ -855,7 +862,8 @@ function checkStage6(fresh: string, switched: string): void {
             .filter((c) => withFeature || !c.startsWith("feature_"));
           return JSON.stringify(x.prepare(`SELECT ${cols.join(", ")} FROM room_categories ORDER BY id`).all());
         });
-      const mediaRows = () => withDb(working, (x) => x.prepare("SELECT * FROM media ORDER BY id").all());
+      // Колонки media до C7: дописанные M1 сверяет additiveOnly
+      const mediaRows = () => withDb(working, (x) => x.prepare("SELECT id, source, path, alt, focal, created_at FROM media ORDER BY id").all());
       const shapeBefore = shapeOf(working);
       const was = fingerprint(working, handoffTables, shapeBefore);
       const wasCategories = [categories(true), categories(false)];

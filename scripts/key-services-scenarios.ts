@@ -1,3 +1,4 @@
+import "./requireScratchDb";
 import { db } from "@/lib/db";
 import { listShownKeyIds, publishedCounts, setKeyComposition, updateService } from "@/lib/db/services";
 import { getKeyServiceCards } from "@/lib/showcase";
