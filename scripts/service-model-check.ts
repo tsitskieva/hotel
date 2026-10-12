@@ -280,8 +280,58 @@ const PUBLIC_COLUMNS = ["public_visible", "representation", "category_key", "cat
  * Прежнее, которое перенос обязан оставить как было. `cols` — колонки services, снятые до
  * открытия: на базе до шага C1 открытие законно дописывает его колонки
  */
-function legacy(dbPath: string, cols?: string[]) {
+/**
+ * Строки media сравниваются по явным колонкам и только те, что были до открытия: открытие законно
+ * дописывает колонки жизненного цикла и мастера загрузки (C7, M1–M2) и строки фото галерей
+ * категорий (переход C7, метка room_photos). Прежние колонки прежних строк — строго как были; новые
+ * nullable-колонки — отдельно (`mediaCompat`)
+ */
+const MEDIA_BASE = ["id", "source", "path", "alt", "focal", "created_at"];
+const MEDIA_META = ["orphaned_at", "trashed_at", "width", "height", "bytes", "mime"];
+
+interface MediaBefore {
+  ids: number[];
+  /** Какие из новых колонок media уже были до открытия */
+  metaCols: string[];
+}
+
+function mediaBefore(dbPath: string): MediaBefore {
   return read(dbPath, (db) => {
+    const have = (db.prepare("PRAGMA table_info(media)").all() as { name: string }[]).map((c) => c.name);
+    return {
+      ids: (db.prepare("SELECT id FROM media ORDER BY id").all() as { id: number }[]).map((r) => r.id),
+      metaCols: MEDIA_META.filter((c) => have.includes(c)),
+    };
+  });
+}
+
+/**
+ * Совместимость новых nullable-колонок media после открытия: у прежних строк колонки, которых не
+ * было, пусты (значения не выдуманы); а новые строки — только фото галерей категорий (static_demo,
+ * привязанные к категории), ничего другого переход в media не пишет
+ */
+function mediaCompat(dbPath: string, before: MediaBefore): { ok: boolean; detail: string } {
+  return read(dbPath, (db) => {
+    const list = before.ids.join(",") || "NULL";
+    const added = MEDIA_META.filter((c) => !before.metaCols.includes(c));
+    const filled = added.filter(
+      (c) => (db.prepare(`SELECT COUNT(*) AS n FROM media WHERE id IN (${list}) AND "${c}" IS NOT NULL`).get() as { n: number }).n > 0
+    );
+    const foreign = db
+      .prepare(
+        `SELECT id, source, path FROM media WHERE id NOT IN (${list})
+           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM room_category_media))`
+      )
+      .all();
+    return { ok: filled.length === 0 && foreign.length === 0, detail: JSON.stringify({ filled, foreign }) };
+  });
+}
+
+function legacy(dbPath: string, cols?: string[], media?: MediaBefore) {
+  return read(dbPath, (db) => {
+    const m = media ?? mediaBefore(dbPath);
+    const mediaIds = m.ids.join(",") || "NULL";
+    const metaCols = m.metaCols.length > 0 ? m.metaCols.map((c) => `"${c}"`).join(", ") : null;
     cols ??= (db.prepare("PRAGMA table_info(services)").all() as { name: string }[])
       .map((c) => c.name)
       .filter((c) => !PUBLIC_COLUMNS.includes(c));
@@ -293,7 +343,8 @@ function legacy(dbPath: string, cols?: string[]) {
       amenities: digest(db.prepare("SELECT * FROM hotel_amenities ORDER BY id").raw().all()),
       placements: digest(db.prepare("SELECT * FROM showcase_placements ORDER BY id").raw().all()),
       links: digest(db.prepare("SELECT * FROM service_media WHERE service_id NOT LIKE 'svc_amenity_%' ORDER BY service_id, media_id").raw().all()),
-      media: digest(db.prepare("SELECT * FROM media ORDER BY id").raw().all()),
+      media: digest(db.prepare(`SELECT ${MEDIA_BASE.join(", ")} FROM media WHERE id IN (${mediaIds}) ORDER BY id`).raw().all()),
+      mediaMeta: metaCols ? digest(db.prepare(`SELECT id, ${metaCols} FROM media WHERE id IN (${mediaIds}) ORDER BY id`).raw().all()) : "",
       bookings: digest(db.prepare("SELECT * FROM bookings ORDER BY id").raw().all()),
     };
   });
@@ -355,7 +406,8 @@ async function main() {
     const preUpgrade = read(copy, (db) => db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'legacy_handoff'").get() !== undefined &&
       db.prepare("SELECT 1 FROM legacy_handoff WHERE key = 'service_showcase'").get() !== undefined);
     let before: ReturnType<typeof legacy> | null = null;
-    if (preUpgrade) before = legacy(copy);
+    const mediaWas = mediaBefore(copy);
+    if (preUpgrade) before = legacy(copy, undefined, mediaWas);
     const r = init(copy);
     check(`${label}: открытие без ошибок`, r.code === 0, r.out);
     if (r.code !== 0) continue;
@@ -363,10 +415,12 @@ async function main() {
     checkExpected(label, model);
     check(`${label}: модель та же, что у новой базы`, digest(model) === digest(freshModel), firstDiff(model, freshModel));
     if (before) {
-      const after = legacy(copy, before.cols);
+      const after = legacy(copy, before.cols, mediaWas);
       for (const key of Object.keys(before) as (keyof typeof before)[]) {
         check(`${label}: прежнее не изменилось — ${key}`, JSON.stringify(after[key]) === JSON.stringify(before[key]));
       }
+      const compat = mediaCompat(copy, mediaWas);
+      check(`${label}: новые колонки media у прежних строк пусты, новые строки — только фото галерей`, compat.ok, compat.detail);
     } else {
       console.log("  (источник до этапа 9: прежние данные сверяет npm run check:schema)");
     }
@@ -412,7 +466,8 @@ async function main() {
     const copy = await copyOf(SOURCE, `refuse-${name.replace(/\s+/g, "-")}`);
     if (switched(copy)) unmigrate(copy);
     write(copy, sql);
-    const beforeAll = legacy(copy);
+    const mediaAll = mediaBefore(copy);
+    const beforeAll = legacy(copy, undefined, mediaAll);
     const r = init(copy);
     check(`${name}: открытие отказывает с причиной`, r.code !== 0 && r.out.includes("перенос услуг в единую модель остановлен"), r.out.slice(0, 300));
     // Миграции схемы до перехода законно применены (их фиксирует своя транзакция); перенос — нет
@@ -425,7 +480,8 @@ async function main() {
     check(
       `${name}: ни метки, ни новых услуг, ни фактов, ни публичных полей, прежнее как было`,
       !traces.marker && traces.services === 0 && traces.facts === 0 && traces.shown === 0 &&
-        JSON.stringify(legacy(copy, beforeAll.cols)) === JSON.stringify(beforeAll),
+        JSON.stringify(legacy(copy, beforeAll.cols, mediaAll)) === JSON.stringify(beforeAll) &&
+        mediaCompat(copy, mediaAll).ok,
       JSON.stringify(traces)
     );
   }
