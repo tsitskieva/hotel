@@ -2,11 +2,21 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition, type FocusEvent, type ReactNode } from "react";
+import { useRef, useState, useTransition, type FocusEvent } from "react";
 import { MediaListField } from "@/components/admin/media/MediaListField";
+import {
+  buildExpandedPatch,
+  ExpandedServiceEditor,
+  toExpandedForm,
+  withCurrentMedia,
+  type ExpandedBase,
+  type ExpandedForm,
+} from "@/components/admin/services/ExpandedServiceEditor";
 import { dangerButton, fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { ServiceFactsEditor, type ServiceFactForm } from "@/components/admin/services/ServiceFactsEditor";
 import {
+  Field,
+  Group,
   HAS_HISTORY_TEXT,
   IN_DEVELOPER_BLOCKS_TEXT,
   KEY_COMPOSITION_TEXT,
@@ -39,6 +49,7 @@ import {
   type ServicePublicState,
 } from "@/lib/servicePublicRules";
 import { buildMediaPatch, SERVICE_MEDIA_ALT_MAX, SERVICE_MEDIA_MAX, toPhotoForms, type PhotoForm, type ServiceMediaImage } from "@/lib/serviceMedia";
+import type { ExpandedConflictState, ServiceExpandedAdmin } from "@/lib/db/services";
 import type { ServiceStatus, ServiceUnit } from "@/types";
 
 /** Услуга для редактора — из lib/db/services.ts (ServiceAdmin) */
@@ -53,6 +64,8 @@ export interface EditableService {
   public: ServicePublicState;
   facts: ServiceFactChoice[];
   images: ServiceMediaImage[];
+  /** Страница и промо расширенной услуги (C8) */
+  expanded: ServiceExpandedAdmin;
   usedInBookings: boolean;
   inDeveloperBlocks: boolean;
 }
@@ -78,6 +91,8 @@ interface FormValues {
   popupAction: ServicePopupAction;
   /** Фото по порядку: первое — главное. Правятся в форме, пишутся по «Сохранить» */
   photos: PhotoForm[];
+  /** Страница и промо расширенной услуги (C8) */
+  expanded: ExpandedForm;
 }
 
 function toForm(service: EditableService): FormValues {
@@ -99,8 +114,11 @@ function toForm(service: EditableService): FormValues {
     popupDescription: service.public.popupDescription ?? "",
     popupAction: service.public.popupAction,
     photos: toPhotoForms(service.images),
+    expanded: toExpandedForm(service.expanded),
   };
 }
+
+const expandedBaseOf = (service: EditableService): ExpandedBase => ({ pageMedia: service.expanded.pageMedia, features: service.expanded.features });
 
 /** Текст, как его хранит база: обрезан по краям, пустой — null */
 function textValue(raw: string): string | null {
@@ -124,7 +142,7 @@ function representationHint(representation: ServiceRepresentation | "", keyCount
     case "key":
       return `Крупная карточка с фото в блоке «Ключевые услуги». ${KEY_COMPOSITION_TEXT} Сейчас показано: ${keyCount}. Состав и порядок блока — в разделе «Ключевые услуги» на странице «Услуги».`;
     case "expanded":
-      return `Отдельный крупный блок на странице. Его оформление появится позже — пока такая услуга на сайте не видна. Показанных расширенных может быть до ${SERVICE_PUBLIC_LIMITS.expandedMax}.`;
+      return `Промо-блок на странице «Услуги» и отдельная страница услуги — заполните раздел «Страница и промо» ниже. Окно подробностей не используется. Показанных расширенных может быть до ${SERVICE_PUBLIC_LIMITS.expandedMax}.`;
     default:
       return "Как услуга выглядит на странице «Услуги». Нужно, чтобы показывать её на сайте.";
   }
@@ -139,6 +157,7 @@ function factsNote(representation: ServiceRepresentation | null, popupEnabled: b
   if (representation === "key") return `На ключевой карточке — первые ${SERVICE_PUBLIC_LIMITS.keyCardFacts} факта по порядку; ${inPopup}`;
   if (representation === "ordinary")
     return popupEnabled ? "В строке списка факты не показываются — все они в окне подробностей." : "В строке списка факты не показываются; они видны в окне подробностей, если его включить.";
+  if (representation === "expanded") return "У расширенной услуги — все в первом экране её страницы, по порядку.";
   return undefined;
 }
 
@@ -151,7 +170,9 @@ type ProblemKey =
   | "detailDescription"
   | "image"
   | "popupDescription"
-  | "composition";
+  | "composition"
+  | "expanded"
+  | "slug";
 
 /**
  * Редактор услуги. Два независимых контекста (шаг C3): «Предложение в заявке» (is_active, цена,
@@ -186,6 +207,11 @@ export function ServiceEditor({
   const [uploadBusy, setUploadBusy] = useState(false);
   // Сервер ответил 409: фото изменили в другой вкладке; здесь — их актуальный список
   const [staleMedia, setStaleMedia] = useState<ServiceMediaImage[] | null>(null);
+  // То же для фото мест и пунктов страницы расширенной (C8): база для expected и актуальное при 409
+  const [expandedBase, setExpandedBase] = useState<ExpandedBase>(() => expandedBaseOf(service));
+  const [staleExpanded, setStaleExpanded] = useState<ExpandedConflictState | null>(null);
+  // Идущие загрузки в местах страницы: ключ — место или пункт
+  const [expandedUploads, setExpandedUploads] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState<null | "save" | "delete">(null);
   // Пока идёт запрос и пока страница получает новую версию, форма заперта: иначе правки,
   // набранные в это время, затёр бы приход новой версии (сброс формы ниже)
@@ -211,6 +237,8 @@ export function ServiceEditor({
     setValues(toForm(service));
     setMediaBase(service.images);
     setStaleMedia(null);
+    setExpandedBase(expandedBaseOf(service));
+    setStaleExpanded(null);
   }
 
   // ── Что изменилось ────────────────────────────────────────────────────────────────────
@@ -272,6 +300,10 @@ export function ServiceEditor({
   // Фото уходят в PATCH, только если владелец их менял; вместе с тем, на что он опирался
   const mediaPatch = buildMediaPatch(mediaBase, values.photos);
   if (mediaPatch) patch.media = mediaPatch;
+  // Страница и промо расширенной: только изменённое; готовность — по форме (окончательно — сервер)
+  const shownExpandedNext = values.visible && values.representation === "expanded";
+  const expanded = buildExpandedPatch(service.expanded, expandedBase, values.expanded, values.isActive, values.representation === "expanded");
+  Object.assign(patch, expanded.patch);
 
   // ── Подсказки до сохранения (окончательно проверяет сервер) ─────────────────────────────
   const shownKey = next.visible && next.representation === "key";
@@ -300,8 +332,14 @@ export function ServiceEditor({
     factProblems[factsProblem.key] = factsProblem.code === "duplicate" ? "Выбран дважды" : "Заполните значение или уберите факт";
   }
 
+  if (shownExpandedNext && expanded.readiness.length > 0) problems.expanded = "Заполните обязательное в разделе «Страница и промо»";
+  if (expanded.slugProblem) problems.slug = expanded.slugProblem;
+
   const changed = Object.keys(patch).length > 0;
-  const hasProblems = Object.keys(problems).length > 0 || Object.keys(factProblems).length > 0;
+  const hasProblems = Object.keys(problems).length > 0 || Object.keys(factProblems).length > 0 || Object.keys(expanded.infoProblems).length > 0;
+  // Загрузки в местах страницы: только живых мест (убранный пункт уносит свою загрузку)
+  const liveUploadKeys = new Set(["hero", "about", "promo", "gallery", ...values.expanded.features.map((feature) => `feature-${feature.key}`)]);
+  const busyUploads = uploadBusy || [...expandedUploads].some((key) => liveUploadKeys.has(key));
   // Прошлые заявки показывают услугу по текущему списку: новое название и способ расчёта видны и в них
   const historyNote = service.usedInBookings && (patch.name !== undefined || patch.unit !== undefined);
 
@@ -328,6 +366,12 @@ export function ServiceEditor({
     return run("save", async () => {
       const res = await sendJson(`/api/admin/services/${service.id}`, "PATCH", patch);
       if (!res) return false;
+      if (res.status === 409 && res.data.error === "expanded_conflict") {
+        // Форма остаётся как есть; «Показать актуальные» возьмёт фото мест и пункты с сервера
+        setStaleExpanded(res.data.current as ExpandedConflictState);
+        setMessage({ kind: "error", text: serviceErrorText(res.data) });
+        return false;
+      }
       if (res.status === 409 && res.data.error === "media_conflict") {
         // Форму не трогаем: набранный текст и свои правки фото остаются на месте, ничего не записано
         setStaleMedia(Array.isArray(res.data.current) ? (res.data.current as ServiceMediaImage[]) : []);
@@ -339,6 +383,7 @@ export function ServiceEditor({
         return false;
       }
       setStaleMedia(null);
+      setStaleExpanded(null);
       setMessage({ kind: "ok", text: "Сохранено" });
       return true;
     });
@@ -355,6 +400,25 @@ export function ServiceEditor({
       }
       router.push("/admin/services");
       return false;
+    });
+  }
+
+  /** Взять фото мест и пункты страницы, какими они сейчас на сервере; тексты формы остаются */
+  function takeCurrentExpanded() {
+    if (!staleExpanded) return;
+    setExpandedBase(staleExpanded);
+    setValues((current) => ({ ...current, expanded: withCurrentMedia(current.expanded, staleExpanded) }));
+    setStaleExpanded(null);
+    setMessage(null);
+  }
+
+  function markUpload(key: string, busy: boolean) {
+    setExpandedUploads((current) => {
+      if (current.has(key) === busy) return current;
+      const next = new Set(current);
+      if (busy) next.add(key);
+      else next.delete(key);
+      return next;
     });
   }
 
@@ -415,7 +479,7 @@ export function ServiceEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!changed || hasProblems || locked || uploadBusy) return;
+          if (!changed || hasProblems || locked || busyUploads) return;
           void save();
         }}
         className="flex flex-col gap-6"
@@ -611,7 +675,11 @@ export function ServiceEditor({
               <MediaListField
                 id="field-photos"
                 label="Фото"
-                hint="Первое фото — главное. Описание нужно для незрячих посетителей и показывается там, где фото не загрузилось. Убранное фото остаётся в хранилище и удаляется автоматически, если нигде не используется."
+                hint={`${
+                  values.representation === "expanded"
+                    ? "Фото карточки и окна подробностей: у расширенной услуги на сайте не используются — у её страницы и промо свои фото ниже. "
+                    : ""
+                }Первое фото — главное. Описание нужно для незрячих посетителей и показывается там, где фото не загрузилось. Убранное фото остаётся в хранилище и удаляется автоматически, если нигде не используется.`}
                 items={values.photos}
                 onChange={(update) => {
                   setValues((current) => ({ ...current, photos: update(current.photos) }));
@@ -687,20 +755,42 @@ export function ServiceEditor({
               </Field>
             </fieldset>
           </Group>
+
+          {(values.representation === "expanded" || service.public.representation === "expanded") && (
+            <ExpandedServiceEditor
+              form={values.expanded}
+              onChange={(update) => {
+                setValues((current) => ({ ...current, expanded: update(current.expanded) }));
+                setMessage(null);
+              }}
+              saved={service.expanded}
+              stale={staleExpanded !== null}
+              onTakeCurrent={takeCurrentExpanded}
+              locked={locked}
+              shown={shownExpandedNext}
+              result={expanded}
+              titles={{ displayName: showcaseText.displayName, name: name || service.name }}
+              isActive={values.isActive}
+              price={price}
+              unit={values.unit}
+              onBusyChange={markUpload}
+            />
+          )}
         </fieldset>
 
         {/* Сохранение — внизу экрана, чтобы не листать форму */}
         <div ref={saveBar} className="sticky bottom-0 z-10 -mx-1 rounded-2xl bg-card/95 backdrop-blur shadow-md p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" disabled={locked || uploadBusy || !changed || hasProblems} className={primaryButton}>
-              {pending === "save" ? "Сохраняем…" : uploadBusy ? "Идёт загрузка фото…" : "Сохранить"}
+            <button type="submit" disabled={locked || busyUploads || !changed || hasProblems} className={primaryButton}>
+              {pending === "save" ? "Сохраняем…" : busyUploads ? "Идёт загрузка фото…" : "Сохранить"}
             </button>
             {changed && (
               <button
                 type="button"
                 onClick={() => {
-                  setValues({ ...toForm(service), photos: toPhotoForms(mediaBase) });
+                  setValues({ ...toForm(service), photos: toPhotoForms(mediaBase), expanded: withCurrentMedia(toExpandedForm(service.expanded), expandedBase) });
                   setStaleMedia(null);
+                  setStaleExpanded(null);
                   setMessage(null);
                 }}
                 disabled={locked}
@@ -709,7 +799,11 @@ export function ServiceEditor({
                 Отменить изменения
               </button>
             )}
-            {hasProblems && <span className="text-sm text-red-600">Исправьте отмеченные поля</span>}
+            {hasProblems && (
+              <span className="text-sm text-red-600">
+                {problems.expanded && Object.keys(problems).length === 1 ? problems.expanded : "Исправьте отмеченные поля"}
+              </span>
+            )}
           </div>
           <div aria-live="polite">
             {message && <p className={message.kind === "error" ? "text-sm text-red-700" : "text-sm opacity-70"}>{message.text}</p>}
@@ -752,33 +846,6 @@ export function ServiceEditor({
           </div>
         )}
       </section>
-    </div>
-  );
-}
-
-function Group({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
-  return (
-    <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {intro && <p className="mt-1 text-sm opacity-60 max-w-3xl">{intro}</p>}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Field({ id, label, hint, problem, children }: { id: string; label: string; hint?: ReactNode; problem?: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5 min-w-0 scroll-mt-6">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
-      {children}
-      {/* Есть всегда: на него ссылается aria-describedby поля */}
-      <p id={`${id}-hint`} className={problem ? "text-xs text-red-600" : hint ? "text-xs opacity-60" : "sr-only"}>
-        {problem ?? hint}
-      </p>
     </div>
   );
 }

@@ -16,6 +16,28 @@ export interface ServiceFactForm {
 const iconButton =
   "inline-flex h-9 w-9 items-center justify-center rounded-lg border border-black/10 text-sm transition hover:bg-accent-soft/60 disabled:opacity-40 disabled:hover:bg-transparent";
 
+/** Набор фактов в форме: лимиты, заголовок и префикс id полей */
+export interface FactSet {
+  /** id блока (якорь ошибок) */
+  id: string;
+  idPrefix: string;
+  title: string;
+  /** Пояснение под заголовком; нет — стандартное про факты услуги */
+  intro?: string;
+  max: number;
+  valueMax: number;
+  /** Уточнение для чтения с экрана у кнопок «Добавить» — когда на странице два набора */
+  addSuffix?: string;
+}
+
+const DEFAULT_SET: FactSet = {
+  id: "field-facts",
+  idPrefix: "service-fact",
+  title: "Факты",
+  max: SERVICE_FACTS_MAX,
+  valueMax: SERVICE_FACT_VALUE_MAX,
+};
+
 /** Подсказка к значению типа: что сюда писать */
 const FACT_HINTS: Record<ServiceFactKey, string> = {
   hours: "Например: Ежедневно 7:30–11:00, 24/7, Круглосуточно",
@@ -45,6 +67,7 @@ export function ServiceFactsEditor({
   price,
   unit,
   problems,
+  set = DEFAULT_SET,
 }: {
   /** Где эти факты видны на сайте при нынешних настройках услуги */
   note?: string;
@@ -56,16 +79,21 @@ export function ServiceFactsEditor({
   price: number | null;
   unit: ServiceUnit;
   problems: Partial<Record<ServiceFactKey, string>>;
+  /**
+   * Какой набор правится: по умолчанию — факты услуги. Второй набор с тем же справочником (C8,
+   * «Полезно знать» расширенной) — свои лимиты, заголовок и id полей, чтобы не совпасть с первым
+   */
+  set?: FactSet;
 }) {
   const focusKey = useRef<ServiceFactKey | null>(null);
   const [announce, setAnnounce] = useState("");
   const chosen = new Set(facts.map((fact) => fact.key));
   const available = SERVICE_FACT_TYPES.filter((type) => !chosen.has(type.key));
-  const full = facts.length >= SERVICE_FACTS_MAX;
+  const full = facts.length >= set.max;
 
   useEffect(() => {
     if (!focusKey.current) return;
-    document.getElementById(`service-fact-${focusKey.current}`)?.focus();
+    document.getElementById(`${set.idPrefix}-${focusKey.current}`)?.focus();
     focusKey.current = null;
   });
 
@@ -92,12 +120,12 @@ export function ServiceFactsEditor({
   }
 
   return (
-    <div id="field-facts" className="flex flex-col gap-3 scroll-mt-6">
+    <div id={set.id} className="flex flex-col gap-3 scroll-mt-6">
       <div>
-        <h3 className="text-sm font-medium">Факты</h3>
+        <h3 className="text-sm font-medium">{set.title}</h3>
         <p className="text-xs opacity-60 max-w-3xl">
-          До {SERVICE_FACTS_MAX} коротких фактов: время работы, запись, ограничения. Подпись и иконка — готовые, порядок —
-          как в списке. Ни одного не выбрано — фактов на сайте нет.
+          {set.intro ??
+            `До ${set.max} коротких фактов: время работы, запись, ограничения. Подпись и иконка — готовые, порядок — как в списке. Ни одного не выбрано — фактов на сайте нет.`}
           {note && ` ${note}`}
         </p>
       </div>
@@ -108,7 +136,7 @@ export function ServiceFactsEditor({
             const type = serviceFactType(fact.key);
             const Icon = serviceFactIcons[type.icon];
             const auto = isActive && type.source === "booking_price";
-            const inputId = `service-fact-${fact.key}`;
+            const inputId = `${set.idPrefix}-${fact.key}`;
             return (
               <li key={fact.key} className="rounded-xl border border-black/10 p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
                 <div className="flex items-center gap-2 sm:w-56 sm:shrink-0 sm:pt-2.5">
@@ -131,7 +159,7 @@ export function ServiceFactsEditor({
                     <input
                       id={inputId}
                       value={fact.value}
-                      maxLength={SERVICE_FACT_VALUE_MAX}
+                      maxLength={set.valueMax}
                       onChange={(e) => onChange(facts.map((f, i) => (i === index ? { ...f, value: e.target.value } : f)))}
                       aria-invalid={problems[fact.key] ? true : undefined}
                       aria-describedby={`${inputId}-hint`}
@@ -172,19 +200,20 @@ export function ServiceFactsEditor({
 
       {available.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <p className="text-sm font-medium" id="service-fact-add-label">
+          <p className="text-sm font-medium" id={`${set.idPrefix}-add-label`}>
             Добавить факт
           </p>
           {full ? (
-            <p className="text-xs opacity-60">Выбрано {SERVICE_FACTS_MAX} — больше нельзя. Уберите один, чтобы добавить другой.</p>
+            <p className="text-xs opacity-60">Выбрано {set.max} — больше нельзя. Уберите один, чтобы добавить другой.</p>
           ) : (
-            <div role="group" aria-labelledby="service-fact-add-label" className="flex flex-wrap gap-2">
+            <div role="group" aria-labelledby={`${set.idPrefix}-add-label`} className="flex flex-wrap gap-2">
               {available.map((type) => {
                 const Icon = serviceFactIcons[type.icon];
                 return (
                   <button key={type.key} type="button" onClick={() => add(type.key)} className={`${secondaryButton} inline-flex items-center gap-2`}>
                     <Icon aria-hidden className="h-4 w-4 text-accent" />
                     {type.label}
+                    {set.addSuffix && <span className="sr-only"> {set.addSuffix}</span>}
                   </button>
                 );
               })}

@@ -76,8 +76,15 @@ interface Row extends PopupRow {
   card_status: string | null;
 }
 
-function factsOf(row: Row): KeyServiceFact[] {
-  const facts = db.prepare("SELECT fact_key AS key, value FROM service_facts WHERE service_id = ? ORDER BY sort_order").all(row.id) as {
+/**
+ * Факты услуги на сайте по порядку владельца. `table` — набор: факты услуги (карточка, окно,
+ * первый экран расширенной) или «Полезно знать» расширенной (C8) — тот же справочник и правила
+ */
+export function factsOf(
+  row: Pick<Row, "id" | "price" | "unit" | "is_active">,
+  table: "service_facts" | "service_info_facts" = "service_facts"
+): KeyServiceFact[] {
+  const facts = db.prepare(`SELECT fact_key AS key, value FROM ${table} WHERE service_id = ? ORDER BY sort_order`).all(row.id) as {
     key: ServiceFactKey;
     value: string | null;
   }[];

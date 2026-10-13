@@ -187,12 +187,15 @@ function hasHandoff(dbPath: string, key: string): boolean {
 
 /**
  * Как до перехода витрины (на сервере до выкладки этапа 9): ни витрины, ни возможностей, ни размещений, ни метки.
- * И без переноса в единую модель (шаг C2) — он идёт после этапа 9 и на сервере ещё не был
+ * И без переноса в единую модель (шаг C2) и прежнего тизера SPA (C8) — они идут после этапа 9 и на сервере ещё не были
  */
 function beforeShowcase(dbPath: string): void {
   exec(
     dbPath,
-    `DELETE FROM service_facts; DELETE FROM services WHERE id LIKE 'svc_amenity_%';
+    `DELETE FROM service_page_media; DELETE FROM service_features; DELETE FROM service_info_facts;
+     UPDATE services SET promo_title = NULL, promo_teaser = NULL;
+     DELETE FROM legacy_handoff WHERE key = 'service_expanded_legacy';
+     DELETE FROM service_facts; DELETE FROM services WHERE id LIKE 'svc_amenity_%';
      UPDATE services SET public_visible = 0, representation = NULL, key_sort_order = NULL, category_key = NULL, category_sort_order = NULL;
      DELETE FROM legacy_handoff WHERE key = 'service_public_model';
      DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;

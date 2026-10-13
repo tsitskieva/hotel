@@ -5,8 +5,9 @@ import { servicePatchSchema } from "@/lib/validation";
 
 /**
  * Правка услуги: только присланные поля — ядро, «предлагать гостям», витрина, публичный контекст,
- * факты (шаг C3) и фото (C7, M4: состав, порядок, подписи; сверяются с `expected` в той же транзакции,
- * несовпадение — 409 `media_conflict` без записи). Тело читается до обращения к базе: проверка и запись идут одним синхронным
+ * факты (шаг C3), фото (C7, M4: состав, порядок, подписи; сверяются с `expected` в той же транзакции,
+ * несовпадение — 409 `media_conflict` без записи) и страница расширенной услуги (C8: тексты, адрес,
+ * фото мест и пункты со своим `expected` — 409 `expanded_conflict`, факты «Полезно знать»). Тело читается до обращения к базе: проверка и запись идут одним синхронным
  * куском (lib/db/services.ts).
  */
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -26,8 +27,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     // Подробности отказа (сколько ключевых вышло бы, что не так с фактами) — для текста владельцу
     const { ok, ...body } = result;
     void ok;
-    // Фото изменили в другой вкладке — 409 с актуальным списком; ничего не записано
-    const status = result.error === "not_found" ? 404 : result.error === "media_conflict" ? 409 : 400;
+    // Фото (или фото и пункты страницы расширенной) изменили в другой вкладке — 409 с актуальными; ничего не записано
+    const status =
+      result.error === "not_found" ? 404 : result.error === "media_conflict" || result.error === "expanded_conflict" || result.error === "slug_taken" ? 409 : 400;
     return NextResponse.json(body, { status });
   }
   return NextResponse.json({ service: getServiceForAdmin(id) });

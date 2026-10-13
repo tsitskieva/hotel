@@ -167,7 +167,35 @@ CREATE TABLE IF NOT EXISTS services (
   -- общие у услуги (service_media, service_facts). Выключенный показ текст не стирает
   popup_enabled       INTEGER NOT NULL DEFAULT 0,
   popup_description   TEXT,
-  popup_action        TEXT NOT NULL DEFAULT 'none'
+  popup_action        TEXT NOT NULL DEFAULT 'none',
+  -- Расширенная услуга (C8): своя страница /services/<slug> и промо на странице «Услуги» — это
+  -- представления этой же услуги. Правила — lib/serviceExpanded.ts, пишет только lib/db/services.ts.
+  -- Всё хранится и у скрытой, и при другом представлении: смена не теряет заполненное.
+  -- slug — адрес страницы. Назначается при первом выборе «Расширенная», до первой публикации его
+  -- можно поправить, после — закреплён; переименование и смена представления его не меняют.
+  -- Уникальный частичный индекс — lib/db/migrate.ts (на старой базе колонки ещё нет, когда
+  -- выполняется этот файл)
+  slug                   TEXT,
+  -- Место в промо-блоке; есть только у показанной расширенной (0..N−1), как key_sort_order
+  expanded_sort_order    INTEGER,
+  -- Когда расширенная впервые показана на сайте (UTC). Есть — адрес закреплён
+  expanded_published_at  TEXT,
+  -- Первый экран: надзаголовок, H1 (NULL — заголовок на сайте или название), вводный текст
+  page_label             TEXT,
+  page_title             TEXT,
+  page_intro             TEXT,
+  about_heading          TEXT,
+  about_text             TEXT,
+  features_heading       TEXT,
+  -- Заголовок «Полезно знать» (факты — service_info_facts)
+  info_heading           TEXT,
+  -- Финальная кнопка: none / contact (набор — SERVICE_POPUP_ACTIONS)
+  page_cta               TEXT NOT NULL DEFAULT 'none',
+  -- Промо на странице «Услуги»: надзаголовок, заголовок (NULL — заголовок на сайте или название),
+  -- собственный текст (не вводный текст страницы и не текст карточки)
+  promo_label            TEXT,
+  promo_title            TEXT,
+  promo_teaser           TEXT
 );
 
 -- Гость узнаётся по нормализованному телефону (lib/phone.ts): цифры E.164 без «+».
@@ -395,6 +423,53 @@ CREATE TABLE IF NOT EXISTS service_facts (
   value      TEXT,
   sort_order INTEGER NOT NULL,
   PRIMARY KEY (service_id, fact_key)
+);
+
+-- Фото страницы и промо расширенной услуги (C8) по местам: hero (первый экран, одно, обязательно
+-- для показа), about (одно), promo (одно, необязательно — без него промо берёт фото первого экрана),
+-- gallery (0 или 3–8 по порядку). Устроено как service_media: строка media общая, подпись — у места
+-- показа (NULL — заголовок страницы). Замена меняет связь только этого места, «убрать» снимает
+-- связь, файл остаётся (его уберёт уборка, если он больше нигде не нужен). Лимиты держит запись.
+CREATE TABLE IF NOT EXISTS service_page_media (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  slot       TEXT NOT NULL,
+  media_id   INTEGER NOT NULL REFERENCES media(id),
+  sort_order INTEGER NOT NULL,
+  alt        TEXT,
+  PRIMARY KEY (service_id, slot, media_id)
+);
+
+-- Пункты «Что входит» расширенной услуги (C8): 2–6 для показа, порядок — sort_order. Название и
+-- описание обязательны для показа (черновик хранит пустые), fact — один короткий текст без иконки,
+-- фото необязательно, подпись — у пункта (NULL — название пункта). Весь список пишется целиком.
+CREATE TABLE IF NOT EXISTS service_features (
+  service_id  TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  sort_order  INTEGER NOT NULL,
+  title       TEXT,
+  description TEXT,
+  fact        TEXT,
+  media_id    INTEGER REFERENCES media(id),
+  alt         TEXT,
+  PRIMARY KEY (service_id, sort_order)
+);
+
+-- Факты «Полезно знать» расширенной услуги (C8): 1–6 типов из того же справочника, что
+-- service_facts (lib/serviceFacts.ts), свой набор и порядок — с фактами первого экрана не
+-- синхронизируется. Правила значения — как у service_facts. Нет строк — раздела нет.
+CREATE TABLE IF NOT EXISTS service_info_facts (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  fact_key   TEXT NOT NULL,
+  value      TEXT,
+  sort_order INTEGER NOT NULL,
+  PRIMARY KEY (service_id, fact_key)
+);
+
+-- Тексты сайта, которые владелец задаёт в одном месте (C8: общий заголовок промо-блока
+-- расширенных услуг, ключ 'services.expanded_intro'). value — JSON. Строки нет — умолчание из кода.
+CREATE TABLE IF NOT EXISTS site_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Настройки владельца для системных категорий обычных услуг (шаг C1). Сами категории, их

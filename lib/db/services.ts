@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { servicePublicMigration } from "@/config/service-public-migration";
 import { configSources } from "@/lib/contentBootstrap/sources";
+import { toSqliteTimestamp } from "@/lib/dates";
 import { db } from "@/lib/db";
 import type { ServicePopupAction, ServiceRepresentation, ServiceShowcaseFields } from "@/lib/serviceFields";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
@@ -16,7 +17,24 @@ import {
   type ServicePublicState,
 } from "@/lib/servicePublicRules";
 import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
+import {
+  EXPANDED_INTRO_DEFAULT,
+  EXPANDED_LIMITS,
+  expandedProblems,
+  featuresWithoutImage,
+  infoFactsProblem,
+  normalizeFeature,
+  PAGE_MEDIA_MAX,
+  PAGE_MEDIA_SLOTS,
+  sameFeatures,
+  type ExpandedIntro,
+  type ExpandedProblem,
+  type ExpandedTexts,
+  type PageMediaSlot,
+  type ServiceFeature,
+} from "@/lib/serviceExpanded";
 import { sameMediaState, SERVICE_MEDIA_MAX, type MediaStateEntry, type ServiceMediaImage, type ServiceMediaPatch } from "@/lib/serviceMedia";
+import { slugify, uniqueSlug } from "@/lib/slug";
 import type { ServiceRecord, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
@@ -55,6 +73,20 @@ interface ServiceRow {
   popup_enabled: number;
   popup_description: string | null;
   popup_action: ServicePopupAction;
+  slug: string | null;
+  expanded_sort_order: number | null;
+  expanded_published_at: string | null;
+  page_label: string | null;
+  page_title: string | null;
+  page_intro: string | null;
+  about_heading: string | null;
+  about_text: string | null;
+  features_heading: string | null;
+  info_heading: string | null;
+  page_cta: ServicePopupAction;
+  promo_label: string | null;
+  promo_title: string | null;
+  promo_teaser: string | null;
 }
 
 function rowToService(row: ServiceRow): ServiceRecord {
@@ -193,6 +225,90 @@ function factsOf(id: string): ServiceFactChoice[] {
   return db.prepare("SELECT fact_key AS key, value FROM service_facts WHERE service_id = ? ORDER BY sort_order").all(id) as ServiceFactChoice[];
 }
 
+// ── Расширенная услуга (C8): страница и промо ─────────────────────────────────────────────
+
+/** Колонки текстов страницы и промо */
+const EXPANDED_COLUMN: Record<keyof ExpandedTexts, keyof ServiceRow> = {
+  label: "page_label",
+  title: "page_title",
+  intro: "page_intro",
+  aboutHeading: "about_heading",
+  aboutText: "about_text",
+  featuresHeading: "features_heading",
+  infoHeading: "info_heading",
+  cta: "page_cta",
+  promoLabel: "promo_label",
+  promoTitle: "promo_title",
+  promoTeaser: "promo_teaser",
+};
+
+function expandedTextsOf(row: ServiceRow): ExpandedTexts {
+  const texts = Object.fromEntries(Object.entries(EXPANDED_COLUMN).map(([key, column]) => [key, row[column]])) as unknown as ExpandedTexts;
+  return { ...texts, cta: row.page_cta === "contact" ? "contact" : "none" };
+}
+
+/** Фото места страницы по порядку: адрес файла и связь (как serviceImages) */
+function pageImages(id: string, slot: PageMediaSlot): ServiceMediaImage[] {
+  return db
+    .prepare(
+      `SELECT l.media_id AS mediaId, m.path, l.alt FROM service_page_media l JOIN media m ON m.id = l.media_id
+       WHERE l.service_id = ? AND l.slot = ? ORDER BY l.sort_order, l.media_id`
+    )
+    .all(id, slot) as ServiceMediaImage[];
+}
+
+function pageMediaStateOf(id: string, slot: PageMediaSlot): MediaStateEntry[] {
+  return pageImages(id, slot).map(({ mediaId, alt }) => ({ mediaId, alt }));
+}
+
+function allPageImages(id: string): Record<PageMediaSlot, ServiceMediaImage[]> {
+  return Object.fromEntries(PAGE_MEDIA_SLOTS.map((slot) => [slot, pageImages(id, slot)])) as Record<PageMediaSlot, ServiceMediaImage[]>;
+}
+
+/** Пункт «Что входит» для редактора: с адресом фото */
+export interface ServiceFeatureAdmin extends ServiceFeature {
+  path: string | null;
+}
+
+function featuresOf(id: string): ServiceFeatureAdmin[] {
+  return db
+    .prepare(
+      `SELECT f.title, f.description, f.fact, f.media_id AS mediaId, f.alt, m.path FROM service_features f
+       LEFT JOIN media m ON m.id = f.media_id WHERE f.service_id = ? ORDER BY f.sort_order`
+    )
+    .all(id) as ServiceFeatureAdmin[];
+}
+
+const featureState = (features: ServiceFeatureAdmin[]): ServiceFeature[] =>
+  features.map(({ title, description, fact, mediaId, alt }) => ({ title, description, fact, mediaId, alt }));
+
+function infoFactsOf(id: string): ServiceFactChoice[] {
+  return db.prepare("SELECT fact_key AS key, value FROM service_info_facts WHERE service_id = ? ORDER BY sort_order").all(id) as ServiceFactChoice[];
+}
+
+/** Расширенная часть услуги для редактора: хранится и у скрытой, и при другом представлении */
+export interface ServiceExpandedAdmin {
+  /** Адрес страницы; null — ещё не назначен (назначит первое сохранение с «Расширенной») */
+  slug: string | null;
+  /** Адрес закреплён: услуга уже показывалась расширенной на сайте */
+  slugLocked: boolean;
+  texts: ExpandedTexts;
+  pageMedia: Record<PageMediaSlot, ServiceMediaImage[]>;
+  features: ServiceFeatureAdmin[];
+  infoFacts: ServiceFactChoice[];
+}
+
+function expandedOf(row: ServiceRow): ServiceExpandedAdmin {
+  return {
+    slug: row.slug,
+    slugLocked: row.expanded_published_at !== null,
+    texts: expandedTextsOf(row),
+    pageMedia: allPageImages(row.id),
+    features: featuresOf(row.id),
+    infoFacts: infoFactsOf(row.id),
+  };
+}
+
 /** Сколько услуг показано на сайте ключевыми и расширенными (скрытые лимит не занимают) */
 export function publishedCounts(): { key: number; expanded: number } {
   const row = db
@@ -211,6 +327,8 @@ export interface ServiceAdmin extends ServiceRecord {
   facts: ServiceFactChoice[];
   /** Фото услуги по порядку: первое — главное. mediaId и alt — состояние связи, на которое опирается expected правки */
   images: ServiceMediaImage[];
+  /** Страница и промо расширенной услуги (C8) */
+  expanded: ServiceExpandedAdmin;
   /** Встречалась в заявках — удалить нельзя */
   usedInBookings: boolean;
   /** Её показывает блок, который пока настраивает разработчик, — удалить нельзя */
@@ -226,6 +344,7 @@ function toAdmin(row: ServiceRow): ServiceAdmin {
     public: publicOf(row),
     facts: factsOf(row.id),
     images: serviceImages(row.id),
+    expanded: expandedOf(row),
     usedInBookings: usedInBookings(row.id),
     inDeveloperBlocks: inDeveloperBlocks(row.id),
     createdAt: row.created_at,
@@ -287,6 +406,21 @@ export interface ServicePatch {
    * фото не трогаются и не сверяются. Сверка и запись — в той же транзакции, что весь PATCH
    */
   media?: ServiceMediaPatch;
+  /**
+   * Расширенная услуга (C8): тексты страницы и промо по полям, адрес (до первой публикации).
+   * Фото мест и пункты «Что входит» — новое состояние целиком со своим `expected`, как фото услуги;
+   * факты «Полезно знать» — весь набор по порядку, как факты услуги
+   */
+  expanded?: Partial<ExpandedTexts> & { slug?: string };
+  pageMedia?: Partial<Record<PageMediaSlot, ServiceMediaPatch>>;
+  features?: { items: ServiceFeature[]; expected: ServiceFeature[] };
+  infoFacts?: ServiceFactChoice[];
+}
+
+/** Актуальные фото мест и пункты страницы — при конфликте с другой вкладкой */
+export interface ExpandedConflictState {
+  pageMedia: Record<PageMediaSlot, ServiceMediaImage[]>;
+  features: ServiceFeatureAdmin[];
 }
 
 export type ServicePatchError =
@@ -301,7 +435,15 @@ export type ServicePatchError =
   | { ok: false; error: "media_conflict"; current: ServiceMediaImage[] }
   /** Нет такого изображения; оно в корзине (его вывела уборка); один файл дважды; слишком много фото */
   | { ok: false; error: "media_missing" | "media_trashed"; mediaId: number }
-  | { ok: false; error: "media_duplicate" | "media_too_many" };
+  | { ok: false; error: "media_duplicate" | "media_too_many" }
+  /** Показанной расширенной не хватает содержимого (C8): `problems` — всё, чего нет; ничего не записано */
+  | { ok: false; error: "expanded_incomplete"; problems: ExpandedProblem[]; missingImage: number[] }
+  /** Фото мест страницы или пункты изменили в другой вкладке: `current` — актуальные; ничего не записано */
+  | { ok: false; error: "expanded_conflict"; current: ExpandedConflictState }
+  /** Адрес уже закреплён публикацией; такой адрес у другой услуги */
+  | { ok: false; error: "slug_locked" | "slug_taken" }
+  | { ok: false; error: "features_too_many" }
+  | { ok: false; error: "info_facts_invalid"; problem: ServiceFactsProblem };
 
 export type ServicePatchResult = { ok: true } | ServicePatchError;
 
@@ -326,6 +468,33 @@ const PUBLIC_COLUMN: Record<keyof ServicePublicState, string> = {
 const toColumn = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 0) : value);
 
 /**
+ * Можно ли привязать изображения `ids` (новые для места связи — не из `linked`): существуют и не в
+ * корзине. То же правит триггер базы для любого писателя; здесь — понятный отказ без записи
+ */
+function newMediaProblem(ids: number[], linked: Set<number>): ServicePatchError | null {
+  for (const mediaId of ids) {
+    if (linked.has(mediaId)) continue;
+    const media = db.prepare("SELECT trashed_at FROM media WHERE id = ?").get(mediaId) as { trashed_at: string | null } | undefined;
+    if (!media) return { ok: false, error: "media_missing", mediaId };
+    if (media.trashed_at !== null) return { ok: false, error: "media_trashed", mediaId };
+  }
+  return null;
+}
+
+/** Тексты расширенной из правки — без адреса (он пишется отдельно) */
+function stripSlug(patch: ServicePatch["expanded"]): Partial<ExpandedTexts> {
+  if (!patch) return {};
+  const { slug, ...texts } = patch;
+  void slug;
+  return Object.fromEntries(Object.entries(texts).filter(([, value]) => value !== undefined));
+}
+
+/** Занят ли адрес страницы другой услугой, не `exceptId` */
+function slugTaken(slug: string, exceptId: string): boolean {
+  return db.prepare("SELECT 1 FROM services WHERE slug = ? AND id <> ?").get(slug, exceptId) !== undefined;
+}
+
+/**
  * Правка услуги одной транзакцией BEGIN IMMEDIATE: проверки по итоговому состоянию (строка +
  * правка) и запись ядра, витрины, публичного контекста и фактов вместе. Любой отказ не пишет
  * ничего, даже остальные поля той же правки. Блокировка записи берётся до чтения, поэтому
@@ -347,7 +516,12 @@ const toColumn = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 
  *   нужно ручное значение или убрать факт (иначе отказ); включили — ручное значение снимается;
  * - включили «предлагать» — услуга встаёт в конец формы заявки, порядок остальных не меняется;
  * - стоимость в заявке: цена 0 — «Бесплатно», больше 0 — «Платно». Включить услугу с ценой 0, не
- *   прислав цену в той же правке, нельзя (`price_choice_required`): у непредлагаемой 0 — не решено.
+ *   прислав цену в той же правке, нельзя (`price_choice_required`): у непредлагаемой 0 — не решено;
+ * - расширенная (C8): показанной нужно всё обязательное содержимое страницы и промо
+ *   (lib/serviceExpanded.ts) — по итоговому состоянию; правка, которая сделала бы показанную
+ *   неготовой, отклоняется целиком (`expanded_incomplete`), скрытая хранит любой черновик. Адрес
+ *   назначается при первом выборе «Расширенной» и закрепляется первой публикацией; место в промо —
+ *   как у ключевых: показанная встаёт в конец, ушедшая освобождает место.
  */
 export function updateService(id: string, patch: ServicePatch): ServicePatchResult {
   return db
@@ -368,13 +542,31 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         if (ids.length > SERVICE_MEDIA_MAX) return { ok: false, error: "media_too_many" };
         // Допустимость привязки — по тому, что в базе сейчас: новые связи только на существующие
         // изображения не из корзины (то же правит триггер базы для любого писателя)
-        const linked = new Set(currentMedia.map((entry) => entry.mediaId));
-        for (const mediaId of ids) {
-          if (linked.has(mediaId)) continue;
-          const media = db.prepare("SELECT trashed_at FROM media WHERE id = ?").get(mediaId) as { trashed_at: string | null } | undefined;
-          if (!media) return { ok: false, error: "media_missing", mediaId };
-          if (media.trashed_at !== null) return { ok: false, error: "media_trashed", mediaId };
-        }
+        const unusable = newMediaProblem(ids, new Set(currentMedia.map((entry) => entry.mediaId)));
+        if (unusable) return unusable;
+      }
+
+      // ── страница расширенной услуги (C8): сверка фото мест и пунктов с тем, что видел редактор ──
+      const currentPage = new Map<PageMediaSlot, MediaStateEntry[]>();
+      for (const slot of PAGE_MEDIA_SLOTS) if (patch.pageMedia?.[slot]) currentPage.set(slot, pageMediaStateOf(id, slot));
+      const currentFeatures = patch.features ? featuresOf(id) : [];
+      const pageConflict =
+        [...currentPage].some(([slot, current]) => !sameMediaState(current, patch.pageMedia![slot]!.expected)) ||
+        (patch.features !== undefined && !sameFeatures(featureState(currentFeatures), patch.features.expected));
+      if (pageConflict) return { ok: false, error: "expanded_conflict", current: { pageMedia: allPageImages(id), features: featuresOf(id) } };
+      for (const [slot, current] of currentPage) {
+        const ids = patch.pageMedia![slot]!.items.map((item) => item.mediaId);
+        if (new Set(ids).size !== ids.length) return { ok: false, error: "media_duplicate" };
+        if (ids.length > PAGE_MEDIA_MAX[slot]) return { ok: false, error: "media_too_many" };
+        const unusable = newMediaProblem(ids, new Set(current.map((entry) => entry.mediaId)));
+        if (unusable) return unusable;
+      }
+      const nextFeatures = patch.features ? patch.features.items.map(normalizeFeature) : null;
+      if (nextFeatures) {
+        if (nextFeatures.length > EXPANDED_LIMITS.featuresMax) return { ok: false, error: "features_too_many" };
+        const ids = nextFeatures.flatMap((feature) => (feature.mediaId === null ? [] : [feature.mediaId]));
+        const unusable = newMediaProblem(ids, new Set(currentFeatures.flatMap((feature) => (feature.mediaId === null ? [] : [feature.mediaId]))));
+        if (unusable) return unusable;
       }
 
       // ── итоговое состояние ──
@@ -423,6 +615,50 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         const factsProblem = serviceFactsProblem(checked, isActive);
         if (factsProblem) return { ok: false, error: "facts_invalid", problem: factsProblem };
       }
+      // «Полезно знать» — те же правила значения, что у фактов услуги, свой набор
+      const infoChanged = patch.infoFacts !== undefined || isActive !== wasActive;
+      const infoFacts = patch.infoFacts ?? infoFactsOf(id);
+      if (infoChanged) {
+        const checked = patch.infoFacts === undefined && isActive && !wasActive ? normalizeServiceFacts(infoFacts, true) : infoFacts;
+        const problem = infoFactsProblem(checked, isActive);
+        if (problem) return { ok: false, error: "info_facts_invalid", problem };
+      }
+
+      // Расширенная: готовность — только у показанной, по итоговому состоянию (тексты, фото мест,
+      // пункты, факты «Полезно знать»). Скрытая или другое представление — черновик хранится как есть
+      const wasExpanded = was.visible && was.representation === "expanded";
+      const shownExpanded = next.visible && next.representation === "expanded";
+      const texts = { ...expandedTextsOf(row), ...stripSlug(patch.expanded) };
+      // Правка только ядра заявки, витрины, фактов или фото услуги (цена, название, «предлагать»…) на
+      // уже показанной расширенной не упирается в её содержимое: так услугу, ставшую неготовой после
+      // ужесточения правил (фото пункта), можно править и снять с показа. Сайт неготовую всё равно не
+      // показывает (lib/expandedServices.ts)
+      const touchesExpanded =
+        patch.expanded !== undefined || patch.pageMedia !== undefined || patch.features !== undefined || patch.infoFacts !== undefined || patch.public !== undefined;
+      if (shownExpanded && (!wasExpanded || touchesExpanded)) {
+        const count = (slot: PageMediaSlot) =>
+          patch.pageMedia?.[slot] ? patch.pageMedia[slot]!.items.length : pageMediaStateOf(id, slot).length;
+        const features = (nextFeatures ?? featuresOf(id)).map((feature) => ({
+          title: feature.title,
+          description: feature.description,
+          hasImage: feature.mediaId !== null,
+        }));
+        const problems = expandedProblems({ texts, heroCount: count("hero"), galleryCount: count("gallery"), features, infoFactsCount: infoFacts.length });
+        // Какие пункты без фото — владельцу нужен номер, а не общая фраза
+        if (problems.length > 0) return { ok: false, error: "expanded_incomplete", problems, missingImage: featuresWithoutImage(features) };
+      }
+
+      // Адрес: присланный — до первой публикации и не занятый; нет адреса у расширенной — из заголовка
+      let slug = row.slug;
+      if (patch.expanded?.slug !== undefined && patch.expanded.slug !== row.slug) {
+        if (row.expanded_published_at !== null) return { ok: false, error: "slug_locked" };
+        if (slugTaken(patch.expanded.slug, id)) return { ok: false, error: "slug_taken" };
+        slug = patch.expanded.slug;
+      }
+      if (slug === null && next.representation === "expanded") {
+        const title = patch.showcase?.displayName !== undefined ? patch.showcase.displayName : row.display_name;
+        slug = uniqueSlug(slugify(title?.trim() || (patch.name ?? row.name), "service"), (candidate) => slugTaken(candidate, id));
+      }
 
       // ── запись ──
       const set: Record<string, unknown> = {};
@@ -440,6 +676,20 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         if (patch.public?.[key] === undefined) continue;
         set[column] = toColumn(next[key]);
       }
+      for (const [key, column] of Object.entries(EXPANDED_COLUMN) as [keyof ExpandedTexts, string][]) {
+        if (patch.expanded?.[key] === undefined) continue;
+        set[column] = texts[key];
+      }
+      if (slug !== row.slug) set.slug = slug;
+      // Первая публикация расширенной закрепляет адрес; место в промо — в конце, как у ключевых
+      if (shownExpanded && row.expanded_published_at === null) set.expanded_published_at = toSqliteTimestamp(new Date());
+      if (shownExpanded && !wasExpanded) {
+        const { last } = db
+          .prepare("SELECT COALESCE(MAX(expanded_sort_order), -1) AS last FROM services WHERE public_visible = 1 AND representation = 'expanded'")
+          .get() as { last: number };
+        set.expanded_sort_order = last + 1;
+      }
+      if (!shownExpanded) set.expanded_sort_order = null;
       // Включили «предлагать» — в конец формы заявки; остальные услуги не двигаются
       if (isActive && !wasActive) {
         const { last } = db.prepare("SELECT COALESCE(MAX(sort_order), -1) AS last FROM services").get() as { last: number };
@@ -485,6 +735,43 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         });
       }
 
+      // Фото мест страницы — как фото услуги, по местам
+      for (const slot of PAGE_MEDIA_SLOTS) {
+        const slotPatch = patch.pageMedia?.[slot];
+        const current = currentPage.get(slot);
+        if (!slotPatch || !current || sameMediaState(current, slotPatch.items)) continue;
+        mediaChanged = true;
+        const keep = new Set(slotPatch.items.map((item) => item.mediaId));
+        const linked = new Set(current.map((entry) => entry.mediaId));
+        for (const entry of current) {
+          if (!keep.has(entry.mediaId)) db.prepare("DELETE FROM service_page_media WHERE service_id = ? AND slot = ? AND media_id = ?").run(id, slot, entry.mediaId);
+        }
+        const update = db.prepare("UPDATE service_page_media SET sort_order = ?, alt = ? WHERE service_id = ? AND slot = ? AND media_id = ?");
+        const insert = db.prepare("INSERT INTO service_page_media (service_id, slot, media_id, sort_order, alt) VALUES (?, ?, ?, ?, ?)");
+        slotPatch.items.forEach((item, index) => {
+          if (linked.has(item.mediaId)) update.run(index, item.alt, id, slot, item.mediaId);
+          else insert.run(id, slot, item.mediaId, index, item.alt);
+        });
+      }
+      // Пункты — весь список заново: у пункта нет своей личности, кроме места
+      if (nextFeatures && !sameFeatures(featureState(currentFeatures), nextFeatures)) {
+        mediaChanged = true;
+        db.prepare("DELETE FROM service_features WHERE service_id = ?").run(id);
+        const insert = db.prepare(
+          "INSERT INTO service_features (service_id, sort_order, title, description, fact, media_id, alt) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        );
+        nextFeatures.forEach((feature, index) => insert.run(id, index, feature.title, feature.description, feature.fact, feature.mediaId, feature.alt));
+      }
+      if (infoChanged) {
+        const wanted = normalizeServiceFacts(infoFacts, isActive);
+        if (JSON.stringify(wanted) !== JSON.stringify(infoFactsOf(id))) {
+          mediaChanged = true;
+          db.prepare("DELETE FROM service_info_facts WHERE service_id = ?").run(id);
+          const insert = db.prepare("INSERT INTO service_info_facts (service_id, fact_key, value, sort_order) VALUES (?, ?, ?, ?)");
+          wanted.forEach((fact, index) => insert.run(id, fact.key, fact.value, index));
+        }
+      }
+
       const changed = Object.keys(set).filter((column) => (row as unknown as Record<string, unknown>)[column] !== set[column]);
       if (changed.length === 0 && mediaChanged) {
         // Фото — содержимое услуги: время правки обновляется, даже если колонки services не менялись
@@ -507,6 +794,7 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       }
 
       if (shownKeyBefore !== shownKeyAfter) renumberShownKeys();
+      if (wasExpanded !== shownExpanded) renumberShownExpanded();
       if (ordinaryBefore !== ordinaryAfter) settleOrdinaryPlaces();
       return { ok: true };
     })
@@ -533,9 +821,14 @@ export function deleteService(id: string): ServiceDeleteResult {
       if (!db.prepare("SELECT 1 FROM services WHERE id = ?").get(id)) return "not_found";
       if (usedInBookings(id)) return "has_history";
       if (inDeveloperBlocks(id)) return "in_developer_blocks";
+      const wasExpanded = db.prepare("SELECT 1 FROM services WHERE id = ? AND public_visible = 1 AND representation = 'expanded'").get(id) !== undefined;
       db.prepare("DELETE FROM service_media WHERE service_id = ?").run(id);
+      db.prepare("DELETE FROM service_page_media WHERE service_id = ?").run(id);
+      db.prepare("DELETE FROM service_features WHERE service_id = ?").run(id);
+      db.prepare("DELETE FROM service_info_facts WHERE service_id = ?").run(id);
       db.prepare("DELETE FROM showcase_placements WHERE service_id = ?").run(id);
       db.prepare("DELETE FROM services WHERE id = ?").run(id);
+      if (wasExpanded) renumberShownExpanded();
       return "ok";
     })
     .immediate();
@@ -628,11 +921,79 @@ export function setKeyComposition(ids: string[], expected: string[]): KeyComposi
          WHERE id = ? AND (public_visible IS NOT 1 OR representation IS NOT 'key' OR key_sort_order IS NOT ?)`
       );
       ids.forEach((id, index) => show.run(index, id, index));
-      // Обычная, выбранная в блок, ушла из списка «Ещё для вашего комфорта» — её место освобождается
+      // Обычная, выбранная в блок, ушла из списка «Ещё для вашего комфорта» — её место освобождается;
+      // расширенная, ставшая ключевой, — место в промо (C8)
       settleOrdinaryPlaces();
+      renumberShownExpanded();
       return { ok: true };
     })
     .immediate();
+}
+
+// ── Расширенные услуги: порядок промо и общий заголовок блока (C8) ─────────────────────────
+
+const SHOWN_EXPANDED = "public_visible = 1 AND representation = 'expanded'";
+
+/**
+ * Места в промо: у показанных расширенных — 0..N−1 в нынешнем порядке, у остальных места нет.
+ * Вызывать внутри транзакции записи (правка услуги, состав «Ключевых услуг», удаление)
+ */
+function renumberShownExpanded(): void {
+  db.prepare(`UPDATE services SET expanded_sort_order = NULL WHERE expanded_sort_order IS NOT NULL AND NOT (${SHOWN_EXPANDED})`).run();
+  const update = db.prepare("UPDATE services SET expanded_sort_order = ? WHERE id = ? AND expanded_sort_order IS NOT ?");
+  listShownExpanded().forEach(({ id }, index) => update.run(index, id, index));
+}
+
+/** Показанные расширенные по порядку промо — для админки: заголовок промо, название и адрес */
+export function listShownExpanded(): { id: string; title: string; name: string; slug: string | null }[] {
+  return (
+    db
+      .prepare(`SELECT id, name, display_name, promo_title, slug FROM services WHERE ${SHOWN_EXPANDED} ORDER BY expanded_sort_order IS NULL, expanded_sort_order, id`)
+      .all() as { id: string; name: string; display_name: string | null; promo_title: string | null; slug: string | null }[]
+  ).map((row) => ({
+    id: row.id,
+    title: row.promo_title?.trim() || row.display_name?.trim() || row.name,
+    name: row.name,
+    slug: row.slug,
+  }));
+}
+
+/**
+ * Порядок промо — весь список показанных расширенных. Состав изменился с открытия страницы — `stale`
+ * без записи. Порядок заявки, ключевых и обычных не трогает. Одна транзакция BEGIN IMMEDIATE.
+ */
+export function reorderExpanded(ids: string[]): "ok" | "stale" {
+  return db
+    .transaction(() => {
+      const current = listShownExpanded().map((row) => row.id);
+      const known = new Set(current);
+      const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((id) => known.has(id));
+      if (!same) return "stale" as const;
+      const update = db.prepare("UPDATE services SET expanded_sort_order = ? WHERE id = ? AND expanded_sort_order IS NOT ?");
+      ids.forEach((id, index) => update.run(index, id, index));
+      return "ok" as const;
+    })
+    .immediate();
+}
+
+const EXPANDED_INTRO_KEY = "services.expanded_intro";
+
+/** Общий заголовок промо-блока (при 2–3 промо). Строки нет — умолчание */
+export function getExpandedIntro(): ExpandedIntro {
+  const row = db.prepare("SELECT value FROM site_settings WHERE key = ?").get(EXPANDED_INTRO_KEY) as { value: string } | undefined;
+  if (!row) return { ...EXPANDED_INTRO_DEFAULT };
+  const stored = JSON.parse(row.value) as Partial<ExpandedIntro>;
+  return {
+    label: typeof stored.label === "string" && stored.label.trim() ? stored.label : null,
+    heading: typeof stored.heading === "string" && stored.heading.trim() ? stored.heading : EXPANDED_INTRO_DEFAULT.heading,
+  };
+}
+
+export function setExpandedIntro(intro: ExpandedIntro): void {
+  db.prepare(
+    `INSERT INTO site_settings (key, value) VALUES (?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+  ).run(EXPANDED_INTRO_KEY, JSON.stringify({ label: intro.label, heading: intro.heading }));
 }
 
 // ── «Ещё для вашего комфорта»: места обычных услуг в категориях ────────────────────────────

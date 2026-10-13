@@ -1,5 +1,6 @@
 import "./requireScratchDb";
 import { db } from "@/lib/db";
+import { fillExpandedContent } from "./expandedFixture";
 import { quoteStay } from "@/lib/bookingQuote";
 import { hotelToday, shiftDays } from "@/lib/dates";
 import { deriveModel, readLegacy } from "@/lib/contentBootstrap/derive";
@@ -185,6 +186,7 @@ function scenarios() {
     toOrdinary
   );
   setKeyComposition(keys, listShownKeyIds());
+  fillExpandedContent(db, laundry); // C8: показанной расширенной нужно готовое содержимое страницы
   const toExpanded = updateService(laundry, { public: { representation: "expanded" } });
   check(
     "обычная → расширенная: нет ни в списке, ни в ключевых",

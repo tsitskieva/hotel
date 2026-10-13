@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatServiceCost, formatServicePrice } from "@/components/booking/formatting";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
+import { ExpandedPromoEditor, type ExpandedPromoItem } from "@/components/admin/services/ExpandedPromoEditor";
 import { KeyCompositionEditor, type KeyCandidate } from "@/components/admin/services/KeyCompositionEditor";
 import { OrdinaryCatalogEditor, type OrdinaryCategory } from "@/components/admin/services/OrdinaryCatalogEditor";
 import { ServiceBadges, serviceErrorText, type CategoryLabel } from "@/components/admin/services/serviceAdmin";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
+import type { ExpandedIntro } from "@/lib/serviceExpanded";
 import { SERVICE_LIMITS, SERVICE_UNITS, UNIT_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
 import type { ServiceUnit } from "@/types";
 
@@ -33,6 +35,8 @@ export function ServiceList({
   shownKeys,
   categories,
   categoryLabels,
+  expandedShown,
+  expandedIntro,
 }: {
   services: ServiceListItem[];
   counts: { key: number; expanded: number };
@@ -40,6 +44,9 @@ export function ServiceList({
   shownKeys: string[];
   categories: OrdinaryCategory[];
   categoryLabels: Partial<Record<ServiceCategoryKey, CategoryLabel>>;
+  /** Показанные расширенные по порядку промо и общий заголовок блока (C8) */
+  expandedShown: ExpandedPromoItem[];
+  expandedIntro: ExpandedIntro;
 }) {
   const offered = services.filter((service) => service.isActive);
   return (
@@ -49,6 +56,8 @@ export function ServiceList({
       <KeyCompositionEditor candidates={keyCandidates} shown={shownKeys} />
 
       <OrdinaryCatalogEditor categories={categories} />
+
+      <ExpandedPromoEditor items={expandedShown} intro={expandedIntro} />
 
       <section className="flex flex-col gap-3" aria-labelledby="services-all-heading">
         <div>

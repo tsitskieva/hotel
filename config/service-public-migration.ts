@@ -43,6 +43,13 @@ export interface ServicePublicMigration {
   categoryOfMultiGroup: Readonly<Record<string, ServiceCategoryKey>>;
   /** Короткий факт карточки (точный текст) → тип факта. Расписание всегда — «Время работы» */
   factOfDetail: Readonly<Record<string, ServiceFactKey>>;
+  /**
+   * Услуга, которой принадлежит прежний фиксированный тизер на странице «Услуги»
+   * (servicesPage.teaser, C8): его заголовок, текст и фото один раз становятся черновым промо и
+   * фото первого экрана этой услуги (lib/db/serviceExpandedHandoff.ts). null — тизер никому не
+   * переносится
+   */
+  legacyTeaserService: string | null;
 }
 
 export const servicePublicMigration: ServicePublicMigration = {
@@ -89,4 +96,7 @@ export const servicePublicMigration: ServicePublicMigration = {
     "На стойке и в мессенджерах": "availability",
     "Ранний завтрак по запросу": "booking",
   },
+  // Тизер «SPA и wellness» — услуга «Спа и массаж» (C8; вывод разработчика по смыслу, владелец
+  // может стереть перенесённое в редакторе услуги)
+  legacyTeaserService: "sauna",
 };

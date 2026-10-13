@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
 import { SERVICE_CATEGORY_NAME_MAX, serviceCategoryType, type ServiceCategoryKey } from "@/lib/serviceCategories";
 import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
+import { EXPANDED_LIMITS, EXPANDED_PROBLEM_TEXT, type ExpandedProblem } from "@/lib/serviceExpanded";
 import { SERVICE_PUBLIC_LIMITS, SERVICE_REPRESENTATION_LABELS, type ServiceRepresentation } from "@/lib/serviceFields";
 
 /** Общее для списка услуг и редактора (задача 20, этап 9; публичный контекст — шаг C3) */
@@ -38,12 +40,22 @@ export function keyCompositionErrorText(data: Record<string, unknown>, title: (i
   }
 }
 
+/** Чего не хватает расширенной для показа — одной фразой */
+export function expandedProblemsText(problems: readonly ExpandedProblem[], missingImage: readonly number[] = []): string {
+  const items = problems.map((problem) =>
+    problem === "feature_image_required" && missingImage.length > 0
+      ? `${EXPANDED_PROBLEM_TEXT[problem]} — нет у ${missingImage.length === 1 ? "пункта" : "пунктов"} ${missingImage.join(", ")}`
+      : EXPANDED_PROBLEM_TEXT[problem]
+  );
+  return `Для показа на сайте не хватает: ${items.join("; ")}.`;
+}
+
 /** Отказ записи фактов словами владельца */
-function factsErrorText(problem: { code?: string; key?: ServiceFactKey } | undefined): string {
+function factsErrorText(problem: { code?: string; key?: ServiceFactKey } | undefined, max = 4): string {
   const label = problem?.key ? `«${serviceFactType(problem.key).label}»` : "";
   switch (problem?.code) {
     case "too_many":
-      return "Фактов может быть не больше четырёх.";
+      return `Фактов может быть не больше ${max}.`;
     case "duplicate":
       return `Факт ${label} выбран дважды — оставьте один.`;
     case "value_missing":
@@ -90,6 +102,18 @@ export function serviceErrorText(data: Record<string, unknown>): string {
       return `Расширенных услуг на сайте может быть не больше ${SERVICE_PUBLIC_LIMITS.expandedMax}. Скройте одну из них или выберите другое представление.`;
     case "facts_invalid":
       return factsErrorText(data.problem as { code?: string; key?: ServiceFactKey } | undefined);
+    case "info_facts_invalid":
+      return `«Полезно знать»: ${factsErrorText(data.problem as { code?: string; key?: ServiceFactKey } | undefined, EXPANDED_LIMITS.infoMax)}`;
+    case "expanded_incomplete":
+      return `${expandedProblemsText(Array.isArray(data.problems) ? (data.problems as ExpandedProblem[]) : [], Array.isArray(data.missingImage) ? (data.missingImage as number[]) : [])} Ничего не сохранено: дополните страницу или не показывайте услугу на сайте.`;
+    case "expanded_conflict":
+      return "Фото или пункты страницы этой услуги изменили в другой вкладке. Ничего не сохранено. Нажмите «Показать актуальные» — набранный текст останется — и повторите правки фото и пунктов.";
+    case "slug_locked":
+      return "Адрес страницы уже закреплён: услуга показывалась на сайте, ссылки на неё могли разойтись.";
+    case "slug_taken":
+      return "Такой адрес уже у другой услуги — выберите другой.";
+    case "features_too_many":
+      return `Пунктов может быть не больше ${EXPANDED_LIMITS.featuresMax}.`;
     case "showcase_incomplete":
       return "Чтобы показывать карточку в «Ключевых услугах», заполните текст карточки — или выключите показ.";
     case "has_history":
@@ -172,5 +196,33 @@ export function ServiceBadges({
         {publicSummary(publicState, category)}
       </span>
     </>
+  );
+}
+
+/** Раздел формы услуги и поле с подписью и подсказкой (редактор услуги, C3; страница расширенной, C8) */
+export function Group({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
+  return (
+    <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
+      <div>
+        <h2 className="text-lg font-semibold">{title}</h2>
+        {intro && <p className="mt-1 text-sm opacity-60 max-w-3xl">{intro}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Field({ id, label, hint, problem, children }: { id: string; label: string; hint?: ReactNode; problem?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0 scroll-mt-6">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      {children}
+      {/* Есть всегда: на него ссылается aria-describedby поля */}
+      <p id={`${id}-hint`} className={problem ? "text-xs text-red-600" : hint ? "text-xs opacity-60" : "sr-only"}>
+        {problem ?? hint}
+      </p>
+    </div>
   );
 }

@@ -16,6 +16,7 @@ import {
 import { SERVICE_CATEGORY_KEYS, SERVICE_CATEGORY_NAME_MAX } from "@/lib/serviceCategories";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_KEYS, SERVICE_FACT_VALUE_MAX } from "@/lib/serviceFacts";
 import { SERVICE_MEDIA_ALT_MAX, SERVICE_MEDIA_MAX } from "@/lib/serviceMedia";
+import { EXPANDED_LIMITS, PAGE_MEDIA_MAX } from "@/lib/serviceExpanded";
 import { SLUG_MAX_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 import type { RequestEditVersion } from "@/lib/requestEditVersion";
 import type { RequestInput, RequestRoom } from "@/types";
@@ -492,6 +493,22 @@ export const serviceCreateSchema = z
 
 
 /**
+ * Пункт «Что входит» (C8). `loose` — для `expected`: так, как его видел редактор, без проверки длины
+ */
+const serviceFeature = (loose: boolean) => {
+  const text = (max: number) => (loose ? z.string().max(10_000).nullable() : showcaseText(max));
+  return z
+    .object({
+      title: text(EXPANDED_LIMITS.featureTitle),
+      description: text(EXPANDED_LIMITS.featureDescription),
+      fact: text(EXPANDED_LIMITS.featureFact),
+      mediaId: serviceMediaId.nullable(),
+      alt: text(EXPANDED_LIMITS.alt),
+    })
+    .strict();
+};
+
+/**
  * Правка услуги (этап 9): только присланные поля — ядро, «предлагать гостям», витрина и показ
  * в «Ключевых услугах». Показ без текста карточки отклоняет запись (lib/db/services.ts).
  */
@@ -539,9 +556,70 @@ export const servicePatchSchema = z
       })
       .strict()
       .optional(),
+    // Расширенная услуга (C8): тексты страницы и промо, адрес. Обязательность для показа проверяет
+    // запись по итоговому состоянию: черновик хранит пустые поля
+    expanded: z
+      .object({
+        slug: z.string().trim().min(1).max(SLUG_MAX_LENGTH).regex(SLUG_PATTERN, "Латиница, цифры и дефисы").optional(),
+        label: showcaseText(EXPANDED_LIMITS.label).optional(),
+        title: showcaseText(EXPANDED_LIMITS.title).optional(),
+        intro: showcaseText(EXPANDED_LIMITS.intro).optional(),
+        aboutHeading: showcaseText(EXPANDED_LIMITS.aboutHeading).optional(),
+        aboutText: showcaseText(EXPANDED_LIMITS.aboutText).optional(),
+        featuresHeading: showcaseText(EXPANDED_LIMITS.featuresHeading).optional(),
+        infoHeading: showcaseText(EXPANDED_LIMITS.infoHeading).optional(),
+        cta: z.enum(SERVICE_POPUP_ACTIONS).optional(),
+        promoLabel: showcaseText(EXPANDED_LIMITS.promoLabel).optional(),
+        promoTitle: showcaseText(EXPANDED_LIMITS.promoTitle).optional(),
+        promoTeaser: showcaseText(EXPANDED_LIMITS.promoTeaser).optional(),
+      })
+      .strict()
+      .optional(),
+    // Фото мест страницы — как фото услуги: новое состояние и `expected` по каждому месту
+    pageMedia: z
+      .object(
+        Object.fromEntries(
+          (Object.entries(PAGE_MEDIA_MAX) as [string, number][]).map(([slot, max]) => [
+            slot,
+            z
+              .object({
+                items: z.array(z.object({ mediaId: serviceMediaId, alt: showcaseText(EXPANDED_LIMITS.alt) }).strict()).max(max),
+                expected: z.array(z.object({ mediaId: serviceMediaId, alt: z.string().max(2000).nullable() }).strict()).max(50),
+              })
+              .strict()
+              .optional(),
+          ])
+        )
+      )
+      .strict()
+      .optional(),
+    // Пункты «Что входит» — весь список и `expected`. Пустые название и описание допустимы у черновика
+    features: z
+      .object({
+        items: z.array(serviceFeature(false)).max(EXPANDED_LIMITS.featuresMax),
+        expected: z.array(serviceFeature(true)).max(50),
+      })
+      .strict()
+      .optional(),
+    // «Полезно знать» — весь набор по порядку; правила значения — запись (как у фактов)
+    infoFacts: z
+      .array(z.object({ key: z.enum(SERVICE_FACT_KEYS), value: z.string().trim().max(EXPANDED_LIMITS.infoValue).nullable() }).strict())
+      .max(EXPANDED_LIMITS.infoMax)
+      .optional(),
   })
   .strict()
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), "Нечего менять");
+
+/** Порядок промо расширенных услуг — весь список показанных (состав сверяет запись) */
+export const expandedOrderSchema = z.object({ ids: z.array(z.string().min(1).max(64)).max(50) }).strict();
+
+/** Общий заголовок промо-блока: надзаголовок можно оставить пустым, заголовок нужен */
+export const expandedIntroSchema = z
+  .object({
+    label: showcaseText(EXPANDED_LIMITS.introLabel),
+    heading: z.string().trim().min(1, "Укажите заголовок").max(EXPANDED_LIMITS.introHeading),
+  })
+  .strict();
 
 /** Порядок услуг в форме заявки — весь список */
 export const serviceOrderSchema = z.object({ ids: z.array(z.string().min(1).max(64)).max(500) }).strict();

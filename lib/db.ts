@@ -9,6 +9,7 @@ import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 import { handoffRoomPhotos } from "@/lib/db/roomPhotosHandoff";
+import { handoffServiceExpanded } from "@/lib/db/serviceExpandedHandoff";
 import { handoffServicePublicModel } from "@/lib/db/servicePublicHandoff";
 import { handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
 
@@ -73,6 +74,9 @@ function prepareDatabase(database: Database.Database) {
   // «Ещё для вашего комфорта» в публичные поля и факты услуг. Сайт и админка её пока не читают.
   // После витрины: берёт её возможности отеля и «Ключевые услуги»
   handoffServicePublicModel(database);
+  // Прежний тизер SPA (C8): один раз — в черновое промо и фото первого экрана услуги из карты, дальше
+  // конфиг тизера не читается. После услуг: пишет в их строки
+  handoffServiceExpanded(database);
   // Характеристики карточки номера (lib/db/roomCardSpecsHandoff.ts): два одноразовых шага со
   // своими метками. Первый ('room_card_specs') включает Вместимость (значение — из системной
   // вместимости при чтении) и Площадь — ручное значение, один раз скопированное из старой колонки

@@ -1,5 +1,6 @@
 /**
- * Адрес страницы категории номера (/rooms/<slug>) — задача 20, этап 6. Модуль без зависимостей
+ * Адрес страницы категории номера (/rooms/<slug>) — задача 20, этап 6; тем же правилом — адрес
+ * страницы расширенной услуги (/services/<slug>, C8). Модуль без зависимостей
  * от БД: им же пользуется редактор в браузере, чтобы показать адрес до сохранения.
  *
  * Адрес предлагается из названия транслитерацией, у черновика его можно исправить, публикация
@@ -22,7 +23,7 @@ const CYRILLIC: Record<string, string> = {
   х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
 };
 
-export function slugify(name: string): string {
+export function slugify(name: string, fallback: string = FALLBACK_SLUG): string {
   const latin = [...name.toLowerCase()].map((char) => CYRILLIC[char] ?? char).join("");
   const slug = latin
     .normalize("NFKD")
@@ -31,7 +32,7 @@ export function slugify(name: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, SLUG_MAX_LENGTH)
     .replace(/-+$/, "");
-  return slug || FALLBACK_SLUG;
+  return slug || fallback;
 }
 
 /** Первый свободный вариант: base, base-2, base-3… — с запасом под суффикс в пределе длины */

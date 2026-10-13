@@ -1,5 +1,6 @@
 import "./requireScratchDb";
 import { db } from "@/lib/db";
+import { fillExpandedContent } from "./expandedFixture";
 import { listActiveServices, getServiceForAdmin, publishedCounts, updateService, type ServicePatch } from "@/lib/db/services";
 import { formatServiceCost } from "@/components/booking/formatting";
 import { quoteStay } from "@/lib/bookingQuote";
@@ -137,6 +138,8 @@ function scenarios() {
 
   // ── расширенные: до 3 показанных ──
   const expandedIds = ["svc_amenity_cleaning", "svc_amenity_elevator", "svc_amenity_non_smoking"];
+  // С C8 показанной расширенной нужно готовое содержимое страницы — фикстура, лимит проверяется прежний
+  for (const id of [...expandedIds, "svc_amenity_route_help"]) fillExpandedContent(db, id);
   check(
     "три расширенных — можно",
     expandedIds.every((id) => update(id, { public: { representation: "expanded" } }).ok) && publishedCounts().expanded === 3
@@ -277,6 +280,7 @@ function race(name: string): unknown {
       for (const id of ["svc_amenity_laundry", "svc_amenity_taxi"]) giveCard(id);
       db.prepare("UPDATE services SET public_visible = 0 WHERE id = 'svc_amenity_support'").run();
       db.prepare("UPDATE services SET representation = 'expanded' WHERE id IN ('svc_amenity_wifi', 'svc_amenity_luggage')").run();
+      for (const id of ["svc_amenity_wifi", "svc_amenity_luggage", "svc_amenity_cleaning", "svc_amenity_elevator", "svc_amenity_non_smoking"]) fillExpandedContent(db, id);
       return publishedCounts();
     }
     case "counts":

@@ -4,7 +4,14 @@ import { ServicesAmenitiesTabs } from "@/components/admin/ServicesAmenitiesTabs"
 import { ServiceList } from "@/components/admin/services/ServiceList";
 import { requireSession } from "@/lib/auth/requireSession";
 import { listServiceCategories } from "@/lib/db/serviceCategories";
-import { listOrdinaryByCategory, listServicesForAdmin, listShownKeyIds, publishedCounts } from "@/lib/db/services";
+import {
+  getExpandedIntro,
+  listOrdinaryByCategory,
+  listServicesForAdmin,
+  listShownExpanded,
+  listShownKeyIds,
+  publishedCounts,
+} from "@/lib/db/services";
 import { keyTeaserTooLong } from "@/lib/servicePublicRules";
 
 export const dynamic = "force-dynamic";
@@ -68,6 +75,8 @@ export default async function AdminServicesPage() {
         shownKeys={listShownKeyIds()}
         categories={categories}
         categoryLabels={categoryLabels}
+        expandedShown={listShownExpanded()}
+        expandedIntro={getExpandedIntro()}
       />
     </div>
   );

@@ -74,6 +74,11 @@ interface Props {
   texts?: MediaListTexts;
   /** «Убрать» просит подтверждение прямо в строке фото */
   confirmRemove?: boolean;
+  /**
+   * Список упорядочен и первое фото — главное (по умолчанию). Выключено — для места на одно фото
+   * (C8: первый экран, «Об услуге», промо, пункт): без метки «Главное» и кнопок «Выше/Ниже»
+   */
+  ordered?: boolean;
 }
 
 let counter = 0;
@@ -91,6 +96,7 @@ export function MediaListField({
   onBusyChange,
   texts = SERVICE_TEXTS,
   confirmRemove = false,
+  ordered = true,
 }: Props) {
   const [jobs, setJobs] = useState<Job[]>([]);
   // Фото, у которого сейчас спрашивают «Убрать?» (только при confirmRemove)
@@ -248,7 +254,7 @@ export function MediaListField({
                   unoptimized={photo.path.endsWith(".svg")}
                   className="object-cover"
                 />
-                {index === 0 && (
+                {ordered && index === 0 && (
                   <span className="absolute left-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white">Главное</span>
                 )}
               </div>
@@ -266,18 +272,22 @@ export function MediaListField({
                   <span className="opacity-60">Пусто — на сайте будет «{fallbackAlt}». {texts.altScope}</span>
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Поднять фото ${index + 1} выше`} className={secondaryButton}>
-                    Выше
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => move(index, 1)}
-                    disabled={index === items.length - 1}
-                    aria-label={`Опустить фото ${index + 1} ниже`}
-                    className={secondaryButton}
-                  >
-                    Ниже
-                  </button>
+                  {ordered && (
+                    <>
+                      <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Поднять фото ${index + 1} выше`} className={secondaryButton}>
+                        Выше
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => move(index, 1)}
+                        disabled={index === items.length - 1}
+                        aria-label={`Опустить фото ${index + 1} ниже`}
+                        className={secondaryButton}
+                      >
+                        Ниже
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -339,7 +349,7 @@ export function MediaListField({
         ref={addInput}
         type="file"
         accept={UPLOAD_ACCEPT}
-        multiple
+        multiple={max > 1}
         hidden
         data-testid="photo-add-input"
         onChange={(e) => {

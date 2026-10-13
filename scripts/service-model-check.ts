@@ -308,7 +308,8 @@ function mediaBefore(dbPath: string): MediaBefore {
 /**
  * Совместимость новых nullable-колонок media после открытия: у прежних строк колонки, которых не
  * было, пусты (значения не выдуманы); а новые строки — только фото галерей категорий (static_demo,
- * привязанные к категории), ничего другого переход в media не пишет
+ * привязанные к категории) и демо-фото прежнего тизера SPA, ставшее фото первого экрана услуги (C8,
+ * lib/db/serviceExpandedHandoff.ts); ничего другого переходы в media не пишут
  */
 function mediaCompat(dbPath: string, before: MediaBefore): { ok: boolean; detail: string } {
   return read(dbPath, (db) => {
@@ -320,7 +321,8 @@ function mediaCompat(dbPath: string, before: MediaBefore): { ok: boolean; detail
     const foreign = db
       .prepare(
         `SELECT id, source, path FROM media WHERE id NOT IN (${list})
-           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM room_category_media))`
+           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM room_category_media))
+           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM service_page_media WHERE slot = 'hero'))`
       )
       .all();
     return { ok: filled.length === 0 && foreign.length === 0, detail: JSON.stringify({ filled, foreign }) };

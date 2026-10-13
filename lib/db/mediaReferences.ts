@@ -18,6 +18,9 @@ export const MEDIA_REFERENCES = [
   { key: "room_feature", table: "room_categories", column: "feature_media_id" },
   { key: "service", table: "service_media", column: "media_id" },
   { key: "hotel_amenity", table: "hotel_amenities", column: "media_id" },
+  // Расширенная услуга (C8): фото страницы и промо по местам и фото пунктов «Что входит»
+  { key: "service_page", table: "service_page_media", column: "media_id" },
+  { key: "service_feature", table: "service_features", column: "media_id" },
 ] as const;
 
 export type MediaReferenceKey = (typeof MEDIA_REFERENCES)[number]["key"];

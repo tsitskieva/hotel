@@ -1,5 +1,6 @@
 import "./requireScratchDb";
 import { db } from "@/lib/db";
+import { fillExpandedContent } from "./expandedFixture";
 import { createService, updateService, type ServicePatch } from "@/lib/db/services";
 import { getKeyServiceCards, getOrdinaryServiceCatalog, type ServicePopup } from "@/lib/showcase";
 
@@ -114,6 +115,7 @@ function scenarios() {
   check("платная предлагаемая — цена из заявки тем же форматом", paid !== undefined && /1\s?500\s₽/.test(paid) && paid !== "Бесплатно", paid);
 
   // ── 6. исключения ──
+  fillExpandedContent(db, free.id); // C8: показанной расширенной нужно готовое содержимое страницы
   update(free.id, { public: { representation: "expanded" } });
   check("расширенная с подробностями — ни в ключевых, ни в списке", anywhere(free.id) === undefined && !getOrdinaryServiceCatalog().some((c) => c.items.some((i) => i.id === free.id)));
   update(free.id, { public: { representation: "ordinary", visible: false } });

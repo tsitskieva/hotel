@@ -515,7 +515,10 @@ export interface ServicesPageSection {
     /** Только источник переноса (см. ServiceCategory); на сайте список — из базы */
     categories: ServiceCategory[];
   };
-  /** Тизер SPA / ресторана / фитнеса */
+  /**
+   * Прежний фиксированный тизер SPA. С C8 сайт его не показывает: промо строится из расширенных
+   * услуг в базе. Только источник одноразового переноса (lib/db/serviceExpandedHandoff.ts)
+   */
   teaser?: {
     eyebrow?: string;
     heading: string;
@@ -1250,6 +1253,8 @@ export interface UnavailableTexts {
 export interface NotFoundTexts {
   page: { title: string; heading: string; body: string; homeAction: string; roomsAction: string };
   room: { title: string; heading: string; body: string; roomsAction: string };
+  /** Страница расширенной услуги скрыта, не готова или такой нет (C8). Нет ключа — общие тексты */
+  service?: { title: string; heading: string; body: string; servicesAction: string };
 }
 
 /**

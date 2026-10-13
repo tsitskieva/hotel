@@ -84,8 +84,13 @@ export type ServiceFactsProblem =
  * Что не так с набором фактов при данном «предлагается в заявке»; null — можно писать.
  * У предлагаемой услуги «Стоимость» не вводится (значение — из цены), у непредлагаемой — вводится.
  */
-export function serviceFactsProblem(facts: readonly ServiceFactChoice[], isActive: boolean): ServiceFactsProblem | null {
-  if (facts.length > SERVICE_FACTS_MAX) return { code: "too_many" };
+export function serviceFactsProblem(
+  facts: readonly ServiceFactChoice[],
+  isActive: boolean,
+  /** Свой набор с тем же справочником (C8, «Полезно знать») — свои лимиты; по умолчанию — факты услуги */
+  limits: { max: number; valueMax: number } = { max: SERVICE_FACTS_MAX, valueMax: SERVICE_FACT_VALUE_MAX }
+): ServiceFactsProblem | null {
+  if (facts.length > limits.max) return { code: "too_many" };
   const seen = new Set<ServiceFactKey>();
   for (const fact of facts) {
     if (seen.has(fact.key)) return { code: "duplicate", key: fact.key };
@@ -94,7 +99,7 @@ export function serviceFactsProblem(facts: readonly ServiceFactChoice[], isActiv
     if (auto) continue;
     const value = fact.value?.trim() ?? "";
     if (value === "") return fact.key === "price" ? { code: "price_value_required" } : { code: "value_missing", key: fact.key };
-    if (value.length > SERVICE_FACT_VALUE_MAX) return { code: "value_too_long", key: fact.key };
+    if (value.length > limits.valueMax) return { code: "value_too_long", key: fact.key };
   }
   return null;
 }

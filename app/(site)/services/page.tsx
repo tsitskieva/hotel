@@ -3,17 +3,19 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { ContactCta } from "@/components/layout/ContactCta";
+import { getExpandedIntro } from "@/lib/db/services";
+import { getExpandedPromos } from "@/lib/expandedServices";
 import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
 import { ServicesHero } from "@/components/services/ServicesHero";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
-import { FeatureTeaser } from "@/components/services/FeatureTeaser";
+import { ExpandedPromos } from "@/components/services/ExpandedPromos";
 import { BookingCta } from "@/components/services/BookingCta";
 import { ServicePopupProvider } from "@/components/services/ServicePopup";
 
 const page = siteConfig.servicesPage;
 
-// «Ключевые услуги», список «Ещё для вашего комфорта» и цены редактируются в админке — страница собирается на каждый запрос
+// «Ключевые услуги», список «Ещё для вашего комфорта», промо расширенных и цены редактируются в админке — страница собирается на каждый запрос
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -33,7 +35,10 @@ export default function ServicesPage() {
   // «Ещё для вашего комфорта» — тоже из единой модели: категории и обычные услуги ведёт владелец.
   // Из конфига — только заголовки секции; список категорий в конфиге — источник переноса, не сайта
   const catalog = page?.catalog ? getOrdinaryServiceCatalog() : [];
-  const hasSupportBlocks = Boolean(page?.teaser || page?.help);
+  // Промо расширенных услуг (C8) — из единой модели, те же правила, что у страниц услуг. Фиксированный
+  // тизер из конфига (servicesPage.teaser) сайт больше не показывает: он только источник переноса
+  const promos = getExpandedPromos();
+  const hasSupportBlocks = promos.length > 0 || Boolean(page?.help);
 
   return (
     <>
@@ -75,7 +80,8 @@ export default function ServicesPage() {
         {hasSupportBlocks && (
           <div className="px-6 md:px-12 pt-20 md:pt-28">
             <div className="max-w-[var(--container-width)] mx-auto flex flex-col gap-6 md:gap-8">
-              {page?.teaser && <FeatureTeaser {...page.teaser} />}
+              {/* Общий заголовок нужен только двум-трём промо — одному его не передаём вовсе */}
+              {promos.length > 0 && <ExpandedPromos promos={promos} intro={promos.length > 1 ? getExpandedIntro() : undefined} />}
               {page?.help && <ContactCta block={page.help} />}
             </div>
           </div>

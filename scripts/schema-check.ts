@@ -75,6 +75,12 @@ const STORE_TABLES = [
   "service_categories",
   // Аренда резервной копии (C7, M1). Инициализация её не наполняет
   "media_lease",
+  // Расширенная услуга (C8): фото мест страницы, пункты, «Полезно знать», общие тексты сайта.
+  // Инициализация наполняет только фото первого экрана услуги прежнего тизера SPA (EXPANDED_TABLES)
+  "service_page_media",
+  "service_features",
+  "service_info_facts",
+  "site_settings",
 ];
 
 /**
@@ -104,7 +110,12 @@ const SERVICE_MODEL_TABLES = ["service_facts"];
 const SERVICE_MODEL_COLUMNS = ["public_visible", "representation", "category_key", "category_sort_order", "key_sort_order"];
 /** Фото категорий (C7, lib/db/roomPhotosHandoff.ts): связи из конфига; строки media создаёт он же */
 const PHOTO_TABLES = ["room_category_media"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES];
+/**
+ * Перенос прежнего тизера SPA (C8, lib/db/serviceExpandedHandoff.ts): фото первого экрана услуги из
+ * карты (и его строку media, если её не было); черновые тексты промо — колонки services, ниже
+ */
+const EXPANDED_TABLES = ["service_page_media"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES];
 
 /**
  * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
@@ -130,11 +141,11 @@ function keptServiceMedia(db: Database.Database, cols: string[]): { count: numbe
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
 /** Строки media, которые создают переключения (этап 8, 9 и C7): фото блока, галереи категорий, карточек услуг и возможностей */
-const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
+const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media`;
 
 /** Метки переключений в legacy_handoff после инициализации */
 const HANDOFF_KEYS =
-  "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_public_model,service_showcase";
+  "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -154,6 +165,28 @@ const SERVICE_PUBLIC_DEFAULTS: Record<string, string | number | null> = {
   popup_action: "none",
 };
 
+/**
+ * Колонки расширенной услуги (C8) и что в них у любой услуги после инициализации. Исключение —
+ * услуга прежнего тизера SPA: заголовок и текст промо ей пишет перенос (EXPANDED_HANDOFF_COLUMNS)
+ */
+const SERVICE_EXPANDED_DEFAULTS: Record<string, string | number | null> = {
+  slug: null,
+  expanded_sort_order: null,
+  expanded_published_at: null,
+  page_label: null,
+  page_title: null,
+  page_intro: null,
+  about_heading: null,
+  about_text: null,
+  features_heading: null,
+  info_heading: null,
+  page_cta: "none",
+  promo_label: null,
+  promo_title: null,
+  promo_teaser: null,
+};
+const EXPANDED_HANDOFF_COLUMNS = ["promo_title", "promo_teaser"];
+
 /** Колонки, которые обновление дописывает к существующим таблицам (COLUMN_MIGRATIONS) */
 const ADDED_COLUMNS: Record<string, string[]> = {
   services: [
@@ -165,6 +198,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
     "note",
     // Шаг C1: публичная модель услуги
     ...Object.keys(SERVICE_PUBLIC_DEFAULTS),
+    // C8: расширенная услуга
+    ...Object.keys(SERVICE_EXPANDED_DEFAULTS),
   ],
   room_categories: ["sort_order"],
   service_media: ["alt"],
@@ -376,6 +411,8 @@ function checkUpdate(before: string, updated: string): boolean {
       count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key IN ('room_card_specs', 'room_card_layout')") === 2,
     publicSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_public_model'") > 0,
+    expandedSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_expanded_legacy'") > 0,
     // Без того, что у прежних услуг пишут переходы этапа 9 и шага C2
     serviceCore: tables(db).includes("services")
       ? keptServices(
@@ -448,6 +485,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.cardSpecsSwitched ? [] : [...CARD_SPECS_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Единая модель услуг (шаг C2), если не перенесена: факты и метка; услуги и фото — ниже
         ...(was.publicSwitched ? [] : [...SERVICE_MODEL_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+        // Прежний тизер SPA (C8), если не перенесён: фото первого экрана, новая строка media и метка
+        ...(was.expandedSwitched ? [] : [...EXPANDED_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
       ]),
     ];
     let rows = 0;
@@ -465,10 +504,10 @@ function checkUpdate(before: string, updated: string): boolean {
       } else if (!was.publicSwitched && table === "service_media" && was.serviceMediaCore) {
         before = { ...before, ...was.serviceMediaCore };
         after = keptServiceMedia(db, before.cols);
-      } else if (!was.photosSwitched && table === "sqlite_sequence" && was.sequenceFree) {
+      } else if ((!was.photosSwitched || !was.expandedSwitched) && table === "sqlite_sequence" && was.sequenceFree) {
         before = { ...before, ...was.sequenceFree };
         after = rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name <> 'media'");
-      } else if ((!was.featureSwitched || !was.showcaseSwitched || !was.photosSwitched) && table === "media") {
+      } else if ((!was.featureSwitched || !was.showcaseSwitched || !was.photosSwitched || !was.expandedSwitched) && table === "media") {
         const ids = was.mediaIds.join(",") || "NULL";
         const list = before.cols.map((c) => `"${c}"`).join(", ");
         const kept = db.prepare(`SELECT ${list} FROM media WHERE id IN (${ids}) ORDER BY rowid`).raw().all();
@@ -486,6 +525,7 @@ function checkUpdate(before: string, updated: string): boolean {
     const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
     check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
     checkServicePublicDefaults(db);
+    checkServiceExpandedDefaults(db);
     checkRequestIds(db, addedTo.bookings?.includes("request_id") ?? false);
 
     checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched, was.photosSwitched);
@@ -700,6 +740,31 @@ function checkServicePublicDefaults(db: Database.Database): void {
   );
 }
 
+/**
+ * Расширенная услуга (C8) после инициализации — умолчания у всех услуг; у услуги прежнего тизера SPA
+ * перенос пишет только заголовок и текст промо (представление, показ и адрес не трогает)
+ */
+function checkServiceExpandedDefaults(db: Database.Database): void {
+  const cols = Object.keys(SERVICE_EXPANDED_DEFAULTS);
+  const present = columns(db, "services");
+  const absent = cols.filter((c) => !present.includes(c));
+  if (absent.length > 0) {
+    check("у services есть колонки расширенной услуги", false, `нет: ${absent.join(", ")}`);
+    return;
+  }
+  const target = (db.prepare("SELECT value FROM legacy_handoff WHERE key = 'service_expanded_legacy'").get() as { value: string } | undefined)?.value;
+  const targetId = target ? (JSON.parse(target) as { serviceId?: string }).serviceId : undefined;
+  const rows = db.prepare(`SELECT id, ${cols.join(", ")} FROM services`).all() as Record<string, unknown>[];
+  const off = rows
+    .filter((row) => cols.some((c) => (row.id === targetId && EXPANDED_HANDOFF_COLUMNS.includes(c) ? false : row[c] !== SERVICE_EXPANDED_DEFAULTS[c])))
+    .map((row) => String(row.id));
+  check(
+    `расширенная услуга: у всех умолчания, кроме черновика промо прежнего тизера${targetId ? ` («${targetId}»)` : ""}`,
+    rows.length > 0 && off.length === 0,
+    off.length > 0 ? `не умолчания: ${off.join(", ")}` : "услуг нет"
+  );
+}
+
 // ── 2. новая база ─────────────────────────────────────────────────────────────
 
 function checkFresh(): string | null {
@@ -713,6 +778,7 @@ function checkFresh(): string | null {
     check("администратор создан", count(db, "SELECT COUNT(*) AS n FROM users") === 1);
     check("услуги из конфига наполнены", count(db, "SELECT COUNT(*) AS n FROM services") > 0);
     checkServicePublicDefaults(db);
+    checkServiceExpandedDefaults(db);
     checkStoreEmpty(db, STORE_TABLES);
     checkRequestIds(db, false);
     checkIntegrity(db);
@@ -791,7 +857,7 @@ function checkConstraints(fresh: string): void {
     // Новая база уже с каталогом удобств (этап 7) и витриной (этап 9) из конфига: ограничения
     // проверяются на пустых таблицах
     db.exec(
-      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;"
+      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities; DELETE FROM service_page_media; DELETE FROM service_features;"
     );
     const service = (db.prepare("SELECT id FROM services ORDER BY sort_order LIMIT 1").get() as { id: string }).id;
 
@@ -829,6 +895,9 @@ function checkConstraints(fresh: string): void {
       INSERT INTO room_category_amenities (category_id, amenity_id) VALUES ('c1', 1), ('d1', 1);
       INSERT INTO service_media (service_id, media_id, sort_order) VALUES ('${service}', 4, 0);
       INSERT INTO hotel_amenities (id, name, media_id) VALUES (1, 'Хранение багажа', 5);
+      INSERT INTO media (id, source, path) VALUES (6, 'uploaded', 'u/f.webp'), (7, 'uploaded', 'u/g.webp');
+      INSERT INTO service_page_media (service_id, slot, media_id, sort_order) VALUES ('${service}', 'hero', 6, 0), ('${service}', 'gallery', 6, 0);
+      INSERT INTO service_features (service_id, sort_order, title, media_id) VALUES ('${service}', 0, 'Пункт', 7);
     `);
     expectRejected(db, "повтор изображения в том же источнике отклоняется", "INSERT INTO media (source, path) VALUES ('static_demo', '/a.png')");
     expectAccepted(
@@ -843,6 +912,8 @@ function checkConstraints(fresh: string): void {
       [3, "в «Главном в номере»"],
       [4, "в фото услуги"],
       [5, "у возможности отеля"],
+      [6, "на странице расширенной услуги (C8)"],
+      [7, "в пункте расширенной услуги (C8)"],
     ] as const) {
       expectRejected(db, `используемое изображение (${where}) не удаляется`, `DELETE FROM media WHERE id = ${id}`);
     }
@@ -872,7 +943,7 @@ function checkConstraints(fresh: string): void {
       "удаление категории снимает её фото и удобства, изображения остаются",
       count(db, "SELECT COUNT(*) AS n FROM room_category_media") === 0 &&
         count(db, "SELECT COUNT(*) AS n FROM room_category_amenities WHERE category_id = 'c1'") === 0 &&
-        count(db, "SELECT COUNT(*) AS n FROM media") === 5
+        count(db, "SELECT COUNT(*) AS n FROM media") === 7
     );
     expectAccepted(db, "назначенное удобство можно удалить", "DELETE FROM amenities WHERE id = 1");
     check("удаление удобства снимает его со всех категорий", count(db, "SELECT COUNT(*) AS n FROM room_category_amenities") === 0);
@@ -900,13 +971,30 @@ function checkConstraints(fresh: string): void {
     );
     expectRejected(db, "повтор настройки категории отклоняется", "INSERT INTO service_categories (key, sort_order) VALUES ('food', 1)");
     expectRejected(db, "настройка категории без порядка отклоняется", "INSERT INTO service_categories (key) VALUES ('trip')");
+    // C8: адрес страницы услуги уникален, у услуг без адреса NULL не повтор; факт «Полезно знать» не повторяется
+    const other = (db.prepare("SELECT id FROM services WHERE id <> ? ORDER BY sort_order LIMIT 1").get(service) as { id: string }).id;
+    expectAccepted(db, "адрес расширенной услуги принимается (C8)", `UPDATE services SET slug = 'spa' WHERE id = '${service}'`);
+    expectRejected(db, "повтор адреса услуги отклоняется (C8)", `UPDATE services SET slug = 'spa' WHERE id = '${other}'`);
+    expectAccepted(
+      db,
+      "факты «Полезно знать» разных типов (C8)",
+      `INSERT INTO service_info_facts (service_id, fact_key, value, sort_order) VALUES ('${service}', 'hours', '24/7', 0), ('${service}', 'bring', 'Купальник', 1)`
+    );
+    expectRejected(
+      db,
+      "повтор типа в «Полезно знать» отклоняется (C8)",
+      `INSERT INTO service_info_facts (service_id, fact_key, value, sort_order) VALUES ('${service}', 'hours', 'Ежедневно', 2)`
+    );
     expectAccepted(db, "услугу с фото и размещениями можно удалить", `DELETE FROM services WHERE id = '${service}'`);
     check(
-      "удаление услуги снимает её фото, факты и размещения, изображения остаются",
+      "удаление услуги снимает её фото, факты, размещения и страницу расширенной, изображения остаются",
       count(db, "SELECT COUNT(*) AS n FROM service_media") === 0 &&
         count(db, `SELECT COUNT(*) AS n FROM service_facts WHERE service_id = '${service}'`) === 0 &&
         count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE service_id IS NOT NULL") === 0 &&
-        count(db, "SELECT COUNT(*) AS n FROM media") === 5
+        count(db, "SELECT COUNT(*) AS n FROM service_page_media") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM service_features") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM service_info_facts") === 0 &&
+        count(db, "SELECT COUNT(*) AS n FROM media") === 7
     );
     expectAccepted(db, "возможность отеля с размещениями можно удалить", "DELETE FROM hotel_amenities WHERE id = 1");
     check("удаление возможности отеля снимает её размещения", count(db, "SELECT COUNT(*) AS n FROM showcase_placements") === 0);

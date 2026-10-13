@@ -300,8 +300,11 @@ function stripParts(db: Database.Database): void {
 }
 
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
-/** Строки media переходов этапов 8–9: фото блока, карточек услуг и возможностей отеля */
-const NON_GALLERY_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL`;
+/**
+ * Строки media переходов этапов 8–9 и C8: фото блока, карточек услуг, возможностей отеля и первого
+ * экрана услуги прежнего тизера SPA (lib/db/serviceExpandedHandoff.ts)
+ */
+const NON_GALLERY_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media`;
 /** Строки media всех переходов: те же и галереи категорий (C7) */
 const HANDOFF_MEDIA = `${NON_GALLERY_MEDIA} UNION SELECT media_id FROM room_category_media`;
 
@@ -312,7 +315,8 @@ const HANDOFF_MEDIA = `${NON_GALLERY_MEDIA} UNION SELECT media_id FROM room_cate
 function beforeShowcase(db: Database.Database): void {
   db.exec(`DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
     UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL;
-    DELETE FROM media WHERE id NOT IN (${FEATURE_MEDIA}) AND id NOT IN (SELECT media_id FROM room_category_media);
+    DELETE FROM media WHERE id NOT IN (${FEATURE_MEDIA}) AND id NOT IN (SELECT media_id FROM room_category_media)
+      AND id NOT IN (SELECT media_id FROM service_page_media);
     DELETE FROM legacy_handoff WHERE key = 'service_showcase';`);
 }
 
@@ -321,7 +325,7 @@ function switchedFor(dbPath: string, sources: ContentSources): void {
   withDb(dbPath, (db) => {
     stripParts(db);
     beforeShowcase(db);
-    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM room_categories; DELETE FROM media; DELETE FROM legacy_handoff");
+    db.exec("DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM room_categories; DELETE FROM service_page_media; DELETE FROM media; DELETE FROM legacy_handoff");
     handoffRoomCategories(db, sources.rooms);
     handoffRoomAmenities(db, sources.rooms);
     handoffRoomFeatures(db, sources.rooms);
@@ -566,7 +570,9 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
     const used =
       d.categories.some((c) => c.photos.includes(m.path) || c.feature.media === m.path) ||
       d.services.some((s) => s.media.some((x) => x.path === m.path)) ||
-      d.hotelAmenities.some((h) => h.media === m.path);
+      d.hotelAmenities.some((h) => h.media === m.path) ||
+      // Фото страницы расширенной услуги (C8): в модель команды не входит, место показа — из реестра
+      db.prepare("SELECT 1 FROM service_page_media l JOIN media x ON x.id = l.media_id WHERE x.path = ?").get(m.path) !== undefined;
     if (!used) fail(`изображение ${m.path} ни к чему не привязано`);
     if (m.source === "static_demo" && !fs.existsSync(path.join(PUBLIC, m.path))) fail(`файла ${m.path} нет в /public`);
   }
@@ -864,7 +870,7 @@ async function checkSharedFeatureMedia(base: string, fresh: string): Promise<voi
     db.exec(`DELETE FROM legacy_handoff WHERE key IN ('room_feature', 'room_photos');
       UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL;
       DELETE FROM room_category_media;
-      DELETE FROM media WHERE id NOT IN (SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL);`)
+      DELETE FROM media WHERE id NOT IN (SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media);`)
   );
   withDb(a, (db) => stage4Photos(db, configSources.rooms));
   withDb(a, (db) => stage4Feature(db, configSources.rooms));

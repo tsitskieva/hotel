@@ -121,6 +121,29 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   { table: "media", column: "height", ddl: "ALTER TABLE media ADD COLUMN height INTEGER" },
   { table: "media", column: "bytes", ddl: "ALTER TABLE media ADD COLUMN bytes INTEGER" },
   { table: "media", column: "mime", ddl: "ALTER TABLE media ADD COLUMN mime TEXT" },
+  // Расширенная услуга (C8): адрес, место в промо, момент первой публикации, тексты страницы и
+  // промо. У существующих услуг пусто (кнопка — none): их наполняет владелец, legacy-тизер SPA —
+  // переход lib/db/serviceExpandedHandoff.ts. Код до C8 их не знает и вставляет услуги без них.
+  // Порядок и определения — как в schema.sql (npm run check:schema)
+  ...[
+    "slug",
+    "expanded_sort_order INTEGER",
+    "expanded_published_at",
+    "page_label",
+    "page_title",
+    "page_intro",
+    "about_heading",
+    "about_text",
+    "features_heading",
+    "info_heading",
+    "page_cta TEXT NOT NULL DEFAULT 'none'",
+    "promo_label",
+    "promo_title",
+    "promo_teaser",
+  ].map((definition): ColumnMigration => {
+    const [column, ...rest] = definition.split(" ");
+    return { table: "services", column: column!, ddl: `ALTER TABLE services ADD COLUMN ${column} ${rest.length > 0 ? rest.join(" ") : "TEXT"}` };
+  }),
 ];
 
 /**
@@ -423,6 +446,20 @@ function backfillGuestTokens(db: Database.Database): void {
  *
  * Идёт после rebuildTables: пересборка удаляет таблицу вместе с её индексами и триггерами.
  */
+/**
+ * Адрес страницы расширенной услуги (C8) уникален. Индекс здесь, а не в schema.sql: на старой базе
+ * schema.sql выполняется до добавления колонки. Частичный — у услуг без адреса NULL не повторы.
+ * Есть — ничего не пишется; нет — создаётся под блокировкой записи с повторной проверкой: базу
+ * разом открывают воркеры сборки
+ */
+function ensureServiceSlugIndex(db: Database.Database): void {
+  const exists = () => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_services_slug'").get() !== undefined;
+  if (exists()) return;
+  db.transaction(() => {
+    if (!exists()) db.exec("CREATE UNIQUE INDEX idx_services_slug ON services(slug) WHERE slug IS NOT NULL");
+  }).immediate();
+}
+
 function ensureRequestIds(db: Database.Database): void {
   db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_request ON bookings(request_id)");
   db.exec(
@@ -484,6 +521,7 @@ export function runMigrations(db: Database.Database, schemaSql: string): void {
   }
 
   linkBookingsToGuests(db);
+  ensureServiceSlugIndex(db);
 
   // Защита привязки изображений (C7, M1): после addMissingColumns — триггеры читают
   // media.trashed_at и пишут media.orphaned_at

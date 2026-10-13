@@ -80,6 +80,8 @@ const MEDIA_USER_OF: Record<MediaReferenceKey, string> = {
   room_feature: "«Главное в номере»",
   service: "карточка услуги",
   hotel_amenity: "возможность отеля",
+  service_page: "страница расширенной услуги",
+  service_feature: "пункт расширенной услуги",
 };
 
 class Apply {
