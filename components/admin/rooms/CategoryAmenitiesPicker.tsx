@@ -12,8 +12,8 @@ export interface PickerAmenity {
   group: RoomAmenityGroupKey;
 }
 
-/** Каталог удобств — раздел «Услуги и удобства», вкладка «Удобства номеров» */
-export const AMENITY_CATALOG_PATH = "/admin/amenities";
+/** Каталог удобств — раздел «Номера», вкладка «Удобства номеров» */
+export const AMENITY_CATALOG_PATH = "/admin/rooms/amenities";
 
 /**
  * Выбор удобств категории из общего каталога (задача 20, этап 7). Создавать удобства здесь нельзя —

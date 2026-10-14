@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FocusEvent } from "react";
+import { BackToList } from "@/components/admin/services/BackToList";
 import { MediaListField } from "@/components/admin/media/MediaListField";
 import {
   buildExpandedPatch,
@@ -463,9 +463,7 @@ export function ServiceEditor({
   return (
     <div className="flex flex-col gap-6 pb-24" onFocus={keepAboveSaveBar}>
       <div>
-        <Link href="/admin/services" className="text-sm text-accent hover:underline">
-          ← Услуги
-        </Link>
+        <BackToList className="text-sm text-accent hover:underline" />
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold break-words">{service.name}</h1>
           <ServiceBadges

@@ -30,7 +30,7 @@ nodemailer. Автотестов нет. Next отличается от изве
   номера и бронирования: `Room.photos`, `photo`/`gallery` — производные), пишет `updateRoomCategory`
   (`media` с `expected`, как у услуг; `media_conflict` → 409); из конфига (`photo` + `gallery`) они
   переносятся один раз — `lib/db/roomPhotosHandoff.ts` при открытии базы, метка `room_photos`; у
-  категории без фото — заглушка. Админка «Номера и цены» пишет
+  категории без фото — заглушка. Админка «Номера» (с 14 октября; прежде «Номера и цены») пишет
   только через функции `lib/db/rooms.ts` (создание, правка, публикация, продажа, удаление, порядок):
   в них защиты числа номеров, вместимости и удаления, они же держат зеркало. Публичная ссылка на
   номер — всегда `/rooms/${room.slug}`; `id` — для броней, `?room=` и данных (у категорий из
@@ -286,8 +286,8 @@ Playfair Display и Manrope, кнопки только через `components/ui
   воспроизводится его запросом записи и выражением чтения. **Обязательна** при правке
   `lib/rooms.ts`, `lib/db/rooms.ts`, `lib/db/amenities.ts`, `lib/roomAmenityGroups.ts`,
   `lib/roomCategoryGuards.ts`, `lib/db/roomCategoriesHandoff.ts`, `lib/db/roomAmenitiesHandoff.ts`,
-  `lib/db/roomFeatureHandoff.ts`, `/api/admin/rooms/**`, `/api/admin/room-amenities/**`, страниц «Номера и цены» и «Удобства
-  номеров» и всего, что пишет `room_categories`, `room_overrides`, `legacy_handoff`, `amenities`,
+  `lib/db/roomFeatureHandoff.ts`, `/api/admin/rooms/**`, `/api/admin/room-amenities/**`, страниц «Номера» (вкладки «Категории» и «Удобства
+  номеров») и всего, что пишет `room_categories`, `room_overrides`, `legacy_handoff`, `amenities`,
   `room_category_amenities` или `media`.
 - `npm run check:services` — услуги (этап 9; копии во временной папке ОС, рабочая база только
   читается): переход витрины на базе-источнике, «как на сервере» (без витрины) и новой — карточки как
@@ -372,6 +372,17 @@ Playfair Display и Manrope, кнопки только через `components/ui
   `/api/admin/services/**`, `app/(site)/services/**` и компонентов страницы и промо.
   `npm run demo:expanded` (`-- --promos=0..3`, `-- --variants`) — демо-состояния расширенных услуг на
   временной базе со своим `next dev` для глаз (рабочая база не открывается); это не проверка.
+- `npm run check:services-ux` — управление «Услугами» в админке и меню (частичный этап 14 октября, принят;
+  `-- --prod`, `-- --skip-http`; временные база и `MEDIA_DIR`, рабочие не открываются): «На сайте» — ответ
+  публичных читателей, ключевые 0↔2 / 2–4 / отказ 1 и 5 / stale, независимые порядки категорий, услуг в них,
+  ключевых, промо и заявки, добавление и скрытие обычных, расширенных больше 3 и лимит, форма заявки без
+  потери данных, HTTP: маршруты и перенаправление `/admin/amenities`, активные пункты и состояние подменю,
+  ручки, каталог удобств на `/admin/rooms/amenities`; экран «Все услуги» (состояния, фильтры, счётчики, строка-ссылка) и
+  страница «Услуги» админки (полный порядок ключевых и применение выбора целиком `setKeyBlock`, «Скрыть весь блок»
+  ключевых и расширенных, «Убрать из категории», перенос, порядки, заголовок секции при 2–3); создание услуги по одному названию (скрытая, не в заявке, повтор названия без учёта регистра и пробелов, гонка).
+  **Обязательна** при правке `lib/servicesAdminView.ts`, `lib/servicesListView.ts`, создании услуги (`createServiceUnique`, `POST /api/admin/services`),
+  `app/admin/(protected)/services/**`, `components/admin/services/**`, `components/admin/AdminNav.tsx` и
+  `components/admin/rooms/RoomsTabs.tsx`.
 - `npm run check:guest-page` и `npm run check:mail` — страница заявки во всех состояниях и все письма, на
   копии базы; запускай при правке страницы заявки и писем.
 

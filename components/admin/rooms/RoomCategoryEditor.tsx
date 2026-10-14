@@ -393,7 +393,7 @@ export function RoomCategoryEditor({
     <div className="flex flex-col gap-6 pb-24" onFocus={keepAboveSaveBar}>
       <div>
         <Link href="/admin/rooms" className="text-sm text-accent hover:underline">
-          ← Номера и цены
+          ← Номера
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold break-words">{title}</h1>

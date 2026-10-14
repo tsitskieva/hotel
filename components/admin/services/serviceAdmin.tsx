@@ -97,7 +97,7 @@ export function serviceErrorText(data: Record<string, unknown>): string {
     case "popup_description_required":
       return "Чтобы показывать подробности, заполните их текст — или выключите подробности.";
     case "key_count_invalid":
-      return `${KEY_COMPOSITION_TEXT} После этого сохранения их стало бы ${String(data.count)}. Состав блока целиком меняется в разделе «Ключевые услуги» на странице «Услуги»: там можно выбрать сразу несколько услуг.`;
+      return `${KEY_COMPOSITION_TEXT} После этого сохранения их стало бы ${String(data.count)}. Состав блока целиком меняется в разделе «Услуги» → «Страница „Услуги“», блок «Ключевые услуги»: там можно выбрать сразу несколько услуг.`;
     case "expanded_limit":
       return `Расширенных услуг на сайте может быть не больше ${SERVICE_PUBLIC_LIMITS.expandedMax}. Скройте одну из них или выберите другое представление.`;
     case "facts_invalid":
@@ -120,6 +120,8 @@ export function serviceErrorText(data: Record<string, unknown>): string {
       return `${HAS_HISTORY_TEXT} Если она больше не нужна, выключите «Предлагать гостям в форме заявки».`;
     case "in_developer_blocks":
       return `${IN_DEVELOPER_BLOCKS_TEXT} Чтобы гости не могли её добавить, выключите «Предлагать гостям в форме заявки».`;
+    case "name_taken":
+      return "Услуга с таким названием уже существует.";
     case "stale":
       return "Список изменился — обновите страницу и повторите.";
     case "not_found":
@@ -128,6 +130,27 @@ export function serviceErrorText(data: Record<string, unknown>): string {
       return "Проверьте заполнение полей.";
     default:
       return "Не удалось сохранить. Попробуйте ещё раз.";
+  }
+}
+
+/**
+ * Отказ при добавлении или снятии услуги с формы заявки (экран «Форма заявки»): те же правила записи,
+ * но два отказа здесь нужны другими словами — владелец не в редакторе услуги и ничего не вводит
+ */
+export function bookingActionErrorText(data: Record<string, unknown>): string {
+  switch (data.error) {
+    case "price_choice_required":
+      return "У услуги не выбрана стоимость в заявке — бесплатно или платно. Выберите её на странице услуги.";
+    case "facts_invalid":
+    case "info_facts_invalid": {
+      const problem = data.problem as { code?: string } | undefined;
+      if (problem?.code === "price_value_required") {
+        return "Услугу нельзя убрать из заявки, пока у неё есть факт «Стоимость» без своего значения: на сайте нечем будет заменить цену из заявки. Укажите стоимость для сайта или уберите этот факт на странице услуги.";
+      }
+      return serviceErrorText(data);
+    }
+    default:
+      return serviceErrorText(data);
   }
 }
 

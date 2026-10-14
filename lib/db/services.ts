@@ -376,16 +376,59 @@ export interface ServiceInput {
  * статуса «черновик» нет: это оба выключенных состояния.
  */
 export function createService(input: ServiceInput): ServiceRecord {
+  const id = db.transaction(() => insertService(input)).immediate();
+  return getServiceById(id)!;
+}
+
+/** Строка в базу: выключенная услуга в конец порядка заявки. Вызывать внутри транзакции записи */
+function insertService(input: ServiceInput): string {
   // id не показывается людям, но попадает в upsell_ids броней — он должен быть уникальным навсегда
   const id = `svc_${randomBytes(4).toString("hex")}`;
-  db.transaction(() => {
-    const { next } = db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM services").get() as { next: number };
-    db.prepare(
-      `INSERT INTO services (id, name, description, price, unit, is_active, sort_order)
-       VALUES (@id, @name, @description, @price, @unit, 0, @sortOrder)`
-    ).run({ ...input, id, sortOrder: next });
-  }).immediate();
-  return getServiceById(id)!;
+  const { next } = db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM services").get() as { next: number };
+  db.prepare(
+    `INSERT INTO services (id, name, description, price, unit, is_active, sort_order)
+     VALUES (@id, @name, @description, @price, @unit, 0, @sortOrder)`
+  ).run({ ...input, id, sortOrder: next });
+  return id;
+}
+
+/**
+ * Ключ сравнения названий услуг: без учёта регистра, крайних и повторяющихся пробелов. Регистр
+ * приводит JS, а не SQL: `lower()` SQLite не знает кириллицы.
+ */
+export function serviceNameKey(name: string): string {
+  return name.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
+}
+
+export type ServiceCreateResult =
+  | { ok: true; service: ServiceRecord }
+  /** Такое название уже есть у услуги `id` (по названию или по заголовку на сайте) */
+  | { ok: false; error: "name_taken"; id: string; name: string };
+
+/**
+ * Создание услуги владельцем («Добавить услугу» в админке): то же, что createService, плюс отказ при
+ * совпадении названия. Совпадение — с названием (`name`, под ним услугу видят заявка и письма) или
+ * с заголовком на сайте (`display_name`) любой услуги, по `serviceNameKey`. Проверка и вставка — одна
+ * транзакция BEGIN IMMEDIATE: две одновременные заявки на одно название не пройдут обе, ни в этом
+ * процессе, ни в соседнем. Схемы-ограничения на `name` нет и не вводится: уже существующие дубли не
+ * трогаются, правило действует только на создание. Название сохраняется со сжатыми пробелами.
+ *
+ * Цена 0 и способ «разово» у новой услуги — не выбор владельца, а прежнее состояние «стоимость не
+ * выбрана» (`serviceCostMode`: непредлагаемая с ценой 0): включить её в заявку можно только явно
+ * указав цену (`price_choice_required`, updateService).
+ */
+export function createServiceUnique(input: ServiceInput): ServiceCreateResult {
+  const name = input.name.replace(/\s+/g, " ").trim();
+  const key = serviceNameKey(name);
+  return db
+    .transaction((): ServiceCreateResult => {
+      const rows = db.prepare("SELECT id, name, display_name FROM services").all() as { id: string; name: string; display_name: string | null }[];
+      const same = rows.find((row) => serviceNameKey(row.name) === key || (row.display_name !== null && serviceNameKey(row.display_name) === key));
+      if (same) return { ok: false, error: "name_taken", id: same.id, name: same.display_name?.trim() ? same.display_name : same.name };
+      const id = insertService({ ...input, name });
+      return { ok: true, service: getServiceById(id)! };
+    })
+    .immediate();
 }
 
 /** Правка: только присланные поля. Витрина и публичный контекст — частично, по полям */
@@ -930,6 +973,68 @@ export function setKeyComposition(ids: string[], expected: string[]): KeyComposi
     .immediate();
 }
 
+/**
+ * Все ключевые услуги (representation = 'key') — и показанные, и скрытые, и неготовые — в порядке
+ * `key_sort_order` (без места — в конце), затем по `id`. Показанные ключевые идут в том же относительном
+ * порядке, что отдаёт сайт (`listShownKeyIds`: те же колонки сортировки), то есть опубликованный порядок —
+ * подсписок этого.
+ */
+export function listKeyEntityIds(): string[] {
+  return (
+    db.prepare("SELECT id FROM services WHERE representation = 'key' ORDER BY key_sort_order IS NULL, key_sort_order, id").all() as { id: string }[]
+  ).map((row) => row.id);
+}
+
+export type KeyBlockResult = KeyCompositionResult;
+
+/**
+ * Блок «Ключевые услуги» из админки (экран «Страница „Услуги“»): полный порядок всех ключевых и подмножество
+ * показанных — одной транзакцией BEGIN IMMEDIATE. `order` — все ключевые услуги по порядку (набор должен
+ * совпадать с текущим, иначе `stale`), `shown` — какие из них показаны (0 или 2–4, у каждой текст карточки и
+ * фото), `expectedShown` — показанные, какими их видел владелец (защита от устаревшей вкладки).
+ *
+ * Не меняет представление никого: не показанные остаются ключевыми со всеми данными, место в порядке у них
+ * сохраняется; новых услуг в блок не добавляет (это делает редактор услуги). Так порядок («↑/↓», перетаскивание),
+ * отметки «Показывать на сайте» и «Скрыть весь блок» — один и тот же вызов: порядок — `order` при прежнем
+ * `shown`, скрытие блока — `shown = []`. Отказ ничего не пишет. Заявку не трогает.
+ */
+export function setKeyBlock(order: string[], shown: string[], expectedShown: string[]): KeyBlockResult {
+  return db
+    .transaction((): KeyBlockResult => {
+      if (JSON.stringify(listShownKeyIds()) !== JSON.stringify(expectedShown)) return { ok: false, error: "stale" };
+      const entities = listKeyEntityIds();
+      const orderSet = new Set<string>();
+      for (const id of order) {
+        if (orderSet.has(id)) return { ok: false, error: "duplicate", id };
+        orderSet.add(id);
+      }
+      // Набор ключевых изменился (в редакторе кому-то назначили или сняли «Ключевую») — порядок устарел
+      if (order.length !== entities.length || !entities.every((id) => orderSet.has(id))) return { ok: false, error: "stale" };
+      const shownSet = new Set<string>();
+      for (const id of shown) {
+        if (shownSet.has(id)) return { ok: false, error: "duplicate", id };
+        if (!orderSet.has(id)) return { ok: false, error: "not_found", id };
+        shownSet.add(id);
+      }
+      if (!keyCountAllowed(shown.length)) return { ok: false, error: "key_count_invalid", count: shown.length };
+      for (const id of shown) {
+        const row = db.prepare("SELECT detail_description FROM services WHERE id = ?").get(id) as { detail_description: string | null };
+        if (!row.detail_description?.trim()) return { ok: false, error: "key_teaser_required", id };
+        if (keyTeaserTooLong(row.detail_description)) return { ok: false, error: "key_teaser_too_long", id };
+        if (!db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id)) return { ok: false, error: "key_image_required", id };
+      }
+      const place = db.prepare("UPDATE services SET key_sort_order = ? WHERE id = ? AND key_sort_order IS NOT ?");
+      order.forEach((id, index) => place.run(index, id, index));
+      const setVisible = db.prepare("UPDATE services SET public_visible = ?, updated_at = datetime('now') WHERE id = ? AND public_visible IS NOT ?");
+      for (const id of order) {
+        const want = shownSet.has(id) ? 1 : 0;
+        setVisible.run(want, id, want);
+      }
+      return { ok: true };
+    })
+    .immediate();
+}
+
 // ── Расширенные услуги: порядок промо и общий заголовок блока (C8) ─────────────────────────
 
 const SHOWN_EXPANDED = "public_visible = 1 AND representation = 'expanded'";
@@ -972,6 +1077,21 @@ export function reorderExpanded(ids: string[]): "ok" | "stale" {
       const update = db.prepare("UPDATE services SET expanded_sort_order = ? WHERE id = ? AND expanded_sort_order IS NOT ?");
       ids.forEach((id, index) => update.run(index, id, index));
       return "ok" as const;
+    })
+    .immediate();
+}
+
+/**
+ * «Скрыть весь блок» особых возможностей: выключает показ у всех показанных расширенных одной транзакцией.
+ * Представление, тексты, фото, адрес (в том числе закреплённый публикацией), заявка не меняются; места в промо
+ * освобождаются (как при любом скрытии). Возвращает, сколько услуг скрыто.
+ */
+export function hideAllExpanded(): number {
+  return db
+    .transaction(() => {
+      const result = db.prepare(`UPDATE services SET public_visible = 0, updated_at = datetime('now') WHERE ${SHOWN_EXPANDED}`).run();
+      renumberShownExpanded();
+      return result.changes;
     })
     .immediate();
 }

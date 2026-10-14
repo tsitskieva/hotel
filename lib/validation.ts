@@ -485,9 +485,14 @@ const serviceDescription = z.string().trim().max(SERVICE_LIMITS.description, `О
 const servicePrice = z.number().int().min(0, "Цена не может быть отрицательной").max(SERVICE_LIMITS.price);
 const serviceUnit = z.enum(SERVICE_UNITS);
 
-/** Новая услуга (этап 9): создаётся выключенной — не предлагается и не показывается */
+/**
+ * Новая услуга (этап 9): создаётся выключенной — не предлагается и не показывается. Цена и способ
+ * расчёта необязательны (UX «Услуг», 14 октября): окно «Новая услуга» присылает одно название, а
+ * цена 0 у непредлагаемой услуги — прежнее состояние «стоимость не выбрана» (`serviceCostMode`).
+ * Присланные цена и способ принимаются как раньше.
+ */
 export const serviceCreateSchema = z
-  .object({ name: serviceName, description: serviceDescription.default(""), price: servicePrice, unit: serviceUnit })
+  .object({ name: serviceName, description: serviceDescription.default(""), price: servicePrice.default(0), unit: serviceUnit.default("once") })
   .strict();
 
 
@@ -618,6 +623,19 @@ export const expandedIntroSchema = z
   .object({
     label: showcaseText(EXPANDED_LIMITS.introLabel),
     heading: z.string().trim().min(1, "Укажите заголовок").max(EXPANDED_LIMITS.introHeading),
+  })
+  .strict();
+
+/**
+ * Блок «Ключевые услуги» с экрана «Страница „Услуги“»: `order` — все ключевые по порядку, `shown` — какие из них
+ * показаны, `expectedShown` — показанные, какими их видел владелец. Состав, число и данные карточек проверяет
+ * запись (lib/db/services.ts, setKeyBlock)
+ */
+export const keyBlockSchema = z
+  .object({
+    order: z.array(z.string().min(1).max(64)).max(500),
+    shown: z.array(z.string().min(1).max(64)).max(50),
+    expectedShown: z.array(z.string().min(1).max(64)).max(50),
   })
   .strict();
 

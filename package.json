@@ -37,6 +37,7 @@
     "check:service-media": "tsx scripts/service-media-check.ts",
     "check:service-gallery": "tsx scripts/service-gallery-check.ts",
     "check:expanded-services": "tsx scripts/expanded-services-check.ts",
+    "check:services-ux": "tsx scripts/services-ux-check.ts",
     "demo:expanded": "tsx scripts/expanded-demo.ts",
     "check:room-media": "tsx scripts/room-media-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
