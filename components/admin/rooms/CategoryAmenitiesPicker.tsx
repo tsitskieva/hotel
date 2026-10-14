@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
+import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
 import { ROOM_AMENITY_GROUPS, amenityNameKey, type RoomAmenityGroupKey } from "@/lib/roomAmenityGroups";
 
 /** Удобство каталога в редакторе категории */
@@ -148,8 +149,8 @@ const orderButton =
   "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-sm transition hover:bg-accent-soft/60 disabled:opacity-40 disabled:hover:bg-transparent";
 
 /**
- * Порядок выбранных удобств в категории: перетаскивание мышью и кнопки ↑/↓ (клавиатура, тач —
- * перетаскивание HTML на сенсорных экранах не работает)
+ * Порядок выбранных удобств в категории: перетаскивание за ручку (общий механизм админки, он же работает пальцем) и
+ * кнопки ↑/↓ (клавиатура). Порядок меняется в черновике формы и сохраняется кнопкой «Сохранить» категории.
  */
 function AmenityOrder({
   catalog,
@@ -160,21 +161,33 @@ function AmenityOrder({
   selected: number[];
   onChange: (ids: number[]) => void;
 }) {
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [over, setOver] = useState<number | null>(null);
   const [announce, setAnnounce] = useState("");
   const names = new Map(catalog.map((a) => [a.id, a.name]));
 
-  if (selected.length === 0) return null;
+  function reorder(next: number[], text: string) {
+    onChange(next);
+    setAnnounce(text);
+  }
 
   function moveTo(from: number, to: number) {
     if (from === to || to < 0 || to >= selected.length) return;
     const next = [...selected];
     const [id] = next.splice(from, 1);
     next.splice(to, 0, id);
-    onChange(next);
-    setAnnounce(`«${names.get(id) ?? id}» — ${to + 1}-е из ${next.length}`);
+    reorder(next, `«${names.get(id) ?? id}» — ${to + 1}-е из ${next.length}`);
   }
+
+  const drag = useDragReorder({
+    listId: "category-amenities",
+    ids: selected.map(String),
+    disabled: false,
+    onReorder: (next) => {
+      const ids = next.map(Number);
+      reorder(ids, `Порядок удобств изменён. Первое — «${names.get(ids[0]!) ?? ids[0]}»`);
+    },
+  });
+
+  if (selected.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -182,7 +195,7 @@ function AmenityOrder({
         <h3 className="text-sm font-semibold" id="amenity-order-heading">
           Порядок на карточке
         </h3>
-        <p className="text-xs opacity-60">Первые — самые важные: они видны на карточке сразу. Перетащите строку или используйте стрелки.</p>
+        <p className="text-xs opacity-60">Первые — самые важные: они видны на карточке сразу. Потяните ручку или используйте стрелки.</p>
       </div>
       <ol aria-labelledby="amenity-order-heading" className="flex flex-col gap-1.5 max-w-xl">
         {selected.map((id, index) => {
@@ -190,34 +203,10 @@ function AmenityOrder({
           return (
             <li
               key={id}
-              draggable
-              onDragStart={(e) => {
-                setDragging(index);
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", String(id));
-              }}
-              onDragOver={(e) => {
-                if (dragging === null) return;
-                e.preventDefault();
-                setOver(index);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (dragging !== null) moveTo(dragging, index);
-                setDragging(null);
-                setOver(null);
-              }}
-              onDragEnd={() => {
-                setDragging(null);
-                setOver(null);
-              }}
-              className={`flex items-center gap-3 rounded-xl border bg-background px-3 py-1.5 text-sm cursor-grab active:cursor-grabbing ${
-                over === index && dragging !== null && dragging !== index ? "border-accent" : "border-black/10"
-              } ${dragging === index ? "opacity-50" : ""}`}
+              {...drag.rowProps(String(id))}
+              className={`flex items-center gap-2 rounded-xl border border-black/10 bg-background px-2 py-1.5 text-sm ${drag.rowClass(String(id))}`}
             >
-              <span aria-hidden className="select-none opacity-40 tracking-tighter">
-                ⋮⋮
-              </span>
+              <DragHandle label={name} props={drag.handleProps(String(id))} />
               <span className="w-5 text-xs tabular-nums opacity-50">{index + 1}</span>
               <span className="min-w-0 flex-1 break-words">{name}</span>
               <button type="button" onClick={() => moveTo(index, index - 1)} disabled={index === 0} aria-label={`Выше: «${name}»`} className={orderButton}>

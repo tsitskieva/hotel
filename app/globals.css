@@ -275,9 +275,10 @@ h4 {
   left: 0.25em;
 }
 
-/* Нативный select редактора услуги: стрелка на 16px от правого края и место под неё справа от текста.
-   Только класс .editor-select — остальные select не затронуты. Раскрытие, клавиатура и фокус нативные. */
-.editor-select {
+/* Нативный select админки: стрелка на 16px от правого края и место под неё справа от текста.
+   Только класс .admin-select (админские select: фильтры, формы, окна, редакторы) — input, textarea и публичный
+   сайт не затронуты. Раскрытие, клавиатура и фокус нативные. */
+.admin-select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 2.75rem;
@@ -285,4 +286,9 @@ h4 {
   background-repeat: no-repeat;
   background-position: right 1rem center;
   background-size: 0.75rem 0.5rem;
+}
+
+/* Компактный select (px-2, text-xs): те же 16px до края, место под стрелку меньше */
+.admin-select.admin-select-compact {
+  padding-right: 2.25rem;
 }

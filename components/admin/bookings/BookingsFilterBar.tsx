@@ -63,7 +63,7 @@ export function BookingsFilterBar({
           ref={registerField("status")}
           value={values.status}
           onChange={(e) => setValue("status", e.target.value)}
-          className={fieldClass}
+          className={`${fieldClass} admin-select`}
         >
           <option value="">Все</option>
           <option value={ACTIVE_STATUS_FILTER}>В работе</option>

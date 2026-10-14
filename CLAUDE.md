@@ -383,6 +383,17 @@ Playfair Display и Manrope, кнопки только через `components/ui
   **Обязательна** при правке `lib/servicesAdminView.ts`, `lib/servicesListView.ts`, создании услуги (`createServiceUnique`, `POST /api/admin/services`),
   `app/admin/(protected)/services/**`, `components/admin/services/**`, `components/admin/AdminNav.tsx` и
   `components/admin/rooms/RoomsTabs.tsx`.
+- `npm run check:drag-reorder` — общий механизм перетаскивания порядка в админке (`lib/dragReorder.ts`, хук в
+  `components/admin/services/reorder.tsx`; без базы): результат переноса = `moveTo`, раскладка без скачка, пределы, один вызов записи на
+  отпускание, отмена, откат при отказе, устаревание при смене состава. **Обязательна** при правке `lib/dragReorder.ts` и
+  `useDragReorder` / `DragHandle`; события указателя и анимацию она не покрывает — их смотреть в браузере на мыши и пальце.
+- `npm run check:amenity-catalog` — справочник «Удобства номеров» в админке (14 октября, принят 15 октября; временные база и `MEDIA_DIR`,
+  рабочие не открываются): правила показа `lib/amenityCatalogView.ts` (поиск + группа + использование, счётчики до фильтра
+  использования, видимость и раскрытие групп, блокировка порядка, склонения); «используется» — и для черновика, и для снятой с
+  продажи категории; переименование и перенос сохраняют id, связи и порядок выбора в категории; запрет удаления используемого;
+  конкурентная привязка и удаление двумя процессами (с контролем без перепроверки). **Обязательна** при правке
+  `lib/amenityCatalogView.ts`, `components/admin/rooms/AmenityCatalog.tsx`, `AmenityDialog.tsx`, `lib/db/amenities.ts` и
+  `/api/admin/room-amenities/**` (вместе с `check:rooms`).
 - `npm run check:service-editor` — черновик редактора услуги (`lib/serviceEditorDraft.ts`, `-- --prod`, `-- --skip-http`;
   временные база и `MEDIA_DIR`, рабочие не открываются): пустой патч без правок, общий патч нескольких вкладок и его атомарная
   запись, скрытые данные, `expected`, допустимый неполный черновик скрытой услуги, блокеры (то, что запись заведомо отклонит),

@@ -165,7 +165,7 @@ export function BookingFormView({ services }: { services: ServiceOverview[] }) {
               />
               <label className="flex items-center gap-2 text-sm">
                 <span className="shrink-0 opacity-70">Показывать:</span>
-                <select value={readyFilter} onChange={(event) => changeFilters({ filter: event.target.value as BookingReadyFilter })} className={`${fieldClass} w-full py-1.5 sm:w-auto`}>
+                <select value={readyFilter} onChange={(event) => changeFilters({ filter: event.target.value as BookingReadyFilter })} className={`${fieldClass} admin-select w-full py-1.5 sm:w-auto`}>
                   <option value="all">Все</option>
                   <option value="ready">Готовы к добавлению</option>
                   <option value="setup">Требуют настройки</option>

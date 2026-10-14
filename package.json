@@ -42,6 +42,8 @@
     "demo:expanded": "tsx scripts/expanded-demo.ts",
     "check:room-media": "tsx scripts/room-media-check.ts",
     "check:rooms": "tsx scripts/rooms-handoff-check.ts",
+    "check:amenity-catalog": "tsx scripts/amenity-catalog-check.ts",
+    "check:drag-reorder": "tsx scripts/drag-reorder-check.ts",
     "check:requests": "tsx --env-file-if-exists=.env scripts/requests-check.ts",
     "check:booking-draft": "tsx scripts/booking-draft-check.ts",
     "check:room-card": "tsx scripts/room-card-check.ts",

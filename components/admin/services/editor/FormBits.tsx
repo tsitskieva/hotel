@@ -5,8 +5,8 @@ import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { Chip } from "@/components/admin/services/ui";
 import type { SectionState } from "@/lib/serviceEditorDraft";
 
-/** Нативный select редактора: поле как у остальных + стрелка с отступом справа (globals.css, .editor-select) */
-export const selectClass = `${fieldClass} editor-select`;
+/** Нативный select редактора: поле как у остальных + стрелка с отступом справа (globals.css, .admin-select) */
+export const selectClass = `${fieldClass} admin-select`;
 
 /** Панель вкладки: компактнее прежней «Group» (без обязательного вступления) */
 export function Panel({ title, children, intro }: { title?: string; intro?: string; children: ReactNode }) {

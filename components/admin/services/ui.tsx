@@ -66,19 +66,24 @@ export function MoveButtons({
   count,
   busy,
   onMove,
+  upId,
+  downId,
 }: {
   title: string;
   index: number;
   count: number;
   busy: boolean;
   onMove: (delta: -1 | 1) => void;
+  /** Необязательные id кнопок — чтобы вернуть на них фокус после перестановки */
+  upId?: string;
+  downId?: string;
 }) {
   return (
     <span className="inline-flex shrink-0 gap-1">
-      <button type="button" onClick={() => onMove(-1)} disabled={busy || index === 0} aria-label={`Выше: «${title}»`} className={iconButton}>
+      <button id={upId} type="button" onClick={() => onMove(-1)} disabled={busy || index === 0} aria-label={`Выше: «${title}»`} className={iconButton}>
         ↑
       </button>
-      <button type="button" onClick={() => onMove(1)} disabled={busy || index === count - 1} aria-label={`Ниже: «${title}»`} className={iconButton}>
+      <button id={downId} type="button" onClick={() => onMove(1)} disabled={busy || index === count - 1} aria-label={`Ниже: «${title}»`} className={iconButton}>
         ↓
       </button>
     </span>

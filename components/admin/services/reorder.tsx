@@ -2,16 +2,77 @@
 
 import Link from "next/link";
 import { moveTo } from "@/lib/reorderList";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  busyChanged,
+  cancelDrag,
+  commitIgnored,
+  computeLayout,
+  dropDrag,
+  fireCommit,
+  isLive,
+  moveDrag,
+  startDrag,
+  type DragLayout,
+  type DragState,
+  type RowRect,
+} from "@/lib/dragReorder";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 
 /**
- * Перетаскивание порядка и меню строки для экрана «Страница „Услуги“» (частичный UX-этап, 14 октября).
- * Библиотек перетаскивания в проекте нет и добавлять их ради одного экрана не стали: порядок меняется за
- * ручку-«хваталку» указателем (мышь, палец, перо — pointer events с захватом, `touch-action: none` только у
- * самой ручки, прокрутка страницы остаётся свободной) и с клавиатуры стрелками на ручке. Запрос уходит один
- * раз — при отпускании, а не на каждом движении. Перетаскивание меняет порядок только внутри своего списка
- * (`listId`); публикацию, представление и категорию не трогает. Кнопки ↑/↓ — равноправная альтернатива.
+ * Перетаскивание порядка и меню строки для админки. Библиотек перетаскивания в проекте нет и ради этого не
+ * добавлялось: порядок меняется за ручку-«хваталку» указателем (мышь, палец, перо — pointer events с захватом,
+ * `touch-action: none` только у самой ручки, прокрутка страницы остаётся свободной) и с клавиатуры стрелками на
+ * ручке. Кнопки ↑/↓ в строках — равноправная альтернатива. Один механизм на все списки админки с ручкой
+ * («Страница „Услуги“», справочник удобств номеров, порядок удобств в категории).
+ *
+ * Как это выглядит и работает (расчёт — lib/dragReorder.ts):
+ * - перенос начинается, только когда указатель сдвинулся дальше порога (4 px мышью, 8 px пальцем и пером): обычный
+ *   щелчок по ручке ничего не делает; кнопки, флажки и меню в строке перенос не запускают — он стартует только с ручки;
+ * - поднятая строка идёт за указателем (в пределах списка), соседние плавно сдвигаются и освобождают ей место;
+ * - при отпускании строка встаёт на новое место с короткой анимацией, затем уходит запрос — один раз; пока список
+ *   не пришёл новым порядком, строки остаются на новых местах (без скачка), а если запись не изменила порядок —
+ *   возвращаются на прежние;
+ * - Escape, `pointercancel`, потеря захвата, блокировка списка, смена состава (фильтр, обновление) и уход со
+ *   страницы отменяют перенос без записи и снимают его состояние;
+ * - при `prefers-reduced-motion: reduce` анимаций сдвига нет (строка по-прежнему идёт за указателем).
+ * Перетаскивание меняет порядок только внутри своего списка (`listId`); публикацию, представление, категорию и
+ * группу не трогает.
  */
+
+/** Анимация посадки строки на место, мс; затем уходит запрос */
+const SETTLE_MS = 160;
+/** Возврат строк на прежние места после отмены или отказа, мс */
+const RETURN_MS = 220;
+/** Если после отправки запроса список так и не заблокировался — вызов был отброшен, откат, мс */
+const IGNORED_MS = 400;
+
+function reducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+interface Session {
+  pointerId: number;
+  handle: HTMLButtonElement;
+  id: string;
+  key: string;
+  startY: number;
+  startX: number;
+  startScroll: number;
+  active: boolean;
+  rects: RowRect[];
+  lastClientY: number;
+  layout: DragLayout | null;
+}
 
 export function useDragReorder({
   listId,
@@ -24,45 +85,212 @@ export function useDragReorder({
   ids: string[];
   /** Пока идёт запрос или порядок менять нельзя */
   disabled: boolean;
+  /** Вызывается один раз за перенос, когда строка встала на новое место */
   onReorder: (next: string[]) => void;
 }) {
-  const [drag, setDrag] = useState<{ id: string; over: string | null } | null>(null);
+  const key = ids.join("\u0000");
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
+  const session = useRef<Session | null>(null);
+  // Свежие значения для обработчиков и таймеров, которые живут дольше одной отрисовки
+  const latest = useRef({ ids, key, disabled, onReorder, listId, drag });
+  useEffect(() => {
+    latest.current = { ids, key, disabled, onReorder, listId, drag };
+  });
+
+  const live = drag !== null && isLive(drag, key, disabled);
+  const state = live ? drag : null;
+
+  // Список заблокировали или разблокировали: так хук узнаёт, что запись началась или закончилась отказом
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (state) {
+      const next = busyChanged(state, prevDisabled, disabled);
+      if (next !== state) setDrag(next);
+    }
+  }
+
+  const abortSession = useCallback(() => {
+    const s = session.current;
+    session.current = null;
+    if (!s) return;
+    try {
+      if (s.handle.hasPointerCapture(s.pointerId)) s.handle.releasePointerCapture(s.pointerId);
+    } catch {
+      // ручки уже нет в документе — захват снят сам
+    }
+  }, []);
+
+  const measure = useCallback((): RowRect[] | null => {
+    const { ids: current, listId: list } = latest.current;
+    const rows = new Map<string, HTMLElement>();
+    document.querySelectorAll<HTMLElement>("[data-drag-row]").forEach((element) => {
+      if (element.dataset.dragList === list && element.dataset.dragId) rows.set(element.dataset.dragId, element);
+    });
+    const rects: RowRect[] = [];
+    let previousTop = -Infinity;
+    for (const id of current) {
+      const element = rows.get(id);
+      if (!element) return null;
+      const box = element.getBoundingClientRect();
+      const top = box.top + window.scrollY;
+      // Строки не одним столбцом — расчёт по вертикали не годится
+      if (top < previousTop) return null;
+      previousTop = top;
+      rects.push({ id, top, height: box.height });
+    }
+    return rects;
+  }, []);
+
+  const update = useCallback((clientY: number) => {
+    const s = session.current;
+    if (!s || !s.active) return;
+    s.lastClientY = clientY;
+    const layout = computeLayout(s.rects, s.id, clientY - s.startY + (window.scrollY - s.startScroll));
+    if (!layout) return;
+    s.layout = layout;
+    setDrag((current) => (current && current.phase === "dragging" && current.key === s.key ? moveDrag(current, layout) : startDrag(layout, s.key)));
+  }, []);
+
+  const cancel = useCallback(() => {
+    abortSession();
+    setDrag((current) => (current ? cancelDrag(current) : current));
+  }, [abortSession]);
+
+  const api = useRef({ update, cancel });
+  useEffect(() => {
+    api.current = { update, cancel };
+  });
+
+  // Пока строка в руке: Escape отменяет, прокрутка пересчитывает положение, выделение текста и курсор — под перенос
+  const dragging = state !== null && state.phase === "dragging";
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      api.current.cancel();
+    };
+    const onScroll = () => {
+      const s = session.current;
+      if (s?.active) api.current.update(s.lastClientY);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    const body = document.body;
+    const previous = { select: body.style.userSelect, cursor: body.style.cursor };
+    body.style.userSelect = "none";
+    body.style.cursor = "grabbing";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      body.style.userSelect = previous.select;
+      body.style.cursor = previous.cursor;
+    };
+  }, [dragging]);
+
+  // Перенос устарел (сменился состав или список заблокировали) или компонент уходит: указатель отпускаем, записи нет
+  useEffect(() => {
+    if (!live) abortSession();
+  }, [live, abortSession]);
+  useEffect(() => abortSession, [abortSession]);
+
+  // Строка села на место — отправляем сохранение, один раз
+  const awaitingCommit = state !== null && state.phase === "settling" && state.commit !== null && !state.committed;
+  useEffect(() => {
+    if (!awaitingCommit) return;
+    const timer = window.setTimeout(() => {
+      const { drag: current, key: now, disabled: blocked, onReorder: save } = latest.current;
+      if (!current) return;
+      const fired = fireCommit(current, now, blocked);
+      if (fired.state === current) return;
+      setDrag(fired.state);
+      if (fired.save) save(fired.save);
+    }, reducedMotion() ? 0 : SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [awaitingCommit]);
+
+  // Запрос отправлен, но список так и не заблокировался — вызов отброшен: откат
+  const waitingForBusy = state !== null && state.phase === "settling" && state.committed && !state.ending && !state.sawBusy;
+  useEffect(() => {
+    if (!waitingForBusy) return;
+    const timer = window.setTimeout(() => setDrag((current) => (current ? commitIgnored(current) : current)), IGNORED_MS);
+    return () => window.clearTimeout(timer);
+  }, [waitingForBusy]);
+
+  // Возврат на места закончен — состояние снимается
+  const ending = state !== null && state.ending;
+  useEffect(() => {
+    if (!ending) return;
+    const timer = window.setTimeout(() => setDrag(null), reducedMotion() ? 0 : RETURN_MS);
+    return () => window.clearTimeout(timer);
+  }, [ending]);
 
   const moved = useCallback((id: string, to: number) => moveTo(ids, ids.indexOf(id), to), [ids]);
-
-  /** Какая строка этого списка под указателем */
-  function rowUnder(x: number, y: number): string | null {
-    for (const element of document.elementsFromPoint(x, y)) {
-      const row = element instanceof HTMLElement ? element.closest<HTMLElement>("[data-drag-row]") : null;
-      if (row && row.dataset.dragList === listId) return row.dataset.dragId ?? null;
-    }
-    return null;
-  }
 
   function handleProps(id: string) {
     return {
       disabled,
       onPointerDown(event: PointerEvent<HTMLButtonElement>) {
-        if (disabled || event.button !== 0) return;
+        if (disabled || event.button !== 0 || !event.isPrimary) return;
+        // Незавершённая прежняя сессия (потерянное событие) не должна блокировать новый перенос
+        abortSession();
         event.currentTarget.setPointerCapture(event.pointerId);
-        setDrag({ id, over: null });
+        session.current = {
+          pointerId: event.pointerId,
+          handle: event.currentTarget,
+          id,
+          key,
+          startX: event.clientX,
+          startY: event.clientY,
+          startScroll: window.scrollY,
+          active: false,
+          rects: [],
+          lastClientY: event.clientY,
+          layout: null,
+        };
       },
       onPointerMove(event: PointerEvent<HTMLButtonElement>) {
-        if (!drag || drag.id !== id) return;
-        const over = rowUnder(event.clientX, event.clientY);
-        if (over !== drag.over) setDrag({ id, over });
+        const s = session.current;
+        if (!s || s.pointerId !== event.pointerId) return;
+        if (latest.current.disabled || latest.current.key !== s.key) {
+          cancel();
+          return;
+        }
+        if (!s.active) {
+          const threshold = event.pointerType === "mouse" ? 4 : 8;
+          if (Math.hypot(event.clientX - s.startX, event.clientY - s.startY) < threshold) return;
+          const rects = measure();
+          if (!rects) {
+            abortSession();
+            return;
+          }
+          s.rects = rects;
+          s.active = true;
+        }
+        update(event.clientY);
       },
       onPointerUp(event: PointerEvent<HTMLButtonElement>) {
-        if (!drag || drag.id !== id) return;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-        const over = drag.over ?? rowUnder(event.clientX, event.clientY);
-        setDrag(null);
-        if (!over || over === id) return;
-        const next = moved(id, ids.indexOf(over));
-        if (next) onReorder(next);
+        const s = session.current;
+        if (!s || s.pointerId !== event.pointerId) return;
+        abortSession();
+        // Щелчок без переноса — ничего не происходит
+        if (!s.active || !s.layout) return;
+        if (latest.current.disabled || latest.current.key !== s.key) {
+          cancel();
+          return;
+        }
+        const layout = s.layout;
+        setDrag((current) => dropDrag(current && current.key === s.key ? current : startDrag(layout, s.key), layout));
       },
       onPointerCancel() {
-        setDrag(null);
+        if (session.current?.active) cancel();
+        else abortSession();
+      },
+      onLostPointerCapture() {
+        // Захват потерян не нами (мы снимаем его, обнулив сессию): перенос отменяется
+        if (session.current?.active) cancel();
+        else session.current = null;
       },
       onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
         if (disabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -73,30 +301,36 @@ export function useDragReorder({
     };
   }
 
-  /** Атрибуты строки: по ним ручка находит строку под указателем */
-  function rowProps(id: string) {
-    return { "data-drag-row": "", "data-drag-id": id, "data-drag-list": listId };
+  /** Атрибуты строки: по ним ручка находит строки списка; сдвиг — пока строка в переносе или на пути к месту */
+  function rowProps(id: string): { "data-drag-row": string; "data-drag-id": string; "data-drag-list": string; style?: CSSProperties } {
+    const base = { "data-drag-row": "", "data-drag-id": id, "data-drag-list": listId };
+    if (!state) return base;
+    const y = id === state.id ? state.dy : (state.offsets[id] ?? 0);
+    return { ...base, style: { transform: `translate3d(0, ${y}px, 0)` } };
   }
 
-  /** Подсветка при перетаскивании: поднятая строка бледнеет, у целевой — линия там, куда встанет поднятая */
+  /** Вид строки: поднятая — над списком с тенью, остальные плавно сдвигаются (без анимации при reduced motion) */
   function rowClass(id: string): string {
-    if (!drag) return "";
-    if (drag.id === id) return "opacity-50";
-    if (drag.over === id) return ids.indexOf(drag.id) < ids.indexOf(id) ? "shadow-[inset_0_-2px_0_var(--accent)]" : "shadow-[inset_0_2px_0_var(--accent)]";
-    return "";
+    if (!state) return "";
+    if (id === state.id) {
+      const base = "relative z-20 rounded-xl bg-card! shadow-xl ring-1 ring-accent/40";
+      return state.phase === "dragging" ? `${base} cursor-grabbing` : `${base} transition-transform duration-150 ease-out motion-reduce:transition-none`;
+    }
+    return "transition-transform duration-200 ease-out motion-reduce:transition-none";
   }
 
-  return { dragging: drag !== null, handleProps, rowProps, rowClass };
+  return { dragging, handleProps, rowProps, rowClass };
 }
 
 /** Ручка перетаскивания слева: мышь и палец — тянуть, клавиатура — стрелки вверх и вниз */
-export function DragHandle({ label, props }: { label: string; props: ReturnType<ReturnType<typeof useDragReorder>["handleProps"]> }) {
+export function DragHandle({ label, props, id }: { label: string; props: ReturnType<ReturnType<typeof useDragReorder>["handleProps"]>; id?: string }) {
   return (
     <button
+      id={id}
       type="button"
       aria-label={`Перетащить: ${label}. Стрелки вверх и вниз на ручке меняют порядок`}
       title="Потяните, чтобы изменить порядок"
-      className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-black/40 transition hover:bg-accent-soft/60 hover:text-black/70 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+      className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-lg text-black/40 transition hover:bg-accent-soft/60 hover:text-black/70 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
       {...props}
     >
       <svg aria-hidden="true" viewBox="0 0 12 18" fill="currentColor" className="h-4 w-3">
@@ -121,6 +355,10 @@ export interface MenuItem {
   /** Ссылка — переход в редактор и т. п.; без неё — действие `onSelect` */
   href?: string;
   onSelect?: () => void;
+  /** Пункт виден, но недоступен (aria-disabled, остаётся в обходе стрелками); причину показывает `hint` */
+  disabled?: boolean;
+  /** Пояснение под пунктом: видимый текст, он же описание пункта для чтения с экрана */
+  hint?: string;
 }
 
 /**
@@ -187,8 +425,26 @@ export function RowMenu({ buttonId, label, items }: { buttonId: string; label: s
       </button>
       {open && (
         <div id={menuId} role="menu" aria-label={`Действия: ${label}`} className="absolute right-0 top-full z-30 mt-1 min-w-52 rounded-xl border border-black/10 bg-card p-1 shadow-lg">
-          {items.map((item) =>
-            item.href ? (
+          {items.map((item, index) =>
+            item.disabled ? (
+              <div key={item.label}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  aria-disabled="true"
+                  aria-describedby={item.hint ? `${menuId}-hint-${index}` : undefined}
+                  className={`${itemClass} cursor-not-allowed opacity-50`}
+                >
+                  {item.label}
+                </button>
+                {item.hint && (
+                  <p id={`${menuId}-hint-${index}`} className="px-3 pb-2 text-xs opacity-70">
+                    {item.hint}
+                  </p>
+                )}
+              </div>
+            ) : item.href ? (
               <Link key={item.label} role="menuitem" tabIndex={-1} href={item.href} className={itemClass}>
                 {item.label}
               </Link>

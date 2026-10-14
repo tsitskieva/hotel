@@ -101,7 +101,7 @@ export function AllServicesView({ services }: { services: ServiceOverview[] }) {
           <label htmlFor={typeId} className="text-sm opacity-70">
             Тип:
           </label>
-          <select id={typeId} value={filters.type} onChange={(event) => change({ type: event.target.value as TypeFilter })} className={`${fieldClass} w-auto py-1.5`}>
+          <select id={typeId} value={filters.type} onChange={(event) => change({ type: event.target.value as TypeFilter })} className={`${fieldClass} admin-select w-auto py-1.5`}>
             {TYPES.map((item) => (
               <option key={item.key} value={item.key}>
                 {item.label}

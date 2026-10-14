@@ -63,7 +63,7 @@ export function RevenuePeriodPicker({ initialTotal }: { initialTotal: number }) 
         value={period}
         onChange={(e) => handlePeriodChange(e.target.value as Period)}
         aria-label="Период дохода"
-        className="rounded-lg border border-black/10 bg-background px-2 py-1 text-xs"
+        className="admin-select admin-select-compact rounded-lg border border-black/10 bg-background px-2 py-1 text-xs"
       >
         {Object.entries(PERIOD_LABELS).map(([value, label]) => (
           <option key={value} value={value}>

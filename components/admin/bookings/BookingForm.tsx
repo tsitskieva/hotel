@@ -627,7 +627,7 @@ export function BookingForm(props: Props) {
                       id={`booking-room-${draft.key}`}
                       value={draft.roomId}
                       onChange={(e) => updateDraft(draft.key, { roomId: e.target.value })}
-                      className={fieldClass}
+                      className={`${fieldClass} admin-select`}
                       aria-invalid={errorOn("room") || undefined}
                       aria-describedby={errorOn("room") ? errorId : undefined}
                     >
