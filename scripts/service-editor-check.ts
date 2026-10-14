@@ -389,6 +389,23 @@ async function main(): Promise<void> {
       check("подробности без текста блокируют и у скрытой услуги", ids({ ...base(), popupEnabled: true }).includes("popupDescription"));
       const serverPopup = apply(id, { public: { popupEnabled: true } });
       check("сервер отклоняет то же (popup_description_required)", !serverPopup.ok && serverPopup.error === "popup_description_required");
+      // Представление «Расширенная»: полей подробностей на экране нет — блокер ведёт к выключателю, а не к скрытому полю
+      {
+        const stuck = evaluate(id, { ...base(), popupEnabled: true, representation: "expanded" }).blockers.find((b) => b.id === "popupDescription");
+        check("расширенная + подробности без текста: блокер указывает на «Выключить подробности», а не на скрытое поле", stuck?.anchor === "field-popup-off" && stuck.reveal === undefined, JSON.stringify(stuck));
+        const ordinaryStuck = evaluate(id, { ...base(), popupEnabled: true, representation: "ordinary" }).blockers.find((b) => b.id === "popupDescription");
+        check("у обычной тот же блокер по-прежнему ведёт к полю текста", ordinaryStuck?.anchor === "field-popupDescription" && ordinaryStuck.reveal?.details === true, JSON.stringify(ordinaryStuck));
+        const fixed = evaluate(id, { ...base(), popupEnabled: false, representation: "expanded" });
+        check("после выключения подробностей блокера нет, сервер правило не обходится (выключенные подробности текста не требуют)", !fixed.blockers.some((b) => b.id === "popupDescription"));
+        // Скрытые данные не теряются: текст и действие подробностей остаются, пока услуга меняет представление
+        const keep = make("Проверка скрытых подробностей");
+        check("подготовка: услуга с текстом подробностей", apply(keep, { public: { representation: "ordinary", category, popupEnabled: true, popupDescription: "Скрытый текст", popupAction: "contact" } }).ok);
+        const toExpanded = evaluate(keep, { ...D.toDraft(editable(keep)), representation: "expanded" });
+        check("смена представления на «Расширенную» с текстом подробностей не блокирует", !toExpanded.blockers.some((b) => b.id === "popupDescription"));
+        check("…и запись не стирает текст и действие подробностей", apply(keep, { public: { representation: "expanded" } }).ok && editable(keep).public.popupDescription === "Скрытый текст" && editable(keep).public.popupAction === "contact");
+        const off = apply(keep, { public: { popupEnabled: false } });
+        check("выключение подробностей сохраняет текст", off.ok && editable(keep).public.popupDescription === "Скрытый текст" && editable(keep).public.popupEnabled === false);
+      }
       check("скрытая ключевая без текста карточки и фото — не блокер (черновик)", ids({ ...base(), representation: "key" }).length === 0);
       check("скрытая обычная без категории — не блокер", ids({ ...base(), representation: "ordinary" }).length === 0);
       check("расширенная: пятая-четвёртая показанная — блокер состава", ids({ ...base(), visible: true, representation: "expanded" }, { key: 0, expanded: 3 }).includes("composition"));

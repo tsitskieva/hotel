@@ -3,7 +3,7 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
-import { fieldClass } from "@/components/admin/rooms/roomAdmin";
+import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { Collapsible } from "@/components/admin/services/editor/Collapsible";
 import { useEditor } from "@/components/admin/services/editor/context";
 import { FeatureRows } from "@/components/admin/services/editor/FeatureRows";
@@ -55,12 +55,32 @@ const INFO_SET: FactSet = {
  * секций в фиксированном порядке (первоначально свёрнуты); у каждой — состояние по существующей готовности
  * (lib/serviceExpanded.ts). Пустые допустимые секции ошибкой не считаются.
  */
+/**
+ * Подробности (окно обычной и ключевой услуги) расширенной не нужны — её полей у представления «Расширенная» на экране нет. Но
+ * запись не принимает включённые подробности без текста у любой услуги. Если владелец включил их у обычной, не написал текст и
+ * переключил представление, блокер указывал бы на поле, которого здесь нет. Это и есть выход: «Выключить подробности» — текст и
+ * действие остаются в услуге, правило записи не обходится (выключенные подробности текста не требуют).
+ */
+function StuckDetailsNotice() {
+  const { values, set } = useEditor();
+  if (!values.popupEnabled || values.popupDescription.trim() !== "") return null;
+  return (
+    <div id="field-popup-off" tabIndex={-1} role="group" aria-label="Подробности включены без текста" className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 outline-none sm:flex-row sm:items-center sm:justify-between">
+      <p>Подробности включены, но текста нет. Расширенная услуга их не использует, а сохранить такое состояние нельзя. Выключите их — текст и кнопка в услуге останутся.</p>
+      <button type="button" onClick={() => set("popupEnabled", false)} className={`${secondaryButton} shrink-0`}>
+        Выключить подробности
+      </button>
+    </div>
+  );
+}
+
 export function ExpandedPanel() {
   const { result, subtab, setSubtab } = useEditor();
   const count = (which: ExpandedSubtab) => result.blockers.filter((blocker) => blocker.reveal?.subtab === which).length;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      <StuckDetailsNotice />
       <TabList
         label="Разделы расширенной услуги"
         idPrefix="expanded-sub"

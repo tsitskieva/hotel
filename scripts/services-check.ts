@@ -307,33 +307,56 @@ function shownCards(dbPath: string): ShownCard[] {
 
 // ── 1. переход на трёх видах базы ─────────────────────────────────────────────
 
+/** Связи фото карточек услуг (без услуг из возможностей отеля — их сверяет npm run check:service-model) */
+function cardPhotoLinks(dbPath: string): { id: string; path: string; alt: string | null; fileAlt: string | null }[] {
+  return withDb(dbPath, (db) =>
+    db
+      .prepare(
+        "SELECT l.service_id AS id, m.path, l.alt, m.alt AS fileAlt FROM service_media l JOIN media m ON m.id = l.media_id WHERE l.service_id NOT LIKE 'svc_amenity_%' ORDER BY l.service_id, l.sort_order, l.media_id"
+      )
+      .all()
+  ) as { id: string; path: string; alt: string | null; fileAlt: string | null }[];
+}
+
+/**
+ * Переход витрины на базу. Если у `start` метка перехода уже стоит (рабочая база после выкладки), данные в нём — уже не
+ * «карточки конфига»: владелец вправе менять фото (C7, загрузка вместо демо-фото), подписи, тексты и порядок. Сверять их с
+ * конфигом нельзя; строго проверяется другое — повторное открытие кодом ничего не меняет: те же карточки, те же связи фото,
+ * тот же отпечаток базы и ни одного переноса. Конфиг как эталон остаётся там, где переход действительно идёт (база «как на
+ * сервере», новая база, источник без метки).
+ */
 function checkHandoff(label: string, start: string, opener: "init" | "fresh" = "init"): string {
   const roomsSwitched = hasHandoff(start, "room_overrides");
   const photosSwitched = hasHandoff(start, "room_photos");
   const before = opener === "init" ? untouchable(start, roomsSwitched, photosSwitched) : "";
+  const ownerData = opener === "init" && marker(start) === 1;
+  const cardsBefore = ownerData ? shownCards(start) : [];
+  const linksBefore = ownerData ? cardPhotoLinks(start) : [];
   const expected = opener === "init" ? expectedCards(start) : [];
   const run = opener === "init" ? init(start) : { code: 0, out: "" };
   if (opener === "fresh") expected.push(...expectedCards(start));
   check(`${label}: открытие без ошибок, метка записана`, run.code === 0 && marker(start) === 1, run.out.slice(-400));
   const shown = shownCards(start);
-  check(`${label}: «Ключевые услуги» — карточки конфига по порядку, цена из записи услуги`, isDeepStrictEqual(shown, expected), JSON.stringify(shown).slice(0, 600));
+  if (ownerData) {
+    check(`${label}: «Ключевые услуги» — карточки владельца открытие не меняет (текст, фото, порядок, цена)`, shown.length > 0 && isDeepStrictEqual(shown, cardsBefore), JSON.stringify(shown).slice(0, 600));
+    check(`${label}: каждая карточка услуги с фото показывает первое фото связи с её подписью (или названием)`, shown.every((card) => card.image === null || (card.image.src.length > 0 && card.image.alt.length > 0)));
+  } else {
+    check(`${label}: «Ключевые услуги» — карточки конфига по порядку, цена из записи услуги`, isDeepStrictEqual(shown, expected), JSON.stringify(shown).slice(0, 600));
+  }
   if (opener === "init") check(`${label}: ядро услуг и заявки (у переключённой — и категории, блок, фото, удобства) не изменились`, untouchable(start, roomsSwitched, photosSwitched) === before);
-  const links = withDb(start, (db) =>
-    // Связи услуг из возможностей отеля (шаг C2) сверяет npm run check:service-model
-    db
-      .prepare(
-        "SELECT l.service_id AS id, m.path, l.alt, m.alt AS fileAlt FROM service_media l JOIN media m ON m.id = l.media_id WHERE l.service_id NOT LIKE 'svc_amenity_%' ORDER BY l.service_id"
-      )
-      .all()
-  ) as { id: string; path: string; alt: string | null; fileAlt: string | null }[];
-  const wantLinks = CARDS.filter((c) => c.serviceId && c.image)
-    .map((c) => ({ id: c.serviceId!, path: c.image!.src, alt: c.image!.alt }))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  check(
-    `${label}: фото карточек услуг — связь с подписью карточки (service_media.alt)`,
-    isDeepStrictEqual(links.map(({ id, path: p, alt }) => ({ id, path: p, alt })), wantLinks),
-    JSON.stringify(links)
-  );
+  const links = cardPhotoLinks(start);
+  if (ownerData) {
+    check(`${label}: фото карточек услуг — связи владельца (файлы, порядок, подписи service_media.alt) открытие не меняет`, links.length > 0 && isDeepStrictEqual(links, linksBefore), JSON.stringify(links));
+  } else {
+    const wantLinks = CARDS.filter((c) => c.serviceId && c.image)
+      .map((c) => ({ id: c.serviceId!, path: c.image!.src, alt: c.image!.alt }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    check(
+      `${label}: фото карточек услуг — связь с подписью карточки (service_media.alt)`,
+      isDeepStrictEqual(links.map(({ id, path: p, alt }) => ({ id, path: p, alt })), wantLinks),
+      JSON.stringify(links)
+    );
+  }
   const settled = fingerprint(start);
   const again = init(start);
   check(`${label}: повторное открытие ничего не пишет`, again.code === 0 && fingerprint(start) === settled && !again.out.includes("[showcase]"));

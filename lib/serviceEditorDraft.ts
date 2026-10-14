@@ -501,7 +501,12 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
   if (problems.detailDescription) push({ id: "detailDescription", tab: "site", text: `Текст карточки: ${problems.detailDescription.charAt(0).toLowerCase()}${problems.detailDescription.slice(1)}`, anchor: "field-detailDescription" });
   if (problems.image) push({ id: "image", tab: "site", text: problems.image, anchor: "field-photos" });
   if (problems.popupDescription) {
-    push({ id: "popupDescription", tab: "site", text: "Подробности включены, но текст не заполнен", anchor: "field-popupDescription", reveal: { details: true } });
+    // У «Расширенной» поля подробностей на экране нет: блокер ведёт к кнопке «Выключить подробности» (ExpandedPanel)
+    if (next.representation === "expanded") {
+      push({ id: "popupDescription", tab: "site", text: "Подробности включены, но текста нет — расширенной они не нужны, выключите их", anchor: "field-popup-off" });
+    } else {
+      push({ id: "popupDescription", tab: "site", text: "Подробности включены, но текст не заполнен", anchor: "field-popupDescription", reveal: { details: true } });
+    }
   }
   for (const [key, text] of Object.entries(factProblems) as [ServiceFactKey, string][]) {
     push({ id: `fact-${key}`, tab: "site", text: `Факт «${serviceFactType(key).label}»: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, anchor: `service-fact-${key}`, reveal: { details: true } });

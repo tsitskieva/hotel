@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
@@ -76,24 +76,204 @@ function NavIcon({ name }: { name: IconName }) {
 
 const itemBase = "flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition whitespace-nowrap";
 
+/**
+ * Раздел с подпунктами. Название — ссылка (прежний переход), рядом отдельная стрелка. Два режима, одна разметка:
+ * - с `md` (боковая панель) — прежнее поведение: подпункты вложенным списком, вне раздела свёрнуты, на адресах раздела
+ *   раскрываются сами, дальше владелец сворачивает и разворачивает вручную, новый заход в раздел раскрывает снова;
+ * - до `md` (горизонтальная полоса) — подпункты в поток полосы не вставляются: стрелка открывает компактное меню поверх
+ *   страницы (`fixed`, по месту кнопки, в пределах окна — полоса с `overflow-x-auto` его не обрезает). Само оно не
+ *   раскрывается, адрес раздела его не открывает; закрывают выбор пункта, нажатие вне меню, прокрутка и поворот экрана,
+ *   Escape (фокус возвращается на стрелку) и уход фокуса. Текущий подпункт отмечен внутри открытого меню.
+ * Стрелок две (по одной на режим, лишняя скрыта классом и из дерева доступности): у каждой свои `aria-expanded` и
+ * `aria-controls`, разметка на сервере верна для обоих режимов без определения ширины экрана.
+ */
+function NavGroup({
+  item,
+  subitems,
+  pathname,
+  active,
+  activeClass,
+  activeRef,
+}: {
+  item: NavItem;
+  subitems: SubItem[];
+  pathname: string;
+  active: boolean;
+  activeClass: string;
+  activeRef: RefObject<HTMLLIElement | null>;
+}) {
+  const inSection = pathname.startsWith(item.href);
+  // Боковая панель: вне раздела свёрнуто, на его адресах раскрывается само
+  const [desktopOpen, setDesktopOpen] = useState(inSection);
+  // Полоса: только по нажатию на стрелку
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [place, setPlace] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (seenPath !== pathname) {
+    setSeenPath(pathname);
+    if (inSection) setDesktopOpen(true);
+    setMenuOpen(false);
+  }
+  const desktopId = useId();
+  const menuId = useId();
+  const root = useRef<HTMLLIElement | null>(null);
+  const desktopToggle = useRef<HTMLButtonElement>(null);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLUListElement>(null);
+
+  function closeMenu(refocus: boolean) {
+    setMenuOpen(false);
+    if (refocus) requestAnimationFrame(() => menuToggle.current?.focus());
+  }
+
+  function toggleMenu() {
+    if (menuOpen) return closeMenu(false);
+    const rect = menuToggle.current?.getBoundingClientRect();
+    if (!rect) return;
+    // Меню не шире окна и целиком в нём: правый край — у стрелки, но не левее и не правее полей в 8 px
+    const width = Math.min(256, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    setPlace({ top: rect.bottom + 4, left, width });
+    setMenuOpen(true);
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    // Прокрутка полосы или страницы и поворот экрана сдвигают кнопку, а меню зафиксировано в окне — закрываем. Прокрутка
+    // самого меню (длинный список на низком экране) его не закрывает
+    const away = (event: Event) => {
+      if (event.type === "scroll" && panel.current?.contains(event.target as Node)) return;
+      setMenuOpen(false);
+    };
+    // Фокус пришёл в другое место (Tab за последний пункт) — меню закрывается. Слушаем приход фокуса, а не уход: на iOS и в
+    // Safari нажатие на ссылку или кнопку фокус не получает, «уход» без нового места закрыл бы меню до самого нажатия
+    const focusElsewhere = (event: FocusEvent) => {
+      if (!root.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", focusElsewhere);
+    window.addEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", focusElsewhere);
+      window.removeEventListener("scroll", away, true);
+      window.removeEventListener("resize", away);
+    };
+  }, [menuOpen]);
+
+  const arrow = (open: boolean) => (
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} className={`w-4 h-4 transition ${open ? "rotate-180" : ""}`}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5.5 8l4.5 4.5L14.5 8" />
+    </svg>
+  );
+  const toggleClass = "mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/5";
+
+  return (
+    <li
+      ref={(element) => {
+        root.current = element;
+        if (active) activeRef.current = element;
+      }}
+      className="shrink-0 md:shrink"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        if (menuOpen) {
+          event.preventDefault();
+          closeMenu(true);
+        } else if (desktopOpen && desktopToggle.current && desktopToggle.current.offsetParent !== null) {
+          // Боковая панель: Esc в подменю сворачивает его и возвращает фокус на стрелку
+          setDesktopOpen(false);
+          desktopToggle.current.focus();
+        }
+      }}
+    >
+      <div className={`flex items-center rounded-xl ${activeClass}`}>
+        <Link href={item.href} aria-current={active ? "true" : undefined} className={`${itemBase} flex-1 min-w-0`}>
+          <NavIcon name={item.icon} />
+          {item.label}
+        </Link>
+        <button
+          ref={desktopToggle}
+          type="button"
+          onClick={() => setDesktopOpen((open) => !open)}
+          aria-expanded={desktopOpen}
+          aria-controls={desktopId}
+          aria-label={`${desktopOpen ? "Свернуть" : "Развернуть"} подменю «${item.label}»`}
+          className={`${toggleClass} max-md:hidden`}
+        >
+          {arrow(desktopOpen)}
+        </button>
+        <button
+          ref={menuToggle}
+          type="button"
+          onClick={toggleMenu}
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
+          aria-label={`${menuOpen ? "Закрыть" : "Открыть"} меню раздела «${item.label}»`}
+          className={`${toggleClass} md:hidden`}
+        >
+          {arrow(menuOpen)}
+        </button>
+      </div>
+      {/* Боковая панель: вложенный список (до md скрыт всегда — в полосу подпункты не вставляются) */}
+      <ul id={desktopId} hidden={!desktopOpen} className="mt-1 ml-4 flex flex-col gap-0.5 border-l border-black/10 pl-2 max-md:hidden">
+        {subitems.map((child) => {
+          const childActive = inSection && child.match(pathname);
+          return (
+            <li key={child.href}>
+              <Link
+                href={child.href}
+                aria-current={childActive ? "page" : undefined}
+                className={`${itemBase} py-1.5 ${childActive ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60"}`}
+              >
+                <NavIcon name={child.icon} />
+                {child.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {/* Полоса: компактное меню поверх страницы; в разметке на сервере его нет — открывается только по нажатию */}
+      {menuOpen && place && (
+        <ul
+          id={menuId}
+          ref={panel}
+          aria-label={`Разделы «${item.label}»`}
+          style={{ top: place.top, left: place.left, width: place.width, maxHeight: `calc(100vh - ${place.top + 8}px)` }}
+          className="fixed z-50 flex flex-col gap-0.5 overflow-y-auto rounded-xl border border-black/10 bg-card p-1 shadow-lg md:hidden"
+        >
+          {subitems.map((child) => {
+            const childActive = inSection && child.match(pathname);
+            return (
+              <li key={child.href}>
+                <Link
+                  href={child.href}
+                  aria-current={childActive ? "page" : undefined}
+                  onClick={() => closeMenu(true)}
+                  className={`${itemBase} py-2 ${childActive ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60"}`}
+                >
+                  <NavIcon name={child.icon} />
+                  {child.label}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 export function AdminNav() {
   const pathname = usePathname();
   const router = useRouter();
   const activeItem = useRef<HTMLLIElement>(null);
   const { data } = useAdminLive();
   const newRequests = data?.newRequests ?? 0;
-
-  // Подменю «Услуг»: вне раздела свёрнуто, на его адресах раскрывается само. Дальше владелец может
-  // свернуть и развернуть вручную; новый заход в раздел снова раскрывает
-  const inServices = pathname.startsWith(SERVICES_BASE);
-  const [servicesOpen, setServicesOpen] = useState(inServices);
-  const [seenPath, setSeenPath] = useState(pathname);
-  if (seenPath !== pathname) {
-    setSeenPath(pathname);
-    if (inServices) setServicesOpen(true);
-  }
-  const submenuId = useId();
-  const toggleRef = useRef<HTMLButtonElement>(null);
 
   // На телефоне меню прокручивается вбок: подтягиваем активный раздел в видимую часть,
   // иначе непонятно, в каком разделе находишься
@@ -121,57 +301,7 @@ export function AdminNav() {
           const activeClass = active ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60";
 
           if (item.children) {
-            return (
-              <li
-                key={item.href}
-                ref={active ? activeItem : undefined}
-                className="shrink-0 md:shrink"
-                onKeyDown={(event) => {
-                  // Esc в подменю сворачивает его и возвращает фокус на стрелку
-                  if (event.key === "Escape" && servicesOpen) {
-                    setServicesOpen(false);
-                    toggleRef.current?.focus();
-                  }
-                }}
-              >
-                <div className={`flex items-center rounded-xl ${activeClass}`}>
-                  <Link href={item.href} aria-current={active ? "true" : undefined} className={`${itemBase} flex-1 min-w-0`}>
-                    <NavIcon name={item.icon} />
-                    {item.label}
-                  </Link>
-                  <button
-                    ref={toggleRef}
-                    type="button"
-                    onClick={() => setServicesOpen((open) => !open)}
-                    aria-expanded={servicesOpen}
-                    aria-controls={submenuId}
-                    aria-label={`${servicesOpen ? "Свернуть" : "Развернуть"} подменю «${item.label}»`}
-                    className="mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/5"
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} className={`w-4 h-4 transition ${servicesOpen ? "rotate-180" : ""}`}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5.5 8l4.5 4.5L14.5 8" />
-                    </svg>
-                  </button>
-                </div>
-                <ul id={submenuId} hidden={!servicesOpen} className="mt-1 ml-4 flex flex-col gap-0.5 border-l border-black/10 pl-2">
-                  {item.children.map((child) => {
-                    const childActive = inServices && child.match(pathname);
-                    return (
-                      <li key={child.href}>
-                        <Link
-                          href={child.href}
-                          aria-current={childActive ? "page" : undefined}
-                          className={`${itemBase} py-1.5 ${childActive ? "bg-accent-soft text-accent font-medium" : "hover:bg-accent-soft/60"}`}
-                        >
-                          <NavIcon name={child.icon} />
-                          {child.label}
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            );
+            return <NavGroup key={item.href} item={item} subitems={item.children} pathname={pathname} active={active} activeClass={activeClass} activeRef={activeItem} />;
           }
 
           return (

@@ -891,6 +891,12 @@ async function main(): Promise<void> {
       const submenuHidden = (html: string) => /<ul id="[^"]*" hidden=""[^>]*border-l/.test(html);
       check("вне «Услуг» подменю свёрнуто (aria-expanded=false, список скрыт)", ["dashboard", "bookings", "rooms", "amenities"].every((k) => expandedState(pages[k as keyof typeof pages].body) === "false" && submenuHidden(pages[k as keyof typeof pages].body)));
       check("на экранах «Услуг» подменю раскрыто само", ["all", "site", "booking", "editor"].every((k) => expandedState(pages[k as keyof typeof pages].body) === "true" && !submenuHidden(pages[k as keyof typeof pages].body)));
+      // Узкий экран (до md): отдельная стрелка и меню поверх страницы; боковая панель (с md) — прежнее поведение, проверенное выше
+      const mobileState = (html: string) => (html.match(/aria-expanded="(true|false)"(?: aria-controls="[^"]*")? aria-label="[^"]*меню раздела «Услуги»"/) ?? [])[1];
+      const everyPage = Object.keys(pages) as (keyof typeof pages)[];
+      check("узкий экран: у «Услуг» своя стрелка меню, и на любом адресе (в том числе внутри раздела) оно закрыто — само не раскрывается", ["dashboard", "bookings", "rooms", "amenities", "all", "site", "booking", "editor"].every((k) => mobileState(pages[k as keyof typeof pages].body) === "false"), everyPage.map((k) => `${String(k)}:${mobileState(pages[k].body)}`).join(" "));
+      check("узкий экран: подпункты в полосу не вставляются — вложенный список скрыт до md, меню поверх страницы в разметке сервера нет", ["dashboard", "all", "editor"].every((k) => /<ul id="[^"]*"[^>]*max-md:hidden/.test(pages[k as keyof typeof pages].body) && !/class="fixed z-50[^"]*md:hidden/.test(pages[k as keyof typeof pages].body)));
+      check("каждая из двух стрелок скрыта в чужом режиме (боковая — до md, полосная — с md): лишняя не в дереве доступности", /aria-label="[^"]*подменю «Услуги»"[^>]*max-md:hidden/.test(pages.dashboard.body) && /aria-label="[^"]*меню раздела «Услуги»"[^>]*md:hidden/.test(pages.dashboard.body));
       check("есть отдельная стрелка с aria-controls и подписью, название — ссылка на «Все услуги»", /aria-label="Развернуть подменю «Услуги»"/.test(pages.dashboard.body) && /<a [^>]*href="\/admin\/services"[^>]*>[\s\S]{0,900}?Услуги<\/a>/.test(pages.dashboard.body));
       const navActive = (name: keyof typeof pages) => activeLinks(pages[name].body);
       const parentCurrent = (html: string) => /<a [^>]*aria-current="true"[^>]*>[\s\S]{0,900}?Услуги<\/a>/.test(html);
