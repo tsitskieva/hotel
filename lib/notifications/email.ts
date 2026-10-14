@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 import nodemailer from "nodemailer";
 import { siteConfig } from "@/config/site.config";
+import { getHotelContacts } from "@/lib/hotelContacts";
 
 /**
  * Единственное место в проекте, которое разговаривает с почтовым сервером.
@@ -176,8 +177,9 @@ async function writePreview(message: MailMessage, from: string, replyTo: string)
 export async function sendMail(message: MailMessage): Promise<MailOutcome> {
   const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
   const from = { name: siteConfig.business.name, address: senderAddress() ?? "" };
-  // Гость отвечает на письмо — ответ должен прийти в отель, а не на служебный ящик отправки
-  const replyTo = siteConfig.contact.email;
+  // Гость отвечает на письмо — ответ должен прийти в отель (почта из контактов отеля), а не на
+  // служебный ящик отправки
+  const replyTo = getHotelContacts().email;
 
   if (process.env.MAIL_PREVIEW_DIR?.trim()) {
     // Отправителя в режиме просмотра показываем как есть, включая незаполненный адрес:

@@ -2,11 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { SupportIcon } from "@/components/rooms-catalog/CatalogIcons";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
-import type { ContactChannel, HelpBlock } from "@/types";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
+import { telHref, telegramHandle, telegramHref, whatsappHref } from "@/lib/hotelContactLinks";
+import type { ContactChannel, HelpBlock, HotelContacts } from "@/types";
 
 interface ResolvedChannel {
   key: string;
@@ -16,34 +17,34 @@ interface ResolvedChannel {
   external: boolean;
 }
 
-const digits = (value: string) => value.replace(/[^+\d]/g, "");
-
-/** Значения каналов берутся из siteConfig.contact; канал без значения пропускается. */
-function resolveChannel(channel: ContactChannel, index: number): ResolvedChannel | null {
-  const { contact } = siteConfig;
+/** Значения каналов — контакты отеля из базы; канал без значения пропускается. */
+function resolveChannel(contacts: HotelContacts, channel: ContactChannel, index: number): ResolvedChannel | null {
   switch (channel.type) {
     case "phone":
-      return contact.phone
-        ? { key: "phone", label: "Телефон", value: contact.phone, href: `tel:${digits(contact.phone)}`, external: false }
+      return contacts.phone
+        ? { key: "phone", label: "Телефон", value: contacts.phone, href: telHref(contacts.phone), external: false }
         : null;
-    case "telegram": {
-      if (!contact.telegram) return null;
-      const href = contact.telegram.startsWith("http")
-        ? contact.telegram
-        : `https://t.me/${contact.telegram.replace(/^@/, "")}`;
-      return { key: "telegram", label: "Telegram", value: contact.telegram, href, external: true };
-    }
+    case "telegram":
+      return contacts.telegram
+        ? {
+            key: "telegram",
+            label: "Telegram",
+            value: telegramHandle(contacts.telegram),
+            href: telegramHref(contacts.telegram),
+            external: true,
+          }
+        : null;
     case "email":
-      return contact.email
-        ? { key: "email", label: "Email", value: contact.email, href: `mailto:${contact.email}`, external: false }
+      return contacts.email
+        ? { key: "email", label: "Email", value: contacts.email, href: `mailto:${contacts.email}`, external: false }
         : null;
     case "whatsapp":
-      return contact.whatsapp
+      return contacts.whatsapp
         ? {
             key: "whatsapp",
             label: "WhatsApp",
-            value: contact.whatsapp,
-            href: `https://wa.me/${digits(contact.whatsapp).replace("+", "")}`,
+            value: contacts.whatsapp,
+            href: whatsappHref(contacts.whatsapp),
             external: true,
           }
         : null;
@@ -144,16 +145,19 @@ function ContactsDisclosure({ label, channels }: { label: string; channels: Reso
 export function ContactCta({ block }: { block: HelpBlock }) {
   const { heading, description, buttonLabel, action } = block;
 
+  const contacts = useHotelContacts();
   const channels =
     action.type === "contacts"
-      ? action.channels.map(resolveChannel).filter((c): c is ResolvedChannel => c !== null)
+      ? action.channels
+          .map((channel, index) => resolveChannel(contacts, channel, index))
+          .filter((c): c is ResolvedChannel => c !== null)
       : [];
-  const phone = siteConfig.contact.phone;
+  const { phone } = contacts;
 
   let control: React.ReactNode = null;
   if (action.type === "call" && phone) {
     control = (
-      <Button href={`tel:${digits(phone)}`} variant="outline" className="shrink-0 self-start md:self-auto">
+      <Button href={telHref(phone)} variant="outline" className="shrink-0 self-start md:self-auto">
         {buttonLabel}
       </Button>
     );

@@ -49,6 +49,9 @@
     "check:booking-draft": "tsx scripts/booking-draft-check.ts",
     "check:room-card": "tsx scripts/room-card-check.ts",
     "check:catalog-filters": "tsx scripts/catalog-filters-check.ts",
+    "check:contacts": "tsx scripts/contacts-check.ts",
+    "check:contacts-admin": "tsx scripts/contacts-admin-check.ts",
+    "check:sections": "tsx scripts/sections-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",
@@ -61,6 +64,7 @@
   "dependencies": {
     "better-sqlite3": "^13.0.2",
     "date-fns": "^4.4.0",
+    "leaflet": "^1.9.4",
     "libphonenumber-js": "^1.13.14",
     "motion": "^12.43.0",
     "next": "16.2.12",
@@ -74,6 +78,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^7.6.13",
+    "@types/leaflet": "^1.9.22",
     "@types/node": "^20",
     "@types/nodemailer": "^8.0.1",
     "@types/react": "^19",

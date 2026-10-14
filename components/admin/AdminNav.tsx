@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
-type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "list" | "page" | "form";
+type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form";
 
 interface SubItem {
   label: string;
@@ -49,6 +49,8 @@ const NAV_ITEMS: NavItem[] = [
     ],
   },
   { label: "Гости", href: "/admin/guests", icon: "guests" },
+  // Телефон, почта, мессенджеры и адрес отеля — для всего сайта
+  { label: "Контакты и расположение", href: "/admin/contacts", icon: "contacts" },
 ];
 
 const ICON_PATHS: Record<IconName, string[]> = {
@@ -58,6 +60,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   rooms: ["M3.5 15.5V5.5", "M3.5 12.5h13v3", "M16.5 12.5v-2a2 2 0 0 0-2-2h-5v4", "M6.4 9.2a1.1 1.1 0 1 0 0-.01"],
   services: ["M3.5 15h13", "M5 15a5 5 0 0 1 10 0", "M10 6.5V10", "M8.5 6.5h3"],
   guests: ["M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M4 16.5c0-3 2.7-5 6-5s6 2 6 5"],
+  contacts: ["M10 16.5s-5-4.4-5-8.5a5 5 0 0 1 10 0c0 4.1-5 8.5-5 8.5z", "M10 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z"],
   list: ["M7.5 5.5h9", "M7.5 10h9", "M7.5 14.5h9", "M4 5.5h.01", "M4 10h.01", "M4 14.5h.01"],
   page: ["M4 4.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z", "M4 8h12", "M7 11h6", "M7 13.5h4"],
   form: ["M6 3.5h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z", "M7.5 8.2l1.3 1.3 2.4-2.6", "M7.5 13h5"],

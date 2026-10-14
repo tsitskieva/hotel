@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/Button";
  * - 3–6 кадров — мозаика, раскладку считает aboutMosaic.ts;
  * - 1–2 кадра — мозаики нет, остаётся текст и один крупный кадр;
  * - кадров нет вовсе — секция не рендерится, соседние смыкаются без пустого места;
- * - строка фактов под кнопкой не обязательна: нет данных — нет блока и следов от него.
+ * - строка фактов между текстом и кнопкой не обязательна: нет данных — нет блока и следов
+ *   от него, кнопка встаёт сразу за абзацами.
  *
  * Просмотр фото крупно ведёт общий RoomLightbox — тот же, что на странице номера. Второго
  * такого компонента в проекте нет и заводить его не нужно.
@@ -113,10 +114,46 @@ export function About() {
             ))}
           </motion.div>
 
+          {facts.length > 0 && (
+            <motion.ul
+              /* Факты — продолжение описания, поэтому стоят сразу за абзацами, с тем же
+                 отступом, что был у кнопки, а кнопка идёт последней. Так на одной колонке
+                 (< lg) за кнопкой сразу начинается мозаика: прежде между ними висела строка
+                 фактов, и кнопку от фото отделяли 150–230px.
+
+                 Пункты идут по ширине содержимого и НЕ делят колонку поровну: равные доли
+                 разносили три коротких факта по всей ширине, и они читались как три отдельных
+                 блока. Свободное место справа — это нормально. Перенос по строкам сам
+                 отрабатывает и на мобильном, и на четырёх пунктах: пустых ячеек тут нет
+                 в принципе, выстраивать раскладку по количеству нечего. */
+              className="mt-8 flex flex-wrap gap-x-10 gap-y-6"
+              variants={fadeUpVariants}
+              custom={0.15}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.5 }}
+            >
+              {facts.map((fact) => (
+                <li key={`${fact.value}-${fact.label}`} className="min-w-0 max-w-[11rem]">
+                  {/* Цифра набрана заголовочным шрифтом, но без акцентного цвета и подложки:
+                      главный акцент колонки — кнопка, факты её не перебивают.
+                      break-words — только для слова шире пункта: иначе оно наезжало на соседа,
+                      а на 320px давало горизонтальную прокрутку страницы. */}
+                  <p className="font-heading text-2xl leading-tight break-words">{fact.value}</p>
+                  <p className="mt-2 text-sm leading-snug text-foreground/70 text-pretty break-words">
+                    {fact.label}
+                  </p>
+                </li>
+              ))}
+            </motion.ul>
+          )}
+
           <motion.div
-            className="mt-8"
+            /* После фактов отступ чуть больше, чем после абзацев: кнопка не читается
+               ещё одним пунктом строки. Фактов нет — тот же отступ, что у них самих. */
+            className={facts.length > 0 ? "mt-10" : "mt-8"}
             variants={fadeUpVariants}
-            custom={0.15}
+            custom={0.2}
             initial="hidden"
             whileInView="show"
             viewport={{ once: true, amount: 0.5 }}
@@ -129,34 +166,6 @@ export function About() {
               </span>
             </Button>
           </motion.div>
-
-          {facts.length > 0 && (
-            <motion.ul
-              /* Отступ сверху заметно больше внутренних: строка фактов читается отдельно от
-                 кнопки, а не как её продолжение.
-
-                 Пункты идут по ширине содержимого и НЕ делят колонку поровну: равные доли
-                 разносили три коротких факта по всей ширине, и они читались как три отдельных
-                 блока. Свободное место справа — это нормально. Перенос по строкам сам
-                 отрабатывает и на мобильном, и на четырёх пунктах: пустых ячеек тут нет
-                 в принципе, выстраивать раскладку по количеству нечего. */
-              className="mt-12 flex flex-wrap gap-x-10 gap-y-6"
-              variants={fadeUpVariants}
-              custom={0.2}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, amount: 0.5 }}
-            >
-              {facts.map((fact) => (
-                <li key={`${fact.value}-${fact.label}`} className="min-w-0 max-w-[11rem]">
-                  {/* Цифра набрана заголовочным шрифтом, но без акцентного цвета и подложки:
-                      главный акцент колонки — кнопка, факты её не перебивают. */}
-                  <p className="font-heading text-2xl leading-tight">{fact.value}</p>
-                  <p className="mt-2 text-sm leading-snug text-foreground/70 text-pretty">{fact.label}</p>
-                </li>
-              ))}
-            </motion.ul>
-          )}
         </div>
 
         <div className="lg:col-span-11 lg:self-center">
@@ -205,7 +214,7 @@ export function About() {
 
           {about.caption && (
             <motion.p
-              className="mt-3 flex items-center justify-end gap-4 text-xs uppercase tracking-wide text-foreground/70"
+              className="mt-6 flex items-center justify-end gap-4 text-xs uppercase tracking-wide text-foreground/70"
               variants={fadeUpVariants}
               custom={0.2}
               initial="hidden"

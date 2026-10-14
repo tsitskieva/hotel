@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { guestsGenitiveLabel } from "@/components/booking/formatting";
-import { hotelContact } from "@/components/booking/HotelContactText";
+import { useHotelContact } from "@/components/booking/HotelContactText";
 
 /**
  * Гостей больше, чем помещается в любой номер. Не тупик: гость видит, сколько помещается в
@@ -31,7 +31,7 @@ export function GroupStayNotice({
   action?: ReactNode;
 }) {
   const texts = siteConfig.booking.unavailable.group;
-  const contact = hotelContact();
+  const contact = useHotelContact();
   const lead = contact?.kind === "email" ? texts.byEmail : texts.byPhone;
 
   const contactAction = contact ? (

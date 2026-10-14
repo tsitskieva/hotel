@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { formatDateRange, guestsGenitiveLabel } from "@/components/booking/formatting";
-import { hotelContact } from "@/components/booking/HotelContactText";
+import { useHotelContact } from "@/components/booking/HotelContactText";
 
 /**
  * Общие сообщения над списком категорий — одни на главной и в каталоге, чтобы одна и та же
@@ -28,7 +28,7 @@ export function AllBusyNotice({
   children?: ReactNode;
 }) {
   const texts = siteConfig.booking.unavailable.list;
-  const contact = hotelContact();
+  const contact = useHotelContact();
   return (
     <div className="rounded-2xl border border-black/10 bg-accent-soft/40 px-5 py-5 md:px-7 md:py-6" role="status">
       <p className="font-sans! text-lg md:text-xl font-semibold leading-snug">

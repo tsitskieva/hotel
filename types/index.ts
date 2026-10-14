@@ -400,8 +400,8 @@ export interface RoomsPageSection {
 
 /**
  * Канал связи в панели контактов. Набор и порядок задаёт отель; сами значения (номер, ник)
- * берутся из siteConfig.contact, чтобы телефон не дублировался по конфигу. Канал, для которого
- * в contact нет значения, не показывается. "link" — любой другой канал клиента (MAX, VK, форма).
+ * берутся из контактов отеля (HotelContacts), чтобы телефон не дублировался. Канал, для которого
+ * у отеля нет значения, не показывается. "link" — любой другой канал клиента (MAX, VK, форма).
  */
 export type ContactChannel =
   | { type: "phone" }
@@ -547,7 +547,7 @@ export interface FaqSection {
   /** Перенос на две строки делает вёрстка, а не \n в данных */
   heading: string;
   description: string;
-  /** Подпись ссылки на связь с отелем; сам канал берётся из contact.phone */
+  /** Подпись ссылки на связь с отелем; сам канал — телефон отеля (HotelContacts.phone) */
   contactLabel: string;
   items: FaqItem[];
 }
@@ -565,70 +565,68 @@ export interface FooterLink {
  * состояние, в том числе на вложенных адресах), `id` — секция главной (якорь, с других страниц
  * ведёт на главную к секции).
  */
-export interface HeaderNavItem {
+/** Разделы сайта — постоянные ключи; адрес и подпись — в siteConfig.sections */
+export type SiteSectionKey = "rooms" | "services" | "restaurant" | "thingsToDo" | "about" | "reviews" | "guests" | "contacts";
+
+/**
+ * Раздел сайта в конфигурации отеля (siteConfig.sections). Что раздел предусмотрен на этом сайте —
+ * решение студии при настройке, не владельца и не наличие страницы в коде: включённый раздел
+ * попадает в навигацию, даже если его страница ещё не сделана. Какие разделы видит гость —
+ * getAvailableSections() (lib/siteSections.ts): там к включённости добавляются условия по данным.
+ */
+export interface SiteSectionConfig {
+  key: SiteSectionKey;
+  /** Адрес страницы раздела */
+  path: string;
+  /** Название раздела в навигации */
   label: string;
-  path?: string;
-  id?: string;
+  /** Раздел предусмотрен на этом сайте */
+  enabled: boolean;
 }
 
 export interface HeaderSection {
-  /** Тот же список питает пункты в шапке и в мобильном меню: больше или меньше пунктов — просто правка данных */
-  navItems: HeaderNavItem[];
-  /** Заголовок блока контактов в мобильном меню (телефон, почта, адрес, соцсети — те же данные, что в подвале) */
+  /**
+   * Название группы «Отель ⌄» в шапке и мобильном меню. Сама группа — не страница: в ней разделы
+   * «Об отеле», «Отзывы», «Гостям» (состав — lib/siteNavigation.ts, HOTEL_GROUP)
+   */
+  hotelGroupLabel: string;
+  /** Заголовок блока контактов в мобильном меню (Telegram, WhatsApp, телефон) */
   menuContactsHeading: string;
 }
 
+/** Ссылка на соцсеть в исходных значениях контактов (HotelContactsSeed.footerSocials) */
 export interface FooterSocialLink {
-  /** Совпадает с ключом в socialIcons; неизвестная сеть отрисуется текстом */
+  /** Telegram, WhatsApp или VK — другие сети перенос в базу не принимает */
   label: string;
   href: string;
 }
 
 export interface FooterSection {
-  /** Короткое описание под логотипом — одна строка, не абзац */
-  description: string;
+  /** Заголовок навигации подвала */
   navHeading: string;
-  navLinks: FooterLink[];
-  contactsHeading: string;
-  socialsHeading: string;
-  socials: FooterSocialLink[];
-  /** Выключатель опциональной колонки подписки — сетка перестраивается сама */
-  newsletterEnabled: boolean;
-  newsletter: {
-    heading: string;
-    description: string;
-    placeholder: string;
-    successMessage: string;
-  };
   /**
-   * Группа «Документы»: состав и подписи — данные отеля (раздел 12 файла состояния).
-   * Ссылка без адреса и без доступной заглушки не выводится; нет ни одной ссылки — нет и группы.
-   * Пункт, ведущий на LEGAL_DETAILS_PATH, выводится только при заполненном разделе `legal`.
+   * Ссылка на политику конфиденциальности в нижней строке. Пустой href — документа ещё нет:
+   * ссылка ведёт на заглушку (demoStubs) или не выводится вовсе (lib/links.ts, resolveLinkHref)
    */
-  documents: {
-    heading: string;
-    links: FooterLink[];
-  };
+  privacyLink: FooterLink;
   /** Строка студии в самом низу подвала — см. FooterStudio */
   studio: FooterStudio;
 }
 
 /**
- * Строка «сделано студией». Ссылка и тексты — данные; какой из двух текстов показан, решает
- * рубильник demoStubs.enabled: демо приглашает отель заказать такой же, сайт клиента
- * называет студию автором.
+ * Строка «Сделано с ❤️ в NorthScript →» внизу подвала. Адрес студии — данные проекта (студия),
+ * владелец отеля его не меняет.
  */
 export interface FooterStudio {
-  /** false — строки нет вовсе, независимо от демо-режима */
+  /** false — строки нет вовсе */
   enabled: boolean;
-  /** Название студии — текст ссылки, обычным шрифтом рядом со знаком */
+  /** Название студии — конец фразы ссылки */
   name: string;
   href: string;
-  /** Демо: «{demoLead} [знак] {name} — {demoCta} →»; тире и стрелку ставит вёрстка, в текст их не кладут */
-  demoLead: string;
-  demoCta: string;
-  /** Сайт клиента: «{clientLead} [знак] {name}» */
-  clientLead: string;
+  /** Видимое начало фразы, со знаком: «Сделано с ❤️ в» */
+  lead: string;
+  /** То же начало для скринридера, без эмодзи: «Сделано с любовью в» */
+  leadSpoken: string;
 }
 
 export type LocationDistanceIcon = "walk" | "briefcase" | "train" | "plane";
@@ -662,7 +660,7 @@ export interface NearbyPlace {
  * адаптации под клиента поправят одно, забудут другое, и на сайте окажутся два разных адреса.
  */
 export interface PostalAddress {
-  /** Индекс; на демо — нули по формату, как телефон */
+  /** Индекс */
   postalCode: string;
   /** Населённый пункт в том виде, в каком он идёт в адресе: «г. Ставрополь» */
   city: string;
@@ -673,14 +671,62 @@ export interface PostalAddress {
 }
 
 /**
+ * Контакты и расположение отеля — то, что видит сайт. Источник один: строка таблицы
+ * hotel_contacts, читает её getHotelContacts() (lib/hotelContacts.ts). Клиентские компоненты
+ * получают этот же объект через HotelContactsProvider. Только публичные данные: всё, что здесь
+ * есть, уходит в браузер.
+ */
+export interface HotelContacts {
+  /** Основной телефон в виде lib/phone.ts: «+7 900 000 00 00» */
+  phone: string;
+  email: string;
+  /** Имя в Telegram без «@»; null — канала нет */
+  telegram: string | null;
+  /** Номер WhatsApp в E.164: «+79000000000»; null — канала нет */
+  whatsapp: string | null;
+  /** Страница ВКонтакте; null — канала нет */
+  vkUrl: string | null;
+  /** Адрес здания отеля (не юридический адрес — тот в legal.legalAddress). Пустая часть — "" */
+  address: PostalAddress;
+  /** Точка отеля, градусы WGS 84; null — точки нет, карты и ссылки на точку тоже */
+  coordinates: { lat: number; lng: number } | null;
+  /** Необязательная ссылка на карточку объекта в Яндекс Картах; без неё ссылка строится из точки */
+  yandexPlaceUrl: string | null;
+}
+
+/**
+ * Исходные контакты и расположение из конфига — в той форме, в какой они лежали в siteConfig до
+ * переноса в базу. Читает их только одноразовый перенос (lib/db/hotelContactsHandoff.ts); сайт —
+ * никогда, у него HotelContacts из базы.
+ */
+export interface HotelContactsSeed {
+  contact: {
+    phone: string;
+    /** «@имя» или ссылка t.me; должна совпадать с Telegram в footerSocials, если он там есть */
+    telegram: string;
+    email: string;
+    /** Номер WhatsApp; должен совпадать с WhatsApp в footerSocials, если он там есть */
+    whatsapp?: string;
+  };
+  /** Бывшие footer.socials: Telegram, WhatsApp, VK */
+  footerSocials: FooterSocialLink[];
+  location: {
+    address: PostalAddress;
+    coordinates: { lat: number; lng: number };
+    /** Ссылка на карточку здания в Яндекс Картах → HotelContacts.yandexPlaceUrl */
+    mapUrl: string;
+  };
+}
+
+/**
  * Сведения об исполнителе для страницы /legal/details и строки в подвале.
  *
  * Форма разбирает набор полей: у ИП нет КПП, а вместо ОГРН — ОГРНИП. Поэтому это размеченный
  * union, а не общий объект с необязательными полями: ОГРНИП у ООО не получится указать даже
  * по ошибке, и странице не нужно гадать, что показывать.
  *
- * Фактического адреса, телефона и почты здесь нет намеренно — они живут в location.address
- * и contact, страница берёт их оттуда.
+ * Фактического адреса, телефона и почты здесь нет намеренно — это контакты отеля (HotelContacts,
+ * таблица hotel_contacts), страница берёт их оттуда.
  */
 interface LegalDetailsBase {
   /** Форма сокращённо — для строки в подвале: «ООО», «ИП» */
@@ -771,23 +817,17 @@ export interface SiteConfig {
     eyebrow: string;
     heading: string;
     body: string;
-    address: PostalAddress;
     distances: LocationDistance[];
     routeButtonLabel: string;
-    mapUrl: string;
-    mapImage: string;
-    mapAlt: string;
+    /**
+     * Начальный масштаб карты блока — вид блока, его настраивает студия. Адрес, точка и ссылка на
+     * Яндекс Карты — данные отеля, они в базе (HotelContacts, getHotelContacts)
+     */
+    mapZoom: number;
     nearbyEyebrow: string;
     nearbyHeading: string;
     nearbyLinkLabel: string;
     nearbyPlaces: NearbyPlace[];
-  };
-  contact: {
-    phone: string;
-    telegram: string;
-    email: string;
-    /** Номер WhatsApp в любом формате; нет — канал "whatsapp" в панели контактов не показывается */
-    whatsapp?: string;
   };
   directBooking: DirectBookingSection;
   /** Тексты страницы каталога /rooms */
@@ -797,6 +837,11 @@ export interface SiteConfig {
   /** Страница услуг /services; нет ключа — страница показывает только крошки и футер */
   servicesPage?: ServicesPageSection;
   faq: FaqSection;
+  /**
+   * Разделы сайта: состав, порядок, адреса и подписи. Задаёт студия; навигация (шапка, меню,
+   * подвал) берёт доступные разделы из getAvailableSections(), а не отсюда напрямую
+   */
+  sections: SiteSectionConfig[];
   header: HeaderSection;
   footer: FooterSection;
   /**

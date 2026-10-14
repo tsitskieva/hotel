@@ -8,6 +8,7 @@ import {
 import { getRequestRows } from "@/lib/db/bookings";
 import { getServiceById } from "@/lib/db/services";
 import { guestRequestUrl } from "@/lib/guestLink";
+import { getHotelContacts } from "@/lib/hotelContacts";
 import { guestStatusView } from "@/lib/guestStatus";
 import { nightsBetween } from "@/lib/pricing";
 import { getRoomById } from "@/lib/rooms";
@@ -131,6 +132,8 @@ function renderHtml(parts: {
   rows: [string, string][];
   url: string;
   guestName: string;
+  hotelPhone: string;
+  hotelEmail: string;
 }): string {
   const rows = parts.rows
     .map(
@@ -166,7 +169,7 @@ function renderHtml(parts: {
     </div>
 
     <p style="margin:20px 0 0;font-size:13px;color:#6b6259">
-      ${escapeHtml(siteConfig.contact.phone)} · ${escapeHtml(siteConfig.contact.email)}<br>
+      ${escapeHtml(parts.hotelPhone)} · ${escapeHtml(parts.hotelEmail)}<br>
       Ответьте на это письмо, если у вас есть вопросы по поездке.
     </p>
   </div>
@@ -181,6 +184,8 @@ function renderText(parts: {
   rows: [string, string][];
   url: string;
   guestName: string;
+  hotelPhone: string;
+  hotelEmail: string;
 }): string {
   return [
     parts.heading,
@@ -196,7 +201,7 @@ function renderText(parts: {
     parts.url,
     "",
     `${siteConfig.business.name}`,
-    `${siteConfig.contact.phone} · ${siteConfig.contact.email}`,
+    `${parts.hotelPhone} · ${parts.hotelEmail}`,
     "Ответьте на это письмо, если у вас есть вопросы по поездке.",
   ].join("\n");
 }
@@ -210,6 +215,7 @@ export function buildGuestEmail(
   // выглядит ровно как раньше.
   const rooms = getRequestRows(booking.requestId);
   const view = guestStatusView(booking, new Date(), rooms.length);
+  const contacts = getHotelContacts();
   const parts = {
     heading: view.heading,
     body: view.body,
@@ -218,6 +224,9 @@ export function buildGuestEmail(
     rows: summaryRows(booking, rooms),
     url: guestRequestUrl(booking.guestToken, siteUrl),
     guestName: booking.guestName,
+    // Подпись письма — контакты отеля из базы
+    hotelPhone: contacts.phone,
+    hotelEmail: contacts.email,
   };
 
   return {

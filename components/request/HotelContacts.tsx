@@ -1,4 +1,5 @@
-import { siteConfig } from "@/config/site.config";
+import { telHref, telegramHandle, telegramHref } from "@/lib/hotelContactLinks";
+import { getHotelContacts } from "@/lib/hotelContacts";
 
 /**
  * Единственное действие страницы. Ссылки внешние — `rel="noreferrer"` ставится и здесь,
@@ -6,8 +7,7 @@ import { siteConfig } from "@/config/site.config";
  * записанное в одном месте, легко потерять при правке соседнего файла.
  */
 export function HotelContacts() {
-  const { contact, location } = siteConfig;
-  const telegram = contact.telegram?.replace(/^@/, "");
+  const { phone, email, telegram, address } = getHotelContacts();
 
   return (
     <dl className="text-sm flex flex-col gap-2">
@@ -15,10 +15,10 @@ export function HotelContacts() {
         <dt className="opacity-65">Телефон</dt>
         <dd className="text-right">
           <a
-            href={`tel:${contact.phone.replace(/[^+\d]/g, "")}`}
+            href={telHref(phone)}
             className="font-medium text-accent underline underline-offset-2"
           >
-            {contact.phone}
+            {phone}
           </a>
         </dd>
       </div>
@@ -27,25 +27,25 @@ export function HotelContacts() {
           <dt className="opacity-65">Telegram</dt>
           <dd className="text-right">
             <a
-              href={`https://t.me/${telegram}`}
+              href={telegramHref(telegram)}
               target="_blank"
               rel="noreferrer"
               className="font-medium text-accent underline underline-offset-2"
             >
-              {contact.telegram}
+              {telegramHandle(telegram)}
             </a>
           </dd>
         </div>
       )}
-      {contact.email && (
+      {email && (
         <div className="flex justify-between gap-4">
           <dt className="opacity-65">Почта</dt>
           <dd className="text-right">
             <a
-              href={`mailto:${contact.email}`}
+              href={`mailto:${email}`}
               className="font-medium text-accent underline underline-offset-2 break-all"
             >
-              {contact.email}
+              {email}
             </a>
           </dd>
         </div>
@@ -53,7 +53,7 @@ export function HotelContacts() {
       <div className="flex justify-between gap-4">
         <dt className="opacity-65">Адрес</dt>
         <dd className="text-right font-medium">
-          {location.address.street}, {location.address.city}
+          {address.street}, {address.city}
         </dd>
       </div>
     </dl>

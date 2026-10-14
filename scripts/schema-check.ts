@@ -143,9 +143,13 @@ const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE featur
 /** Строки media, которые создают переключения (этап 8, 9 и C7): фото блока, галереи категорий, карточек услуг и возможностей */
 const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media`;
 
-/** Метки переключений в legacy_handoff после инициализации */
+/**
+ * Метки переключений в legacy_handoff после инициализации. hotel_contacts — перенос контактов и
+ * расположения отеля в свою таблицу (lib/db/hotelContactsHandoff.ts); саму таблицу и её
+ * содержимое проверяет npm run check:contacts
+ */
 const HANDOFF_KEYS =
-  "room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
+  "hotel_contacts,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -413,6 +417,8 @@ function checkUpdate(before: string, updated: string): boolean {
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_public_model'") > 0,
     expandedSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_expanded_legacy'") > 0,
+    contactsSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'hotel_contacts'") > 0,
     // Без того, что у прежних услуг пишут переходы этапа 9 и шага C2
     serviceCore: tables(db).includes("services")
       ? keptServices(
@@ -487,6 +493,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.publicSwitched ? [] : [...SERVICE_MODEL_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Прежний тизер SPA (C8), если не перенесён: фото первого экрана, новая строка media и метка
         ...(was.expandedSwitched ? [] : [...EXPANDED_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
+        // Контакты отеля, если не перенесены: метка (таблица hotel_contacts в источнике тогда новая)
+        ...(was.contactsSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
       ]),
     ];
     let rows = 0;

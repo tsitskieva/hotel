@@ -4,6 +4,7 @@ import path from "node:path";
 import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
+import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
@@ -83,6 +84,9 @@ function prepareDatabase(database: Database.Database) {
   // площади. Второй ('room_card_layout') переносит старую кровать / планировку со стандартной
   // подписью в «Спальные места» / «Количество комнат». После категорий: читает их строки
   handoffRoomCardSpecs(database);
+  // Контакты и расположение отеля: один раз — из конфига в hotel_contacts, дальше конфиг не
+  // читается (lib/db/hotelContactsHandoff.ts). Ни от чего не зависит
+  handoffHotelContacts(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

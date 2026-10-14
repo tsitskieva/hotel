@@ -1,14 +1,16 @@
-import { siteConfig } from "@/config/site.config";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
+import { telHref } from "@/lib/hotelContactLinks";
 
 /**
  * Прямой контакт отеля: телефон, а если его нет в данных — почта. Один выбор на все сообщения
- * «позвоните нам», чтобы при адаптации под другой отель они не разошлись.
+ * «позвоните нам», чтобы при адаптации под другой отель они не разошлись. Хук: контакты отеля
+ * приходят с сервера через HotelContactsProvider.
  */
 export type HotelContact = { kind: "phone" | "email"; label: string; href: string };
 
-export function hotelContact(): HotelContact | null {
-  const { phone, email } = siteConfig.contact;
-  if (phone.trim()) return { kind: "phone", label: phone, href: `tel:${phone.replace(/[^+\d]/g, "")}` };
+export function useHotelContact(): HotelContact | null {
+  const { phone, email } = useHotelContacts();
+  if (phone.trim()) return { kind: "phone", label: phone, href: telHref(phone) };
   if (email.trim()) return { kind: "email", label: email, href: `mailto:${email}` };
   return null;
 }
@@ -20,13 +22,15 @@ export function hotelContact(): HotelContact | null {
  */
 export function HotelContactText({
   text,
-  contact = hotelContact(),
+  contact: contactOverride,
   linkClassName = "text-accent-deep font-medium underline underline-offset-2",
 }: {
   text: string;
   contact?: HotelContact | null;
   linkClassName?: string;
 }) {
+  const ownContact = useHotelContact();
+  const contact = contactOverride === undefined ? ownContact : contactOverride;
   const marker = text.includes("{phone}") ? "{phone}" : text.includes("{email}") ? "{email}" : null;
   if (!marker) return <>{text}</>;
 

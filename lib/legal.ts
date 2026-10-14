@@ -1,31 +1,15 @@
-import { siteConfig } from "@/config/site.config";
-import { resolveLinkHref } from "@/lib/links";
+import { getHotelContacts } from "@/lib/hotelContacts";
 import type { LegalDetails, PostalAddress } from "@/types";
 
-/** Адрес страницы реквизитов. Ссылка в подвале и сама страница берут его отсюда. */
+/** Адрес страницы реквизитов. Ссылка в подвале (строка «ООО · ИНН · ОГРН») и сама страница берут его отсюда. */
 export const LEGAL_DETAILS_PATH = "/legal/details";
-
-/**
- * Ссылки группы «Документы» подвала с готовыми адресами.
- *
- * Мёртвый пункт хуже отсутствующего, поэтому выпадают: ссылка без собственного адреса и без
- * доступной заглушки (рубильник demoStubs.enabled выключен) и «Реквизиты» при отсутствии
- * раздела `legal` — страница реквизитов без данных отдаёт 404. Пустой список — нет группы.
- */
-export function footerDocumentLinks(): { label: string; href: string }[] {
-  const { footer, legal } = siteConfig;
-  return footer.documents.links.flatMap((link) => {
-    const href = resolveLinkHref(link.href, link.stub);
-    if (!href || (href === LEGAL_DETAILS_PATH && !legal)) return [];
-    return [{ label: link.label, href }];
-  });
-}
 
 /**
  * Полный почтовый вид адреса здания: «000000, Город, ул. Центральная, 18».
  *
- * Собирается из того же location.address, который «Расположение» и контакты в подвале
- * показывают коротко. Пустые части выпадают — у отеля без индекса адрес не начнётся с запятой.
+ * Собирается из того же адреса отеля (HotelContacts.address), который «Расположение» и контакты
+ * в подвале показывают коротко. Пустые части выпадают — у отеля без индекса адрес не начнётся
+ * с запятой.
  */
 export function formatPostalAddress(address: PostalAddress): string {
   return [address.postalCode, address.city, address.street].map((part) => part.trim()).filter(Boolean).join(", ");
@@ -75,9 +59,10 @@ const digits = (value: string) => value.replace(/[^+\d]/g, "");
  * ничего не проверяет сама — она рисует то, что пришло.
  */
 export function legalGroups(legal: LegalDetails): LegalGroup[] {
-  const { contact, location } = siteConfig;
+  // Фактический адрес и связь — контакты отеля из базы; юридический адрес — из реквизитов (legal)
+  const contact = getHotelContacts();
   const state = primaryStateNumber(legal);
-  const postalAddress = formatPostalAddress(location.address);
+  const postalAddress = formatPostalAddress(contact.address);
 
   const groups: LegalGroup[] = [
     {

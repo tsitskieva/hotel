@@ -19,7 +19,8 @@ nodemailer. Автотестов нет. Next отличается от изве
 
 - `config/site.config.ts` — данные отеля: тексты, фото, тема (`theme` → `--accent`), расписание,
   часовой пояс. Не разбрасывай их по компонентам. Категории номеров (`rooms`) отсюда только
-  начальные: см. ниже.
+  начальные: см. ниже. Контакты и расположение отеля в рантайме отсюда **не** читаются
+  (`hotelContactsSeed` — только исходные значения переноса), см. ниже.
 - SQLite (`DATABASE_PATH`, локально `data/hotel.db`) — заявки, гости, история писем, администратор,
   услуги целиком и **ядро категорий номеров** (`room_categories`, задача 20, этапы 5–6): состав, оба
   порядка, тексты, вместимость, площадь, число номеров, цена, «в продаже», адрес (`slug`), жизненный
@@ -136,6 +137,28 @@ nodemailer. Автотестов нет. Next отличается от изве
   один раз при переключении (`room_baseline`), не текущий конфиг. Не пиши в `room_overrides` и снимок
   в обход `lib/db/rooms.ts` (а если чистишь руками — меняй строку и снимок вместе): иначе запись
   будет перенесена как правка старого кода. Таблица, зеркало и `legacy_handoff` удаляются на этапе 12.
+- **Контакты и расположение отеля — одна строка в базе** (`hotel_contacts`): телефон, почта,
+  Telegram (имя без «@»), WhatsApp (E.164), VK, адрес здания (не юридический — тот в `legal`),
+  координаты точки и необязательная ссылка на карточку в Яндекс Картах. Единственный источник для
+  шапки, подвала, «Расположения», страницы заявки, реквизитов и писем: сервер читает
+  `getHotelContacts()` (`lib/hotelContacts.ts`), клиентские компоненты — `useHotelContacts()`
+  (`HotelContactsProvider` в `app/(site)/layout.tsx` и корневой 404). Владелец правит всё в
+  `/admin/contacts` одной записью (`saveHotelContacts` → `lib/db/hotelContacts.ts`, сверка версии
+  `updated_at`, затем `revalidatePath("/", "layout")` — заранее собранные `/legal/details` и 404
+  обновляются без сборки); точку — на карте, без ввода координат. Адрес, точка и ссылка на карточку
+  независимы: ни одно не меняет другое. Ссылка «на карту» — карточка, иначе точка
+  (`hotelMapUrl`, `lib/hotelContactLinks.ts`). Правила полей — одни для переноса и админки
+  (`lib/hotelContactFields.ts`). Из конфига (`hotelContactsSeed`) строка переносится один раз —
+  `lib/db/hotelContactsHandoff.ts`, метка `hotel_contacts`; импорт `hotelContactsSeed` вне переноса и
+  его проверки запрещён правилом ESLint. Движок карты, ключ тайлов (`YANDEX_TILES_API_KEY`) и масштаб
+  (`location.mapZoom`) — настройки студии, не владельца; карта главной и выбор точки в админке —
+  общая основа `components/map/yandexLeaflet.ts`.
+- **Разделы сайта и их доступность** — `siteConfig.sections` (ключ, адрес, подпись, `enabled`;
+  задаёт студия) и `getAvailableSections()` (`lib/siteSections.ts`): `enabled` плюс условия по данным
+  (`SECTION_DATA_CONDITIONS`: «Отзывы» — только если отзывы есть; сюда же позже подключится «Чем
+  заняться»). Шапка, мобильное меню и подвал получают готовый список и своих условий не пишут;
+  раскладка (группа «Отель», колонки подвала) — `lib/siteNavigation.ts`. Наличие страницы в коде
+  доступность не определяет: включённый раздел без страницы ведёт на 404, пока её не сделают.
 - Схема: `lib/db/schema.sql` + `lib/db/migrate.ts`. База на сервере переживает релизы, поэтому любая
   правка схемы — миграция для существующей базы. На сервере миграции и переключение категорий идут
   уже на `next build`, пока работает старый релиз: правка схемы обязана быть безопасной для старого кода.
@@ -143,8 +166,10 @@ nodemailer. Автотестов нет. Next отличается от изве
   конфига и администратора из `ADMIN_EMAIL`/`ADMIN_PASSWORD`; сайт и `next build` делают то же сами
   на пустой базе. Всё, что `lib/db.ts` вызывает при инициализации (миграции, `lib/db/firstRun.ts`,
   `lib/db/roomCategoriesHandoff.ts`, `lib/db/roomAmenitiesHandoff.ts`, `lib/db/roomFeatureHandoff.ts`,
-  `lib/db/serviceShowcaseHandoff.ts` — в этом порядке: связям удобств и блоку нужны категории,
-  витрине — услуги), **не импортирует `@/lib/db`** ни прямо,
+  `lib/db/roomPhotosHandoff.ts`, `lib/db/serviceShowcaseHandoff.ts`, `lib/db/servicePublicHandoff.ts`,
+  `lib/db/serviceExpandedHandoff.ts`, `lib/db/roomCardSpecsHandoff.ts`,
+  `lib/db/hotelContactsHandoff.ts` — в этом порядке: связям удобств, блоку и фото нужны категории,
+  витрине — услуги, единой модели — витрина; контакты ни от чего не зависят), **не импортирует `@/lib/db`** ни прямо,
   ни через соседей:
   соединение передаётся параметром. Цикл импортов на пустой базе роняет все API до перезапуска и
   `next build` (задача 19).
@@ -260,9 +285,8 @@ Playfair Display и Manrope, кнопки только через `components/ui
   Своя папка сборки `tmp/first-run-check/next`, работает рядом с `npm run dev` и `check:race`.
   **Обязательна** при правке `lib/db.ts`, `lib/db/firstRun.ts`, `lib/db/roomCategoriesHandoff.ts`,
   `lib/db/roomAmenitiesHandoff.ts`, `lib/db/roomFeatureHandoff.ts`, `lib/db/serviceShowcaseHandoff.ts`,
-  `lib/db/serviceExpandedHandoff.ts`, `lib/db/migrate.ts`, `schema.sql`, `scripts/ensure-admin.ts` и
-  импортов модулей, которые они тянут;
-  перед выкладкой — с `--prod`.
+  `lib/db/serviceExpandedHandoff.ts`, `lib/db/hotelContactsHandoff.ts`, `lib/db/migrate.ts`, `schema.sql`,
+  `scripts/ensure-admin.ts` и импортов модулей, которые они тянут; перед выкладкой — с `--prod`.
 - `npm run check:rooms` — ядро категорий номеров (копии во временной папке ОС, рабочая база только
   читается): новая база и восемь запусков разом; база до переключения с правками
   старой админки показывает то же, что старый код; окно «сборка → перезапуск»; запись админки,
@@ -308,7 +332,8 @@ Playfair Display и Manrope, кнопки только через `components/ui
   вместе с `check:first-run`. Инициализация наполняет из хранилища только `room_categories`,
   `amenities` и `room_category_amenities` (переключения этапов 5 и 7), колонки `feature_*` и строки
   `media` фото блока (переключение этапа 8; прежние строки `media` не меняются), витрину услуг,
-  `service_media`, `hotel_amenities` и строки «Ключевых услуг» (переключение этапа 9) и `legacy_handoff`;
+  `service_media`, `hotel_amenities` и строки «Ключевых услуг» (переключение этапа 9), строку
+  `hotel_contacts` (перенос контактов; её содержимое проверяет `check:contacts`) и `legacy_handoff`;
   фото категорий (связи `room_category_media` и их строки `media`, переход C7, метка `room_photos`) тоже
   наполняет она; размещения главной — только явный перенос, и наполненные она не меняет. Источник, созданный кодом
   старше задачи 10 (например, `main`), даёт 2 провала (`table bookings`, `sqlite_sequence`): проверка
@@ -412,6 +437,20 @@ Playfair Display и Manrope, кнопки только через `components/ui
   `app/admin/(protected)/services/[id]/**`.
 - `npm run check:guest-page` и `npm run check:mail` — страница заявки во всех состояниях и все письма, на
   копии базы; запускай при правке страницы заявки и писем.
+- `npm run check:contacts` — контакты отеля на копиях: перенос из конфига (новая база, «как на
+  сервере», повтор, восемь разом, противоречия Telegram/WhatsApp, потерянная метка), сайт читает
+  базу, `hotelContactsSeed` импортирует только перенос, в браузер — только публичные поля.
+  **Обязательна** при правке `lib/hotelContacts.ts`, `lib/db/hotelContacts.ts`,
+  `lib/db/hotelContactsHandoff.ts`, `lib/hotelContactFields.ts`, `lib/hotelContactLinks.ts`,
+  `HotelContactsProvider` и `hotelContactsSeed`.
+- `npm run check:contacts-admin` — редактор `/admin/contacts` на собранном сайте (`next build` +
+  `next start` на копии, своя папка `tmp/contacts-admin-check/next`): вход, отказы по полям и
+  лишним ключам, сохранение адреса, каналов, точки и ссылки на карточку по отдельности, устаревшая
+  форма — 409, новые данные без сборки на заранее собранных страницах, письма. **Обязательна** при
+  правке редактора контактов, выбора точки, `/api/admin/hotel-contacts` и записи контактов.
+- `npm run check:sections` — доступность разделов и раскладка навигации (без базы): выключенный
+  раздел, отзывы есть/нет, пустая группа «Отель», колонки подвала, наличие страницы не влияет.
+  **Обязательна** при правке `lib/siteSections.ts`, `lib/siteNavigation.ts` и `siteConfig.sections`.
 
 ## Правила работы
 

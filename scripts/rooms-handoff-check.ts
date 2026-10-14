@@ -262,6 +262,9 @@ const ADDITIVE_TABLES = [
   "service_categories",
   // C7, M1: аренда резервной копии — пустая
   "media_lease",
+  // Контакты отеля: таблицу наполняет однократный перенос (lib/db/hotelContactsHandoff.ts), если
+  // база его ещё не прошла; у прошедшей таблица уже есть и в новые не попадает
+  "hotel_contacts",
 ];
 const ADDITIVE_COLUMNS: Record<string, string[]> = {
   services: [
@@ -841,12 +844,15 @@ function checkStage6(fresh: string, switched: string): void {
       const publicSwitchedBefore = handoff(working, "service_public_model") !== undefined;
       // Фото категорий (C7): однократный переход из конфига в связи галереи и новые строки media
       const photosSwitchedBefore = handoff(working, "room_photos") !== undefined;
+      // Контакты отеля: однократный перенос в hotel_contacts (lib/db/hotelContactsHandoff.ts)
+      const contactsSwitchedBefore = handoff(working, "hotel_contacts") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
         ...(cardSpecsSwitchedBefore ? [] : ["room_category_specs"]),
         ...(publicSwitchedBefore ? [] : ["services", "service_media", "service_facts"]),
         ...(photosSwitchedBefore ? [] : ["room_category_media", "sqlite_sequence"]),
+        ...(contactsSwitchedBefore ? [] : ["hotel_contacts"]),
       ];
       // Ядро прежних услуг не меняет никто из переходов
       const serviceCore = () =>
@@ -885,7 +891,7 @@ function checkStage6(fresh: string, switched: string): void {
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг и характеристик карточки и аддитивной схемы услуг (шаг C1)`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки и контактов отеля и аддитивной схемы услуг (шаг C1)`,
         fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore, handoffTables) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);

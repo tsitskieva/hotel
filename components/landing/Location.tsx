@@ -1,15 +1,22 @@
 "use client";
 
-import Image from "next/image";
 import { motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { NearbyPlaceCard } from "@/components/landing/NearbyPlaceCard";
 import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
+import { LocationMap } from "@/components/landing/LocationMap";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { fadeUpVariants, fadeInRowVariants, mapRevealVariants } from "@/components/landing/motionVariants";
+import { hotelMapUrl } from "@/lib/hotelContactLinks";
 
-export function Location() {
+/** tilesApiKey — ключ API Тайлов Яндекса из .env (lib/mapTiles.ts), передаёт серверная страница */
+export function Location({ tilesApiKey }: { tilesApiKey: string }) {
   const { location } = siteConfig;
+  // Адрес, точка и ссылка на карту — контакты отеля из базы; тексты блока и масштаб карты — конфиг
+  const contacts = useHotelContacts();
+  const { address, coordinates } = contacts;
+  const mapUrl = hotelMapUrl(contacts);
   const prefersReducedMotion = useReducedMotion();
 
   return (
@@ -36,8 +43,8 @@ export function Location() {
             <motion.div className="flex items-start gap-2.5 mb-6" variants={fadeUpVariants} custom={0.16}>
               <PinIcon className="w-[18px] h-[18px] mt-1 shrink-0 text-accent" aria-hidden />
               <div>
-                <p className="font-medium">{location.address.street}</p>
-                <p className="opacity-70 text-sm">{location.address.district}</p>
+                <p className="font-medium">{address.street}</p>
+                <p className="opacity-70 text-sm">{address.district}</p>
               </div>
             </motion.div>
 
@@ -69,19 +76,21 @@ export function Location() {
               })}
             </ul>
 
-            <Button
-              href={location.mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`${location.routeButtonLabel} до отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
-              /* gap-3: стрелка уезжает вправо на hover, и при 8px запас под ход выглядит тесно */
-              className="group gap-3"
-            >
-              {location.routeButtonLabel}
-              <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
-                →
-              </span>
-            </Button>
+            {mapUrl && (
+              <Button
+                href={mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${location.routeButtonLabel} до отеля «${siteConfig.business.name}» (откроется в новой вкладке)`}
+                /* gap-3: стрелка уезжает вправо на hover, и при 8px запас под ход выглядит тесно */
+                className="group gap-3"
+              >
+                {location.routeButtonLabel}
+                <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
+                  →
+                </span>
+              </Button>
+            )}
           </motion.div>
 
           <motion.div
@@ -90,20 +99,24 @@ export function Location() {
                ~454px страница ехала вбок. min-w-0 снимает автоминимум колонки, max-w-full не даёт
                элементу стать шире неё. Пропорция 4:3 остаётся ведущей, min-height — только пол
                высоты на самых узких экранах. */
-            className="lg:col-span-2 relative min-w-0 max-w-full rounded-[28px] overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full min-h-[280px] lg:min-h-[420px]"
+            className="lg:col-span-2 relative min-w-0 max-w-full rounded-[28px] overflow-hidden bg-accent-soft/30 aspect-[4/3] lg:aspect-auto lg:h-full min-h-[280px] lg:min-h-[420px]"
             initial="hidden"
             whileInView="show"
             viewport={{ once: true, amount: 0.2 }}
             variants={mapRevealVariants}
             custom={prefersReducedMotion}
           >
-            <Image
-              src={location.mapImage}
-              alt={location.mapAlt}
-              fill
-              unoptimized
-              className="object-cover"
-            />
+            {/* Размер задаёт обёртка: пока карта грузится, если ключа или точки нет или тайлы
+                недоступны, область остаётся на месте, с фоном вместо карты. */}
+            {coordinates && (
+              <LocationMap
+                apiKey={tilesApiKey}
+                center={coordinates}
+                zoom={location.mapZoom}
+                markerLabel={siteConfig.business.shortName}
+                ariaLabel={`Карта: ${siteConfig.business.name}, ${address.street}`}
+              />
+            )}
           </motion.div>
         </div>
       </div>
@@ -123,21 +136,23 @@ export function Location() {
               </h2>
             </motion.div>
 
-            <a
-              href={location.mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`${location.nearbyLinkLabel} рядом с отелем «${siteConfig.business.name}» (откроется в новой вкладке)`}
-              className="group shrink-0 inline-flex items-center gap-2 text-base font-medium hover:text-accent transition sm:mt-7"
-            >
-              {location.nearbyLinkLabel}
-              <span
-                aria-hidden
-                className="text-accent text-lg leading-none transition-transform duration-300 group-hover:translate-x-1"
+            {mapUrl && (
+              <a
+                href={mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${location.nearbyLinkLabel} рядом с отелем «${siteConfig.business.name}» (откроется в новой вкладке)`}
+                className="group shrink-0 inline-flex items-center gap-2 text-base font-medium hover:text-accent transition sm:mt-7"
               >
-                →
-              </span>
-            </a>
+                {location.nearbyLinkLabel}
+                <span
+                  aria-hidden
+                  className="text-accent text-lg leading-none transition-transform duration-300 group-hover:translate-x-1"
+                >
+                  →
+                </span>
+              </a>
+            )}
           </motion.div>
 
           <div

@@ -4,6 +4,8 @@ import { useId, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
+import { telHref } from "@/lib/hotelContactLinks";
 
 function ChevronDownIcon({ className }: { className?: string }) {
   return (
@@ -23,13 +25,12 @@ function ChevronDownIcon({ className }: { className?: string }) {
 }
 
 export function Faq() {
-  const { faq, contact } = siteConfig;
+  const { faq } = siteConfig;
+  const { phone } = useHotelContacts();
   const baseId = useId();
   const prefersReducedMotion = useReducedMotion();
   // Одновременно открыт только один вопрос; изначально свёрнуты все.
   const [openIndex, setOpenIndex] = useState<number | null>(null);
-
-  const telHref = `tel:${contact.phone.replace(/[^+\d]/g, "")}`;
 
   return (
     <section id="faq" className="px-6 md:px-12 py-16 md:py-24">
@@ -55,7 +56,7 @@ export function Faq() {
 
           <motion.div variants={fadeUpVariants} custom={0.16}>
             <a
-              href={telHref}
+              href={telHref(phone)}
               className="group mt-6 inline-flex items-center gap-2 text-base font-medium text-accent
                 hover:text-foreground transition
                 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
