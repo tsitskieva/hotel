@@ -235,11 +235,27 @@ export function Group({ title, intro, children }: { title: string; intro?: strin
   );
 }
 
-export function Field({ id, label, hint, problem, children }: { id: string; label: string; hint?: ReactNode; problem?: string; children: ReactNode }) {
+export function Field({
+  id,
+  label,
+  hint,
+  problem,
+  required,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: ReactNode;
+  problem?: string;
+  /** Пометка «обязательно» у подписи (обязательность для показа на сайте или для записи) */
+  required?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="flex flex-col gap-1.5 min-w-0 scroll-mt-6">
       <label htmlFor={id} className="text-sm font-medium">
         {label}
+        {required && <span className="ml-1.5 text-xs font-normal opacity-60">обязательно</span>}
       </label>
       {children}
       {/* Есть всегда: на него ссылается aria-describedby поля */}

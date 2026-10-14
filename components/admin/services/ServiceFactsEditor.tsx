@@ -2,19 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatServiceCost } from "@/components/booking/formatting";
-import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
+import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { serviceFactIcons } from "@/components/services/ServiceIcons";
+import type { FactForm } from "@/lib/serviceEditorDraft";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_TYPES, SERVICE_FACT_VALUE_MAX, serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
 import type { ServiceUnit } from "@/types";
 
-/** Факт в форме: у «Стоимости» предлагаемой услуги значение не вводится (пустая строка) */
-export interface ServiceFactForm {
-  key: ServiceFactKey;
-  value: string;
-}
+export type ServiceFactForm = FactForm;
 
 const iconButton =
   "inline-flex h-9 w-9 items-center justify-center rounded-lg border border-black/10 text-sm transition hover:bg-accent-soft/60 disabled:opacity-40 disabled:hover:bg-transparent";
+const addButton =
+  "inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-black/10 px-3 text-sm transition hover:bg-accent-soft/60 disabled:opacity-50";
 
 /** Набор фактов в форме: лимиты, заголовок и префикс id полей */
 export interface FactSet {
@@ -22,7 +21,7 @@ export interface FactSet {
   id: string;
   idPrefix: string;
   title: string;
-  /** Пояснение под заголовком; нет — стандартное про факты услуги */
+  /** Короткое пояснение под заголовком */
   intro?: string;
   max: number;
   valueMax: number;
@@ -38,26 +37,29 @@ const DEFAULT_SET: FactSet = {
   valueMax: SERVICE_FACT_VALUE_MAX,
 };
 
-/** Подсказка к значению типа: что сюда писать */
+/** Пример значения типа — placeholder поля */
 const FACT_HINTS: Record<ServiceFactKey, string> = {
-  hours: "Например: Ежедневно 7:30–11:00, 24/7, Круглосуточно",
-  price: "Например: от 1 500 ₽, бесплатно для гостей",
-  booking: "Например: По предварительной заявке, Запись на стойке",
-  capacity: "Например: До 20 гостей, 4 места",
-  location: "Например: 2 этаж, Во дворе отеля",
-  duration: "Например: 60 минут, 1–2 часа",
-  age: "Например: С 18 лет, Дети до 6 лет — бесплатно",
+  hours: "Например: Ежедневно 7:30–11:00",
+  price: "Например: от 1 500 ₽",
+  booking: "Например: По предварительной заявке",
+  capacity: "Например: До 20 гостей",
+  location: "Например: 2 этаж, во дворе",
+  duration: "Например: 60 минут",
+  age: "Например: С 18 лет",
   availability: "Например: На стойке и в мессенджерах",
   restriction: "Например: Количество мест ограничено",
   bring: "Например: Купальник, сменная обувь",
 };
 
 /**
- * Факты услуги на сайте (шаг C3): 0–4 типа из фиксированного справочника (lib/serviceFacts.ts) в
- * выбранном порядке. Подпись и иконка системные, значение вводит владелец. «Стоимость» у услуги,
- * которая предлагается в заявке, не вводится — показывается цена заявки (одна цена на сайте и в
- * заявке); у непредлагаемой — вводится. Входит в общую форму и сохраняется её кнопкой «Сохранить»;
- * лимит, повтор и значения проверяет и сервер (lib/servicePublicRules.ts, lib/db/services.ts).
+ * Факты услуги на сайте: типы из фиксированного справочника (lib/serviceFacts.ts) в выбранном
+ * порядке, компактными строками «тип — значение — порядок». Подпись и иконка системные, значение
+ * вводит владелец. «Стоимость» у услуги, которая предлагается в заявке, не вводится — показывается
+ * цена заявки (одна цена на сайте и в заявке); у непредлагаемой — вводится. Входит в общий черновик
+ * и сохраняется его кнопкой «Сохранить»; лимит, повтор и значения проверяет и сервер.
+ *
+ * Порядок меняют кнопками ↑/↓ (клавиатура, touch). Строка перестраивается на узкой ширине: подпись и кнопки
+ * сверху, поле значения на всю ширину ниже.
  */
 export function ServiceFactsEditor({
   note,
@@ -79,10 +81,6 @@ export function ServiceFactsEditor({
   price: number | null;
   unit: ServiceUnit;
   problems: Partial<Record<ServiceFactKey, string>>;
-  /**
-   * Какой набор правится: по умолчанию — факты услуги. Второй набор с тем же справочником (C8,
-   * «Полезно знать» расширенной) — свои лимиты, заголовок и id полей, чтобы не совпасть с первым
-   */
   set?: FactSet;
 }) {
   const focusKey = useRef<ServiceFactKey | null>(null);
@@ -120,15 +118,20 @@ export function ServiceFactsEditor({
   }
 
   return (
-    <div id={set.id} className="flex flex-col gap-3 scroll-mt-6">
-      <div>
+    <div id={set.id} tabIndex={-1} className="flex flex-col gap-2 outline-none scroll-mt-6">
+      <div className="flex flex-wrap items-baseline gap-x-3">
         <h3 className="text-sm font-medium">{set.title}</h3>
-        <p className="text-xs opacity-60 max-w-3xl">
-          {set.intro ??
-            `До ${set.max} коротких фактов: время работы, запись, ограничения. Подпись и иконка — готовые, порядок — как в списке. Ни одного не выбрано — фактов на сайте нет.`}
-          {note && ` ${note}`}
-        </p>
+        <span className="text-xs opacity-60">
+          {facts.length} из {set.max}
+        </span>
       </div>
+      {(set.intro || note) && (
+        <p className="text-xs opacity-60 max-w-3xl">
+          {set.intro}
+          {set.intro && note ? " " : ""}
+          {note}
+        </p>
+      )}
 
       {facts.length > 0 && (
         <ol className="flex flex-col gap-2">
@@ -138,89 +141,79 @@ export function ServiceFactsEditor({
             const auto = isActive && type.source === "booking_price";
             const inputId = `${set.idPrefix}-${fact.key}`;
             return (
-              <li key={fact.key} className="rounded-xl border border-black/10 p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
-                <div className="flex items-center gap-2 sm:w-56 sm:shrink-0 sm:pt-2.5">
-                  <span className="text-xs tabular-nums opacity-50 w-4">{index + 1}</span>
-                  <Icon aria-hidden className="h-[18px] w-[18px] shrink-0 text-accent" />
-                  {auto ? (
-                    <span className="text-sm font-medium">{type.label}</span>
-                  ) : (
-                    <label htmlFor={inputId} className="text-sm font-medium">
-                      {type.label}
-                    </label>
-                  )}
+              <li key={fact.key} className="rounded-xl border border-black/10 p-2.5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:flex-nowrap">
+                  <div className="flex min-h-9 min-w-0 flex-1 items-center gap-2 sm:w-48 sm:flex-none sm:shrink-0">
+                    <span className="w-4 text-xs tabular-nums opacity-50">{index + 1}</span>
+                    <Icon aria-hidden className="h-[18px] w-[18px] shrink-0 text-accent" />
+                    {auto ? (
+                      <span className="text-sm font-medium">{type.label}</span>
+                    ) : (
+                      <label htmlFor={inputId} className="text-sm font-medium">
+                        {type.label}
+                      </label>
+                    )}
+                  </div>
+                  <div className="order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
+                    {auto ? (
+                      <p id={inputId} tabIndex={-1} className="py-2 text-sm outline-none">
+                        {price !== null ? formatServiceCost({ price, unit }) : "появится, когда будет выбрана стоимость в заявке"}
+                        <span className="ml-2 text-xs opacity-60">из заявки</span>
+                      </p>
+                    ) : (
+                      <input
+                        id={inputId}
+                        value={fact.value}
+                        maxLength={set.valueMax}
+                        placeholder={type.source === "booking_price" ? "Укажите стоимость для сайта" : FACT_HINTS[fact.key]}
+                        onChange={(e) => onChange(facts.map((f, i) => (i === index ? { ...f, value: e.target.value } : f)))}
+                        aria-invalid={problems[fact.key] ? true : undefined}
+                        aria-describedby={problems[fact.key] ? `${inputId}-error` : undefined}
+                        className={fieldClass}
+                      />
+                    )}
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Выше: «${type.label}»`} className={iconButton}>
+                      <span aria-hidden>↑</span>
+                    </button>
+                    <button type="button" onClick={() => move(index, 1)} disabled={index === facts.length - 1} aria-label={`Ниже: «${type.label}»`} className={iconButton}>
+                      <span aria-hidden>↓</span>
+                    </button>
+                    <button type="button" onClick={() => remove(index)} aria-label={`Убрать «${type.label}»`} className={`${iconButton} text-red-700`}>
+                      <span aria-hidden>✕</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1 flex flex-col gap-1">
-                  {auto ? (
-                    <p id={inputId} tabIndex={-1} className="py-2.5 text-sm outline-none">
-                      {price !== null ? formatServiceCost({ price, unit }) : "появится, когда будет выбрана стоимость в заявке"}
-                    </p>
-                  ) : (
-                    <input
-                      id={inputId}
-                      value={fact.value}
-                      maxLength={set.valueMax}
-                      onChange={(e) => onChange(facts.map((f, i) => (i === index ? { ...f, value: e.target.value } : f)))}
-                      aria-invalid={problems[fact.key] ? true : undefined}
-                      aria-describedby={`${inputId}-hint`}
-                      className={fieldClass}
-                    />
-                  )}
-                  <p id={`${inputId}-hint`} className={problems[fact.key] ? "text-xs text-red-600" : "text-xs opacity-60"}>
-                    {problems[fact.key] ??
-                      (auto
-                        ? "Берётся из стоимости услуги в заявке — отдельно не вводится."
-                        : type.source === "booking_price"
-                          ? "Услуга не предлагается в заявке — укажите стоимость для сайта сами."
-                          : FACT_HINTS[fact.key])}
+                {problems[fact.key] && (
+                  <p id={`${inputId}-error`} className="mt-1.5 text-xs text-red-600">
+                    {problems[fact.key]}
                   </p>
-                </div>
-                <div className="flex gap-1.5 sm:pt-1">
-                  <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Выше: «${type.label}»`} className={iconButton}>
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => move(index, 1)}
-                    disabled={index === facts.length - 1}
-                    aria-label={`Ниже: «${type.label}»`}
-                    className={iconButton}
-                  >
-                    ↓
-                  </button>
-                  <button type="button" onClick={() => remove(index)} className={`${secondaryButton} text-red-700`}>
-                    Убрать<span className="sr-only"> «{type.label}»</span>
-                  </button>
-                </div>
+                )}
               </li>
             );
           })}
         </ol>
       )}
 
-      {available.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <p className="text-sm font-medium" id={`${set.idPrefix}-add-label`}>
-            Добавить факт
-          </p>
-          {full ? (
-            <p className="text-xs opacity-60">Выбрано {set.max} — больше нельзя. Уберите один, чтобы добавить другой.</p>
-          ) : (
-            <div role="group" aria-labelledby={`${set.idPrefix}-add-label`} className="flex flex-wrap gap-2">
-              {available.map((type) => {
-                const Icon = serviceFactIcons[type.icon];
-                return (
-                  <button key={type.key} type="button" onClick={() => add(type.key)} className={`${secondaryButton} inline-flex items-center gap-2`}>
-                    <Icon aria-hidden className="h-4 w-4 text-accent" />
-                    {type.label}
-                    {set.addSuffix && <span className="sr-only"> {set.addSuffix}</span>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+      {available.length > 0 &&
+        (full ? (
+          <p className="text-xs opacity-60">Выбрано {set.max} — больше нельзя. Уберите один, чтобы добавить другой.</p>
+        ) : (
+          <div role="group" aria-label={`Добавить факт${set.addSuffix ? ` ${set.addSuffix}` : ""}`} className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs opacity-60">Добавить:</span>
+            {available.map((type) => {
+              const Icon = serviceFactIcons[type.icon];
+              return (
+                <button key={type.key} type="button" onClick={() => add(type.key)} className={addButton}>
+                  <Icon aria-hidden className="h-4 w-4 text-accent" />
+                  {type.label}
+                  {set.addSuffix && <span className="sr-only"> {set.addSuffix}</span>}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       <p aria-live="polite" className="sr-only">
         {announce}
       </p>

@@ -474,10 +474,14 @@ async function main(): Promise<void> {
       const heicReply = await postFile(heic);
       check("загрузка HEIC: понятный отказ с подсказкой про JPEG (текст увидит редактор)", heicReply.status === 415 && /JPEG/.test(String(json(heicReply).message)));
 
+      // Редактор показывает фото услуги только там, где их читает сайт: у ключевой и в подробностях обычной.
+      // Для разметки переводим услугу в обычную с подробностями (черновик, на сайте её нет)
+      const shaped = await patch(hs, { public: { representation: "ordinary", category: "hotel", popupEnabled: true, popupDescription: "Проверка разметки" } });
+      check("для проверки разметки услуга — обычная с подробностями", shaped.status === 200, String(shaped.status));
       const page = await request(port, "GET", `/admin/services/${hs}`, { headers: { Cookie: cookie } });
       const html = page.body.toString("utf8");
       check("страница редактора открывается и содержит блок фото, адрес первого фото и кнопки", page.status === 200 && html.includes("Добавить фото") && html.includes(encodeURIComponent(fresh[0]!.mediaId === up2.media!.id ? up2.media!.path : up1.media!.path)));
-      check("в разметке: описание для незрячих, «Выше/Ниже», «Заменить», «Убрать», отметка «Главное»", ["Описание фото для незрячих", "Выше", "Ниже", "Заменить", "Убрать", "Главное"].every((t) => html.includes(t)));
+      check("в разметке: описание для незрячих, «Поднять/Опустить», «Заменить», «Убрать», отметка «Главное»", ["Описание фото для незрячих", "Поднять фото", "Опустить фото", "Заменить", "Убрать", "Главное"].every((t) => html.includes(t)));
       check("в журнале сервера нет необработанных ошибок", !/unhandled|TypeError|ReferenceError|UnhandledPromiseRejection/i.test(serverLog), serverLog.split("\n").filter((l) => /unhandled|Error/i.test(l)).slice(0, 3).join(" | "));
     }
   } finally {

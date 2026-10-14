@@ -383,6 +383,13 @@ Playfair Display и Manrope, кнопки только через `components/ui
   **Обязательна** при правке `lib/servicesAdminView.ts`, `lib/servicesListView.ts`, создании услуги (`createServiceUnique`, `POST /api/admin/services`),
   `app/admin/(protected)/services/**`, `components/admin/services/**`, `components/admin/AdminNav.tsx` и
   `components/admin/rooms/RoomsTabs.tsx`.
+- `npm run check:service-editor` — черновик редактора услуги (`lib/serviceEditorDraft.ts`, `-- --prod`, `-- --skip-http`;
+  временные база и `MEDIA_DIR`, рабочие не открываются): пустой патч без правок, общий патч нескольких вкладок и его атомарная
+  запись, скрытые данные, `expected`, допустимый неполный черновик скрытой услуги, блокеры (то, что запись заведомо отклонит),
+  конфликты и частичное «Показать актуальные», состояния секций расширенной, HTTP-рендер страницы редактора по представлениям.
+  **Обязательна** при правке `lib/serviceEditorDraft.ts`, `components/admin/services/ServiceEditor.tsx`,
+  `components/admin/services/editor/**`, `ServiceFactsEditor`, `MediaListField` (вместе с `check:room-media`) и
+  `app/admin/(protected)/services/[id]/**`.
 - `npm run check:guest-page` и `npm run check:mail` — страница заявки во всех состояниях и все письма, на
   копии базы; запускай при правке страницы заявки и писем.
 
