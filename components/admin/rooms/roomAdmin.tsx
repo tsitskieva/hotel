@@ -5,6 +5,7 @@ import { StatusBadge } from "@/components/admin/StatusBadge";
 import { stayLabel } from "@/components/admin/bookings/bookingFormat";
 import { formatNightLabel, guestsWord, roomsWord } from "@/components/booking/formatting";
 import { ROOM_FIELD_LABELS, ROOM_MEDIA_MAX, type RoomCategoryFieldKey } from "@/lib/roomCategoryFields";
+import type { CategoryState } from "@/lib/roomsListView";
 import type { BookingStatus } from "@/types";
 
 /** Общее для списка категорий и редактора (задача 20, этап 6) */
@@ -18,14 +19,8 @@ export const secondaryButton =
 export const dangerButton =
   "rounded-xl bg-red-700 text-white px-4 py-2 text-sm font-medium hover:brightness-110 transition disabled:opacity-60";
 
-/** Состояние категории для владельца: черновик, в продаже, снята с продажи */
-export type CategoryState = "draft" | "on_sale" | "off_sale";
-
-export function categoryState(category: { status: "draft" | "published"; isActive: boolean }): CategoryState {
-  if (category.status === "draft") return "draft";
-  return category.isActive ? "on_sale" : "off_sale";
-}
-
+/** Состояние категории для владельца — правило в lib/roomsListView.ts, чтобы его считали и проверки */
+export { categoryState, type CategoryState } from "@/lib/roomsListView";
 const STATE_LABELS: Record<CategoryState, string> = {
   draft: "Черновик",
   on_sale: "В продаже",
@@ -103,6 +98,8 @@ export function roomErrorText(data: Record<string, unknown>, attempted?: { units
       return "Адрес страницы закреплён после публикации и не меняется.";
     case "has_history":
       return `${HAS_HISTORY_TEXT} Если она больше не нужна для новых гостей, снимите её с продажи.`;
+    case "draft":
+      return "Черновик нельзя пустить в продажу: сначала опубликуйте категорию.";
     case "already_published":
       return "Категория уже опубликована. Обновите страницу.";
     case "stale":

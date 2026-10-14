@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
+import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
 import { ROOM_AMENITY_GROUPS, amenityNameKey, type RoomAmenityGroupKey } from "@/lib/roomAmenityGroups";
 
@@ -29,35 +29,31 @@ export function CategoryAmenitiesPicker({
   catalog,
   selected,
   onChange,
-  dirty,
+  orderOpen,
+  onOrderOpenChange,
 }: {
   catalog: PickerAmenity[];
   selected: number[];
   onChange: (ids: number[]) => void;
-  /** В форме есть несохранённые правки — уход в каталог их потеряет */
-  dirty: boolean;
+  /** Блок порядка раскрыт; хранит редактор, чтобы смена вкладки и обновление страницы его не сбрасывали */
+  orderOpen: boolean;
+  onOrderOpenChange: (open: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [leaving, setLeaving] = useState(false);
+  // «Все» — весь каталог, «Выбранные» — только отмеченные в этой категории
+  const [mode, setMode] = useState<"all" | "selected">("all");
   const chosen = new Set(selected);
   const key = amenityNameKey(query);
-  const visible = key === "" ? catalog : catalog.filter((a) => amenityNameKey(a.name).includes(key));
+  const visible = catalog.filter((a) => (mode === "all" || chosen.has(a.id)) && (key === "" || amenityNameKey(a.name).includes(key)));
   const hiddenChosen = selected.filter((id) => !visible.some((a) => a.id === id)).length;
 
   function toggle(id: number, on: boolean) {
     onChange(on ? [...selected, id] : selected.filter((x) => x !== id));
   }
 
+  // Несохранённые правки при уходе защищает общее предупреждение редактора (useUnsavedGuard)
   const catalogLink = (
-    <Link
-      href={AMENITY_CATALOG_PATH}
-      onClick={(event) => {
-        if (!dirty) return;
-        event.preventDefault();
-        setLeaving(true);
-      }}
-      className="underline underline-offset-2 hover:no-underline"
-    >
+    <Link href={AMENITY_CATALOG_PATH} className="underline underline-offset-2 hover:no-underline">
       каталоге удобств
     </Link>
   );
@@ -65,25 +61,9 @@ export function CategoryAmenitiesPicker({
   return (
     <div id="field-amenities" className="flex flex-col gap-4">
       <p className="text-sm opacity-70 max-w-3xl">
-        Отметьте, что есть в номере. На странице номера удобства показываются по группам; группа без
-        отмеченных не показывается, а если не отмечено ничего — блока удобств на странице нет.
-        Нужного нет в списке — добавьте его в {catalogLink}, затем выберите здесь. Карточка номера в
-        каталоге показывает выбранные удобства в порядке ниже — сколько поместится в две строки, остальные
-        открываются по «Ещё N».
+        Отметьте, что есть в номере: на странице номера удобства идут по группам, группа без отмеченных не показывается.
+        Нужного нет в списке — добавьте его в {catalogLink}, затем выберите здесь.
       </p>
-      {leaving && (
-        <div role="alert" className="rounded-xl border border-black/10 p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm font-medium">Есть несохранённые изменения — при переходе в каталог они пропадут.</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" ref={(el) => el?.focus()} onClick={() => setLeaving(false)} className={secondaryButton}>
-              Остаться
-            </button>
-            <Link href={AMENITY_CATALOG_PATH} className={secondaryButton}>
-              Перейти без сохранения
-            </Link>
-          </div>
-        </div>
-      )}
 
       {catalog.length === 0 ? (
         <p className="text-sm">В каталоге пока нет удобств. Добавьте их в {catalogLink}.</p>
@@ -105,14 +85,34 @@ export function CategoryAmenitiesPicker({
                 className={fieldClass}
               />
             </div>
+            <div role="group" aria-label="Какие удобства показывать" className="flex gap-1.5 sm:pb-1">
+              {(
+                [
+                  ["all", "Все"],
+                  ["selected", "Выбранные"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mode === value}
+                  onClick={() => setMode(value)}
+                  className={`min-h-8 rounded-full border px-3 text-sm transition ${
+                    mode === value ? "border-accent bg-accent-soft text-accent-deep font-medium" : "border-black/10 hover:bg-accent-soft/60"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <p id="amenity-filter-status" aria-live="polite" className="text-sm opacity-70 sm:pb-2.5">
               Выбрано: {selected.length} из {catalog.length}
-              {hiddenChosen > 0 && ` · ${hiddenChosen} скрыто поиском, но остаётся выбранным`}
+              {hiddenChosen > 0 && ` · ${hiddenChosen} скрыто фильтром, но остаётся выбранным`}
             </p>
           </div>
 
           {visible.length === 0 ? (
-            <p className="text-sm opacity-70">Ничего не найдено.</p>
+            <p className="text-sm opacity-70">{mode === "selected" && key === "" ? "Пока ничего не выбрано." : "Ничего не найдено."}</p>
           ) : (
             <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
               {ROOM_AMENITY_GROUPS.map(({ key: group, title }) => {
@@ -138,7 +138,7 @@ export function CategoryAmenitiesPicker({
             </div>
           )}
 
-          <AmenityOrder catalog={catalog} selected={selected} onChange={onChange} />
+          <AmenityOrder catalog={catalog} selected={selected} onChange={onChange} open={orderOpen} onOpenChange={onOrderOpenChange} />
         </>
       )}
     </div>
@@ -156,10 +156,14 @@ function AmenityOrder({
   catalog,
   selected,
   onChange,
+  open,
+  onOpenChange,
 }: {
   catalog: PickerAmenity[];
   selected: number[];
   onChange: (ids: number[]) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const [announce, setAnnounce] = useState("");
   const names = new Map(catalog.map((a) => [a.id, a.name]));
@@ -191,13 +195,25 @@ function AmenityOrder({
 
   return (
     <div className="flex flex-col gap-2">
-      <div>
+      <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold" id="amenity-order-heading">
-          Порядок на карточке
+          Порядок на карточке · {selected.length}
         </h3>
-        <p className="text-xs opacity-60">Первые — самые важные: они видны на карточке сразу. Потяните ручку или используйте стрелки.</p>
+        <button
+          type="button"
+          onClick={() => onOpenChange(!open)}
+          aria-expanded={open}
+          aria-controls="amenity-order-list"
+          className="text-sm text-accent-deep underline-offset-2 hover:underline"
+        >
+          {open ? "Свернуть" : "Развернуть"}
+        </button>
       </div>
-      <ol aria-labelledby="amenity-order-heading" className="flex flex-col gap-1.5 max-w-xl">
+      <p className="text-xs opacity-60">
+        Карточка показывает выбранные удобства в этом порядке — сколько поместится в две строки, остальные открываются по «Ещё N». Порядок только
+        этой категории и не зависит от порядка в каталоге удобств.
+      </p>
+      <ol id="amenity-order-list" hidden={!open} aria-labelledby="amenity-order-heading" className="flex flex-col gap-1.5 max-w-xl">
         {selected.map((id, index) => {
           const name = names.get(id) ?? `Удобство ${id}`;
           return (

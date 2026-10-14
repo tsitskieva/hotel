@@ -3,15 +3,17 @@ import {
   busyChanged,
   cancelDrag,
   commitIgnored,
+  computeGridLayout,
   computeLayout,
   dropDrag,
   fireCommit,
   isLive,
   moveDrag,
   startDrag,
+  type GridRect,
   type RowRect,
 } from "@/lib/dragReorder";
-import { moveTo } from "@/lib/reorderList";
+import { moveTo, reorderByIds } from "@/lib/reorderList";
 
 /**
  * Проверка общего механизма перетаскивания порядка в админке (lib/dragReorder.ts; хук и ручка —
@@ -27,6 +29,13 @@ import { moveTo } from "@/lib/reorderList";
  * отправляется при отмене, возврате на прежнее место, смене состава списка или блокировке; запись без изменения порядка
  * возвращает строки на места; вызов, который список не заблокировал, откатывается; перенос устаревает при смене
  * состава (фильтр, обновление) и при блокировке.
+ *
+ * Раздел 3 — сетка (плитки фото): в несколько столбцов вертикальный расчёт строк не годится, поэтому у сетки свой
+ * (`computeGridLayout`). Для любой пары «откуда → куда» (сетки с неполной последней строкой, один столбец, одна строка, плитки
+ * разной высоты) плитка, поставленная на ячейку нужного места, даёт тот же порядок, что `moveTo`, а соседи и посадка совпадают с
+ * раскладкой нового порядка по ячейкам (без скачка); перенос ограничен рамкой сетки; небольшой сдвиг порядка не меняет; стрелки
+ * ←/→ в порядке «по строкам» — это `moveTo` на ±1. Раздел 4 — `reorderByIds`: порядок черновика по списку идентификаторов,
+ * пришедшие во время переноса элементы остаются в конце.
  *
  * Разметка и события указателя хука здесь не проверяются (в проекте нет среды DOM): их нужно смотреть в браузере.
  * Любой провал — код 1.
@@ -160,6 +169,100 @@ const layoutOf = (id: string, dy: number) => computeLayout(RECTS, id, dy)!;
   check("список заблокировали до записи: записи нет, перенос отменён", blocked.save === null && blocked.state.ending);
   check("перенос в руке устаревает при блокировке и при смене состава", !isLive(state, KEY, true) && !isLive(state, "x", false) && isLive(state, KEY, false));
   check("busyChanged не трогает перенос в руке", busyChanged(state, false, true) === state);
+}
+
+// ── 3. Сетка ────────────────────────────────────────────────────────────────────────────────
+
+function grid(count: number, columns: number, width: number, height: number, gap: number, heights?: number[]): GridRect[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: String.fromCharCode(97 + index),
+    left: 40 + (index % columns) * (width + gap),
+    top: 100 + Math.floor(index / columns) * (height + gap),
+    width,
+    height: heights ? heights[index % heights.length]! : height,
+  }));
+}
+
+const GRIDS: [string, GridRect[]][] = [
+  ["4 столбца, 10 плиток (неполная последняя строка)", grid(10, 4, 150, 120, 12)],
+  ["3 столбца, 7 плиток", grid(7, 3, 180, 130, 16)],
+  ["2 столбца, 5 плиток", grid(5, 2, 160, 120, 12)],
+  ["один столбец (узкий экран)", grid(4, 1, 200, 110, 12)],
+  ["одна строка", grid(3, 3, 150, 120, 12)],
+  ["плитки разной высоты", grid(6, 3, 160, 100, 12, [100, 140, 100])],
+];
+
+for (const [label, rects] of GRIDS) {
+  const ids = rects.map((r) => r.id);
+  for (let from = 0; from < rects.length; from += 1) {
+    for (let to = 0; to < rects.length; to += 1) {
+      const me = rects[from]!;
+      const cell = rects[to]!;
+      // Центр поднятой плитки — в центре ячейки нужного места
+      const dx = cell.left + cell.width / 2 - (me.left + me.width / 2);
+      const dy = cell.top + cell.height / 2 - (me.top + me.height / 2);
+      const layout = computeGridLayout(rects, me.id, dx, dy);
+      const expected = from === to ? null : moveTo(ids, from, to);
+      check(`${label}: ${from}→${to} даёт тот же порядок, что moveTo`, layout !== null && layout.target === to && isDeepStrictEqual(layout.next, expected), layout && { target: layout.target, next: layout.next });
+      if (!layout) continue;
+
+      // Раскладка сетки с новым порядком, посчитанная независимо: i-е место — прежняя ячейка i
+      const order = layout.next ?? ids;
+      const landed = order.every((id, place) => {
+        const tile = rects.find((r) => r.id === id)!;
+        const shiftX = id === me.id ? (layout.slotX ?? NaN) : (layout.offsetsX?.[id] ?? NaN);
+        const shiftY = id === me.id ? layout.slot : (layout.offsets[id] ?? NaN);
+        return Math.abs(tile.left + shiftX - rects[place]!.left) < 1e-9 && Math.abs(tile.top + shiftY - rects[place]!.top) < 1e-9;
+      });
+      check(`${label}: ${from}→${to} соседи и посадка совпадают с ячейками нового порядка (без скачка)`, landed);
+      check(`${label}: ${from}→${to} в offsets нет поднятой плитки`, !(me.id in layout.offsets) && !(me.id in (layout.offsetsX ?? {})));
+    }
+  }
+}
+
+{
+  const rects = grid(10, 4, 150, 120, 12);
+  const toEnd = computeGridLayout(rects, "b", 100_000, 100_000)!;
+  const toStart = computeGridLayout(rects, "g", -100_000, -100_000)!;
+  const last = rects[9]!;
+  const me = rects[1]!;
+  check("перенос ограничен низом и правым краем сетки: плитка не уходит за рамку", toEnd.target === 9 && me.left + toEnd.dx! + me.width <= 40 + 4 * 150 + 3 * 12 + 1e-9 && me.top + toEnd.dy + me.height <= last.top + last.height + 1e-9, toEnd);
+  check("перенос ограничен верхом и левым краем", toStart.target === 0 && rects[6]!.left + toStart.dx! >= 40 - 1e-9 && rects[6]!.top + toStart.dy >= 100 - 1e-9, toStart);
+  check("без сдвига и при небольшом сдвиге плитка остаётся на месте, записи нет", computeGridLayout(rects, "f", 0, 0)!.next === null && computeGridLayout(rects, "f", 30, -20)!.next === null);
+  check("неизвестная плитка — нет расчёта", computeGridLayout(rects, "zzz", 5, 5) === null);
+  // В пустой ячейке неполной последней строки плитка встаёт на последнее место, а не пропадает
+  const empty = computeGridLayout(rects, "a", 3 * (150 + 12), 2 * (120 + 12))!;
+  check("в пустой ячейке последней строки — на последнее место", empty.target === 9 && empty.next !== null && empty.next[9] === "a", empty);
+  // Вертикальный расчёт строк для сетки не годится: плитки одной строки стоят «в столбик» друг над другом по высоте,
+  // и без всякого сдвига он видит перенос; сдвиг вправо по той же строке он не различает
+  const asRows = rects.map((r) => ({ id: r.id, top: r.top, height: r.height }));
+  check("контроль: вертикальный расчёт на сетке выдаёт перенос там, где плитку не сдвигали (поэтому у сетки свой)", computeLayout(asRows, "a", 0)!.next !== null && computeGridLayout(rects, "a", 0, 0)!.next === null);
+  check("сдвиг вправо по строке сетка видит", computeGridLayout(rects, "a", 3 * (150 + 12), 0)!.target === 3);
+  // Стрелки ←/→ ручки: сдвиг на одно место по порядку «по строкам» — то же, что moveTo на ±1
+  check("стрелки ←/→: на одно место по строкам", isDeepStrictEqual(moveTo(rects.map((r) => r.id), 3, 4), ["a", "b", "c", "e", "d", "f", "g", "h", "i", "j"]));
+}
+
+{
+  const rects = grid(6, 3, 160, 120, 12);
+  const g = computeGridLayout(rects, "a", 2 * (160 + 12) + 4, 0)!;
+  const vertical = startDrag(computeLayout(stack([40, 40], 0), "a", 10)!, "k");
+  check("состояние переноса в сетке несёт горизонталь; у списка в один столбец поля не появляются", startDrag(g, "k").dx === g.dx && startDrag(g, "k").offsetsX === g.offsetsX && !("dx" in vertical) && !("offsetsX" in vertical));
+  const dropped = dropDrag(startDrag(g, "k"), g);
+  check("отпускание: плитка садится на ячейку нового места по обеим осям", dropped.phase === "settling" && dropped.dy === g.slot && dropped.dx === g.slotX && dropped.commit !== null);
+  const cancelled = cancelDrag(moveDrag(startDrag(g, "k"), g));
+  check("отмена возвращает плитки на места по обеим осям", cancelled.ending && cancelled.dy === 0 && cancelled.dx === 0 && Object.keys(cancelled.offsetsX ?? { x: 1 }).length === 0);
+  check("запись отправляется один раз и для сетки", fireCommit(dropped, "k", false).save !== null && fireCommit(fireCommit(dropped, "k", false).state, "k", false).save === null);
+}
+
+// ── 4. Порядок черновика по идентификаторам ─────────────────────────────────────────────────
+
+{
+  const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const idOf = (item: { id: string }) => item.id;
+  check("порядок по списку идентификаторов", isDeepStrictEqual(reorderByIds(items, ["c", "a", "b"], idOf).map(idOf), ["c", "a", "b"]));
+  check("пришедшее во время переноса остаётся в конце", isDeepStrictEqual(reorderByIds([...items, { id: "d" }], ["c", "a", "b"], idOf).map(idOf), ["c", "a", "b", "d"]));
+  check("исчезнувший идентификатор не воскресает", isDeepStrictEqual(reorderByIds(items, ["c", "x", "a"], idOf).map(idOf), ["c", "a", "b"]));
+  check("входной список не меняется", isDeepStrictEqual(items.map(idOf), ["a", "b", "c"]));
 }
 
 if (failures > 0) {

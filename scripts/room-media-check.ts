@@ -585,7 +585,8 @@ async function main(): Promise<void> {
       const page = await request(port, "GET", `/admin/rooms/${target}`, { headers: { Cookie: cookie } });
       const html = page.body.toString("utf8");
       check("страница редактора открывается и содержит блок фото и кнопки", page.status === 200 && html.includes("Добавить фото") && html.includes(encodeURIComponent(up2.media!.path)));
-      check("в разметке: описание для незрячих, «Выше/Ниже», «Заменить», «Убрать», отметка «Главное»", ["Описание фото для незрячих", "Выше", "Ниже", "Заменить", "Убрать", "Главное"].every((t) => html.includes(t)));
+      check("в разметке плитки: описание для незрячих, ручка перетаскивания, номер, меню «Действия», отметка «Главное» (пункты меню открываются нажатием)", ["Описание фото для незрячих", "Перетащить: фото 1", "Действия: фото 1", "Главное"].every((t) => html.includes(t)) && !html.includes('role="menuitem"'));
+      check("редактор: четыре вкладки, видна только первая (остальные панели в разметке с hidden)", ["Основное", "Карточка и фото", "Страница номера", "Удобства"].every((t) => html.includes(t)) && (html.match(/role="tabpanel"[^>]*hidden/g) ?? []).length === 3);
       check("«Ограничения»-текст про категорию, а не про услугу", html.includes("только к этой категории") && !html.includes("только к этой услуге"));
       check("в журнале сервера нет необработанных ошибок", !/unhandled|TypeError|ReferenceError|UnhandledPromiseRejection/i.test(serverLog), serverLog.split("\n").filter((l) => /unhandled|Error/i.test(l)).slice(0, 3).join(" | "));
     }

@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { roomCardSpecIcons } from "@/components/room-card/RoomCardIcons";
+import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
+import { reorderByIds } from "@/lib/reorderList";
+import type { CardSpecForm } from "@/lib/roomEditorDraft";
 import {
   ROOM_CARD_SPEC_TYPES,
   ROOM_CARD_SPEC_VALUE_MAX,
@@ -13,14 +16,10 @@ import {
   type RoomCardSpecKey,
 } from "@/lib/roomCardSpecs";
 
-/** Характеристика в форме: у автоматической значение не вводится (пустая строка) */
-export interface CardSpecForm {
-  key: RoomCardSpecKey;
-  value: string;
-}
+export type { CardSpecForm };
 
 const iconButton =
-  "inline-flex h-9 w-9 items-center justify-center rounded-lg border border-black/10 text-sm transition hover:bg-accent-soft/60 disabled:opacity-40 disabled:hover:bg-transparent";
+  "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-sm transition hover:bg-accent-soft/60 disabled:opacity-40 disabled:hover:bg-transparent";
 
 /**
  * Характеристики первого уровня на карточке номера: 0–4 типа из фиксированной библиотеки
@@ -67,6 +66,17 @@ export function CardSpecsEditor({
     setAnnounce(`Убрано: «${label}»`);
   }
 
+  // Перетаскивание за ручку: порядок меняет только черновик формы категории
+  const drag = useDragReorder({
+    listId: "card-specs",
+    ids: specs.map((spec) => spec.key),
+    disabled: false,
+    onReorder: (next) => {
+      onChange(reorderByIds(specs, next, (spec) => spec.key));
+      setAnnounce(`Порядок характеристик изменён. Первая — «${roomCardSpecType(next[0] as RoomCardSpecKey).label}»`);
+    },
+  });
+
   function move(index: number, delta: -1 | 1) {
     const target = index + delta;
     if (target < 0 || target >= specs.length) return;
@@ -81,22 +91,26 @@ export function CardSpecsEditor({
       <div>
         <h3 className="text-sm font-medium">Характеристики на карточке</h3>
         <p className="text-xs opacity-60 max-w-3xl">
-          До {ROOM_CARD_SPECS_MAX} основных параметров, по которым гость быстро сравнивает номера. Подпись и иконка —
-          готовые, порядок — как в списке. Оснащение (кондиционер, мини-бар, сейф, Wi-Fi) отмечайте в «Удобствах».
-          Ни одной не выбрано — блока на карточке нет.
+          До {ROOM_CARD_SPECS_MAX} основных параметров для быстрого сравнения номеров; порядок — как в списке. Оснащение
+          (кондиционер, мини-бар, сейф) отмечайте во вкладке «Удобства». Ни одной — блока на карточке нет.
         </p>
       </div>
 
       {specs.length > 0 && (
-        <ol className="flex flex-col gap-2">
+        <ol className="flex flex-col gap-1.5">
           {specs.map((spec, index) => {
             const type = roomCardSpecType(spec.key);
             const Icon = roomCardSpecIcons[spec.key];
             const auto = isAutoSpec(spec.key);
             const inputId = `card-spec-${spec.key}`;
             return (
-              <li key={spec.key} className="rounded-xl border border-black/10 p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
-                <div className="flex items-center gap-2 sm:w-48 sm:shrink-0 sm:pt-2.5">
+              <li
+                key={spec.key}
+                {...drag.rowProps(spec.key)}
+                className={`rounded-xl border border-black/10 bg-background px-3 py-2 flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-3 ${drag.rowClass(spec.key)}`}
+              >
+                <div className="flex items-center gap-2 sm:w-52 sm:shrink-0 sm:pt-0.5">
+                  <DragHandle label={type.label} props={drag.handleProps(spec.key)} />
                   <span className="text-xs tabular-nums opacity-50 w-4">{index + 1}</span>
                   <Icon aria-hidden className="h-[18px] w-[18px] shrink-0 text-accent" />
                   {auto ? (
@@ -109,7 +123,7 @@ export function CardSpecsEditor({
                 </div>
                 <div className="min-w-0 flex-1 flex flex-col gap-1">
                   {auto ? (
-                    <p id={inputId} tabIndex={-1} className="py-2.5 text-sm outline-none">
+                    <p id={inputId} tabIndex={-1} className="py-1.5 text-sm outline-none">
                       {capacity !== null ? formatCapacity(capacity) : "появится, когда будет заполнена вместимость"}
                     </p>
                   ) : (
@@ -120,14 +134,14 @@ export function CardSpecsEditor({
                       onChange={(e) => onChange(specs.map((s, i) => (i === index ? { ...s, value: e.target.value } : s)))}
                       aria-invalid={problems[spec.key] ? true : undefined}
                       aria-describedby={`${inputId}-hint`}
-                      className={fieldClass}
+                      className={`${fieldClass} py-1.5`}
                     />
                   )}
                   <p id={`${inputId}-hint`} className={problems[spec.key] ? "text-xs text-red-600" : "text-xs opacity-60"}>
                     {problems[spec.key] ?? type.hint}
                   </p>
                 </div>
-                <div className="flex gap-1.5 sm:pt-1">
+                <div className="flex gap-1 sm:pt-0.5">
                   <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Выше: «${type.label}»`} className={iconButton}>
                     ↑
                   </button>
@@ -140,8 +154,8 @@ export function CardSpecsEditor({
                   >
                     ↓
                   </button>
-                  <button type="button" onClick={() => remove(index)} className={`${secondaryButton} text-red-700`}>
-                    Убрать<span className="sr-only"> «{type.label}»</span>
+                  <button type="button" onClick={() => remove(index)} aria-label={`Убрать «${type.label}»`} title="Убрать" className={`${iconButton} text-red-700`}>
+                    <span aria-hidden>✕</span>
                   </button>
                 </div>
               </li>

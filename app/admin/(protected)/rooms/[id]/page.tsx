@@ -22,7 +22,7 @@ export default async function AdminRoomCategoryPage({ params }: { params: Promis
 
   // Фото (C7), удобства (этап 7) и «Главное в номере» (этап 8) — из базы, в самой категории
   const amenityCatalog = listAmenityCatalog().map(({ id: amenityId, name, group }) => ({ id: amenityId, name, group }));
-  const groupSuggestions = [
+  const groups = [
     ...new Set(listRoomCategoriesForAdmin().flatMap((c) => (c.fields.catalogGroup ? [c.fields.catalogGroup] : []))),
   ];
 
@@ -30,7 +30,7 @@ export default async function AdminRoomCategoryPage({ params }: { params: Promis
     <RoomCategoryEditor
       key={category.id}
       category={category}
-      groupSuggestions={groupSuggestions}
+      groups={groups}
       amenityCatalog={amenityCatalog}
     />
   );

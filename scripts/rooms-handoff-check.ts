@@ -1366,10 +1366,31 @@ function featureServerLike(from: string, label: string): string {
   exec(
     db,
     `UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL;
-     DELETE FROM room_category_media; DELETE FROM service_media; UPDATE hotel_amenities SET media_id = NULL; DELETE FROM media;
-     DELETE FROM legacy_handoff WHERE key = 'room_feature';`
+     DELETE FROM room_category_media; DELETE FROM service_media; UPDATE hotel_amenities SET media_id = NULL;`
   );
+  // Остальные ссылки на media — по текущей схеме (после C8: места фото страницы услуги, фото пунктов), а не по списку из
+  // головы: добавленная таблица со ссылкой на media иначе снова роняла бы подготовку копии на DELETE FROM media
+  clearMediaLinks(db);
+  exec(db, `DELETE FROM media; DELETE FROM legacy_handoff WHERE key = 'room_feature';`);
   return db;
+}
+
+/**
+ * Снимает все оставшиеся ссылки на `media` по внешним ключам текущей схемы: строка таблицы-связи, у которой ссылка
+ * обязательна, удаляется; необязательная ссылка обнуляется. Внешние ключи не отключаются.
+ */
+function clearMediaLinks(dbPath: string): void {
+  withDb(dbPath, (x) => {
+    const tables = (x.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map((row) => row.name);
+    for (const table of tables) {
+      const columns = x.prepare(`PRAGMA table_info(${table})`).all() as { name: string; notnull: number }[];
+      for (const fk of x.prepare(`PRAGMA foreign_key_list(${table})`).all() as { table: string; from: string }[]) {
+        if (fk.table !== "media") continue;
+        const required = columns.find((column) => column.name === fk.from)?.notnull === 1;
+        x.exec(required ? `DELETE FROM ${table}` : `UPDATE ${table} SET ${fk.from} = NULL`);
+      }
+    }
+  });
 }
 
 /**

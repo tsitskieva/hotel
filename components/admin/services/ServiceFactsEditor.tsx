@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { formatServiceCost } from "@/components/booking/formatting";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
+import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
+import { reorderByIds } from "@/lib/reorderList";
 import { serviceFactIcons } from "@/components/services/ServiceIcons";
 import type { FactForm } from "@/lib/serviceEditorDraft";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_TYPES, SERVICE_FACT_VALUE_MAX, serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
@@ -58,7 +60,7 @@ const FACT_HINTS: Record<ServiceFactKey, string> = {
  * цена заявки (одна цена на сайте и в заявке); у непредлагаемой — вводится. Входит в общий черновик
  * и сохраняется его кнопкой «Сохранить»; лимит, повтор и значения проверяет и сервер.
  *
- * Порядок меняют кнопками ↑/↓ (клавиатура, touch). Строка перестраивается на узкой ширине: подпись и кнопки
+ * Порядок меняют за ручку (общий механизм перетаскивания) и кнопками ↑/↓ (клавиатура, touch); меняется только черновик. Строка перестраивается на узкой ширине: подпись и кнопки
  * сверху, поле значения на всю ширину ниже.
  */
 export function ServiceFactsEditor({
@@ -108,6 +110,17 @@ export function ServiceFactsEditor({
     setAnnounce(`Убрано: «${label}»`);
   }
 
+  // Перетаскивание за ручку: порядок меняет только черновик формы услуги
+  const drag = useDragReorder({
+    listId: set.id,
+    ids: facts.map((fact) => fact.key),
+    disabled: false,
+    onReorder: (next) => {
+      onChange(reorderByIds(facts, next, (fact) => fact.key));
+      setAnnounce(`Порядок изменён. Первый — «${serviceFactType(next[0] as ServiceFactKey).label}»`);
+    },
+  });
+
   function move(index: number, delta: -1 | 1) {
     const target = index + delta;
     if (target < 0 || target >= facts.length) return;
@@ -141,9 +154,10 @@ export function ServiceFactsEditor({
             const auto = isActive && type.source === "booking_price";
             const inputId = `${set.idPrefix}-${fact.key}`;
             return (
-              <li key={fact.key} className="rounded-xl border border-black/10 p-2.5">
+              <li key={fact.key} {...drag.rowProps(fact.key)} className={`rounded-xl border border-black/10 bg-background p-2.5 ${drag.rowClass(fact.key)}`}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:flex-nowrap">
-                  <div className="flex min-h-9 min-w-0 flex-1 items-center gap-2 sm:w-48 sm:flex-none sm:shrink-0">
+                  <div className="flex min-h-9 min-w-0 flex-1 items-center gap-2 sm:w-56 sm:flex-none sm:shrink-0">
+                    <DragHandle label={type.label} props={drag.handleProps(fact.key)} />
                     <span className="w-4 text-xs tabular-nums opacity-50">{index + 1}</span>
                     <Icon aria-hidden className="h-[18px] w-[18px] shrink-0 text-accent" />
                     {auto ? (

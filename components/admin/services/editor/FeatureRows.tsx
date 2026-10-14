@@ -4,6 +4,8 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { FeatureDialog } from "@/components/admin/services/editor/FeatureDialog";
+import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
+import { reorderByIds } from "@/lib/reorderList";
 import { EXPANDED_LIMITS } from "@/lib/serviceExpanded";
 import { nextFeatureKey, type FeatureForm } from "@/lib/serviceEditorDraft";
 
@@ -20,7 +22,7 @@ function missingOf(feature: FeatureForm): string[] {
 }
 
 /**
- * Возможности компактными строками: миниатюра, название, пометки недостающего, порядок кнопками ↑/↓,
+ * Возможности компактными строками: ручка и номер, миниатюра, название, пометки недостающего, порядок за ручку и кнопками ↑/↓,
  * «Изменить» (окно с копией пункта) и «Убрать». До шести. Всё это — правки общего черновика: ничего не
  * сохраняется, пока владелец не нажмёт «Сохранить».
  */
@@ -49,6 +51,17 @@ export function FeatureRows({
     returnFocus.current = null;
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }, [editing]);
+
+  // Перетаскивание за ручку: порядок меняет только общий черновик, запроса нет
+  const drag = useDragReorder({
+    listId: "expanded-features",
+    ids: features.map((feature) => String(feature.key)),
+    disabled: Boolean(disabled),
+    onReorder: (next) => {
+      onChange((current) => reorderByIds(current, next, (feature) => String(feature.key)));
+      setAnnounce("Порядок возможностей изменён");
+    },
+  });
 
   function move(index: number, delta: -1 | 1) {
     onChange((current) => {
@@ -86,7 +99,12 @@ export function FeatureRows({
           // Номер строки, а не ключ в форме: ключи нумерует счётчик модуля, на сервере и в браузере он расходится
           const editId = `feature-edit-${index}`;
           return (
-            <li key={feature.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-black/10 p-2.5 sm:flex-nowrap">
+            <li
+              key={feature.key}
+              {...drag.rowProps(String(feature.key))}
+              className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-black/10 bg-background p-2.5 sm:flex-nowrap ${drag.rowClass(String(feature.key))}`}
+            >
+              <DragHandle label={label} props={drag.handleProps(String(feature.key))} />
               <span className="w-4 text-xs tabular-nums opacity-50">{index + 1}</span>
               <div className="relative h-11 w-14 shrink-0 overflow-hidden rounded-md bg-black/5">
                 {feature.photo && <Image src={feature.photo.path} alt="" fill sizes="56px" unoptimized={feature.photo.path.endsWith(".svg")} className="object-cover" />}

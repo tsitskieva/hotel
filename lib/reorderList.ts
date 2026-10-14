@@ -16,3 +16,14 @@ export function moveTo(ids: string[], from: number, to: number): string[] | null
 export function moveBy(ids: string[], index: number, delta: -1 | 1): string[] | null {
   return moveTo(ids, index, index + delta);
 }
+
+/**
+ * Список в порядке `ids`: элементы, которых нет в `ids` (например, пришли, пока шёл перенос), остаются в конце, а
+ * идентификаторов, которых в списке уже нет, — нет. Нужна черновикам, куда элементы добавляются асинхронно (загрузка фото).
+ */
+export function reorderByIds<T>(items: readonly T[], ids: readonly string[], idOf: (item: T) => string): T[] {
+  const byId = new Map(items.map((item) => [idOf(item), item]));
+  const ordered = ids.flatMap((id) => byId.get(id) ?? []);
+  const known = new Set(ids);
+  return [...ordered, ...items.filter((item) => !known.has(idOf(item)))];
+}

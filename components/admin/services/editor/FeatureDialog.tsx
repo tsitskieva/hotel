@@ -155,7 +155,6 @@ export function FeatureDialog({
           onBusyChange={setUploading}
           texts={PHOTO_TEXTS}
           ordered={false}
-          layout="grid"
         />
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-black/10 pt-3">
           {uploading && <span className="mr-auto text-xs opacity-70">Идёт загрузка фото — дождитесь её или отмените.</span>}

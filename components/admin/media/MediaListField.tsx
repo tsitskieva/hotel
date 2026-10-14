@@ -3,26 +3,29 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
+import { DragHandle, RowMenu, useDragReorder, type MenuItem } from "@/components/admin/services/reorder";
+import { reorderByIds } from "@/lib/reorderList";
 import type { PhotoForm } from "@/lib/serviceMedia";
 import { preflightProblem, UPLOAD_ACCEPT, uploadImage } from "@/lib/media/uploadClient";
 
 /**
- * Список фото одной сущности в админке (задача C7, M4): загрузка (готовая ручка M2), замена,
- * «убрать», порядок кнопками «Выше/Ниже», подпись. Первое фото — главное. Ничего не сохраняет:
- * любые правки остаются в форме родителя до его «Сохранить». «Убрать» снимает фото с этой
- * сущности и не удаляет файл — он может быть нужен другим, а ненужные файлы убирает уборка.
+ * Список фото одной сущности в админке (задача C7, M4): загрузка (готовая ручка M2), замена, «убрать», порядок,
+ * подпись. Ничего не сохраняет: любые правки остаются в форме родителя до его «Сохранить». «Убрать» снимает фото
+ * с этой сущности и не удаляет файл — он может быть нужен другим, а ненужные файлы убирает уборка.
  *
- * Загрузки идут по одному (сервер принимает ограниченно), у каждой видно состояние; ошибка
- * остаётся на экране, пока её не закроют, и в список фото не попадает. Родитель узнаёт, что идёт
- * загрузка (`onBusyChange`), и не даёт сохранить форму, пока она не закончилась.
- * Перетаскивания нет: порядок меняют кнопками — они работают с клавиатуры и читаются скринридером.
+ * Один компактный вид для всех списков — плитки (media-grid). У упорядочиваемого списка (`ordered`, по умолчанию) на
+ * плитке есть явная ручка перетаскивания (общий механизм `useDragReorder` в режиме сетки, порядок меняет только черновик
+ * родителя), номер места и меню «⋯»: «Изменить описание», «Заменить», «Переместить выше / ниже» (перемещение на одно
+ * место для клавиатуры и пальца), «Убрать». Метка «Главное» — только у первого фото списка, у которого первое действительно
+ * обложка (`cover`, по умолчанию как `ordered`). У места на одно фото (`ordered={false}`: первый экран, «Об услуге»,
+ * промо, пункт) нет ни ручки, ни номера, ни метки — только меню без перемещения.
  *
- * `layout="grid"` — компактная сетка плиток (редактор услуги): те же действия, но все кнопки на виду
- * (ничего не появляется по наведению — работает на touch и с клавиатуры), подпись раскрывается кнопкой
- * «Описание». По умолчанию `list` — прежний вид (номера).
+ * Загрузки идут по одному (сервер принимает ограниченно), у каждой видно состояние; ошибка остаётся на экране, пока её
+ * не закроют, и в список фото не попадает. Родитель узнаёт, что идёт загрузка (`onBusyChange`), и не даёт сохранить форму,
+ * пока она не закончилась. Меню открывается нажатием и с клавиатуры — наведение не нужно.
  *
  * Тексты про владельца списка (`texts`) по умолчанию — для услуги; номера передают свои.
- * `confirmRemove` включает двухшаговое «Убрать»: «Убрать? Да / Нет» на месте кнопки. Выключено
+ * `confirmRemove` включает двухшаговое «Убрать»: «Убрать? Да / Нет» на плитке. Выключено
  * по умолчанию — у услуг «Убрать» остаётся одним нажатием (правка всё равно уходит только по
  * «Сохранить»).
  */
@@ -83,7 +86,8 @@ interface Props {
    * (C8: первый экран, «Об услуге», промо, пункт): без метки «Главное» и кнопок «Выше/Ниже»
    */
   ordered?: boolean;
-  layout?: "list" | "grid";
+  /** Первое фото списка — обложка: плитка помечена «Главное». По умолчанию — как `ordered` */
+  cover?: boolean;
 }
 
 let counter = 0;
@@ -105,14 +109,15 @@ export function MediaListField({
   texts = SERVICE_TEXTS,
   confirmRemove = false,
   ordered = true,
-  layout = "list",
+  cover = ordered,
 }: Props) {
   const [jobs, setJobs] = useState<Job[]>([]);
   // Фото, у которого сейчас спрашивают «Убрать?» (только при confirmRemove)
   const [confirming, setConfirming] = useState<number | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
-  // Плитка, у которой раскрыта подпись (только layout="grid")
+  // Плитка, у которой раскрыто поле описания
   const [altOpen, setAltOpen] = useState<number | null>(null);
+  const [announce, setAnnounce] = useState("");
   const addInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
@@ -236,6 +241,28 @@ export function MediaListField({
     // Убранная строка уносит фокус с собой — возвращаем его на «Добавить фото», а не в начало страницы
     if (confirmRemove) setTimeout(() => addButton.current?.focus(), 0);
   };
+  // Перетаскивание плитки: порядок меняется в черновике родителя, запроса нет
+  const drag = useDragReorder({
+    listId: id,
+    ids: items.map((photo) => String(photo.mediaId)),
+    disabled: false,
+    grid: true,
+    onReorder: (next) => {
+      onChange((current) => reorderByIds(current, next, (photo) => String(photo.mediaId)));
+      setAnnounce("Порядок фото изменён");
+    },
+  });
+
+  /** Меню «Переместить»: на одно место, фокус возвращается на кнопку меню (плитка переехала) */
+  const moveVia = (index: number, delta: -1 | 1, buttonId: string) => {
+    move(index, delta);
+    setAnnounce(`Фото ${index + 1} — теперь ${index + delta + 1}-е из ${items.length}`);
+    requestAnimationFrame(() => document.getElementById(buttonId)?.focus());
+  };
+  const openAlt = (mediaId: number) => {
+    setAltOpen((current) => (current === mediaId ? null : mediaId));
+    requestAnimationFrame(() => document.getElementById(`${id}-alt-${mediaId}`)?.focus());
+  };
   const setAlt = (mediaId: number, alt: string) => onChange((current) => current.map((photo) => (photo.mediaId === mediaId ? { ...photo, alt } : photo)));
 
   const uploading = jobs.filter((job) => job.status === "uploading");
@@ -259,184 +286,92 @@ export function MediaListField({
         problem && <p className="text-xs text-red-600">{problem}</p>
       )}
 
-      {items.length > 0 && layout === "grid" && (
+      {items.length > 0 && (
         <ul aria-labelledby={`${id}-label`} className={`grid gap-3 ${max > 1 ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "grid-cols-1 max-w-[14rem]"}`}>
-          {items.map((photo, index) => (
-            <li key={photo.mediaId} className="flex min-w-0 flex-col gap-2 rounded-xl border border-black/10 p-2">
-              <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-black/5">
-                <Image src={photo.path} alt="" fill sizes="(min-width: 1024px) 160px, 45vw" unoptimized={photo.path.endsWith(".svg")} className="object-cover" />
-                {ordered && index === 0 && (
-                  <span className="absolute left-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white">Главное</span>
-                )}
-              </div>
-              <div role="group" aria-label={`Фото ${index + 1}`} className="flex flex-wrap gap-1.5">
-                {ordered && (
-                  <>
-                    <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Поднять фото ${index + 1} выше`} className={tileButton}>
-                      <span aria-hidden>←</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => move(index, 1)}
-                      disabled={index === items.length - 1}
-                      aria-label={`Опустить фото ${index + 1} ниже`}
-                      className={tileButton}
-                    >
-                      <span aria-hidden>→</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    replaceTarget.current = photo.mediaId;
-                    replaceInput.current?.click();
-                  }}
-                  aria-label={`Заменить фото ${index + 1}`}
-                  className={tileButton}
-                >
-                  Заменить
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAltOpen((current) => (current === photo.mediaId ? null : photo.mediaId))}
-                  aria-expanded={altOpen === photo.mediaId}
-                  aria-controls={`${id}-alt-box-${photo.mediaId}`}
-                  aria-label={`Описание фото ${index + 1}${photo.alt.trim() ? "" : " — не задано"}`}
-                  className={tileButton}
-                >
-                  Описание{photo.alt.trim() ? " ✓" : ""}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => remove(photo.mediaId)}
-                  aria-label={texts.removeLabel(index + 1)}
-                  className={`${tileButton} text-red-700`}
-                >
-                  Убрать
-                </button>
-              </div>
-              <div id={`${id}-alt-box-${photo.mediaId}`} hidden={altOpen !== photo.mediaId}>
-                <label className="flex flex-col gap-1 text-xs" htmlFor={`${id}-alt-${photo.mediaId}`}>
-                  <span className="font-medium">Описание фото для незрячих</span>
-                  <input
-                    id={`${id}-alt-${photo.mediaId}`}
-                    value={photo.alt}
-                    maxLength={altMax}
-                    placeholder={fallbackAlt}
-                    onChange={(e) => setAlt(photo.mediaId, e.target.value)}
-                    className={fieldClass}
-                  />
-                  <span className="opacity-60">Пусто — «{fallbackAlt}». {texts.altScope}</span>
-                </label>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {items.length > 0 && layout === "list" && (
-        <ul aria-labelledby={`${id}-label`} className="flex flex-col gap-3">
-          {items.map((photo, index) => (
-            <li key={photo.mediaId} className="rounded-xl border border-black/10 p-3 flex flex-col gap-3 sm:flex-row">
-              <div className="relative w-40 aspect-[4/3] rounded-lg overflow-hidden bg-black/5 shrink-0">
-                <Image
-                  src={photo.path}
-                  alt=""
-                  fill
-                  sizes="160px"
-                  unoptimized={photo.path.endsWith(".svg")}
-                  className="object-cover"
-                />
-                {ordered && index === 0 && (
-                  <span className="absolute left-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white">Главное</span>
-                )}
-              </div>
-              <div className="flex flex-1 flex-col gap-2 min-w-0">
-                <label className="flex flex-col gap-1 text-xs" htmlFor={`${id}-alt-${photo.mediaId}`}>
-                  <span className="font-medium">Описание фото для незрячих</span>
-                  <input
-                    id={`${id}-alt-${photo.mediaId}`}
-                    value={photo.alt}
-                    maxLength={altMax}
-                    placeholder={fallbackAlt}
-                    onChange={(e) => setAlt(photo.mediaId, e.target.value)}
-                    className={fieldClass}
-                  />
-                  <span className="opacity-60">Пусто — на сайте будет «{fallbackAlt}». {texts.altScope}</span>
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {ordered && (
-                    <>
-                      <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Поднять фото ${index + 1} выше`} className={secondaryButton}>
-                        Выше
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => move(index, 1)}
-                        disabled={index === items.length - 1}
-                        aria-label={`Опустить фото ${index + 1} ниже`}
-                        className={secondaryButton}
-                      >
-                        Ниже
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      replaceTarget.current = photo.mediaId;
-                      replaceInput.current?.click();
-                    }}
-                    aria-label={`Заменить фото ${index + 1}`}
-                    className={secondaryButton}
-                  >
-                    Заменить
-                  </button>
-                  {confirmRemove && confirming === photo.mediaId ? (
-                    <span role="group" aria-label={`Убрать фото ${index + 1}?`} className="flex flex-wrap items-center gap-2 text-sm">
-                      <span className="font-medium">Убрать?</span>
-                      <button
-                        type="button"
-                        ref={(el) => el?.focus()}
-                        onClick={() => setConfirming(null)}
-                        aria-label={`Нет, оставить фото ${index + 1}`}
-                        className={secondaryButton}
-                      >
-                        Нет
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => remove(photo.mediaId)}
-                        aria-label={`Да, убрать фото ${index + 1}`}
-                        className={`${secondaryButton} text-red-700`}
-                      >
-                        Да
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => (confirmRemove ? setConfirming(photo.mediaId) : remove(photo.mediaId))}
-                      aria-label={texts.removeLabel(index + 1)}
-                      className={`${secondaryButton} text-red-700`}
-                    >
-                      Убрать
-                    </button>
+          {items.map((photo, index) => {
+            const key = String(photo.mediaId);
+            const menuId = `${id}-menu-${photo.mediaId}`;
+            const position = index + 1;
+            const asking = confirmRemove && confirming === photo.mediaId;
+            const menu: MenuItem[] = [
+              { label: altOpen === photo.mediaId ? "Скрыть описание" : "Изменить описание", onSelect: () => openAlt(photo.mediaId) },
+              {
+                label: "Заменить",
+                onSelect: () => {
+                  replaceTarget.current = photo.mediaId;
+                  replaceInput.current?.click();
+                },
+              },
+              ...(ordered && index > 0 ? [{ label: "Переместить выше", onSelect: () => moveVia(index, -1, menuId) }] : []),
+              ...(ordered && index < items.length - 1 ? [{ label: "Переместить ниже", onSelect: () => moveVia(index, 1, menuId) }] : []),
+              { label: "Убрать", onSelect: () => (confirmRemove ? setConfirming(photo.mediaId) : remove(photo.mediaId)) },
+            ];
+            return (
+              <li
+                key={photo.mediaId}
+                {...(ordered ? drag.rowProps(key) : {})}
+                className={`flex min-w-0 flex-col gap-2 rounded-xl border border-black/10 bg-card p-2 ${ordered ? drag.rowClass(key) : ""}`}
+              >
+                <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-black/5">
+                  <Image src={photo.path} alt="" fill sizes="(min-width: 1024px) 160px, 45vw" unoptimized={photo.path.endsWith(".svg")} className="object-cover" />
+                  {cover && index === 0 && (
+                    <span className="absolute left-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white">Главное</span>
                   )}
                 </div>
-              </div>
-            </li>
-          ))}
+                <div role="group" aria-label={`Фото ${position}`} className="flex items-center gap-1.5">
+                  {ordered && <DragHandle label={`фото ${position}`} props={drag.handleProps(key)} grid />}
+                  {ordered && <span className="w-5 shrink-0 text-xs tabular-nums opacity-60">{position}</span>}
+                  {photo.alt.trim() && <span className="truncate text-xs opacity-60" title="Описание задано">Описание ✓</span>}
+                  <span className="ml-auto">
+                    <RowMenu buttonId={menuId} label={`фото ${position}`} items={menu} icon="⋯" compact />
+                  </span>
+                </div>
+                {asking && (
+                  <span role="group" aria-label={`Убрать фото ${position}?`} className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-medium">Убрать?</span>
+                    <button
+                      type="button"
+                      ref={(el) => el?.focus()}
+                      onClick={() => setConfirming(null)}
+                      aria-label={`Нет, оставить фото ${position}`}
+                      className={tileButton}
+                    >
+                      Нет
+                    </button>
+                    <button type="button" onClick={() => remove(photo.mediaId)} aria-label={`Да, убрать фото ${position}`} className={`${tileButton} text-red-700`}>
+                      Да
+                    </button>
+                  </span>
+                )}
+                <div id={`${id}-alt-box-${photo.mediaId}`} hidden={altOpen !== photo.mediaId}>
+                  <label className="flex flex-col gap-1 text-xs" htmlFor={`${id}-alt-${photo.mediaId}`}>
+                    <span className="font-medium">Описание фото для незрячих</span>
+                    <input
+                      id={`${id}-alt-${photo.mediaId}`}
+                      value={photo.alt}
+                      maxLength={altMax}
+                      placeholder={fallbackAlt}
+                      onChange={(e) => setAlt(photo.mediaId, e.target.value)}
+                      className={fieldClass}
+                    />
+                    <span className="opacity-60">Пусто — «{fallbackAlt}». {texts.altScope}</span>
+                  </label>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
+      <p aria-live="polite" className="sr-only">
+        {announce}
+      </p>
 
       <div className="flex flex-wrap items-center gap-3">
         <button ref={addButton} type="button" onClick={() => addInput.current?.click()} disabled={full} className={secondaryButton}>
           Добавить фото
         </button>
         <span className="text-xs opacity-60">
-          {layout === "grid" ? `${items.length} из ${max}. JPEG, PNG, WebP.` : `${items.length} из ${max}. Подходят JPEG, PNG и WebP.`} {texts.primaryNote}
+          {items.length} из {max}. JPEG, PNG, WebP. {texts.primaryNote}
         </span>
       </div>
       <input

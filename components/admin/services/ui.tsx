@@ -225,7 +225,7 @@ export function useServerDraft<T>(server: T) {
 
 // ── Несохранённый текст ──────────────────────────────────────────────────────────────────────
 
-export const UNSAVED_TEXT = "Есть несохранённые изменения текста. Если уйти, они пропадут. Уйти без сохранения?";
+export const UNSAVED_TEXT = "Есть несохранённые изменения. Если уйти, они пропадут. Уйти без сохранения?";
 
 const dirtyIds = new Set<string>();
 let listenersOn = false;

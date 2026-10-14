@@ -142,7 +142,6 @@ function ServicePhotos({ hint, problem }: { hint: string; problem?: string }) {
       altMax={SERVICE_MEDIA_ALT_MAX}
       problem={problem}
       onBusyChange={busyFor("photos")}
-      layout="grid"
     />
   );
 }

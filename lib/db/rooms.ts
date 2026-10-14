@@ -447,6 +447,8 @@ export type RoomCategoryUpdateResult =
   | { ok: false; error: "feature_incomplete"; fields: ("heading" | "text")[] }
   /** Характеристики карточки: больше 4, повтор типа или ручная без значения */
   | { ok: false; error: "card_specs_invalid"; problem: RoomCardSpecsProblem }
+  /** Продажу меняют только у опубликованной категории: черновик в продажу не пускает и PATCH */
+  | { ok: false; error: "draft" }
   /** Фото категории изменили в другой вкладке: `current` — их актуальный список */
   | { ok: false; error: "media_conflict"; current: ServiceMediaImage[] }
   /** Новое фото не найдено или выведено из оборота (убрано уборкой) */
@@ -466,6 +468,11 @@ export type RoomCategoryPatch = Partial<RoomCategoryFields> & {
   cardSpecs?: RoomCardSpecChoice[];
   /** Фото: новый список по порядку (первое — главное) и тот, на который опирался редактор */
   media?: ServiceMediaPatch;
+  /**
+   * Продажа опубликованной категории (то же правило, что у `setRoomCategorySale`). Первую публикацию
+   * это не заменяет: у черновика — отказ `draft`, статус и закреплённый адрес не меняются
+   */
+  isActive?: boolean;
 };
 
 const FEATURE_COLUMN: Record<keyof RoomFeatureFields, string> = {
@@ -526,6 +533,8 @@ function capacityConflicts(roomId: string, capacity: number, now: Date): Conflic
  * список по порядку с подписями на связях, у черновика тоже: сначала сверяется `expected` с базой
  * (изменили в другой вкладке — `media_conflict`, ничего не записано), потом проверяется итоговый
  * список; файл из списка не удаляется — ненужные файлы убирает уборка (lib/db/mediaLifecycle.ts).
+ * Продажа (`isActive`) — только у опубликованной (у черновика отказ `draft` без записи), в той же
+ * транзакции и с тем же зеркалом, что у `setRoomCategorySale`; первую публикацию не заменяет.
  * На публикацию и продажу фото не влияют. `now` — для проверок.
  */
 export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now: Date = new Date()): RoomCategoryUpdateResult {
@@ -534,7 +543,7 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
       const row = readAdminRow(roomId);
       if (!row) return { ok: false, error: "not_found" };
       const published = row.status === "published";
-      const { amenityIds, feature, cardSpecs, media, ...fields } = patch;
+      const { amenityIds, feature, cardSpecs, media, isActive, ...fields } = patch;
       const next: Partial<RoomCategoryFields> = { ...fields };
 
       // Фото — первыми и до любой записи: транзакция, вернувшая отказ, всё равно фиксируется.
@@ -555,6 +564,8 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
           if (found.trashed_at !== null) return { ok: false, error: "media_trashed", mediaId };
         }
       }
+
+      if (isActive !== undefined && saleRefusal(row) === "draft") return { ok: false, error: "draft" };
 
       if (published) {
         if (next.slug !== undefined && next.slug !== row.slug) return { ok: false, error: "slug_locked" };
@@ -630,7 +641,8 @@ export function updateRoomCategory(roomId: string, patch: RoomCategoryPatch, now
         });
         db.prepare("UPDATE room_categories SET updated_at = datetime('now') WHERE id = ?").run(roomId);
       }
-      if (published && (next.pricePerNight !== undefined || next.description !== undefined)) mirrorCurrent(roomId);
+      if (isActive !== undefined) writeSale(roomId, isActive);
+      if (published && (next.pricePerNight !== undefined || next.description !== undefined || isActive !== undefined)) mirrorCurrent(roomId);
       return { ok: true };
     })
     .immediate();
@@ -665,17 +677,27 @@ export function publishRoomCategory(roomId: string, now: Date = new Date()): Roo
     .immediate();
 }
 
-/** Снять с продажи или вернуть. Только опубликованная: черновик и так не продаётся */
+/** Продажа меняется только у опубликованной: черновик не продаётся, пока его не опубликовали */
+function saleRefusal(row: { status: string }): "draft" | null {
+  return row.status === "published" ? null : "draft";
+}
+
+/** Запись продажи; зеркало для отката ставит вызывающий в той же транзакции (`mirrorCurrent`) */
+function writeSale(roomId: string, isActive: boolean): void {
+  db.prepare("UPDATE room_categories SET is_active = ?, updated_at = datetime('now') WHERE id = ?").run(isActive ? 1 : 0, roomId);
+}
+
+/**
+ * Снять с продажи или вернуть. Правила продажи общие с `updateRoomCategory` (`isActive` в общей правке):
+ * `saleRefusal` и `writeSale`; отдельная ручка осталась для совместимости.
+ */
 export function setRoomCategorySale(roomId: string, isActive: boolean): "ok" | "not_found" | "draft" {
   return db
     .transaction(() => {
       const row = readAdminRow(roomId);
       if (!row) return "not_found" as const;
-      if (row.status !== "published") return "draft" as const;
-      db.prepare("UPDATE room_categories SET is_active = ?, updated_at = datetime('now') WHERE id = ?").run(
-        isActive ? 1 : 0,
-        roomId
-      );
+      if (saleRefusal(row) === "draft") return "draft" as const;
+      writeSale(roomId, isActive);
       mirrorCurrent(roomId);
       return "ok" as const;
     })

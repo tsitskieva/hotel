@@ -174,7 +174,8 @@ function SlotPhotos({
       onBusyChange={busyFor(`slot-${slot}`)}
       texts={texts}
       ordered={!single}
-      layout="grid"
+      // Первое фото галереи — не обложка: обложка страницы — «Первый экран»
+      cover={false}
     />
   );
 }

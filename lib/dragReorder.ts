@@ -35,6 +35,10 @@ export interface DragLayout {
   offsets: Record<string, number>;
   /** Новый порядок; null — строка осталась на месте */
   next: string[] | null;
+  /** Только сетка (`computeGridLayout`): то же по горизонтали; у списка в один столбец полей нет */
+  dx?: number;
+  slotX?: number;
+  offsetsX?: Record<string, number>;
 }
 
 export function computeLayout(rects: readonly RowRect[], id: string, rawDy: number): DragLayout | null {
@@ -70,6 +74,75 @@ export function computeLayout(rects: readonly RowRect[], id: string, rawDy: numb
   return { id, from, target, dy, slot, offsets, next: target === from ? null : order.map((rect) => rect.id) };
 }
 
+/** Плитка сетки: положение и размер в координатах документа */
+export interface GridRect {
+  id: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Перенос в многоколоночной сетке. Вертикальный расчёт строк (`computeLayout`) здесь не годится: плитки стоят в
+ * нескольких столбцах, а порядок идёт по строкам слева направо. Поэтому место определяется не краем, а центром:
+ * поднятая плитка идёт за указателем (центр ограничен рамкой сетки) и встаёт в ту ячейку, чей центр к ней ближе.
+ * Ячейки — прежние положения плиток по номеру места; плитка, оказавшаяся на новом месте, занимает ячейку этого места.
+ * Пустые ячейки неполной последней строки значат «в конец».
+ * Результат перестановки тот же, что у `moveTo` (lib/reorderList.ts). Поля `dy`, `slot`, `offsets` — вертикаль,
+ * `dx`, `slotX`, `offsetsX` — горизонталь.
+ */
+export function computeGridLayout(rects: readonly GridRect[], id: string, rawDx: number, rawDy: number): DragLayout | null {
+  const from = rects.findIndex((rect) => rect.id === id);
+  if (from < 0) return null;
+  const me = rects[from]!;
+  const minX = Math.min(...rects.map((rect) => rect.left));
+  const maxX = Math.max(...rects.map((rect) => rect.left + rect.width));
+  const minY = Math.min(...rects.map((rect) => rect.top));
+  const maxY = Math.max(...rects.map((rect) => rect.top + rect.height));
+  // Плитка не уходит за рамку сетки: край не дальше крайних плиток
+  const dx = Math.min(maxX - (me.left + me.width), Math.max(minX - me.left, rawDx));
+  const dy = Math.min(maxY - (me.top + me.height), Math.max(minY - me.top, rawDy));
+  const cx = me.left + dx + me.width / 2;
+  const cy = me.top + dy + me.height / 2;
+  // Ячейки, в которые можно положить плитку: настоящие и пустые ячейки неполной последней строки — они значат «в конец»
+  const cells = rects.map((rect, index) => ({ index, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }));
+  const first = rects[0]!;
+  const columns = rects.filter((rect) => Math.abs(rect.top - first.top) < 1).length;
+  if (columns > 1 && rects.length % columns !== 0) {
+    const last = rects[rects.length - 1]!;
+    const stride = rects[1]!.left - first.left;
+    for (let column = rects.length % columns; column < columns; column += 1) {
+      cells.push({ index: rects.length - 1, x: first.left + column * stride + last.width / 2, y: last.top + last.height / 2 });
+    }
+  }
+  let target = from;
+  let best = Infinity;
+  for (const cell of cells) {
+    const distance = Math.hypot(cx - cell.x, cy - cell.y);
+    // Строго ближе; при равенстве остаётся ближайшая к прежнему месту
+    if (distance < best - 1e-9 || (Math.abs(distance - best) <= 1e-9 && Math.abs(cell.index - from) < Math.abs(target - from))) {
+      best = distance;
+      target = cell.index;
+    }
+  }
+
+  const order = rects.filter((_, index) => index !== from);
+  order.splice(target, 0, me);
+  const offsets: Record<string, number> = {};
+  const offsetsX: Record<string, number> = {};
+  order.forEach((rect, index) => {
+    const cell = rects[index]!;
+    offsets[rect.id] = cell.top - rect.top;
+    offsetsX[rect.id] = cell.left - rect.left;
+  });
+  const slot = offsets[id]!;
+  const slotX = offsetsX[id]!;
+  delete offsets[id];
+  delete offsetsX[id];
+  return { id, from, target, dy, dx, slot, slotX, offsets, offsetsX, next: target === from ? null : order.map((rect) => rect.id) };
+}
+
 export interface DragState {
   id: string;
   /** Состав списка в момент начала: сменился состав — состояние устарело и не применяется */
@@ -78,6 +151,9 @@ export interface DragState {
   /** Сдвиг поднятой строки и остальных строк (нет в списке — 0) */
   dy: number;
   offsets: Record<string, number>;
+  /** Только сетка: то же по горизонтали (у списка в один столбец полей нет) */
+  dx?: number;
+  offsetsX?: Record<string, number>;
   /** Порядок, который нужно сохранить, когда строка встанет на место; null — сохранять нечего */
   commit: string[] | null;
   /** Сохранение отправлено (ровно один раз) */
@@ -88,23 +164,27 @@ export interface DragState {
   ending: boolean;
 }
 
+/** Горизонталь сетки; для списка в один столбец — пусто, форма состояния прежняя */
+const gridX = (layout: DragLayout, use: "dx" | "slotX"): Pick<DragState, "dx" | "offsetsX"> =>
+  layout.dx === undefined ? {} : { dx: use === "dx" ? layout.dx : (layout.slotX ?? 0), offsetsX: layout.offsetsX ?? {} };
+
 export function startDrag(layout: DragLayout, key: string): DragState {
-  return { id: layout.id, key, phase: "dragging", dy: layout.dy, offsets: layout.offsets, commit: null, committed: false, sawBusy: false, ending: false };
+  return { id: layout.id, key, phase: "dragging", dy: layout.dy, offsets: layout.offsets, ...gridX(layout, "dx"), commit: null, committed: false, sawBusy: false, ending: false };
 }
 
 export function moveDrag(state: DragState, layout: DragLayout): DragState {
-  return { ...state, dy: layout.dy, offsets: layout.offsets };
+  return { ...state, dy: layout.dy, offsets: layout.offsets, ...gridX(layout, "dx") };
 }
 
 /** Отпускание: строка садится на новое место; запись — только если место изменилось */
 export function dropDrag(state: DragState, layout: DragLayout): DragState {
   if (layout.next === null) return cancelDrag(state);
-  return { ...state, phase: "settling", dy: layout.slot, offsets: layout.offsets, commit: layout.next, committed: false, sawBusy: false, ending: false };
+  return { ...state, phase: "settling", dy: layout.slot, offsets: layout.offsets, ...gridX(layout, "slotX"), commit: layout.next, committed: false, sawBusy: false, ending: false };
 }
 
 /** Отмена (Escape, pointercancel), запись не закончилась изменением порядка, перенос устарел: всё возвращается на места */
 export function cancelDrag(state: DragState): DragState {
-  return { ...state, phase: "settling", dy: 0, offsets: {}, commit: null, committed: false, sawBusy: false, ending: true };
+  return { ...state, phase: "settling", dy: 0, offsets: {}, ...(state.dx === undefined ? {} : { dx: 0, offsetsX: {} }), commit: null, committed: false, sawBusy: false, ending: true };
 }
 
 /**

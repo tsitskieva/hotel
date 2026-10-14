@@ -6,6 +6,7 @@ import {
   busyChanged,
   cancelDrag,
   commitIgnored,
+  computeGridLayout,
   computeLayout,
   dropDrag,
   fireCommit,
@@ -14,6 +15,7 @@ import {
   startDrag,
   type DragLayout,
   type DragState,
+  type GridRect,
   type RowRect,
 } from "@/lib/dragReorder";
 import {
@@ -47,6 +49,9 @@ import {
  * - при `prefers-reduced-motion: reduce` анимаций сдвига нет (строка по-прежнему идёт за указателем).
  * Перетаскивание меняет порядок только внутри своего списка (`listId`); публикацию, представление, категорию и
  * группу не трогает.
+ *
+ * `grid` — плитки в несколько столбцов (список фото): плитка идёт за указателем в обе стороны и встаёт в ячейку, чей центр
+ * ближе (`computeGridLayout`); порядок — по строкам слева направо, поэтому стрелки на ручке ←/↑ и →/↓ сдвигают на одно место.
  */
 
 /** Анимация посадки строки на место, мс; затем уходит запрос */
@@ -68,8 +73,11 @@ interface Session {
   startY: number;
   startX: number;
   startScroll: number;
+  startScrollX: number;
   active: boolean;
   rects: RowRect[];
+  gridRects: GridRect[];
+  lastClientX: number;
   lastClientY: number;
   layout: DragLayout | null;
 }
@@ -79,6 +87,7 @@ export function useDragReorder({
   ids,
   disabled,
   onReorder,
+  grid = false,
 }: {
   listId: string;
   /** Перетаскиваемые строки по порядку */
@@ -87,15 +96,17 @@ export function useDragReorder({
   disabled: boolean;
   /** Вызывается один раз за перенос, когда строка встала на новое место */
   onReorder: (next: string[]) => void;
+  /** Плитки в несколько столбцов, а не строки в один */
+  grid?: boolean;
 }) {
   const key = ids.join("\u0000");
   const [drag, setDrag] = useState<DragState | null>(null);
   const [prevDisabled, setPrevDisabled] = useState(disabled);
   const session = useRef<Session | null>(null);
   // Свежие значения для обработчиков и таймеров, которые живут дольше одной отрисовки
-  const latest = useRef({ ids, key, disabled, onReorder, listId, drag });
+  const latest = useRef({ ids, key, disabled, onReorder, listId, drag, grid });
   useEffect(() => {
-    latest.current = { ids, key, disabled, onReorder, listId, drag };
+    latest.current = { ids, key, disabled, onReorder, listId, drag, grid };
   });
 
   const live = drag !== null && isLive(drag, key, disabled);
@@ -121,6 +132,22 @@ export function useDragReorder({
     }
   }, []);
 
+  const measureGrid = useCallback((): GridRect[] | null => {
+    const { ids: current, listId: list } = latest.current;
+    const tiles = new Map<string, HTMLElement>();
+    document.querySelectorAll<HTMLElement>("[data-drag-row]").forEach((element) => {
+      if (element.dataset.dragList === list && element.dataset.dragId) tiles.set(element.dataset.dragId, element);
+    });
+    const rects: GridRect[] = [];
+    for (const id of current) {
+      const element = tiles.get(id);
+      if (!element) return null;
+      const box = element.getBoundingClientRect();
+      rects.push({ id, left: box.left + window.scrollX, top: box.top + window.scrollY, width: box.width, height: box.height });
+    }
+    return rects;
+  }, []);
+
   const measure = useCallback((): RowRect[] | null => {
     const { ids: current, listId: list } = latest.current;
     const rows = new Map<string, HTMLElement>();
@@ -142,11 +169,15 @@ export function useDragReorder({
     return rects;
   }, []);
 
-  const update = useCallback((clientY: number) => {
+  const update = useCallback((clientY: number, clientX: number) => {
     const s = session.current;
     if (!s || !s.active) return;
     s.lastClientY = clientY;
-    const layout = computeLayout(s.rects, s.id, clientY - s.startY + (window.scrollY - s.startScroll));
+    s.lastClientX = clientX;
+    const rawDy = clientY - s.startY + (window.scrollY - s.startScroll);
+    const layout = latest.current.grid
+      ? computeGridLayout(s.gridRects, s.id, clientX - s.startX + (window.scrollX - s.startScrollX), rawDy)
+      : computeLayout(s.rects, s.id, rawDy);
     if (!layout) return;
     s.layout = layout;
     setDrag((current) => (current && current.phase === "dragging" && current.key === s.key ? moveDrag(current, layout) : startDrag(layout, s.key)));
@@ -173,7 +204,7 @@ export function useDragReorder({
     };
     const onScroll = () => {
       const s = session.current;
-      if (s?.active) api.current.update(s.lastClientY);
+      if (s?.active) api.current.update(s.lastClientY, s.lastClientX);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("scroll", onScroll, true);
@@ -244,8 +275,11 @@ export function useDragReorder({
           startX: event.clientX,
           startY: event.clientY,
           startScroll: window.scrollY,
+          startScrollX: window.scrollX,
           active: false,
           rects: [],
+          gridRects: [],
+          lastClientX: event.clientX,
           lastClientY: event.clientY,
           layout: null,
         };
@@ -260,15 +294,24 @@ export function useDragReorder({
         if (!s.active) {
           const threshold = event.pointerType === "mouse" ? 4 : 8;
           if (Math.hypot(event.clientX - s.startX, event.clientY - s.startY) < threshold) return;
-          const rects = measure();
-          if (!rects) {
-            abortSession();
-            return;
+          if (latest.current.grid) {
+            const tiles = measureGrid();
+            if (!tiles) {
+              abortSession();
+              return;
+            }
+            s.gridRects = tiles;
+          } else {
+            const rects = measure();
+            if (!rects) {
+              abortSession();
+              return;
+            }
+            s.rects = rects;
           }
-          s.rects = rects;
           s.active = true;
         }
-        update(event.clientY);
+        update(event.clientY, event.clientX);
       },
       onPointerUp(event: PointerEvent<HTMLButtonElement>) {
         const s = session.current;
@@ -293,9 +336,11 @@ export function useDragReorder({
         else session.current = null;
       },
       onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-        if (disabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        const back = event.key === "ArrowUp" || (grid && event.key === "ArrowLeft");
+        const forward = event.key === "ArrowDown" || (grid && event.key === "ArrowRight");
+        if (disabled || (!back && !forward)) return;
         event.preventDefault();
-        const next = moved(id, ids.indexOf(id) + (event.key === "ArrowUp" ? -1 : 1));
+        const next = moved(id, ids.indexOf(id) + (back ? -1 : 1));
         if (next) onReorder(next);
       },
     };
@@ -306,7 +351,8 @@ export function useDragReorder({
     const base = { "data-drag-row": "", "data-drag-id": id, "data-drag-list": listId };
     if (!state) return base;
     const y = id === state.id ? state.dy : (state.offsets[id] ?? 0);
-    return { ...base, style: { transform: `translate3d(0, ${y}px, 0)` } };
+    const x = id === state.id ? (state.dx ?? 0) : (state.offsetsX?.[id] ?? 0);
+    return { ...base, style: { transform: `translate3d(${x}px, ${y}px, 0)` } };
   }
 
   /** Вид строки: поднятая — над списком с тенью, остальные плавно сдвигаются (без анимации при reduced motion) */
@@ -323,12 +369,23 @@ export function useDragReorder({
 }
 
 /** Ручка перетаскивания слева: мышь и палец — тянуть, клавиатура — стрелки вверх и вниз */
-export function DragHandle({ label, props, id }: { label: string; props: ReturnType<ReturnType<typeof useDragReorder>["handleProps"]>; id?: string }) {
+export function DragHandle({
+  label,
+  props,
+  id,
+  grid = false,
+}: {
+  label: string;
+  props: ReturnType<ReturnType<typeof useDragReorder>["handleProps"]>;
+  id?: string;
+  /** Ручка плитки в сетке: порядок и стрелками влево / вправо */
+  grid?: boolean;
+}) {
   return (
     <button
       id={id}
       type="button"
-      aria-label={`Перетащить: ${label}. Стрелки вверх и вниз на ручке меняют порядок`}
+      aria-label={`Перетащить: ${label}. ${grid ? "Стрелки на ручке сдвигают на одно место" : "Стрелки вверх и вниз на ручке меняют порядок"}`}
       title="Потяните, чтобы изменить порядок"
       className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-lg text-black/40 transition hover:bg-accent-soft/60 hover:text-black/70 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
       {...props}
@@ -366,7 +423,20 @@ export interface MenuItem {
  * пробел и стрелка вниз открывают меню с фокусом на первом пункте; стрелки, Home и End ходят по пунктам;
  * Escape закрывает и возвращает фокус на кнопку; Tab и щелчок вне меню закрывают.
  */
-export function RowMenu({ buttonId, label, items }: { buttonId: string; label: string; items: MenuItem[] }) {
+export function RowMenu({
+  buttonId,
+  label,
+  items,
+  icon = "⋮",
+  compact = false,
+}: {
+  buttonId: string;
+  label: string;
+  items: MenuItem[];
+  /** Значок кнопки: «⋮» в строках списка, «⋯» на плитках фото */
+  icon?: string;
+  compact?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -419,9 +489,9 @@ export function RowMenu({ buttonId, label, items }: { buttonId: string; label: s
             setOpen(true);
           }
         }}
-        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-black/10 text-lg leading-none transition hover:bg-accent-soft/60"
+        className={`inline-flex ${compact ? "h-8 w-8" : "h-9 w-9"} items-center justify-center rounded-lg border border-black/10 text-lg leading-none transition hover:bg-accent-soft/60`}
       >
-        <span aria-hidden="true">⋮</span>
+        <span aria-hidden="true">{icon}</span>
       </button>
       {open && (
         <div id={menuId} role="menu" aria-label={`Действия: ${label}`} className="absolute right-0 top-full z-30 mt-1 min-w-52 rounded-xl border border-black/10 bg-card p-1 shadow-lg">
