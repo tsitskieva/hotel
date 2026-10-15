@@ -144,6 +144,17 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     const [column, ...rest] = definition.split(" ");
     return { table: "services", column: column!, ddl: `ALTER TABLE services ADD COLUMN ${column} ${rest.length > 0 ? rest.join(" ") : "TEXT"}` };
   }),
+  // Банковские реквизиты организации (legal_details, добавлены после первого переноса реквизитов). У существующей
+  // строки NULL: перенос не повторяется (метка), правки владельца не затрагиваются. Порядок и определения — как в
+  // schema.sql (npm run check:schema)
+  { table: "legal_details", column: "account", ddl: "ALTER TABLE legal_details ADD COLUMN account TEXT CHECK (account IS NULL OR trim(account) <> '')" },
+  { table: "legal_details", column: "bank_name", ddl: "ALTER TABLE legal_details ADD COLUMN bank_name TEXT CHECK (bank_name IS NULL OR trim(bank_name) <> '')" },
+  { table: "legal_details", column: "bik", ddl: "ALTER TABLE legal_details ADD COLUMN bik TEXT CHECK (bik IS NULL OR trim(bik) <> '')" },
+  {
+    table: "legal_details",
+    column: "corr_account",
+    ddl: "ALTER TABLE legal_details ADD COLUMN corr_account TEXT CHECK (corr_account IS NULL OR trim(corr_account) <> '')",
+  },
 ];
 
 /**

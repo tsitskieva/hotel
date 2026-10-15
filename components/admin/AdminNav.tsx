@@ -51,6 +51,8 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Гости", href: "/admin/guests", icon: "guests" },
   // Телефон, почта, мессенджеры и адрес отеля — для всего сайта
   { label: "Контакты и расположение", href: "/admin/contacts", icon: "contacts" },
+  // Реквизиты организации (подвал, /legal/details, страница «Гостям») и PDF-документы страницы «Гостям»
+  { label: "Реквизиты и документы", href: "/admin/legal", icon: "page" },
 ];
 
 const ICON_PATHS: Record<IconName, string[]> = {

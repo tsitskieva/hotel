@@ -34,7 +34,10 @@ function primaryStateNumber(legal: LegalDetails): { label: string; value: string
  */
 export function legalFooterLine(legal: LegalDetails): string {
   const state = primaryStateNumber(legal);
-  return [legalName(legal), `ИНН ${legal.inn}`, `${state.label} ${state.value}`].join(" · ");
+  // ОГРН/ОГРНИП владелец может не указать — тогда в строке его нет, а не «ОГРН » с пустым значением
+  return [legalName(legal), `ИНН ${legal.inn}`, state.value.trim() ? `${state.label} ${state.value}` : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export interface LegalRow {
@@ -47,6 +50,50 @@ export interface LegalRow {
 export interface LegalGroup {
   heading: string;
   rows: LegalRow[];
+}
+
+export interface RequisiteGroup {
+  heading: string;
+  rows: { label: string; value: string }[];
+}
+
+/**
+ * Реквизиты для секции «Реквизиты» на /guests двумя группами: «Юридическая информация» (организация, ИНН, КПП,
+ * ОГРН/ОГРНИП, юридический адрес) и «Банковские реквизиты» (расчётный счёт, банк, БИК, корреспондентский счёт).
+ * Пустые строки выпадают, группа без строк тоже — ни заголовка, ни пустого места. Юридический адрес показывается только
+ * если он указан в реквизитах — адрес отеля вместо него не подставляется (в отличие от строки «Адрес» на /legal/details).
+ */
+export function legalRequisiteGroups(legal: LegalDetails): RequisiteGroup[] {
+  const state = primaryStateNumber(legal);
+  const groups: RequisiteGroup[] = [
+    {
+      heading: "Юридическая информация",
+      rows: [
+        { label: "Организация", value: legalName(legal) },
+        { label: "ИНН", value: legal.inn },
+        { label: "КПП", value: legal.form === "company" ? legal.kpp : "" },
+        { label: state.label, value: state.value },
+        { label: "Юридический адрес", value: legal.legalAddress ?? "" },
+      ],
+    },
+    {
+      heading: "Банковские реквизиты",
+      rows: [
+        { label: "Расчётный счёт", value: legal.account ?? "" },
+        { label: "Банк", value: legal.bankName ?? "" },
+        { label: "БИК", value: legal.bik ?? "" },
+        { label: "Корреспондентский счёт", value: legal.corrAccount ?? "" },
+      ],
+    },
+  ];
+  return groups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => row.value.trim() !== "") }))
+    .filter((group) => group.rows.length > 0);
+}
+
+/** Все показанные строки обеих групп подряд — для «Скопировать реквизиты» */
+export function legalRequisiteRows(legal: LegalDetails): { label: string; value: string }[] {
+  return legalRequisiteGroups(legal).flatMap((group) => group.rows);
 }
 
 const digits = (value: string) => value.replace(/[^+\d]/g, "");
@@ -87,6 +134,16 @@ export function legalGroups(legal: LegalDetails): LegalGroup[] {
             { label: "Фактический адрес", value: postalAddress },
           ]
         : [{ label: "Адрес", value: postalAddress }],
+    },
+    {
+      // Подвал банковских реквизитов не выводит — они только здесь и на странице «Гостям»
+      heading: "Банковские реквизиты",
+      rows: [
+        { label: "Расчётный счёт", value: legal.account ?? "" },
+        { label: "Банк", value: legal.bankName ?? "" },
+        { label: "БИК", value: legal.bik ?? "" },
+        { label: "Корреспондентский счёт", value: legal.corrAccount ?? "" },
+      ],
     },
     {
       heading: "Связь",

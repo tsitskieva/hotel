@@ -15,15 +15,35 @@ const hotelContactsSeedImport = {
     "Контакты отеля читаются из базы: getHotelContacts() (lib/hotelContacts.ts) или useHotelContacts(). hotelContactsSeed — только для переноса (lib/db/hotelContactsHandoff.ts).",
 };
 
+/**
+ * Реквизиты организации сайт читает из базы (getLegalDetails). `siteConfig.legal` — исходные значения для
+ * одноразового переноса (lib/db/legalDetailsHandoff.ts): прочитай их компонент — на сайте появился бы второй
+ * источник реквизитов, который не видит правок владельца. Исключения — сам перенос и проверки, которые
+ * сверяют базу с конфигом.
+ */
+const legalConfigRead = {
+  object: "siteConfig",
+  property: "legal",
+  message:
+    "Реквизиты читаются из базы: getLegalDetails() (lib/legalDetails.ts). siteConfig.legal — только для переноса (lib/db/legalDetailsHandoff.ts).",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    rules: { "no-restricted-imports": ["error", { paths: [hotelContactsSeedImport] }] },
+    rules: {
+      "no-restricted-imports": ["error", { paths: [hotelContactsSeedImport] }],
+      "no-restricted-properties": ["error", legalConfigRead],
+    },
   },
   {
-    files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts"],
+    files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts", "scripts/presentation/data.ts", "scripts/guests-check.ts"],
     rules: { "no-restricted-imports": "off" },
+  },
+  {
+    files: ["lib/db/legalDetailsHandoff.ts", "scripts/presentation/apply.ts", "scripts/guests-check.ts", "scripts/contacts-check.ts", "scripts/contacts-admin-check.ts"],
+    rules: { "no-restricted-properties": "off" },
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([
