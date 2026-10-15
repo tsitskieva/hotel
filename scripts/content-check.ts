@@ -15,6 +15,7 @@ import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
 import { handoffRoomFeatures } from "@/lib/db/roomFeatureHandoff";
 import { RoomPhotosHandoffRefusal, handoffRoomPhotos } from "@/lib/db/roomPhotosHandoff";
 import { ShowcaseHandoffRefusal, handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
+import { MEDIA_REFERENCES, unreferencedMediaSql } from "@/lib/db/mediaReferences";
 import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
 import type { ResolvedRoom, Room } from "@/types";
 
@@ -301,10 +302,13 @@ function stripParts(db: Database.Database): void {
 
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
 /**
- * Строки media переходов этапов 8–9 и C8: фото блока, карточек услуг, возможностей отеля и первого
- * экрана услуги прежнего тизера SPA (lib/db/serviceExpandedHandoff.ts)
+ * Строки media всех мест реестра, кроме галерей категорий: фото блока, карточек услуг, возможностей
+ * отеля и мест расширенной услуги (C8: страница — в том числе первый экран услуги прежнего тизера
+ * SPA, lib/db/serviceExpandedHandoff.ts, — и пункты «Что входит»)
  */
-const NON_GALLERY_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media`;
+const NON_GALLERY_MEDIA = MEDIA_REFERENCES.filter(({ table }) => table !== "room_category_media")
+  .map(({ table, column }) => `SELECT "${column}" FROM "${table}" WHERE "${column}" IS NOT NULL`)
+  .join(" UNION ");
 /** Строки media всех переходов: те же и галереи категорий (C7) */
 const HANDOFF_MEDIA = `${NON_GALLERY_MEDIA} UNION SELECT media_id FROM room_category_media`;
 
@@ -313,10 +317,14 @@ const HANDOFF_MEDIA = `${NON_GALLERY_MEDIA} UNION SELECT media_id FROM room_cate
  * размещения и метка удалены — как на сервере до выкладки этапа 9
  */
 function beforeShowcase(db: Database.Database): void {
+  // Остаются изображения всех мест реестра, кроме сбрасываемых витрины и возможностей: блок, галереи
+  // и места расширенной услуги (C8: страница и пункты «Что входит») переход этапа 9 не создавал
+  const kept = MEDIA_REFERENCES.filter(({ table }) => table !== "service_media" && table !== "hotel_amenities")
+    .map(({ table, column }) => `AND id NOT IN (SELECT "${column}" FROM "${table}" WHERE "${column}" IS NOT NULL)`)
+    .join(" ");
   db.exec(`DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
     UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL;
-    DELETE FROM media WHERE id NOT IN (${FEATURE_MEDIA}) AND id NOT IN (SELECT media_id FROM room_category_media)
-      AND id NOT IN (SELECT media_id FROM service_page_media);
+    DELETE FROM media WHERE 1 = 1 ${kept};
     DELETE FROM legacy_handoff WHERE key = 'service_showcase';`);
 }
 
@@ -339,10 +347,47 @@ function switchedFor(dbPath: string, sources: ContentSources): void {
 type Entity = Record<string, unknown> & { details?: string[] };
 
 /**
+ * Необязательные тексты категории: пустое поле хранится как NULL («не заполнено», roomText в
+ * lib/validation.ts), runtime отдаёт его как "" (lib/rooms.ts). Сравниваются по смыслу: NULL ≡ ""
+ */
+const ROOM_OPTIONAL_TEXTS = new Set(["description", "long_description", "additional_note", "tagline", "story_heading", "highlight", "context_label"]);
+
+/** Ключ строки media в слепке и в проверке: путь, у не демо-источника — с его префиксом (как в dumpModel) */
+const mediaKey = (m: { source: string; path: string }) => `${m.source === "static_demo" ? "" : `${m.source}:`}${m.path}`;
+
+/**
+ * Состояние базы до прогона команды. Всё, что команде не принадлежит (витрина услуг, возможности
+ * отеля, фото), после переключений этапа 9 и C7 ведёт владелец: если источник он уже правил
+ * (updated_at у услуг или возможностей, загрузки — как sourceSwitched у категорий), эталон для этих
+ * данных — сама база до прогона, а не конфиг. С конфигом их сверяет новая база (раздел 5), а то,
+ * что прогон их не трогает, — ещё и legacyDigest.
+ */
+interface SourceState {
+  ownerEdited: boolean;
+  dump: ModelDump;
+  /** Строки media, на которые до прогона не ссылалось ни одно место реестра (C7: «в обороте» до очистки) */
+  unusedMedia: Set<string>;
+}
+
+function sourceState(db: Database.Database): SourceState {
+  const edited = (sql: string) => db.prepare(sql).get() !== undefined;
+  return {
+    ownerEdited:
+      edited("SELECT 1 FROM services WHERE updated_at IS NOT NULL") ||
+      edited("SELECT 1 FROM hotel_amenities WHERE updated_at IS NOT NULL") ||
+      edited("SELECT 1 FROM media WHERE source <> 'static_demo'"),
+    dump: dumpModel(db),
+    unusedMedia: new Set(
+      (db.prepare(`SELECT source, path FROM media WHERE ${unreferencedMediaSql("media.id")}`).all() as { source: string; path: string }[]).map(mediaKey)
+    ),
+  };
+}
+
+/**
  * Новая модель против источников. Пишется отдельно от переноса: она не повторяет его логику,
  * а проверяет итог — что показывал старый сайт, то и лежит в модели, а каждый текст учтён.
  */
-function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedRoom[]): string[] {
+function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedRoom[], source?: SourceState): string[] {
   const problems: string[] = [];
   const d = dumpModel(db);
   const fail = (m: string) => problems.push(m);
@@ -388,7 +433,8 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
       units_count: room.unitsCount,
     };
     for (const [key, value] of Object.entries(expect)) {
-      if (c[key] !== value) fail(`${room.id}.${key}: ${JSON.stringify(c[key])} вместо ${JSON.stringify(value)}`);
+      const stored = ROOM_OPTIONAL_TEXTS.has(key) ? (c[key] ?? "") : c[key];
+      if (stored !== value) fail(`${room.id}.${key}: ${JSON.stringify(c[key])} вместо ${JSON.stringify(value)}`);
     }
     if (!isDeepStrictEqual(JSON.parse(c.key_features as string), room.keyFeatures)) fail(`${room.id}: чипы отличий`);
     const photos = [room.photo, ...room.gallery].filter(Boolean);
@@ -450,7 +496,14 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
     want[block]![group]!.push(ref);
   };
 
-  sources.featured.forEach((card, i) => {
+  // Источник уже вёл владелец: витрина, возможности и изображения — его, эталон — база до прогона
+  const owner = source?.ownerEdited ? source : undefined;
+  if (owner) {
+    if (!isDeepStrictEqual(showcaseSlice(d), showcaseSlice(owner.dump))) fail("витрина услуг, возможности или «Ключевые услуги» владельца изменились");
+    if (!isDeepStrictEqual(d.media, owner.dump.media)) fail("изображения или их подписи изменились");
+    if (owner.dump.placements.services_featured) want.services_featured = structuredClone(owner.dump.placements.services_featured);
+  }
+  if (!owner) sources.featured.forEach((card, i) => {
     const where = `«Ключевые услуги» №${i + 1}`;
     let e: Entity | undefined;
     if (card.serviceId) {
@@ -517,6 +570,9 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
   // сущностями; сам список сверяют npm run check:service-model и check:ordinary-services
   const catalogRefs = Object.values(want.services_catalog ?? {}).flat();
   delete want.services_catalog;
+  // Строки блока, которые лежали в источнике до прогона (прежний локальный прогон части
+  // placements_catalog до C5), — прежние данные: команда их не пишет и не удаляет
+  if (source?.dump.placements.services_catalog) want.services_catalog = structuredClone(source.dump.placements.services_catalog);
   const blocks = new Set([...Object.keys(want), ...Object.keys(d.placements)]);
   for (const block of blocks) {
     const groups = new Set([...Object.keys(want[block] ?? {}), ...Object.keys(d.placements[block] ?? {})]);
@@ -542,7 +598,7 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
       Object.values(d.placements).some((g) => Object.values(g).some((refs) => refs.some((r) => "hotelAmenity" in r && r.hotelAmenity === h.name)));
     if (!shown) fail(`возможность «${h.name}» нигде не показывается`);
   }
-  for (const s of d.services) {
+  for (const s of owner ? [] : d.services) {
     if (usedServices.has(s.id)) continue;
     // Услуга из возможности отеля (перенос в единую модель, шаг C2) — та же возможность в новой
     // модели: её карточку несёт сама возможность выше, услугу сверяет npm run check:service-model
@@ -565,22 +621,25 @@ function verify(db: Database.Database, sources: ContentSources, rooms: ResolvedR
     .all() as { what: string }[];
   for (const { what } of ties) fail(`${what}: одинаковые позиции — порядок не записан`);
 
-  // Изображения: каждое к чему-то привязано, файл есть в /public
-  for (const m of d.media) {
-    const used =
-      d.categories.some((c) => c.photos.includes(m.path) || c.feature.media === m.path) ||
-      d.services.some((s) => s.media.some((x) => x.path === m.path)) ||
-      d.hotelAmenities.some((h) => h.media === m.path) ||
-      // Фото страницы расширенной услуги (C8): в модель команды не входит, место показа — из реестра
-      db.prepare("SELECT 1 FROM service_page_media l JOIN media x ON x.id = l.media_id WHERE x.path = ?").get(m.path) !== undefined;
+  // Изображения: каждое к чему-то привязано (места — реестр MEDIA_REFERENCES, как у очистки C7), файл
+  // есть в /public. Не привязанное до прогона (загрузка владельца или заменённое им фото «в обороте»
+  // до очистки) допустимо; прогон не вправе ни отвязать изображение, ни оставить новое без места
+  const referenced = new Set(
+    MEDIA_REFERENCES.flatMap(({ table, column }) =>
+      (db.prepare(`SELECT x.source, x.path FROM "${table}" l JOIN media x ON x.id = l."${column}"`).all() as { source: string; path: string }[]).map(mediaKey)
+    )
+  );
+  const rows = db.prepare("SELECT source, path FROM media").all() as { source: string; path: string }[];
+  for (const m of rows) {
+    const used = referenced.has(mediaKey(m)) || source?.unusedMedia.has(mediaKey(m)) === true;
     if (!used) fail(`изображение ${m.path} ни к чему не привязано`);
     if (m.source === "static_demo" && !fs.existsSync(path.join(PUBLIC, m.path))) fail(`файла ${m.path} нет в /public`);
   }
   return problems;
 }
 
-function verifyOk(label: string, dbPath: string, sources: ContentSources, rooms: ResolvedRoom[]): void {
-  const problems = withDb(dbPath, (db) => verify(db, sources, rooms));
+function verifyOk(label: string, dbPath: string, sources: ContentSources, rooms: ResolvedRoom[], source?: SourceState): void {
+  const problems = withDb(dbPath, (db) => verify(db, sources, rooms, source));
   check(label, problems.length === 0, problems.slice(0, 8).join("; "));
 }
 
@@ -866,11 +925,15 @@ async function checkSharedFeatureMedia(base: string, fresh: string): Promise<voi
   // (а) База этапа 4: перенос записал фото категорий и (удалённой теперь частью) блок — блок и
   // галерея делят строку media; затем переходы этапа 8 и C7 ничего в ней не меняют
   const a = await clone(base, "shared-stage4");
+  // Остаются изображения всех мест реестра, кроме сбрасываемых здесь блока и галерей категорий
+  const keptMedia = MEDIA_REFERENCES.filter(({ table }) => table !== "room_categories" && table !== "room_category_media")
+    .map(({ table, column }) => `SELECT "${column}" FROM "${table}" WHERE "${column}" IS NOT NULL`)
+    .join(" UNION ");
   withDb(a, (db) =>
     db.exec(`DELETE FROM legacy_handoff WHERE key IN ('room_feature', 'room_photos');
       UPDATE room_categories SET feature_enabled = 0, feature_eyebrow = NULL, feature_heading = NULL, feature_text = NULL, feature_media_id = NULL;
       DELETE FROM room_category_media;
-      DELETE FROM media WHERE id NOT IN (SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media);`)
+      DELETE FROM media WHERE id NOT IN (${keptMedia});`)
   );
   withDb(a, (db) => stage4Photos(db, configSources.rooms));
   withDb(a, (db) => stage4Feature(db, configSources.rooms));
@@ -983,10 +1046,12 @@ async function main() {
 
   // 1–3. перенос, обратная сборка, старые данные, повтор
   console.log("\nПеренос текущего отеля:");
+  const baseState = withDb(base, sourceState);
+  if (baseState.ownerEdited) console.log("  (источник уже вёл владелец: витрину, возможности и изображения сверяем с ним до прогона, не с конфигом)");
   const applied = await clone(base, "applied");
   const first = apply(applied);
   check("перенос записал модель", first.total > 0, "ни одной записи");
-  verifyOk("обратная сборка совпадает с runtime и конфигом", applied, configSources, runtimeBefore.rooms);
+  verifyOk("обратная сборка совпадает с runtime и конфигом", applied, configSources, runtimeBefore.rooms, baseState);
   check("прежние таблицы, основные колонки services и ядро категорий не изменились", withDb(applied, legacyDigest) === legacyBefore);
   const runtimeAfter = runtime(await clone(applied, "runtime-after"));
   check("runtime отвечает так же: номера, продажа, услуги", isDeepStrictEqual(runtimeAfter, runtimeBefore));
@@ -1094,8 +1159,9 @@ async function main() {
   );
   const editedLegacy = withDb(edited, legacyDigest);
   const editedRuntime = runtime(await clone(edited, "runtime-edits"));
+  const editedState = withDb(edited, sourceState);
   apply(edited);
-  verifyOk("обратная сборка совпадает с runtime (цена, описание, снятие с продажи)", edited, configSources, editedRuntime.rooms);
+  verifyOk("обратная сборка совпадает с runtime (цена, описание, снятие с продажи)", edited, configSources, editedRuntime.rooms, editedState);
   check("правки категорий, услуг и старые таблицы перенос не тронул", withDb(edited, legacyDigest) === editedLegacy);
   const ed = dump(edited);
   check(
@@ -1159,7 +1225,7 @@ async function main() {
   check("грязная модель исправлена", healed.total > 0);
   check("результат равен чистому переносу", isDeepStrictEqual(dump(dirty), clean));
   check("повтор после исправления — ноль изменений", apply(dirty).total === 0);
-  verifyOk("обратная сборка после исправления", dirty, configSources, runtimeBefore.rooms);
+  verifyOk("обратная сборка после исправления", dirty, configSources, runtimeBefore.rooms, baseState);
 
   const partial = await clone(base, "partial");
   apply(partial, configSources, ["placements_home"]);
@@ -1442,7 +1508,7 @@ async function main() {
   for (const [name, sql] of breaks) {
     const db = await clone(applied, "break");
     exec(db, sql);
-    const problems = withDb(db, (x) => verify(x, configSources, runtimeBefore.rooms));
+    const problems = withDb(db, (x) => verify(x, configSources, runtimeBefore.rooms, baseState));
     check(name, problems.length > 0, "порча не замечена");
   }
 

@@ -18,6 +18,7 @@ import {
   trashUnusedUploads,
 } from "@/lib/db/mediaLifecycle";
 import { expectedMediaLinkGuards, MEDIA_REFERENCES, MEDIA_TRASHED_ERROR } from "@/lib/db/mediaReferences";
+import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
 
 /**
  * Жизненный цикл изображений в базе (C7, M1):
@@ -227,8 +228,28 @@ function checkPreserved(before: string, updated: string): void {
   const keptIds = (JSON.parse(a[0]!) as { id: number }[]).map((r) => r.id);
   const bKept = JSON.stringify((JSON.parse(b[0]!) as { id: number }[]).filter((r) => keptIds.includes(r.id)));
   check(`строки media не изменились (${keptIds.length})`, a[0] === bKept);
-  check(`фото услуг: состав, порядок и подписи не изменились (${JSON.parse(a[1]!).length})`, a[1] === b[1]);
-  check("обложка каждой услуги (первое фото) та же", a[2] === b[2]);
+  // Перенос в единую модель услуг (шаг C2), если источник его не прошёл, создаёт услуги из возможностей
+  // отеля вместе с их фото — это новые услуги; у прежних услуг связи и обложки не меняются
+  const { servicesBefore, publicSwitched } = open(
+    before,
+    (db) => ({
+      servicesBefore: new Set((db.prepare("SELECT id FROM services").all() as { id: string }[]).map((r) => r.id)),
+      publicSwitched:
+        db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'legacy_handoff'").get() !== undefined &&
+        db.prepare("SELECT 1 FROM legacy_handoff WHERE key = 'service_public_model'").get() !== undefined,
+    }),
+    true
+  );
+  const ofPrior = (json: string) => JSON.stringify((JSON.parse(json) as { service_id: string }[]).filter((r) => servicesBefore.has(r.service_id)));
+  check(`фото прежних услуг: состав, порядок и подписи не изменились (${JSON.parse(a[1]!).length})`, a[1] === ofPrior(b[1]!));
+  check("обложка каждой прежней услуги (первое фото) та же", a[2] === ofPrior(b[2]!));
+  const migrated = migratedAmenityServiceIds();
+  const added = [...new Set((JSON.parse(b[1]!) as { service_id: string }[]).map((r) => r.service_id).filter((id) => !servicesBefore.has(id)))];
+  check(
+    `новые связи фото — только у услуг перехода C2 и только если источник его не прошёл (${added.length})`,
+    added.length === 0 || (!publicSwitched && added.every((id) => migrated.has(id))),
+    added.join(", ")
+  );
   open(
     updated,
     (db) => {

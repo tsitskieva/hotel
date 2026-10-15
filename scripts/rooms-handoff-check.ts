@@ -262,6 +262,12 @@ const ADDITIVE_TABLES = [
   "service_categories",
   // C7, M1: аренда резервной копии — пустая
   "media_lease",
+  // C8, расширенная услуга: фото мест страницы, пункты, «Полезно знать», общие тексты сайта. Пусты, кроме
+  // service_page_media — её наполняет перенос прежнего тизера SPA, если база его ещё не прошла
+  "service_page_media",
+  "service_features",
+  "service_info_facts",
+  "site_settings",
   // Контакты отеля: таблицу наполняет однократный перенос (lib/db/hotelContactsHandoff.ts), если
   // база его ещё не прошла; у прошедшей таблица уже есть и в новые не попадает
   "hotel_contacts",
@@ -276,6 +282,22 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
     "popup_enabled",
     "popup_description",
     "popup_action",
+    // C8, расширенная услуга (порядок — как в lib/db/migrate.ts); у прежних услуг пусто или умолчание, черновые
+    // тексты промо услуге прежнего тизера пишет перенос — она в services, а services тогда в handoffTables
+    "slug",
+    "expanded_sort_order",
+    "expanded_published_at",
+    "page_label",
+    "page_title",
+    "page_intro",
+    "about_heading",
+    "about_text",
+    "features_heading",
+    "info_heading",
+    "page_cta",
+    "promo_label",
+    "promo_title",
+    "promo_teaser",
   ],
   // C7, M1: жизненный цикл загрузок; M2: размеры, вес и тип мастера. Пустоту у прежних строк проверяют check:schema и check:media-lifecycle
   media: ["orphaned_at", "trashed_at", "width", "height", "bytes", "mime"],
@@ -844,6 +866,9 @@ function checkStage6(fresh: string, switched: string): void {
       const publicSwitchedBefore = handoff(working, "service_public_model") !== undefined;
       // Фото категорий (C7): однократный переход из конфига в связи галереи и новые строки media
       const photosSwitchedBefore = handoff(working, "room_photos") !== undefined;
+      // Прежний тизер SPA (C8): однократный перенос в черновые тексты промо услуги, фото первого экрана
+      // (service_page_media) и, если её не было, строку media
+      const expandedSwitchedBefore = handoff(working, "service_expanded_legacy") !== undefined;
       // Контакты отеля: однократный перенос в hotel_contacts (lib/db/hotelContactsHandoff.ts)
       const contactsSwitchedBefore = handoff(working, "hotel_contacts") !== undefined;
       const handoffTables = [
@@ -852,6 +877,7 @@ function checkStage6(fresh: string, switched: string): void {
         ...(cardSpecsSwitchedBefore ? [] : ["room_category_specs"]),
         ...(publicSwitchedBefore ? [] : ["services", "service_media", "service_facts"]),
         ...(photosSwitchedBefore ? [] : ["room_category_media", "sqlite_sequence"]),
+        ...(expandedSwitchedBefore ? [] : ["services", "service_page_media", "sqlite_sequence"]),
         ...(contactsSwitchedBefore ? [] : ["hotel_contacts"]),
       ];
       // Ядро прежних услуг не меняет никто из переходов
@@ -886,12 +912,12 @@ function checkStage6(fresh: string, switched: string): void {
       // Переход блока может только дописать колонки feature_* и новые строки media; прошедшая его
       // база не меняется совсем
       const mediaAfter = mediaRows();
-      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore && photosSwitchedBefore
+      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore && photosSwitchedBefore && expandedSwitchedBefore
         ? isDeepStrictEqual(mediaAfter, mediaBefore)
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки и контактов отеля и аддитивной схемы услуг (шаг C1)`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки, тизера SPA и контактов отеля и аддитивной схемы услуг (C1, C8)`,
         fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore, handoffTables) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);

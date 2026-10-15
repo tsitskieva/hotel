@@ -532,8 +532,9 @@ function checkUpdate(before: string, updated: string): boolean {
 
     const missing = Object.keys(SERVICE_SHOWCASE_COLUMNS).filter((c) => !columns(db, "services").includes(c));
     check("у services есть все колонки витрины", missing.length === 0, `нет: ${missing.join(", ")}`);
-    checkServicePublicDefaults(db);
-    checkServiceExpandedDefaults(db);
+    const prior = open(before, sourceServiceValues);
+    checkServicePublicDefaults(db, prior);
+    checkServiceExpandedDefaults(db, prior);
     checkRequestIds(db, addedTo.bookings?.includes("request_id") ?? false);
 
     checkStoreEmpty(db, addedTables, was.switched, was.amenitiesSwitched, was.featureSwitched, was.showcaseSwitched, was.photosSwitched);
@@ -724,10 +725,29 @@ function triggers(db: Database.Database, table: string): string {
 }
 
 /**
- * Публичная модель услуги (шаг C1) после инициализации пуста у всех услуг: ни одна не показана
- * на сайте новой моделью, представление, категория, порядки и pop-up не заданы
+ * Значения колонок services в источнике обновления: у услуги, которая была в источнике вместе с
+ * колонкой, ожидается её прежнее значение (данные владельца — обновление их не трогает), у остальных —
+ * умолчание. Для новой базы — пусто: умолчания у всех
  */
-function checkServicePublicDefaults(db: Database.Database): void {
+type SourceServiceValues = Map<string, Record<string, unknown>>;
+
+function sourceServiceValues(db: Database.Database): SourceServiceValues {
+  if (!tables(db).includes("services")) return new Map();
+  return new Map((db.prepare("SELECT * FROM services").all() as Record<string, unknown>[]).map((row) => [String(row.id), row]));
+}
+
+/** Ожидаемое значение колонки: прежнее значение источника, если оно было, иначе умолчание */
+function expectedValue(prior: SourceServiceValues, id: unknown, column: string, fallback: unknown): unknown {
+  const row = prior.get(String(id));
+  return row !== undefined && column in row ? row[column] : fallback;
+}
+
+/**
+ * Публичная модель услуги (шаг C1) после инициализации пуста у всех услуг: ни одна не показана
+ * на сайте новой моделью, представление, категория, порядки и pop-up не заданы. У услуг источника,
+ * где колонки уже были, — их прежние значения
+ */
+function checkServicePublicDefaults(db: Database.Database, prior: SourceServiceValues = new Map()): void {
   const cols = Object.keys(SERVICE_PUBLIC_DEFAULTS);
   const present = columns(db, "services");
   const absent = cols.filter((c) => !present.includes(c));
@@ -739,7 +759,9 @@ function checkServicePublicDefaults(db: Database.Database): void {
   // pop-up не задаёт никому, а у услуг, которые не показывает, оставляет умолчания. Состав — npm run check:service-model
   const rows = db.prepare(`SELECT id, ${cols.join(", ")} FROM services`).all() as Record<string, unknown>[];
   const off = rows
-    .filter((row) => cols.some((c) => (row.public_visible === 1 && SERVICE_MODEL_COLUMNS.includes(c) ? false : row[c] !== SERVICE_PUBLIC_DEFAULTS[c])))
+    .filter((row) =>
+      cols.some((c) => (row.public_visible === 1 && SERVICE_MODEL_COLUMNS.includes(c) ? false : row[c] !== expectedValue(prior, row.id, c, SERVICE_PUBLIC_DEFAULTS[c])))
+    )
     .map((row) => String(row.id));
   check(
     `публичная модель услуг: pop-up не задан, у непоказанных — умолчания (${rows.length} услуг, показано ${rows.filter((r) => r.public_visible === 1).length})`,
@@ -752,7 +774,7 @@ function checkServicePublicDefaults(db: Database.Database): void {
  * Расширенная услуга (C8) после инициализации — умолчания у всех услуг; у услуги прежнего тизера SPA
  * перенос пишет только заголовок и текст промо (представление, показ и адрес не трогает)
  */
-function checkServiceExpandedDefaults(db: Database.Database): void {
+function checkServiceExpandedDefaults(db: Database.Database, prior: SourceServiceValues = new Map()): void {
   const cols = Object.keys(SERVICE_EXPANDED_DEFAULTS);
   const present = columns(db, "services");
   const absent = cols.filter((c) => !present.includes(c));
@@ -764,7 +786,9 @@ function checkServiceExpandedDefaults(db: Database.Database): void {
   const targetId = target ? (JSON.parse(target) as { serviceId?: string }).serviceId : undefined;
   const rows = db.prepare(`SELECT id, ${cols.join(", ")} FROM services`).all() as Record<string, unknown>[];
   const off = rows
-    .filter((row) => cols.some((c) => (row.id === targetId && EXPANDED_HANDOFF_COLUMNS.includes(c) ? false : row[c] !== SERVICE_EXPANDED_DEFAULTS[c])))
+    .filter((row) =>
+      cols.some((c) => (row.id === targetId && EXPANDED_HANDOFF_COLUMNS.includes(c) ? false : row[c] !== expectedValue(prior, row.id, c, SERVICE_EXPANDED_DEFAULTS[c])))
+    )
     .map((row) => String(row.id));
   check(
     `расширенная услуга: у всех умолчания, кроме черновика промо прежнего тизера${targetId ? ` («${targetId}»)` : ""}`,

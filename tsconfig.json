@@ -34,7 +34,9 @@
     "tmp/first-run-check/next/types/**/*.ts",
     "tmp/first-run-check/next/dev/types/**/*.ts",
     "tmp/contacts-admin-check/next/types/**/*.ts",
-    "tmp/contacts-admin-check/next/dev/types/**/*.ts"
+    "tmp/contacts-admin-check/next/dev/types/**/*.ts",
+    "tmp/acceptance/next/types/**/*.ts",
+    "tmp/acceptance/next/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

@@ -634,7 +634,21 @@ async function main(): Promise<void> {
       check("ключевая: текст карточки, статус, факты с одной подсказкой «Первые два факта показываются на карточке…»; полей расширенной нет", ["Текст карточки", "Статус услуги", "Первые два факта показываются на карточке, все — в подробностях."].every((t) => key.includes(t)) && !key.includes("Первый экран") && !key.includes("Категория"));
       const exp = (await page(hDraft)).body;
       check("расширенная: «Промо», «Страница услуги», шесть секций", ["Промо", "Страница услуги", "Первый экран", "Об услуге", "Возможности", "Галерея", "Полезно знать", "Финальная кнопка"].every((t) => exp.includes(t)));
-      check("секции свёрнуты: aria-expanded=false у всех шести, тела hidden", (exp.match(/aria-expanded="false"/g) ?? []).length === 6 && (exp.match(/id="expanded-section-[a-z]+-body"[^>]*\shidden/g) ?? []).length === 6, String((exp.match(/aria-expanded="false"/g) ?? []).length));
+      // Только кнопки секций редактора (Collapsible, id="expanded-section-<ключ>"): другие aria-expanded на странице —
+      // например, стрелка мобильного меню админки — к секциям не относятся
+      const sectionButtons = (exp.match(/<button[^>]*\sid="expanded-section-[a-z]+"[^>]*>/g) ?? []).map((tag) => ({
+        key: /\sid="expanded-section-([a-z]+)"/.exec(tag)![1]!,
+        collapsed: /\saria-expanded="false"/.test(tag),
+        controls: /\saria-controls="([^"]+)"/.exec(tag)?.[1] ?? "",
+      }));
+      const hiddenBodies = exp.match(/id="expanded-section-[a-z]+-body"[^>]*\shidden/g) ?? [];
+      check(
+        "секции свёрнуты: все шесть секций редактора, aria-expanded=false, aria-controls на своё тело, тела hidden",
+        canon(sectionButtons.map((b) => b.key)) === canon([...D.EXPANDED_SECTIONS]) &&
+          sectionButtons.every((b) => b.collapsed && b.controls === `expanded-section-${b.key}-body`) &&
+          hiddenBodies.length === D.EXPANDED_SECTIONS.length,
+        `${JSON.stringify(sectionButtons)}; скрытых тел ${hiddenBodies.length}`
+      );
       check("состояния секций: «Нужно заполнить», «Не добавлено», «Выключена»", ["Нужно заполнить", "Не добавлено", "Выключена"].every((t) => exp.includes(t)));
       check("у расширенной нет полей, которые сайт для неё не читает (статус, текст карточки, подробности, категория)", !exp.includes("Статус услуги") && !exp.includes("Текст карточки") && !exp.includes("Показывать подробности") && !exp.includes("Категория"));
       check("подсказка про карточку — только у ключевой (не у обычной и не у расширенной)", !ord.includes("Первые два факта") && !exp.includes("Первые два факта"));
