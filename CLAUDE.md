@@ -257,7 +257,7 @@ nodemailer. Автотестов нет. Next отличается от изве
   прокручивается (контракт и поведение прежних потребителей не менялись); `components/map/yandexLeaflet.ts` — контейнер
   каждой карты изолирован (`isolation: isolate`): слои Leaflet (z-index 400–1000) не рисуются поверх шапки `z-50` и её
   меню; просмотр фото — портал в body с `z-[100]`; секция отзывов главной получила `id` из константы (содержимое не менялось).
- **Ограничения после приёмки:** страницы `/restaurant` и `/things-to-do` (и `/contacts`) пока не реализованы — переходы с карточек дают 404 до
+  **Ограничения после приёмки:** страницы `/restaurant` и `/things-to-do` (и `/contacts`) пока не реализованы — переходы с карточек дают 404 до
   их интеграции; значения демо (год открытия, 42 номера, 24/7, 7 минут до главной площади, рейтинг) для реального отеля требуют подтверждения.
 - Схема: `lib/db/schema.sql` + `lib/db/migrate.ts`. База на сервере переживает релизы, поэтому любая
   правка схемы — миграция для существующей базы. На сервере миграции и переключение категорий идут
@@ -267,9 +267,10 @@ nodemailer. Автотестов нет. Next отличается от изве
   на пустой базе. Всё, что `lib/db.ts` вызывает при инициализации (миграции, `lib/db/firstRun.ts`,
   `lib/db/roomCategoriesHandoff.ts`, `lib/db/roomAmenitiesHandoff.ts`, `lib/db/roomFeatureHandoff.ts`,
   `lib/db/roomPhotosHandoff.ts`, `lib/db/serviceShowcaseHandoff.ts`, `lib/db/servicePublicHandoff.ts`,
-  `lib/db/serviceExpandedHandoff.ts`, `lib/db/roomCardSpecsHandoff.ts`,
-  `lib/db/hotelContactsHandoff.ts` — в этом порядке: связям удобств, блоку и фото нужны категории,
-  витрине — услуги, единой модели — витрина; контакты ни от чего не зависят), **не импортирует `@/lib/db`** ни прямо,
+  `lib/db/serviceExpandedHandoff.ts`, `lib/db/homeCareHandoff.ts`, `lib/db/roomCardSpecsHandoff.ts`,
+  `lib/db/hotelContactsHandoff.ts`, `lib/db/legalDetailsHandoff.ts` — в этом порядке: связям удобств, блоку и фото
+  нужны категории, витрине — услуги, единой модели — витрина, «Сервису и заботе» — строки услуг; контакты и реквизиты
+  ни от чего не зависят), **не импортирует `@/lib/db`** ни прямо,
   ни через соседей:
   соединение передаётся параметром. Цикл импортов на пустой базе роняет все API до перезапуска и
   `next build` (задача 19).
@@ -386,7 +387,7 @@ Playfair Display и Manrope, кнопки только через `components/ui
   **Обязательна** при правке `lib/db.ts`, `lib/db/firstRun.ts`, `lib/db/roomCategoriesHandoff.ts`,
   `lib/db/roomAmenitiesHandoff.ts`, `lib/db/roomFeatureHandoff.ts`, `lib/db/serviceShowcaseHandoff.ts`,
   `lib/db/serviceExpandedHandoff.ts`, `lib/db/hotelContactsHandoff.ts`, `lib/db/homeCareHandoff.ts`,
-  `lib/db/migrate.ts`, `schema.sql`, `scripts/ensure-admin.ts` и импортов модулей, которые они тянут; перед выкладкой — с `--prod`.
+  `lib/db/legalDetailsHandoff.ts`, `lib/db/migrate.ts`, `schema.sql`, `scripts/ensure-admin.ts` и импортов модулей, которые они тянут; перед выкладкой — с `--prod`.
 - `npm run check:rooms` — ядро категорий номеров (копии во временной папке ОС, рабочая база только
   читается): новая база и восемь запусков разом; база до переключения с правками
   старой админки показывает то же, что старый код; окно «сборка → перезапуск»; запись админки,

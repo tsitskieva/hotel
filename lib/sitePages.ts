@@ -15,7 +15,7 @@ export const SECTION_HAS_PAGE: Record<SiteSectionKey, boolean> = {
   services: true,
   restaurant: false,
   thingsToDo: false,
-  about: false,
+  about: true,
   reviews: false,
   guests: true,
   contacts: false,
