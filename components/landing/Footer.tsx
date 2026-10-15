@@ -3,6 +3,7 @@ import { siteConfig } from "@/config/site.config";
 import { hotelToday } from "@/lib/dates";
 import { hotelMapUrl, hotelSocialLinks, telHref, type HotelSocialLink } from "@/lib/hotelContactLinks";
 import { getHotelContacts } from "@/lib/hotelContacts";
+import { getLegalDetails } from "@/lib/legalDetails";
 import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
 import { resolveLinkHref } from "@/lib/links";
 import { footerColumns } from "@/lib/siteNavigation";
@@ -27,7 +28,9 @@ const smallLinkClass = `text-background/55 ${hoverClass} ${focusClass}`;
  * или что недоступно, не выводится и места не занимает.
  */
 export function Footer() {
-  const { footer, business, legal } = siteConfig;
+  const { footer, business } = siteConfig;
+  // Реквизиты — из базы (владелец правит их в админке); нет — строки в подвале нет
+  const legal = getLegalDetails();
   const contacts = getHotelContacts();
   const mapUrl = hotelMapUrl(contacts);
   // Год отеля: у гостя за линией смены даты Новый год наступает в другой момент

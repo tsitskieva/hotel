@@ -83,6 +83,11 @@ const STORE_TABLES = [
   "service_features",
   "service_info_facts",
   "site_settings",
+  // Реквизиты организации и PDF-документы страницы «Гостям»: реквизиты наполняет перенос из конфига
+  // (lib/db/legalDetailsHandoff.ts, LEGAL_TABLES), документы — только владелец. Состав проверяет npm run check:guests
+  "legal_details",
+  "legal_details_version",
+  "documents",
 ];
 
 /**
@@ -119,7 +124,9 @@ const PHOTO_TABLES = ["room_category_media"];
 const EXPANDED_TABLES = ["service_page_media"];
 /** «Сервис и забота» на главной (lib/db/homeCareHandoff.ts): строка настроек блока и фото из конфига; места пунктов — showcase_placements */
 const HOME_CARE_TABLES = ["home_care_block"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES];
+/** Реквизиты организации: перенос один раз кладёт строку и версию (lib/db/legalDetailsHandoff.ts) */
+const LEGAL_TABLES = ["legal_details", "legal_details_version"];
+const INIT_FILLED = [...LEGAL_TABLES, ...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES];
 
 /**
  * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
@@ -153,7 +160,7 @@ const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category
  * содержимое проверяет npm run check:contacts
  */
 const HANDOFF_KEYS =
-  "home_care,hotel_contacts,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
+  "home_care,hotel_contacts,legal_details,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -211,6 +218,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   ],
   room_categories: ["sort_order"],
   service_media: ["alt"],
+  // Банковские реквизиты организации (дописаны к уже созданной legal_details)
+  legal_details: ["account", "bank_name", "bik", "corr_account"],
   // C7: подпись фото категории на связи. У существующих связей пусто — сайт берёт название номера
   room_category_media: ["alt"],
   // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто
@@ -423,6 +432,8 @@ function checkUpdate(before: string, updated: string): boolean {
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'service_expanded_legacy'") > 0,
     contactsSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'hotel_contacts'") > 0,
+    legalSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'legal_details'") > 0,
     // Без того, что у прежних услуг пишут переходы этапа 9 и шага C2
     serviceCore: tables(db).includes("services")
       ? keptServices(
@@ -499,6 +510,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.expandedSwitched ? [] : [...EXPANDED_TABLES, ...(was.tables.includes("legacy_handoff") ? HANDOFF_TABLES : [])]),
         // Контакты отеля, если не перенесены: метка (таблица hotel_contacts в источнике тогда новая)
         ...(was.contactsSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
+        // Реквизиты организации, если не перенесены: метка в legacy_handoff (таблицы реквизитов в источнике тогда новые)
+        ...(was.legalSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
       ]),
     ];
     let rows = 0;

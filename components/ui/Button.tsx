@@ -150,9 +150,13 @@ function classesFor(
   );
 }
 
-/** Внутренний путь ведём через next/link; всё остальное (http, tel:, mailto:, #якорь) — обычной ссылкой. */
+/**
+ * Внутренний путь ведём через next/link; всё остальное (http, tel:, mailto:, #якорь) — обычной ссылкой.
+ * Файлы документов (/documents/…) — тоже обычной ссылкой: это не страницы приложения, клиентская
+ * навигация и предзагрузка к ним не нужны.
+ */
 function isInternal(href: string) {
-  return href.startsWith("/");
+  return href.startsWith("/") && !href.startsWith("/documents/");
 }
 
 interface StyleProps {

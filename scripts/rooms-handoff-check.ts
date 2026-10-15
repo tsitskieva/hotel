@@ -273,6 +273,11 @@ const ADDITIVE_TABLES = [
   "hotel_contacts",
   // «Сервис и забота» на главной: строку настроек наполняет однократный переход (lib/db/homeCareHandoff.ts)
   "home_care_block",
+  // Реквизиты организации (lib/db/legalDetailsHandoff.ts): строку и версию кладёт однократный перенос, если
+  // база его ещё не прошла. documents — PDF-документы страницы «Гостям», пусты (их ведёт только владелец)
+  "legal_details",
+  "legal_details_version",
+  "documents",
 ];
 const ADDITIVE_COLUMNS: Record<string, string[]> = {
   services: [
@@ -307,6 +312,8 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
   room_category_media: ["alt"],
   // «Сервис и забота» на главной: свой текст места показа (блок home_care); у существующих строк пусто
   showcase_placements: ["teaser"],
+  // Банковские реквизиты организации: дописываются к уже созданной legal_details (lib/db/migrate.ts), у существующей строки NULL
+  legal_details: ["account", "bank_name", "bik", "corr_account"],
 };
 
 /**
@@ -864,6 +871,8 @@ function checkStage6(fresh: string, switched: string): void {
       const contactsSwitchedBefore = handoff(working, "hotel_contacts") !== undefined;
       // «Сервис и забота» на главной (lib/db/homeCareHandoff.ts): строка блока, места пунктов и фото из конфига
       const homeCareSwitchedBefore = handoff(working, "home_care") !== undefined;
+      // Реквизиты организации: однократный перенос в legal_details (lib/db/legalDetailsHandoff.ts)
+      const legalSwitchedBefore = handoff(working, "legal_details") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
@@ -873,6 +882,7 @@ function checkStage6(fresh: string, switched: string): void {
         ...(expandedSwitchedBefore ? [] : ["services", "service_page_media", "sqlite_sequence"]),
         ...(contactsSwitchedBefore ? [] : ["hotel_contacts"]),
         ...(homeCareSwitchedBefore ? [] : ["home_care_block", "showcase_placements", "media", "sqlite_sequence"]),
+        ...(legalSwitchedBefore ? [] : ["legal_details", "legal_details_version"]),
       ];
       // Ядро прежних услуг не меняет никто из переходов
       const serviceCore = () =>
@@ -911,7 +921,7 @@ function checkStage6(fresh: string, switched: string): void {
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки, тизера SPA, контактов отеля и «Сервиса и заботы» и аддитивной схемы услуг (C1, C8)`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки, тизера SPA, контактов отеля, «Сервиса и заботы» и реквизитов и аддитивной схемы услуг (C1, C8)`,
         fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore, handoffTables) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);

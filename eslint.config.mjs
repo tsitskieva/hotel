@@ -27,6 +27,19 @@ const homeCareConfigRead = {
     "«Сервис и забота» читается из базы: getHomeCare() (lib/homeCare.ts). siteConfig.care — только для перехода (lib/db/homeCareHandoff.ts) и ссылки в Care.tsx.",
 };
 
+/**
+ * Реквизиты организации сайт читает из базы (getLegalDetails). `siteConfig.legal` — исходные значения для
+ * одноразового переноса (lib/db/legalDetailsHandoff.ts): прочитай их компонент — на сайте появился бы второй
+ * источник реквизитов, который не видит правок владельца. Исключения — сам перенос и проверки, которые
+ * сверяют базу с конфигом.
+ */
+const legalConfigRead = {
+  object: "siteConfig",
+  property: "legal",
+  message:
+    "Реквизиты читаются из базы: getLegalDetails() (lib/legalDetails.ts). siteConfig.legal — только для переноса (lib/db/legalDetailsHandoff.ts).",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -34,6 +47,7 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-imports": ["error", { paths: [hotelContactsSeedImport] }],
       "no-restricted-syntax": ["error", homeCareConfigRead],
+      "no-restricted-properties": ["error", legalConfigRead],
     },
   },
   {
@@ -41,8 +55,12 @@ const eslintConfig = defineConfig([
     rules: { "no-restricted-syntax": "off" },
   },
   {
-    files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts"],
+    files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts", "scripts/presentation/data.ts", "scripts/guests-check.ts"],
     rules: { "no-restricted-imports": "off" },
+  },
+  {
+    files: ["lib/db/legalDetailsHandoff.ts", "scripts/presentation/apply.ts", "scripts/guests-check.ts", "scripts/contacts-check.ts", "scripts/contacts-admin-check.ts"],
+    rules: { "no-restricted-properties": "off" },
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([

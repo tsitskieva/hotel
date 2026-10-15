@@ -817,6 +817,14 @@ interface LegalDetailsBase {
   registry?: { number: string; href?: string };
   /** Категория объекта («три звезды»); присвоена не всем — тогда поля нет */
   category?: string;
+  /**
+   * Банковские реквизиты — необязательные, строками (ведущие нули сохраняются, числом не хранить). Нет поля — нет
+   * строки на сайте. В подвал не выводятся.
+   */
+  account?: string;
+  bankName?: string;
+  bik?: string;
+  corrAccount?: string;
 }
 
 export type LegalDetails =

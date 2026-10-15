@@ -589,3 +589,70 @@ CREATE TABLE IF NOT EXISTS hotel_contacts (
   updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
   CHECK ((latitude IS NULL) = (longitude IS NULL))
 );
+
+-- Реквизиты организации — одна строка на сайт (id = 1), строки может не быть (реквизиты не указаны
+-- или владелец их очистил). Единственный источник для подвала, страницы /legal/details и секции
+-- «Реквизиты» на /guests: читает только lib/legalDetails.ts (getLegalDetails); до этой таблицы те
+-- же данные лежали в siteConfig.legal. Заполняет её один раз перенос из конфига
+-- (lib/db/legalDetailsHandoff.ts, метка 'legal_details' в legacy_handoff). Метка остаётся и после
+-- очистки реквизитов: конфиг их больше не восстановит. Здесь только сведения об организации:
+-- фактический адрес, телефон и почта — контакты отеля (hotel_contacts), в эту таблицу не копируются.
+-- Необязательное значение — NULL («не указано»). Поля, которых у формы нет (КПП у ИП, ОГРНИП у ООО),
+-- пустые. Версия реквизитов — отдельная строка legal_details_version: растёт на единицу при каждой
+-- записи, включая очистку, поэтому форма, открытая до очистки, не может затереть заново заведённые данные.
+CREATE TABLE IF NOT EXISTS legal_details (
+  id              INTEGER PRIMARY KEY CHECK (id = 1),
+  form            TEXT NOT NULL CHECK (form IN ('company', 'entrepreneur')),
+  form_short      TEXT NOT NULL CHECK (trim(form_short) <> ''),
+  form_label      TEXT NOT NULL CHECK (trim(form_label) <> ''),
+  name            TEXT NOT NULL CHECK (trim(name) <> ''),
+  inn             TEXT NOT NULL CHECK (trim(inn) <> ''),
+  kpp             TEXT CHECK (kpp IS NULL OR trim(kpp) <> ''),
+  ogrn            TEXT CHECK (ogrn IS NULL OR trim(ogrn) <> ''),
+  ogrnip          TEXT CHECK (ogrnip IS NULL OR trim(ogrnip) <> ''),
+  legal_address   TEXT CHECK (legal_address IS NULL OR trim(legal_address) <> ''),
+  registry_number TEXT CHECK (registry_number IS NULL OR trim(registry_number) <> ''),
+  registry_href   TEXT CHECK (registry_href IS NULL OR trim(registry_href) <> ''),
+  category        TEXT CHECK (category IS NULL OR trim(category) <> ''),
+  -- Банковские реквизиты (необязательные; строки — ведущие нули не теряются). Дописаны позже: на уже
+  -- созданной таблице их добавляет lib/db/migrate.ts, порядок и определения — как здесь (npm run check:schema)
+  account         TEXT CHECK (account IS NULL OR trim(account) <> ''),
+  bank_name       TEXT CHECK (bank_name IS NULL OR trim(bank_name) <> ''),
+  bik             TEXT CHECK (bik IS NULL OR trim(bik) <> ''),
+  corr_account    TEXT CHECK (corr_account IS NULL OR trim(corr_account) <> ''),
+  CHECK (registry_href IS NULL OR registry_number IS NOT NULL)
+);
+
+-- Версия состояния реквизитов (есть они или нет, и какие). Строки нет — версия 0. Форма в админке
+-- присылает версию, с которой открыта; запись сверяет её с этой строкой (lib/db/legalDetails.ts).
+CREATE TABLE IF NOT EXISTS legal_details_version (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL CHECK (revision >= 0)
+);
+
+-- PDF-документы страницы «Гостям» (условия, правила, политики). Файл лежит в самой строке (content):
+-- замена и удаление — один оператор, файлов-сирот нет, а резервная копия базы (media:backup — снимок
+-- через онлайн-API SQLite) увозит документы сама. Это не изображения C7: sharp и таблица media не
+-- участвуют. Обычные списки читают только метаданные — колонку content выбирает лишь выдача файла
+-- (lib/documents.ts). id — случайный токен: публичный адрес /documents/<id>.pdf не меняется при
+-- замене файла, всегда отдаёт актуальную версию, старые версии не хранятся. is_published = 0 —
+-- документ скрыт: публичного адреса, ссылок и места в списке нет (404). purpose — назначение;
+-- единственное значение 'stay_rules' («Правила проживания», на него ссылается «Полные правила
+-- проживания →») уникально среди всех документов, включая скрытые. revision — версия строки
+-- (растёт при любой её правке и замене файла; порядок её не меняет). Число документов ограничивает
+-- запись (lib/db/documents.ts, MAX_DOCUMENTS) под блокировкой записи.
+CREATE TABLE IF NOT EXISTS documents (
+  id           TEXT PRIMARY KEY CHECK (length(id) = 24),
+  title        TEXT NOT NULL CHECK (trim(title) <> '' AND length(title) <= 120),
+  content      BLOB NOT NULL CHECK (length(content) > 0),
+  bytes        INTEGER NOT NULL CHECK (bytes > 0),
+  sha256       TEXT NOT NULL CHECK (length(sha256) = 64),
+  is_published INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
+  sort_order   INTEGER NOT NULL,
+  purpose      TEXT CHECK (purpose IS NULL OR purpose IN ('stay_rules')),
+  revision     INTEGER NOT NULL DEFAULT 1,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_purpose ON documents(purpose) WHERE purpose IS NOT NULL;

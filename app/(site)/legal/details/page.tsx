@@ -4,15 +4,16 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { legalGroups, type LegalRow } from "@/lib/legal";
+import { getLegalDetails } from "@/lib/legalDetails";
 
 /**
  * Реквизиты и сведения об исполнителе.
  *
  * Справочная страница, а не продающая: одна колонка, подписи и значения, никаких акцентов
- * и карточек. Всё содержание приходит из siteConfig.legal через lib/legal.ts — страница
+ * и карточек. Всё содержание приходит из базы (getLegalDetails, lib/legalDetails.ts) через lib/legal.ts — страница
  * не решает, что показывать, и поэтому не умеет показать пустую строку.
  *
- * Нет раздела legal в конфиге — страницы нет: показывать реквизиты отеля, которых не дали,
+ * Реквизитов нет (не указаны или очищены владельцем) — страницы нет: показывать реквизиты отеля, которых не дали,
  * нечем, а каркас с подписями без значений хуже отсутствия страницы.
  */
 
@@ -42,7 +43,7 @@ function RowValue({ row }: { row: LegalRow }) {
 }
 
 export default function LegalDetailsPage() {
-  const { legal } = siteConfig;
+  const legal = getLegalDetails();
   if (!legal) notFound();
 
   const groups = legalGroups(legal);

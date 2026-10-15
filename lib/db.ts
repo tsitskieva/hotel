@@ -6,6 +6,7 @@ import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 import { handoffHomeCare } from "@/lib/db/homeCareHandoff";
 import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
+import { handoffLegalDetails } from "@/lib/db/legalDetailsHandoff";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
@@ -92,6 +93,9 @@ function prepareDatabase(database: Database.Database) {
   // Контакты и расположение отеля: один раз — из конфига в hotel_contacts, дальше конфиг не
   // читается (lib/db/hotelContactsHandoff.ts). Ни от чего не зависит
   handoffHotelContacts(database);
+  // Реквизиты организации: один раз — из конфига в legal_details, дальше конфиг не читается, а
+  // очистка владельцем метку не снимает (lib/db/legalDetailsHandoff.ts). Ни от чего не зависит
+  handoffLegalDetails(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый
