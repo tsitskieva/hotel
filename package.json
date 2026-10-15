@@ -25,7 +25,6 @@
     "check:key-services": "tsx scripts/key-services-check.ts",
     "check:ordinary-services": "tsx scripts/ordinary-services-check.ts",
     "check:service-popup": "tsx scripts/service-popup-check.ts",
-    "check:content": "tsx scripts/content-check.ts",
     "check:media-lifecycle": "tsx scripts/media-lifecycle-check.ts",
     "check:media-upload": "tsx scripts/media-upload-check.ts",
     "media:samples": "tsx scripts/media-samples.ts",
@@ -38,6 +37,8 @@
     "check:service-gallery": "tsx scripts/service-gallery-check.ts",
     "check:expanded-services": "tsx scripts/expanded-services-check.ts",
     "check:services-ux": "tsx scripts/services-ux-check.ts",
+    "check:home-care": "tsx scripts/home-care-check.ts",
+    "check:content-model": "tsx scripts/content-model-check.ts",
     "check:service-editor": "tsx scripts/service-editor-check.ts",
     "check:room-editor": "tsx scripts/room-editor-check.ts",
     "demo:expanded": "tsx scripts/expanded-demo.ts",
@@ -58,8 +59,7 @@
     "remote:seed": "bash scripts/remote.sh 'npm run db:seed -- --reset'",
     "remote:logs": "bash scripts/remote.sh --raw 'journalctl -u panorama -f -n 50'",
     "remote:status": "bash scripts/remote.sh --raw 'systemctl status panorama --no-pager -l | head -20'",
-    "db:ensure-admin": "tsx --env-file-if-exists=.env scripts/ensure-admin.ts",
-    "content:bootstrap": "tsx --env-file-if-exists=.env scripts/content-bootstrap.ts"
+    "db:ensure-admin": "tsx --env-file-if-exists=.env scripts/ensure-admin.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.2",

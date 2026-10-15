@@ -294,7 +294,7 @@ async function main(): Promise<void> {
     fs.copyFileSync(DB_FILE, PARALLEL);
     {
       const x = new Database(PARALLEL);
-      x.exec("DELETE FROM room_category_media; DELETE FROM legacy_handoff WHERE key = 'room_photos'; DELETE FROM media WHERE id NOT IN (SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media)");
+      x.exec("DELETE FROM room_category_media; DELETE FROM legacy_handoff WHERE key = 'room_photos'; DELETE FROM media WHERE id NOT IN (SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media UNION SELECT media_id FROM home_care_block WHERE media_id IS NOT NULL)");
       x.close();
     }
     const together = spawnSync("bash", ["-c", `for i in 1 2 3 4 5 6 7 8; do "${TSX}" scripts/ensure-admin.ts & done; wait`], {

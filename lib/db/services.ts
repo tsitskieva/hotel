@@ -1,8 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { servicePublicMigration } from "@/config/service-public-migration";
-import { configSources } from "@/lib/contentBootstrap/sources";
 import { toSqliteTimestamp } from "@/lib/dates";
 import { db } from "@/lib/db";
+import { HOME_CARE_BLOCK } from "@/lib/homeCareFields";
 import type { ServicePopupAction, ServiceRepresentation, ServiceShowcaseFields } from "@/lib/serviceFields";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import {
@@ -122,36 +121,6 @@ export function getServiceById(id: string): ServiceRecord | undefined {
 
 // ── Витрина ─────────────────────────────────────────────────────────────────────────────────
 
-/** Блок витрины, который пока ведёт конфиг и команда переноса (этап 10) — «Сервис и забота» на главной */
-const DEVELOPER_BLOCKS = ["home_care"] as const;
-
-/**
- * Услуги, которые упоминает «Сервис и забота» на главной, — по конфигу и решениям, без базы: на
- * сервере строк этого блока ещё нет, а переход этапа 10 свяжет пункты с услугами так же, как вывод
- * модели (lib/contentBootstrap/derive.ts): пункт, связанный решением с услугой, — эта услуга;
- * иначе — возможность отеля (сведённая формулировка — по сведению), а ею стала услуга из карты C2
- * (config/service-public-migration.ts). Список «Ещё для вашего комфорта» с шага C5 ведёт админка,
- * поэтому услуги, которые были только в нём, удалять можно.
- */
-function homeCareServiceIds(): Set<string> {
-  const { care, decisions } = configSources;
-  const canonical = new Map<string, string>();
-  for (const merge of decisions.hotelAmenityMerges) {
-    canonical.set(merge.name, merge.name);
-    for (const variant of merge.variants) canonical.set(variant.text, merge.name);
-  }
-  const serviceOfAmenity = new Map(servicePublicMigration.amenityServices.map((m) => [m.amenity, m.serviceId]));
-  const ids = new Set<string>();
-  for (const item of care) {
-    const link = decisions.serviceLinks.find((l) => l.block === "home_care" && l.text === item.title);
-    const id = link ? link.serviceId : serviceOfAmenity.get(canonical.get(item.title) ?? item.title);
-    if (id) ids.add(id);
-  }
-  return ids;
-}
-
-export const HOME_CARE_SERVICES = homeCareServiceIds();
-
 function showcaseOf(row: ServiceRow): ServiceShowcaseFields {
   return {
     displayName: row.display_name,
@@ -189,16 +158,12 @@ function usedInBookings(id: string): boolean {
 }
 
 /**
- * Показывает ли услугу блок, которым админка пока не управляет: «Сервис и забота» на главной
- * (этап 10). Смотрим и базу, и решения переноса: на сервере и на новой базе строки блока ещё не
- * созданы, а переход этапа 10 свяжет пункты с услугой по этим решениям. Удалить такую услугу —
- * значит тихо убрать её из блока и сломать его переход.
+ * Выбрана ли услуга в блоке «Сервис и забота» на главной — размещение хранится и у недоступной гостю
+ * услуги, и у выключенного блока. Удалить такую услугу — значит тихо убрать её с главной (и, может быть,
+ * скрыть весь блок), поэтому сначала её убирают с главной.
  */
-function inDeveloperBlocks(id: string): boolean {
-  const placed = db
-    .prepare(`SELECT 1 FROM showcase_placements WHERE service_id = ? AND block IN (${DEVELOPER_BLOCKS.map(() => "?").join(", ")})`)
-    .get(id, ...DEVELOPER_BLOCKS);
-  return placed !== undefined || HOME_CARE_SERVICES.has(id);
+function onHomeBlock(id: string): boolean {
+  return db.prepare("SELECT 1 FROM showcase_placements WHERE service_id = ? AND block = ?").get(id, HOME_CARE_BLOCK) !== undefined;
 }
 
 /** Публичный контекст услуги (шаг C3) с местами в блоках — их задаёт запись, редактор только показывает */
@@ -332,7 +297,7 @@ export interface ServiceAdmin extends ServiceRecord {
   /** Встречалась в заявках — удалить нельзя */
   usedInBookings: boolean;
   /** Её показывает блок, который пока настраивает разработчик, — удалить нельзя */
-  inDeveloperBlocks: boolean;
+  onHome: boolean;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -346,7 +311,7 @@ function toAdmin(row: ServiceRow): ServiceAdmin {
     images: serviceImages(row.id),
     expanded: expandedOf(row),
     usedInBookings: usedInBookings(row.id),
-    inDeveloperBlocks: inDeveloperBlocks(row.id),
+    onHome: onHomeBlock(row.id),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -844,11 +809,11 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
     .immediate();
 }
 
-export type ServiceDeleteResult = "ok" | "not_found" | "has_history" | "in_developer_blocks";
+export type ServiceDeleteResult = "ok" | "not_found" | "has_history" | "on_home";
 
 /**
  * Удаление насовсем — только если услуга не встречалась ни в одной записи (решение этапа 2) и её
- * не показывает блок, которым админка пока не управляет. Иначе — «не предлагать гостям».
+ * не выбрали в блоке «Сервис и забота» на главной (даже выключенном). Иначе — «не предлагать гостям».
  *
  * Проверка записей и удаление — один синхронный кусок под BEGIN IMMEDIATE. Заявка с сайта и
  * бронь администратора проверяют услугу (quoteStay) и пишут запись тоже одним синхронным куском
@@ -863,7 +828,7 @@ export function deleteService(id: string): ServiceDeleteResult {
     .transaction((): ServiceDeleteResult => {
       if (!db.prepare("SELECT 1 FROM services WHERE id = ?").get(id)) return "not_found";
       if (usedInBookings(id)) return "has_history";
-      if (inDeveloperBlocks(id)) return "in_developer_blocks";
+      if (onHomeBlock(id)) return "on_home";
       const wasExpanded = db.prepare("SELECT 1 FROM services WHERE id = ? AND public_visible = 1 AND representation = 'expanded'").get(id) !== undefined;
       db.prepare("DELETE FROM service_media WHERE service_id = ?").run(id);
       db.prepare("DELETE FROM service_page_media WHERE service_id = ?").run(id);

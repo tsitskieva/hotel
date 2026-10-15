@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 /**
  * Реестр мест, которые ссылаются на строку media (задача C7, M1). Единственный источник ответа на
  * вопрос «используется ли изображение»: из него строятся владельцы изображений у
- * `content:bootstrap` (lib/contentBootstrap/sync.ts), пользователи изображения у перехода витрины
+ * прежней командой `content:bootstrap` (удалена), пользователи изображения у перехода витрины
  * (lib/db/serviceShowcaseHandoff.ts), проверка «не используется» у очистки
  * (lib/db/mediaLifecycle.ts) и защитные триггеры ниже. Новое место показа (таблица или колонка
  * с внешним ключом на media(id)) добавляется сюда — иначе `npm run check:media-lifecycle` упадёт: он
@@ -21,6 +21,8 @@ export const MEDIA_REFERENCES = [
   // Расширенная услуга (C8): фото страницы и промо по местам и фото пунктов «Что входит»
   { key: "service_page", table: "service_page_media", column: "media_id" },
   { key: "service_feature", table: "service_features", column: "media_id" },
+  // Общее фото блока «Сервис и забота» на главной: подпись — media_alt этой же строки
+  { key: "home_care", table: "home_care_block", column: "media_id" },
 ] as const;
 
 export type MediaReferenceKey = (typeof MEDIA_REFERENCES)[number]["key"];

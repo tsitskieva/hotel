@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
-type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form";
+type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form" | "home";
 
 interface SubItem {
   label: string;
@@ -26,6 +26,9 @@ interface NavItem {
 
 const SERVICES_BASE = "/admin/services";
 
+/** Адрес экрана «На главной» — сам и вложенные; услуга с id «home…» (/admin/services/homework) — это «Все услуги» */
+const inHomeScreen = (pathname: string) => pathname === `${SERVICES_BASE}/home` || pathname.startsWith(`${SERVICES_BASE}/home/`);
+
 const NAV_ITEMS: NavItem[] = [
   { label: "Дашборд", href: "/admin", icon: "dashboard" },
   { label: "Заявки и бронирования", href: "/admin/bookings", icon: "requests" },
@@ -42,9 +45,15 @@ const NAV_ITEMS: NavItem[] = [
         label: "Все услуги",
         href: SERVICES_BASE,
         icon: "list",
-        match: (pathname) => pathname.startsWith(SERVICES_BASE) && !pathname.startsWith(`${SERVICES_BASE}/site-page`) && !pathname.startsWith(`${SERVICES_BASE}/booking-form`),
+        match: (pathname) =>
+          pathname.startsWith(SERVICES_BASE) &&
+          !pathname.startsWith(`${SERVICES_BASE}/site-page`) &&
+          !pathname.startsWith(`${SERVICES_BASE}/booking-form`) &&
+          !inHomeScreen(pathname),
       },
       { label: "Страница «Услуги»", href: `${SERVICES_BASE}/site-page`, icon: "page", match: (pathname) => pathname.startsWith(`${SERVICES_BASE}/site-page`) },
+      // Блок «Сервис и забота» на главной сайта
+      { label: "На главной", href: `${SERVICES_BASE}/home`, icon: "home", match: inHomeScreen },
       { label: "Форма заявки", href: `${SERVICES_BASE}/booking-form`, icon: "form", match: (pathname) => pathname.startsWith(`${SERVICES_BASE}/booking-form`) },
     ],
   },
@@ -64,6 +73,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   list: ["M7.5 5.5h9", "M7.5 10h9", "M7.5 14.5h9", "M4 5.5h.01", "M4 10h.01", "M4 14.5h.01"],
   page: ["M4 4.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z", "M4 8h12", "M7 11h6", "M7 13.5h4"],
   form: ["M6 3.5h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z", "M7.5 8.2l1.3 1.3 2.4-2.6", "M7.5 13h5"],
+  home: ["M3.5 9.5L10 4l6.5 5.5", "M5 8.5V16h10V8.5", "M8.5 16v-4h3v4"],
 };
 
 /** Небольшие линейные иконки в том же стиле (stroke), что и «Открыть сайт» ниже; текст остаётся основным */

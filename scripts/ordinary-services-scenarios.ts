@@ -3,13 +3,10 @@ import { db } from "@/lib/db";
 import { fillExpandedContent } from "./expandedFixture";
 import { quoteStay } from "@/lib/bookingQuote";
 import { hotelToday, shiftDays } from "@/lib/dates";
-import { deriveModel, readLegacy } from "@/lib/contentBootstrap/derive";
-import { configSources } from "@/lib/contentBootstrap/sources";
-import { servicePublicMigration } from "@/config/service-public-migration";
+import { deriveHomeCareItems } from "@/lib/db/homeCareHandoff";
 import { siteConfig } from "@/config/site.config";
 import { listServiceCategories, reorderServiceCategories, updateServiceCategory } from "@/lib/db/serviceCategories";
 import {
-  HOME_CARE_SERVICES,
   createService,
   listActiveServices,
   listOrdinaryByCategory,
@@ -289,14 +286,13 @@ function scenarios() {
   );
 
   // ── 13. защита удаления ──
-  const care = deriveModel(configSources, readLegacy(db), ["placements_home"])
-    .placements.filter((p) => p.block === "home_care")
-    .map((p) => ("service" in p.ref ? p.ref.service : servicePublicMigration.amenityServices.find((m) => m.amenity === (p.ref as { hotelAmenity: string }).hotelAmenity)?.serviceId))
-    .sort();
+  // Пункты «Сервиса и заботы» стали размещениями блока при переходе из конфига; удалить такую услугу нельзя
+  const care = deriveHomeCareItems().map((item) => item.serviceId).sort();
+  const placed = (db.prepare("SELECT service_id FROM showcase_placements WHERE block = 'home_care' ORDER BY service_id").all() as { service_id: string }[]).map((row) => row.service_id);
   check(
-    "защита удаления — ровно услуги «Сервиса и заботы» по выводу модели",
-    JSON.stringify([...HOME_CARE_SERVICES].sort()) === JSON.stringify(care) && care.every(Boolean),
-    { guard: [...HOME_CARE_SERVICES], care }
+    "защита удаления — ровно услуги «Сервиса и заботы» из перехода",
+    JSON.stringify(placed) === JSON.stringify(care) && care.length > 0,
+    { placed, care }
   );
 }
 

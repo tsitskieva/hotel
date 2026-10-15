@@ -125,6 +125,9 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // промо. У существующих услуг пусто (кнопка — none): их наполняет владелец, legacy-тизер SPA —
   // переход lib/db/serviceExpandedHandoff.ts. Код до C8 их не знает и вставляет услуги без них.
   // Порядок и определения — как в schema.sql (npm run check:schema)
+  // Свой текст места показа (блок «Сервис и забота» на главной). У существующих строк NULL; порядок
+  // и определение — как в schema.sql (npm run check:schema)
+  { table: "showcase_placements", column: "teaser", ddl: "ALTER TABLE showcase_placements ADD COLUMN teaser TEXT" },
   ...[
     "slug",
     "expanded_sort_order INTEGER",

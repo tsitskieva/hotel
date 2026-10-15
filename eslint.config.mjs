@@ -15,11 +15,30 @@ const hotelContactsSeedImport = {
     "Контакты отеля читаются из базы: getHotelContacts() (lib/hotelContacts.ts) или useHotelContacts(). hotelContactsSeed — только для переноса (lib/db/hotelContactsHandoff.ts).",
 };
 
+/**
+ * «Сервис и забота» на главной сайт читает из базы (lib/homeCare.ts, getHomeCare). `siteConfig.care` —
+ * исходные значения для одноразового перехода (lib/db/homeCareHandoff.ts) и системная ссылка «Все услуги
+ * отеля» (components/landing/Care.tsx): прочитай его другой компонент — на сайте появился бы второй
+ * источник, который не видит правок владельца.
+ */
+const homeCareConfigRead = {
+  selector: "MemberExpression[object.name='siteConfig'][property.name='care']",
+  message:
+    "«Сервис и забота» читается из базы: getHomeCare() (lib/homeCare.ts). siteConfig.care — только для перехода (lib/db/homeCareHandoff.ts) и ссылки в Care.tsx.",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    rules: { "no-restricted-imports": ["error", { paths: [hotelContactsSeedImport] }] },
+    rules: {
+      "no-restricted-imports": ["error", { paths: [hotelContactsSeedImport] }],
+      "no-restricted-syntax": ["error", homeCareConfigRead],
+    },
+  },
+  {
+    files: ["lib/db/homeCareHandoff.ts", "lib/contentBootstrap/sources.ts", "components/landing/Care.tsx", "scripts/home-care-check.ts"],
+    rules: { "no-restricted-syntax": "off" },
   },
   {
     files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts"],

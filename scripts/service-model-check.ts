@@ -309,7 +309,7 @@ function mediaBefore(dbPath: string): MediaBefore {
  * Совместимость новых nullable-колонок media после открытия: у прежних строк колонки, которых не
  * было, пусты (значения не выдуманы); а новые строки — только фото галерей категорий (static_demo,
  * привязанные к категории) и демо-фото прежнего тизера SPA, ставшее фото первого экрана услуги (C8,
- * lib/db/serviceExpandedHandoff.ts); ничего другого переходы в media не пишут
+ * lib/db/serviceExpandedHandoff.ts) и фото блока «Сервис и забота» (lib/db/homeCareHandoff.ts); ничего другого переходы в media не пишут
  */
 function mediaCompat(dbPath: string, before: MediaBefore): { ok: boolean; detail: string } {
   return read(dbPath, (db) => {
@@ -322,7 +322,8 @@ function mediaCompat(dbPath: string, before: MediaBefore): { ok: boolean; detail
       .prepare(
         `SELECT id, source, path FROM media WHERE id NOT IN (${list})
            AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM room_category_media))
-           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM service_page_media WHERE slot = 'hero'))`
+           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM service_page_media WHERE slot = 'hero'))
+           AND NOT (source = 'static_demo' AND id IN (SELECT media_id FROM home_care_block WHERE media_id IS NOT NULL))`
       )
       .all();
     return { ok: filled.length === 0 && foreign.length === 0, detail: JSON.stringify({ filled, foreign }) };
@@ -343,7 +344,8 @@ function legacy(dbPath: string, cols?: string[], media?: MediaBefore) {
       services: digest(db.prepare(`SELECT ${cols.join(", ")} FROM services WHERE id NOT LIKE 'svc_amenity_%' ORDER BY id`).raw().all()),
       ids,
       amenities: digest(db.prepare("SELECT * FROM hotel_amenities ORDER BY id").raw().all()),
-      placements: digest(db.prepare("SELECT * FROM showcase_placements ORDER BY id").raw().all()),
+      // «Сервис и забота» (home_care) — переход home_care, отдельный от переноса услуг; колонка teaser — его же
+      placements: digest(db.prepare("SELECT id, block, group_key, service_id, hotel_amenity_id, sort_order FROM showcase_placements WHERE block <> 'home_care' ORDER BY id").raw().all()),
       links: digest(db.prepare("SELECT * FROM service_media WHERE service_id NOT LIKE 'svc_amenity_%' ORDER BY service_id, media_id").raw().all()),
       media: digest(db.prepare(`SELECT ${MEDIA_BASE.join(", ")} FROM media WHERE id IN (${mediaIds}) ORDER BY id`).raw().all()),
       mediaMeta: metaCols ? digest(db.prepare(`SELECT id, ${metaCols} FROM media WHERE id IN (${mediaIds}) ORDER BY id`).raw().all()) : "",
@@ -536,9 +538,9 @@ async function main() {
   const lift = runChild(del, `import { deleteService } from "./lib/db/services"; console.log(deleteService("svc_amenity_elevator"))`);
   check("услугу из возможности отеля, бывшую только в списке «Ещё для вашего комфорта», удалить можно (шаг C5)", lift === "ok", lift);
   const wifi = runChild(del, `import { deleteService } from "./lib/db/services"; console.log(deleteService("svc_amenity_wifi"))`);
-  check("обычную, которую упоминает «Сервис и забота» на главной, удалить нельзя", wifi === "in_developer_blocks", wifi);
+  check("обычную, которую упоминает «Сервис и забота» на главной, удалить нельзя", wifi === "on_home", wifi);
   const parking = runChild(del, `import { deleteService } from "./lib/db/services"; console.log(deleteService("svc_amenity_parking"))`);
-  check("ключевую из возможности отеля удалить нельзя", parking === "in_developer_blocks", parking);
+  check("ключевую из возможности отеля удалить нельзя", parking === "on_home", parking);
   const own = runChild(
     del,
     `import { createService, deleteService } from "./lib/db/services"; const s = createService({ name: "Своя", description: "", price: 0, unit: "once" }); console.log(deleteService(s.id))`

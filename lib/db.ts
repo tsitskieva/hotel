@@ -4,6 +4,7 @@ import path from "node:path";
 import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
+import { handoffHomeCare } from "@/lib/db/homeCareHandoff";
 import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
@@ -78,6 +79,10 @@ function prepareDatabase(database: Database.Database) {
   // Прежний тизер SPA (C8): один раз — в черновое промо и фото первого экрана услуги из карты, дальше
   // конфиг тизера не читается. После услуг: пишет в их строки
   handoffServiceExpanded(database);
+  // «Сервис и забота» на главной: один раз — из конфига в home_care_block и размещения блока
+  // (пункты — услуги), дальше конфиг блока не читается (lib/db/homeCareHandoff.ts). После переносов
+  // услуг: пункт — услуга из карты, её строка должна уже быть
+  handoffHomeCare(database);
   // Характеристики карточки номера (lib/db/roomCardSpecsHandoff.ts): два одноразовых шага со
   // своими метками. Первый ('room_card_specs') включает Вместимость (значение — из системной
   // вместимости при чтении) и Площадь — ручное значение, один раз скопированное из старой колонки

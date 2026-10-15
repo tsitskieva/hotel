@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { siteConfig } from "@/config/site.config";
+import { HOME_CARE_LIMITS } from "@/lib/homeCareFields";
 import { parseGuestPhone } from "@/lib/phone";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { ADMIN_CREATE_STATUSES, BOOKING_STATUSES } from "@/lib/bookingLifecycle";
@@ -638,6 +639,29 @@ export const keyBlockSchema = z
     order: z.array(z.string().min(1).max(64)).max(500),
     shown: z.array(z.string().min(1).max(64)).max(50),
     expectedShown: z.array(z.string().min(1).max(64)).max(50),
+  })
+  .strict();
+
+/**
+ * «Услуги → На главной»: весь черновик экрана одной записью (lib/db/homeCare.ts, saveHomeCare): показ,
+ * тексты, фото блока и состав с порядком и своим текстом пунктов; `expectedVersion` — версия строки, которую
+ * видела вкладка. Пустой текст — «нет» (запись обрезает края). Число пунктов, повтор, существование и
+ * доступность новых услуг, фото и версию проверяет запись; здесь — форма и длины.
+ */
+export const homeCareSchema = z
+  .object({
+    expectedVersion: z.string().max(64),
+    enabled: z.boolean(),
+    eyebrow: z.string().max(HOME_CARE_LIMITS.eyebrow * 2).nullable(),
+    heading: z.string().max(HOME_CARE_LIMITS.heading * 2).nullable(),
+    intro: z.string().max(HOME_CARE_LIMITS.intro * 2).nullable(),
+    photo: z
+      .object({ mediaId: z.number().int().positive(), alt: z.string().max(HOME_CARE_LIMITS.alt * 2).nullable() })
+      .strict()
+      .nullable(),
+    items: z
+      .array(z.object({ serviceId: z.string().min(1).max(64), teaser: z.string().max(HOME_CARE_LIMITS.teaser * 2).nullable() }).strict())
+      .max(50),
   })
   .strict();
 

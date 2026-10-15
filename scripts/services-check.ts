@@ -9,7 +9,6 @@ import { contentDecisions } from "@/config/content-bootstrap";
 import { siteConfig } from "@/config/site.config";
 import type { ContentSources } from "@/lib/contentBootstrap/derive";
 import { configSources } from "@/lib/contentBootstrap/sources";
-import { runSync } from "@/lib/contentBootstrap/sync";
 import { ShowcaseHandoffRefusal, handoffServiceShowcase } from "@/lib/db/serviceShowcaseHandoff";
 import type { FeaturedService } from "@/types";
 
@@ -44,7 +43,7 @@ import type { FeaturedService } from "@/types";
  *    отказ; заявка с удалённой услугой — `unknown_service`;
  * 8. история: смена цены не меняет сумму прошлой заявки;
  * 9. общие строки media: фото блока «Главное в номере» в карточке услуги со своей подписью —
- *    строка блока не меняется, подпись карточки — своя; прогон команды (`placements_home`) строку не трогает.
+ *    строка блока не меняется, подпись карточки — своя.
  *
  * Падение — код 1. Обязательна при правке lib/db/services.ts, lib/showcase.ts,
  * lib/db/serviceShowcaseHandoff.ts, lib/serviceFields.ts, /api/admin/services/**, страниц
@@ -187,12 +186,14 @@ function hasHandoff(dbPath: string, key: string): boolean {
 
 /**
  * Как до перехода витрины (на сервере до выкладки этапа 9): ни витрины, ни возможностей, ни размещений, ни метки.
- * И без переноса в единую модель (шаг C2) и прежнего тизера SPA (C8) — они идут после этапа 9 и на сервере ещё не были
+ * И без переноса в единую модель (шаг C2), прежнего тизера SPA (C8) и «Сервиса и заботы» (home_care) — они идут после
+ * этапа 9 и на сервере ещё не были
  */
 function beforeShowcase(dbPath: string): void {
   exec(
     dbPath,
-    `DELETE FROM service_page_media; DELETE FROM service_features; DELETE FROM service_info_facts;
+    `DELETE FROM home_care_block; DELETE FROM legacy_handoff WHERE key = 'home_care';
+     DELETE FROM service_page_media; DELETE FROM service_features; DELETE FROM service_info_facts;
      UPDATE services SET promo_title = NULL, promo_teaser = NULL;
      DELETE FROM legacy_handoff WHERE key = 'service_expanded_legacy';
      DELETE FROM service_facts; DELETE FROM services WHERE id LIKE 'svc_amenity_%';
@@ -506,7 +507,7 @@ interface AdminService {
   isActive: boolean;
   public: { visible: boolean; representation: string | null };
   usedInBookings: boolean;
-  inDeveloperBlocks: boolean;
+  onHome: boolean;
   showcase: { displayName: string | null; detailDescription: string | null; details: string[] };
   facts: { key: string; value: string | null }[];
 }
@@ -632,8 +633,8 @@ function checkEditor(switched: string): void {
     const used = `SELECT id FROM bookings WHERE EXISTS (SELECT 1 FROM json_each(bookings.upsell_ids) j WHERE j.value = ${q(linked)})`;
     exec(db, `DELETE FROM guest_emails WHERE booking_id IN (${used}); DELETE FROM bookings WHERE id IN (${used});`);
     check(
-      `услуга, которую упоминает «Сервис и забота» (${linked}), — отказ in_developer_blocks, связи фото на месте`,
-      call<string>(db, `services.deleteService(${q(linked)})`) === "in_developer_blocks" && admin(linked) !== null &&
+      `услуга, которую упоминает «Сервис и забота» (${linked}), — отказ on_home, связи фото на месте`,
+      call<string>(db, `services.deleteService(${q(linked)})`) === "on_home" && admin(linked) !== null &&
         linksOf(linked) === (CARDS.some((c) => c.serviceId === linked && c.image) ? 1 : 0)
     );
   }
@@ -683,34 +684,6 @@ function checkSharedMedia(server: string): void {
   );
   const shown = shownCards(db).find((c) => c.image?.src === shared);
   check("на сайте у карточки — её подпись", shown?.image?.alt === "Подпись карточки услуги", JSON.stringify(shown?.image));
-  withDb(db, (x) => runSync(x, configSources, ["placements_home"]));
-  check(
-    "прогон команды (placements_home) строку блока не меняет и не удаляет, связь карточки цела",
-    isDeepStrictEqual(featureRow(), wasRow) && scalar<number>(db, `SELECT COUNT(*) FROM service_media WHERE service_id = ${q(card.serviceId!)}`) === 1
-  );
-
-  // Фото только карточки (его нет ни в галереях, ни в блоках): прогон команды его не трогает —
-  // держит связь карточки
-  const own = "/images/rooms/shared/room-bed-detail.png";
-  const solo = copy(serverBefore(db), "shared-solo");
-  const soloSources = structuredClone(configSources);
-  soloSources.featured.find((c) => c.serviceId === card.serviceId)!.image = { src: own, alt: "Только карточка" };
-  withDb(solo, (x) => handoffServiceShowcase(x, soloSources));
-  const row = () => withDb(solo, (x) => x.prepare("SELECT id, alt, focal FROM media WHERE path = ?").get(own));
-  const soloRow = row();
-  withDb(solo, (x) => runSync(x, configSources, ["placements_home"]));
-  check(
-    "строку, которую держит только карточка услуги, прогон команды не удаляет и не переподписывает",
-    soloRow !== undefined && isDeepStrictEqual(row(), soloRow),
-    JSON.stringify(row())
-  );
-}
-
-/** Копия базы с той же витриной, но до перехода: для повторного перехода с другим конфигом */
-function serverBefore(from: string): string {
-  const db = copy(from, "pre");
-  beforeShowcase(db);
-  return db;
 }
 
 // ── запуск ────────────────────────────────────────────────────────────────────

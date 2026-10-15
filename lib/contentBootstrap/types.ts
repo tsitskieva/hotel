@@ -1,32 +1,34 @@
 /**
- * Типы переходного переноса содержимого в новую модель (задача 20, этап 4). Живут отдельно от
- * types/index.ts: модуль удаляется целиком, когда переключатся все части команды.
+ * Типы вывода модели для переходов содержимого в новую модель (задача 20, этап 4). Живут отдельно от
+ * types/index.ts: модуль удаляется целиком на этапе 12.
  */
 
 /**
- * Части переноса (порядок, кто что пишет и какой этап удаляет часть — lib/contentBootstrap/sync.ts).
- * Здесь, а не в sync.ts, потому что на них ссылается и вывод модели: причина отказа относится
- * к конкретным частям и останавливает только прогон, в который они входят.
- */
-export const PARTS = ["placements_home"] as const;
-
-/**
- * Части, закрытые переходами при открытии базы, — команда их больше не пишет, вывод модели знает
- * их, чтобы отказ относился к нужным частям:
+ * Части вывода модели. Команда `content:bootstrap` и её проверка удалены: последнюю часть
+ * (`placements_home`, «Сервис и забота» на главной) закрыл переход lib/db/homeCareHandoff.ts, и
+ * команде писать стало нечего. Все части теперь закрыты переходами при открытии базы, вывод модели
+ * знает их, чтобы отказ относился к нужным частям:
  * - этап 9: витрину услуг, возможности отеля и «Ключевые услуги» переносит
  *   lib/db/serviceShowcaseHandoff.ts их же выводом модели;
  * - C7 «Фото категорий номеров»: фото категорий (`room_photos`) переносит в связи категорий
  *   lib/db/roomPhotosHandoff.ts при открытии базы тем же выводом модели, дальше их ведёт админка;
  * - шаг C5 «Страницы услуг»: список «Ещё для вашего комфорта» (`placements_catalog`) переносит в
  *   единую модель lib/db/servicePublicHandoff.ts (шаг C2) — категории и места обычных услуг, —
- *   дальше его ведёт админка. Строк showcase_placements этого блока сайт не читает.
+ *   дальше его ведёт админка. Строк showcase_placements этого блока сайт не читает;
+ * - «Сервис и забота» на главной (`placements_home`): блок и его размещения переносит из конфига
+ *   lib/db/homeCareHandoff.ts (свой вывод пунктов), дальше их ведёт админка «Услуги → На главной».
  */
-export const HANDOFF_PARTS = ["room_photos", "service_showcase", "hotel_amenities", "placements_featured", "placements_catalog"] as const;
+export const HANDOFF_PARTS = [
+  "room_photos",
+  "service_showcase",
+  "hotel_amenities",
+  "placements_featured",
+  "placements_catalog",
+  "placements_home",
+] as const;
 
-/** Часть команды */
-export type Part = (typeof PARTS)[number];
-/** Часть вывода модели: команды или перехода этапа 9 */
-export type ModelPart = Part | (typeof HANDOFF_PARTS)[number];
+/** Часть вывода модели */
+export type ModelPart = (typeof HANDOFF_PARTS)[number];
 
 /** Блоки витрины — значения showcase_placements.block */
 export type ShowcaseBlock = "services_featured" | "services_catalog" | "home_care";

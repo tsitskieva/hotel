@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import type { CareItem, FeaturedService, Room, Service, ServiceCategory } from "@/types";
 import {
-  PARTS,
+  HANDOFF_PARTS,
   type ContentDecisions,
   type CoverField,
   type MergeVariant,
@@ -594,7 +594,7 @@ function applyServiceFate(
  * Желаемая модель для частей `parts`. Отказывает только по причинам, которые касаются хотя бы
  * одной из них; данные остальных частей в модели при этом могут быть неполными — их и не пишут.
  */
-export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, parts: Iterable<ModelPart> = PARTS): DesiredModel {
+export function deriveModel(sources: ContentSources, legacy: LegacySnapshot, parts: Iterable<ModelPart> = HANDOFF_PARTS): DesiredModel {
   const selected = new Set(parts);
   const reasons = new Refusals();
   const notes: string[] = [];

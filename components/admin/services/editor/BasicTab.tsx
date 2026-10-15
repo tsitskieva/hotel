@@ -4,7 +4,7 @@ import { useState } from "react";
 import { dangerButton, fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { useEditor } from "@/components/admin/services/editor/context";
 import { Panel } from "@/components/admin/services/editor/FormBits";
-import { Field, HAS_HISTORY_TEXT, IN_DEVELOPER_BLOCKS_TEXT } from "@/components/admin/services/serviceAdmin";
+import { Field, HAS_HISTORY_TEXT, ON_HOME_TEXT } from "@/components/admin/services/serviceAdmin";
 import { SERVICE_LIMITS } from "@/lib/serviceFields";
 
 /** «Основное»: название, внутреннее описание и удаление */
@@ -53,9 +53,9 @@ export function BasicTab({ onDelete, deleting }: { onDelete: () => void; deletin
 
       <section className="flex flex-col gap-2 rounded-2xl bg-card p-4 shadow-sm md:p-5" aria-label="Удаление">
         <h2 className="text-base font-semibold">Удаление</h2>
-        {service.usedInBookings || service.inDeveloperBlocks ? (
+        {service.usedInBookings || service.onHome ? (
           <div className="flex max-w-3xl flex-col gap-1.5 text-sm">
-            <p>{service.usedInBookings ? HAS_HISTORY_TEXT : IN_DEVELOPER_BLOCKS_TEXT}</p>
+            <p>{service.usedInBookings ? HAS_HISTORY_TEXT : ON_HOME_TEXT}</p>
             <p className="opacity-70">
               {service.isActive ? "Если услуга больше не нужна гостям, выключите «Предлагать гостям в форме заявки» на вкладке «В заявке» и сохраните." : "Услуга уже не предлагается гостям."}
             </p>

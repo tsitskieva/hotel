@@ -70,7 +70,7 @@ export interface EditableService {
   /** Страница и промо расширенной услуги (C8) */
   expanded: ServiceExpandedAdmin;
   usedInBookings: boolean;
-  inDeveloperBlocks: boolean;
+  onHome: boolean;
 }
 
 /** Факт в форме: у «Стоимости» предлагаемой услуги значение не вводится (пустая строка) */

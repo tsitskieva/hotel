@@ -1,15 +1,23 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { fadeUpVariants, imageMaskVariants } from "@/components/landing/motionVariants";
+import { CoverImage } from "@/components/layout/CoverImage";
+import type { HomeCareBlock } from "@/lib/homeCare";
 
-export function Care() {
-  const { care } = siteConfig;
-  // На главной — не более 4 пунктов; остальные уходят по ссылке "Все услуги отеля".
-  const items = care.items.slice(0, 4);
+/**
+ * «Сервис и забота»: содержимое — из базы (lib/homeCare.ts, настраивается в «Услуги → На главной»),
+ * компонент получает готовый блок и сам ничего не решает: услуги, недоступные гостю, в него не
+ * попадают, нет блока — секцию не рисует страница. Ссылка «Все услуги отеля» → /services системная,
+ * её подпись и адрес — настройка студии (siteConfig.care), не владельца. Пункт без описания — только
+ * заголовок. Пункты — компактная группа по центру высоты фото (без растяжения на равные строки); фото 3:2 при
+ * двух отображаемых услугах и 4:3 при 3–4.
+ */
+export function Care({ block }: { block: HomeCareBlock }) {
+  const { eyebrow, heading, intro, image, items } = block;
+  const { linkLabel, linkHref } = siteConfig.care;
 
   return (
     <section id="services" className="px-6 md:px-12 py-20">
@@ -23,55 +31,58 @@ export function Care() {
           className="order-1 lg:order-none lg:col-start-1 lg:col-span-3 lg:row-start-1"
           variants={fadeUpVariants}
         >
-          <p className="uppercase tracking-wide text-sm text-accent mb-2">{care.eyebrow}</p>
-          <h2 className="text-3xl md:text-4xl font-semibold">{care.heading}</h2>
+          {eyebrow && <p className="uppercase tracking-wide text-sm text-accent mb-2">{eyebrow}</p>}
+          <h2 className="text-3xl md:text-4xl font-semibold">{heading}</h2>
         </motion.div>
 
-        <motion.p
-          className="order-2 lg:order-none lg:col-start-4 lg:col-span-2 lg:row-start-1 lg:self-center lg:mt-6 opacity-70"
-          variants={fadeUpVariants}
-          custom={0.1}
-        >
-          {care.intro}
-        </motion.p>
+        {intro && (
+          <motion.p
+            className="order-2 lg:order-none lg:col-start-4 lg:col-span-2 lg:row-start-1 lg:self-center lg:mt-6 opacity-70"
+            variants={fadeUpVariants}
+            custom={0.1}
+          >
+            {intro}
+          </motion.p>
+        )}
 
         <motion.div
-          className="order-3 lg:order-none lg:col-start-1 lg:col-span-3 lg:row-start-2 relative rounded-2xl overflow-hidden aspect-[4/3]"
+          className={`order-3 lg:order-none lg:col-start-1 lg:col-span-3 lg:row-start-2 relative rounded-2xl overflow-hidden ${
+            items.length <= 2 ? "aspect-[3/2]" : "aspect-[4/3]"
+          }`}
           variants={imageMaskVariants}
         >
-          <Image src={care.image} alt={care.heading} fill unoptimized className="object-cover" />
+          <CoverImage image={image} sizes="(min-width: 1024px) 56vw, 100vw" />
         </motion.div>
 
-        <div className="order-4 lg:order-none lg:col-start-4 lg:col-span-2 lg:row-start-2 flex flex-col">
-          <div className="lg:flex-1 flex flex-col justify-between gap-y-5">
-            {items.flatMap((item, index) => [
+        {/* Колонка растянута на высоту фото; список вместе со ссылкой — компактная группа по центру этой
+            высоты. Фото при двух отображаемых услугах горизонтальное (3:2), при 3–4 выше (4:3), и если
+            тексты длиннее — колонка растёт сама, ничего не обрезается и высота не фиксируется */}
+        <div className="order-4 lg:order-none lg:col-start-4 lg:col-span-2 lg:row-start-2 flex flex-col lg:justify-center">
+          <div className="flex flex-col divide-y divide-foreground/10">
+            {items.map((item, index) => (
               <motion.div
-                key={`item-${item.title}`}
-                className="flex items-center gap-4"
+                key={`item-${item.id}`}
+                className="flex items-baseline gap-3 py-5 first:pt-0 last:pb-0"
                 variants={fadeUpVariants}
                 custom={index * 0.08}
               >
-                <span className="w-10 shrink-0 text-accent font-heading text-3xl md:text-4xl">
+                {/* Номер — второстепенная метка у начала заголовка; описание стоит под заголовком, не под номером */}
+                <span className="w-6 shrink-0 text-sm font-medium tabular-nums text-accent/80" aria-hidden>
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <span className="self-stretch w-px bg-foreground/15 shrink-0" aria-hidden />
-                <div>
-                  <h3 className="text-lg md:text-xl font-semibold">{item.title}</h3>
-                  {/* мин-высота под 2 строки — чтобы все пункты были одной высоты независимо от длины описания */}
-                  <p className="text-sm md:text-base opacity-70 mt-1 min-h-[2.5rem] md:min-h-[3rem]">
-                    {item.description}
-                  </p>
+                <div className="min-w-0">
+                  <h3 className="text-lg md:text-xl font-semibold leading-snug">{item.title}</h3>
+                  {item.description && <p className="text-sm md:text-base opacity-70 mt-1">{item.description}</p>}
                 </div>
-              </motion.div>,
-              <div key={`divider-${item.title}`} className="h-px bg-foreground/10" aria-hidden="true" />,
-            ])}
+              </motion.div>
+            ))}
           </div>
 
           <Link
-            href={care.linkHref}
-            className="pt-6 inline-flex items-center gap-2 text-base font-medium text-foreground hover:text-accent transition"
+            href={linkHref}
+            className="mt-8 inline-flex items-center gap-2 self-start text-base font-medium text-foreground hover:text-accent transition"
           >
-            {care.linkLabel}
+            {linkLabel}
             <span className="text-accent text-lg leading-none" aria-hidden>→</span>
           </Link>
         </div>

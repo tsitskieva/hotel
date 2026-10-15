@@ -514,6 +514,10 @@ CREATE TABLE IF NOT EXISTS showcase_placements (
   service_id       TEXT REFERENCES services(id) ON DELETE CASCADE,
   hotel_amenity_id INTEGER REFERENCES hotel_amenities(id) ON DELETE CASCADE,
   sort_order       INTEGER NOT NULL,
+  -- Свой короткий текст этого места показа (сейчас — «Сервис и забота» на главной, block home_care):
+  -- как подпись фото на связи, он относится к месту, а не к услуге. NULL — своего текста нет.
+  -- Последней колонкой: на старой базе её добавляет lib/db/migrate.ts
+  teaser           TEXT,
   CHECK ((service_id IS NULL) <> (hotel_amenity_id IS NULL))
 );
 
@@ -521,6 +525,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_service
   ON showcase_placements(block, group_key, service_id) WHERE service_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_hotel_amenity
   ON showcase_placements(block, group_key, hotel_amenity_id) WHERE hotel_amenity_id IS NOT NULL;
+
+-- «Сервис и забота» на главной — настройки блока, одна строка (id = 1). Состав, порядок и свой текст
+-- пунктов — строки showcase_placements (block = 'home_care', только service_id, teaser); здесь —
+-- остальное: показ, тексты и одно общее фото блока. Заполняет её один раз переход из конфига
+-- (lib/db/homeCareHandoff.ts, метка 'home_care' в legacy_handoff), дальше ведёт админка
+-- «Услуги → На главной» (lib/db/homeCare.ts), одной записью на весь черновик. Показ, тексты и фото —
+-- независимые состояния: enabled управляет только показом, неполный черновик хранится как есть;
+-- сайт показывает блок, только когда есть заголовок, фото и минимум две доступные гостю услуги
+-- (lib/homeCare.ts). media_id — место показа фото в реестре C7 (lib/db/mediaReferences.ts);
+-- подпись фото — media_alt (NULL — на сайте заголовок блока), строки media она не меняет.
+-- revision — версия блока: растёт на единицу при каждой записи (время с миллисекундами двух записей
+-- подряд могло бы совпасть); форма присылает её обратно, запись сверяет.
+CREATE TABLE IF NOT EXISTS home_care_block (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled    INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  eyebrow    TEXT,
+  heading    TEXT,
+  intro      TEXT,
+  media_id   INTEGER REFERENCES media(id),
+  media_alt  TEXT,
+  revision   INTEGER NOT NULL DEFAULT 0
+);
 
 -- Передача данных от кода до переключения (задача 20, этап 5; lib/db/roomCategoriesHandoff.ts).
 -- Строка 'room_overrides' — снимок room_overrides, каким его в последний раз оставил новый код;

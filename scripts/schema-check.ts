@@ -28,7 +28,7 @@ import { MEDIA_REFERENCES } from "@/lib/db/mediaReferences";
  *    (room_category_specs, задача 11: Площадь и Вместимость) — и legacy_handoff; room_category_amenities
  *    дописана колонкой sort_order (у существующих связей пусто); размещения
  *    списка и главной (этап 10) и фото категорий (этап 11) не трогает. Источник, который уже обновлён (рабочая база после
- *    `npm run dev`) или уже наполнен переносом (`npm run content:bootstrap -- --apply`),
+ *    `npm run dev`) или уже наполнен переходами при открытии базы,
  *    проверяется на то, что обновление в нём ничего не меняет — в том числе строки хранилища;
  * 2. новая база (`db:ensure-admin` на папке без базы): категории номеров, их удобства, «Главное в
  *    номере» (со строками media его фото), витрина услуг, возможности отеля и «Ключевые услуги»
@@ -70,6 +70,8 @@ const STORE_TABLES = [
   "service_media",
   "hotel_amenities",
   "showcase_placements",
+  // «Сервис и забота» на главной: настройки блока, одна строка (переход из конфига наполняет её при открытии базы)
+  "home_care_block",
   // Публичная модель услуги (шаг C1): факты и настройки системных категорий. Инициализация их не наполняет
   "service_facts",
   "service_categories",
@@ -115,7 +117,9 @@ const PHOTO_TABLES = ["room_category_media"];
  * карты (и его строку media, если её не было); черновые тексты промо — колонки services, ниже
  */
 const EXPANDED_TABLES = ["service_page_media"];
-const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES];
+/** «Сервис и забота» на главной (lib/db/homeCareHandoff.ts): строка настроек блока и фото из конфига; места пунктов — showcase_placements */
+const HOME_CARE_TABLES = ["home_care_block"];
+const INIT_FILLED = [...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES];
 
 /**
  * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
@@ -141,7 +145,7 @@ function keptServiceMedia(db: Database.Database, cols: string[]): { count: numbe
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
 /** Строки media, которые создают переключения (этап 8, 9 и C7): фото блока, галереи категорий, карточек услуг и возможностей */
-const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media`;
+const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media UNION SELECT media_id FROM home_care_block WHERE media_id IS NOT NULL`;
 
 /**
  * Метки переключений в legacy_handoff после инициализации. hotel_contacts — перенос контактов и
@@ -149,7 +153,7 @@ const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category
  * содержимое проверяет npm run check:contacts
  */
 const HANDOFF_KEYS =
-  "hotel_contacts,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
+  "home_care,hotel_contacts,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -545,7 +549,7 @@ function checkUpdate(before: string, updated: string): boolean {
 
 /**
  * Таблицы хранилища есть; те, что появились только сейчас, пусты: наполняет их только явный
- * перенос (npm run content:bootstrap), а не инициализация. Исключения — room_categories (её
+ * перенос (команда content:bootstrap удалена), а не инициализация. Исключения — room_categories (её
  * наполняет переключение этапа 5 категориями из конфига) и каталог удобств (переключение этапа 7
  * — удобствами конфига); база после них переключена.
  * `switchedBefore` / `amenitiesSwitchedBefore` — источник был переключён раньше: тогда состав
@@ -577,8 +581,8 @@ function checkStoreEmpty(
   );
   if (present.includes("showcase_placements") && created.includes("showcase_placements")) {
     check(
-      "из размещений инициализация создаёт только «Ключевые услуги» (список и главная — этап 10)",
-      count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE block <> 'services_featured'") === 0
+      "из размещений инициализация создаёт только «Ключевые услуги» и «Сервис и забота» (переход home_care)",
+      count(db, "SELECT COUNT(*) AS n FROM showcase_placements WHERE block NOT IN ('services_featured', 'home_care')") === 0
     );
   }
   if (present.includes("showcase_placements") && !showcaseSwitchedBefore) checkShowcaseFromConfig(db);
@@ -848,16 +852,14 @@ function checkSameStructure(fresh: string, updated: string): void {
 // ── 2а. наполненное хранилище ─────────────────────────────────────────────────
 
 /**
- * Перенос этапа 4 на копии обновлённой базы, затем обычная инициализация: строки хранилища и
- * всё остальное не меняются. Перенос — той же командой, что у человека, с явной базой.
+ * Наполненное хранилище: копия обновлённой базы, на которой переходы при открытии уже наполнили
+ * таблицы хранилища (команда переноса этапа 4 удалена — все её части закрыты переходами), затем
+ * обычная инициализация: строки хранилища и всё остальное не меняются.
  */
 function checkFilled(updated: string): string | null {
-  console.log("\nНаполненное хранилище (перенос на копии, затем инициализация):");
+  console.log("\nНаполненное хранилище (копия, затем инициализация):");
   const filled = path.join(WORK_DIR, "filled.db");
   fs.copyFileSync(updated, filled);
-  const run = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${filled}`, "--apply"], { encoding: "utf-8" });
-  check("перенос на копии прошёл", run.status === 0, `код ${run.status}\n${run.stdout}${run.stderr}`);
-  if (run.status !== 0) return null;
   const rows = open(filled, (db) => STORE_TABLES.reduce((n, t) => n + count(db, `SELECT COUNT(*) AS n FROM "${t}"`), 0));
   check("хранилище наполнено", rows > 0, "строк нет");
   const photos = open(filled, (db) => count(db, "SELECT COUNT(*) AS n FROM room_category_media"));
@@ -889,7 +891,7 @@ function checkConstraints(fresh: string): void {
     // Новая база уже с каталогом удобств (этап 7) и витриной (этап 9) из конфига: ограничения
     // проверяются на пустых таблицах
     db.exec(
-      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities; DELETE FROM service_page_media; DELETE FROM service_features;"
+      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities; DELETE FROM service_page_media; DELETE FROM service_features; DELETE FROM home_care_block;"
     );
     const service = (db.prepare("SELECT id FROM services ORDER BY sort_order LIMIT 1").get() as { id: string }).id;
 

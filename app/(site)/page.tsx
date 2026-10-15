@@ -12,6 +12,7 @@ import { BookingProvider } from "@/components/booking/BookingProvider";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
+import { getHomeCare } from "@/lib/homeCare";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { getActiveRooms } from "@/lib/rooms";
 import { hasReviews } from "@/lib/reviews";
@@ -22,13 +23,15 @@ import { hasReviews } from "@/lib/reviews";
 export const dynamic = "force-dynamic";
 
 export default function Home() {
+  // «Сервис и забота» — из базы; нет блока (выключен, неполный, меньше двух доступных услуг) — нет секции
+  const care = getHomeCare();
   return (
     <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
       <BookingProvider bookingMode={getBookingMode()}>
       <Hero />
       <Rooms />
       <About />
-      <Care />
+      {care && <Care block={care} />}
       <Location tilesApiKey={getYandexTilesApiKey()} />
       {/* Отзывов нет — уходят обе секции: тёмная зона подписана «из отзывов гостей»
           и без отзывов обещает то, чего под ней не будет. Соседи смыкаются сами. */}

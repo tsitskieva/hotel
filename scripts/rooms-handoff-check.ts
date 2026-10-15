@@ -156,7 +156,7 @@ function site<T>(dbPath: string, body: string): T {
     process.stdout.write("\\n@@" + JSON.stringify(result ?? null));
   })().catch((e) => { console.error(e); process.exit(1); })`;
   const result = spawnSync(TSX, ["-e", code], { encoding: "utf-8", env: { ...process.env, DATABASE_PATH: dbPath } });
-  if (result.status !== 0) throw new Error(`код сайта упал: ${result.stderr.slice(-800)}`);
+  if (result.status !== 0) throw new Error(`код сайта упал: ${result.stderr.length > 1400 ? `${result.stderr.slice(0, 700)} … ${result.stderr.slice(-700)}` : result.stderr}`);
   return JSON.parse(result.stdout.slice(result.stdout.lastIndexOf("@@") + 2)) as T;
 }
 
@@ -271,6 +271,8 @@ const ADDITIVE_TABLES = [
   // Контакты отеля: таблицу наполняет однократный перенос (lib/db/hotelContactsHandoff.ts), если
   // база его ещё не прошла; у прошедшей таблица уже есть и в новые не попадает
   "hotel_contacts",
+  // «Сервис и забота» на главной: строку настроек наполняет однократный переход (lib/db/homeCareHandoff.ts)
+  "home_care_block",
 ];
 const ADDITIVE_COLUMNS: Record<string, string[]> = {
   services: [
@@ -303,6 +305,8 @@ const ADDITIVE_COLUMNS: Record<string, string[]> = {
   media: ["orphaned_at", "trashed_at", "width", "height", "bytes", "mime"],
   // C7: подпись фото категории на связи; у существующих связей пусто
   room_category_media: ["alt"],
+  // «Сервис и забота» на главной: свой текст места показа (блок home_care); у существующих строк пусто
+  showcase_placements: ["teaser"],
 };
 
 /**
@@ -334,6 +338,10 @@ function exec(dbPath: string, sql: string): void {
  */
 function unswitch(dbPath: string, keepCategories = false): void {
   exec(dbPath, `DELETE FROM legacy_handoff;${keepCategories ? "" : " DELETE FROM room_categories;"}`);
+  // «Сервис и забота» (lib/db/homeCareHandoff.ts) идёт после всего этого и без метки отказывает, если блок уже есть
+  if (withDb(dbPath, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'home_care_block'").get() !== undefined)) {
+    exec(dbPath, "DELETE FROM home_care_block; DELETE FROM showcase_placements WHERE block = 'home_care';");
+  }
   // База до шага C1 переноса не знает — снимать нечего
   const hasModel = withDb(dbPath, (x) => x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'service_facts'").get() !== undefined);
   if (hasModel) {
@@ -578,8 +586,8 @@ function checkInactiveAndSlug(switched: string): void {
   check("внутренний поиск по id не зависит от slug", slug.byId === "adres-proverki");
 }
 
-function checkRefusalAndBootstrap(fresh: string, switched: string): void {
-  console.log("\n10. Отказ переключения и перенос этапа 4:");
+function checkRefusal(fresh: string): void {
+  console.log("\n10. Отказ переключения:");
   for (const [name, rooms] of [
     ["категория дважды в конфиге", [...CONFIG, CONFIG[0]!]],
     ["вместимость 0", [{ ...CONFIG[0]!, capacity: 0 }, ...CONFIG.slice(1)]],
@@ -596,23 +604,6 @@ function checkRefusalAndBootstrap(fresh: string, switched: string): void {
     }
     check(`${name}: отказ, в базе ничего не изменилось`, error !== "" && fingerprint(db) === before, error || "прошло без отказа");
   }
-
-  const db = copy(switched, "bootstrap");
-  site(db, `dbRooms.saveRoomCore(${JSON.stringify(CONFIG[0]!.id)}, { pricePerNight: 4242, description: "после переключения", isActive: true });`);
-  // Все колонки, включая feature_*: часть room_feature удалена на этапе 8, блок ведёт админка
-  const core = () => withDb(db, (x) => x.prepare("SELECT * FROM room_categories ORDER BY id").all());
-  const before = core();
-  const amenityTables = () => withDb(db, (x) => JSON.stringify([
-    x.prepare("SELECT * FROM amenities ORDER BY id").all(),
-    x.prepare("SELECT * FROM room_category_amenities ORDER BY category_id, amenity_id").all(),
-  ]));
-  const amenitiesBefore = amenityTables();
-  const run = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${db}`, "--apply"], { encoding: "utf-8" });
-  check("полный перенос этапа 4 проходит", run.status === 0, `${run.stdout}${run.stderr}`.slice(-400));
-  check("и не трогает ядро категорий и «Главное в номере» (цена из админки на месте)", isDeepStrictEqual(core(), before));
-  check("и каталог удобств с выбором категорий (часть room_amenities удалена на этапе 7)", amenityTables() === amenitiesBefore);
-  const rooms = spawnSync(TSX, ["scripts/content-bootstrap.ts", `--db=${db}`, "--part=rooms", "--apply"], { encoding: "utf-8" });
-  check("части rooms нет — отказ", rooms.status === 2 && `${rooms.stdout}${rooms.stderr}`.includes("неизвестные части: rooms"));
 }
 
 // ── этап 6: управление категориями в админке ─────────────────────────────────
@@ -871,6 +862,8 @@ function checkStage6(fresh: string, switched: string): void {
       const expandedSwitchedBefore = handoff(working, "service_expanded_legacy") !== undefined;
       // Контакты отеля: однократный перенос в hotel_contacts (lib/db/hotelContactsHandoff.ts)
       const contactsSwitchedBefore = handoff(working, "hotel_contacts") !== undefined;
+      // «Сервис и забота» на главной (lib/db/homeCareHandoff.ts): строка блока, места пунктов и фото из конфига
+      const homeCareSwitchedBefore = handoff(working, "home_care") !== undefined;
       const handoffTables = [
         "amenities", "room_category_amenities", "legacy_handoff", "room_categories", "media",
         ...(showcaseSwitchedBefore ? [] : ["services", "service_media", "hotel_amenities", "showcase_placements", "sqlite_sequence"]),
@@ -879,6 +872,7 @@ function checkStage6(fresh: string, switched: string): void {
         ...(photosSwitchedBefore ? [] : ["room_category_media", "sqlite_sequence"]),
         ...(expandedSwitchedBefore ? [] : ["services", "service_page_media", "sqlite_sequence"]),
         ...(contactsSwitchedBefore ? [] : ["hotel_contacts"]),
+        ...(homeCareSwitchedBefore ? [] : ["home_care_block", "showcase_placements", "media", "sqlite_sequence"]),
       ];
       // Ядро прежних услуг не меняет никто из переходов
       const serviceCore = () =>
@@ -912,12 +906,12 @@ function checkStage6(fresh: string, switched: string): void {
       // Переход блока может только дописать колонки feature_* и новые строки media; прошедшая его
       // база не меняется совсем
       const mediaAfter = mediaRows();
-      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore && photosSwitchedBefore && expandedSwitchedBefore
+      const mediaKept = featureSwitchedBefore && showcaseSwitchedBefore && photosSwitchedBefore && expandedSwitchedBefore && homeCareSwitchedBefore
         ? isDeepStrictEqual(mediaAfter, mediaBefore)
         : isDeepStrictEqual(mediaAfter.slice(0, mediaBefore.length), mediaBefore);
       const featureOnly = (featureSwitchedBefore ? categories(true) === wasCategories[0] : categories(false) === wasCategories[1]) && mediaKept;
       check(
-        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки, тизера SPA и контактов отеля и аддитивной схемы услуг (C1, C8)`,
+        `рабочая база (${path.basename(SOURCE)}): открытие новым кодом не меняет ничего, кроме однократных переходов удобств, «Главного в номере», фото категорий, витрины услуг, характеристик карточки, тизера SPA, контактов отеля и «Сервиса и заботы» и аддитивной схемы услуг (C1, C8)`,
         fingerprint(working, handoffTables, shapeBefore) === was && additiveOnly(working, shapeBefore, handoffTables) && rows > 0 && featureOnly && serviceCore() === serviceCoreBefore
       );
       const settled = fingerprint(working);
@@ -1682,7 +1676,7 @@ async function main() {
   checkAdminWriteAndRollback(switched);
   checkBaseline(fresh);
   checkInactiveAndSlug(switched);
-  checkRefusalAndBootstrap(fresh, switched);
+  checkRefusal(fresh);
   checkStage6(fresh, switched);
   const server = checkAmenityHandoff(fresh, switched);
   checkAmenityMarker(server);
