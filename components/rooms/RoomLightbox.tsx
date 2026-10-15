@@ -28,6 +28,7 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const figureRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
   // Компонент рендерится только на клиенте (условно, по клику), document уже доступен на первом рендере.
   const [portalTarget] = useState<HTMLElement>(() => document.body);
 
@@ -74,6 +75,19 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
   useEffect(() => {
     closeButtonRef.current?.focus();
   }, []);
+
+  /* Лента миниатюр прокручивается по горизонтали: при десятке и более кадров на узком экране она шире
+     окна. Активная миниатюра держится по центру ленты; крутим саму ленту, а не страницу (scrollIntoView
+     дёргал бы и окно). Лента короче окна — прокручивать нечего, ничего не происходит. */
+  useEffect(() => {
+    const strip = stripRef.current;
+    const active = strip?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
+    strip.scrollTo({
+      left: active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+  }, [index, prefersReducedMotion]);
 
   /* Блокировка скролла body без визуального прыжка: фиксируем позицию через position:fixed
      с отрицательным top, а не overflow:hidden (последний сбрасывает scrollY на 0 при снятии). */
@@ -195,27 +209,31 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
         </button>
       </div>
 
-      <div className="flex items-center justify-center gap-2 pb-5 md:pb-8 px-4">
-        {photos.map((photo, i) => (
-          <button
-            key={`${photo.src}-${i}`}
-            type="button"
-            onClick={() => setIndex(i)}
-            aria-label={`Перейти к фото ${i + 1}: ${photo.alt}`}
-            aria-current={i === index}
-            className={`relative w-12 h-12 md:w-14 md:h-14 rounded-lg overflow-hidden shrink-0 transition
-              ${i === index ? "ring-2 ring-white" : "opacity-50 hover:opacity-80"}`}
-          >
-            <Image
-              src={photo.src}
-              alt=""
-              fill
-              sizes="56px"
-              unoptimized={photo.src.endsWith(".svg")}
-              className="object-cover"
-            />
-          </button>
-        ))}
+      {/* Внешний блок прокручивается, внутренний центрируется margin:auto: влезает — по центру, не влезает —
+          с начала ленты (justify-center обрезал бы левые миниатюры без возможности до них добраться). */}
+      <div ref={stripRef} className="relative overflow-x-auto px-4 pt-1 pb-5 md:pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="mx-auto flex w-max items-center gap-2">
+          {photos.map((photo, i) => (
+            <button
+              key={`${photo.src}-${i}`}
+              type="button"
+              onClick={() => setIndex(i)}
+              aria-label={`Перейти к фото ${i + 1}: ${photo.alt}`}
+              aria-current={i === index}
+              className={`relative w-12 h-12 md:w-14 md:h-14 rounded-lg overflow-hidden shrink-0 transition
+                ${i === index ? "ring-2 ring-white" : "opacity-50 hover:opacity-80"}`}
+            >
+              <Image
+                src={photo.src}
+                alt=""
+                fill
+                sizes="56px"
+                unoptimized={photo.src.endsWith(".svg")}
+                className="object-cover"
+              />
+            </button>
+          ))}
+        </div>
       </div>
     </motion.div>,
     portalTarget

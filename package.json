@@ -53,6 +53,7 @@
     "check:contacts": "tsx scripts/contacts-check.ts",
     "check:contacts-admin": "tsx scripts/contacts-admin-check.ts",
     "check:sections": "tsx scripts/sections-check.ts",
+    "check:about": "tsx scripts/about-check.ts",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh",
     "remote:clear": "bash scripts/remote.sh 'npm run db:clear'",

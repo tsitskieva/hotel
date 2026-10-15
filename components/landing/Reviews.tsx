@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import { REVIEWS_SECTION_ID } from "@/lib/reviews";
 import type { Review } from "@/types";
 
 /** Шкала по умолчанию. Островок и Booking ставят оценки из десяти — тогда ratingScale задан. */
@@ -117,7 +118,7 @@ export function Reviews() {
   const columns: 1 | 2 | 3 = reviews.length === 1 ? 1 : reviews.length === 2 ? 2 : 3;
 
   return (
-    <section id="reviews" className="px-6 md:px-12 pt-10 md:pt-14 pb-20">
+    <section id={REVIEWS_SECTION_ID} className="px-6 md:px-12 pt-10 md:pt-14 pb-20">
       <div className="max-w-[var(--container-width)] mx-auto">
         <div
           className={`grid grid-cols-1 gap-x-20 gap-y-12 ${hasAside ? "lg:grid-cols-[3fr_2fr]" : ""}`}
