@@ -32,12 +32,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Сборка сервера npm run check:race (PANORAMA_CHECK_DIST_DIR, next.config.ts)
-    "tmp/race-check/**",
-    // Сборка сервера npm run check:first-run
-    "tmp/first-run-check/**",
-    // Сборка сервера npm run check:contacts-admin
-    "tmp/contacts-admin-check/**",
+    // Сборки серверов проверок (PANORAMA_CHECK_DIST_DIR, next.config.ts: check:race, check:first-run,
+    // check:contacts-admin, check:services-ux и др.) и рабочие заметки — всё в игнорируемой git папке
+    // tmp/, исходников там нет
+    "tmp/**",
   ]),
 ]);
 
