@@ -84,6 +84,13 @@ const YandexLogo = L.Control.extend({
 export function createYandexMap(container: HTMLElement, { apiKey, center, zoom }: { apiKey: string; center: MapPoint; zoom: number }): L.Map {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  // Панели, popup и кнопки Leaflet несут z-index 400–1000 из leaflet.css. Пока у контейнера нет своего
+  // stacking context, они сравниваются со слоями страницы напрямую и при прокрутке рисуются поверх
+  // шапки (sticky z-50) и её меню. isolation запирает все слои карты внутри контейнера: карта целиком
+  // становится слоем auto — ниже шапки и лайтбокса, popup и кнопки внутри неё работают как раньше.
+  // Не overflow и не z-index шапки: первый обрезал бы popup у края, второй пришлось бы наращивать.
+  container.style.isolation = "isolate";
+
   const map = L.map(container, {
     center: [center.lat, center.lng],
     zoom,

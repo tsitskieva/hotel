@@ -189,6 +189,81 @@ export interface AboutSection {
   caption?: string;
 }
 
+/**
+ * Карточка «Больше, чем проживание». Ссылка задаётся ключом раздела: адрес берётся из `siteConfig.sections`
+ * (системное определение раздела, редактируемых URL нет), а показывается ссылка, только пока раздел
+ * доступен (`getAvailableSections()`: включён студией и выполнено условие по данным). Есть ли страница
+ * раздела в коде, не проверяется — до её появления переход даёт 404. Нет `link` — карточка без кнопки.
+ */
+export interface AboutPageExtra {
+  title: string;
+  teaser: string;
+  /** Нет — карточка без фото */
+  image?: ImageAsset;
+  link?: { sectionKey: SiteSectionKey; label: string };
+}
+
+/**
+ * Какие факты показывать в полосе фактов /about (до четырёх). Где факт уже живёт в общем источнике, здесь только
+ * ссылка на него, поэтому значения разойтись не могут; источник не нашёлся — факт пропускается.
+ * - `about` — факт из `about.facts` главной по подписи (`label`): значение и подпись берутся оттуда, значок задаётся здесь;
+ * - `distance` — ориентир из `location.distances` по названию (`label`). Время всегда берётся из ориентира: по умолчанию
+ *   оно и есть значение, а подпись — название и способ. `value` заменяет заголовок факта словом («В центре»), `caption`
+ *   — подпись, где `{time}` подставляется временем ориентира словами («7 минут»). Копии расстояния в конфиге страницы нет.
+ *   Название ориентира не подменяется: «Главная площадь» остаётся площадью, а не «центром». Значок задаётся здесь;
+ * - `fixed` — значение, у которого общего источника нет (утверждено владельцем для демо), живёт только здесь.
+ */
+export type AboutPageFactRef =
+  | { from: "about"; label: string; icon: "calendar" | "bed" }
+  | { from: "distance"; label: string; icon: "pin"; value?: string; caption?: string }
+  | { from: "fixed"; value: string; caption: string; icon: "bell" };
+
+/**
+ * Страница /about — фиксированная студийная страница без админки. Порядок секций задан кодом,
+ * здесь только содержимое. Адрес, точка карты, рейтинг и ориентиры сюда НЕ копируются: они
+ * читаются из контактов отеля (hotel_contacts), `reviewsShowcase` и `location.distances`.
+ * Любая секция, которой нечего показать, не выводится вместе со своим заголовком и отступами
+ * (lib/aboutPage.ts).
+ */
+export interface AboutPageSection {
+  meta: { title: string; description: string };
+  hero: {
+    /** Системный label над H1 («ОБ ОТЕЛЕ») */
+    eyebrow: string;
+    heading: string;
+    intro: string;
+    image: ImageAsset;
+  };
+  /** «О Панораме»: текст и фото. Ссылка ведёт якорем на секцию расположения этой же страницы */
+  intro: {
+    heading: string;
+    paragraphs: string[];
+    /** Подпись контурной кнопки-якоря к расположению; секции расположения нет — кнопки нет */
+    locationLinkLabel: string;
+    image: ImageAsset;
+  };
+  /** Полоса фактов: до четырёх; пустой результат — полосы нет */
+  facts: AboutPageFactRef[];
+  /** Короткий блок про номера: фото и ссылка на каталог */
+  rooms: {
+    heading: string;
+    text: string;
+    link: { label: string; href: string };
+    image: ImageAsset;
+  };
+  /**
+   * Полный набор галереи для просмотра. На странице видны первые пять кадров (первый — главный),
+   * «Смотреть все фото» и любая плитка открывают просмотр всего набора. Меньше четырёх кадров —
+   * секции нет, больше тридцати — лишние не показываются.
+   */
+  gallery: { heading: string; allLabel: string; images: ImageAsset[] };
+  extras: { heading: string; items: AboutPageExtra[] };
+  location: { heading: string; text: string };
+  /** `ctaLabel` — кнопка на секцию отзывов главной; секции отзывов на главной нет — кнопки нет */
+  socialProof: { heading: string; ctaLabel: string };
+  roomsCta: { heading: string; text: string; button: { label: string; href: string } };
+}
+
 export interface CareSection {
   eyebrow: string;
   heading: string;
@@ -802,6 +877,8 @@ export interface SiteConfig {
     trustItems: string[];
   };
   about: AboutSection;
+  /** Страница /about */
+  aboutPage: AboutPageSection;
   rooms: Room[];
   services: Service[];
   /** Общая для всех номеров политика заезда/выезда — раздел "Условия проживания" на странице номера */
