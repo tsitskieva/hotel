@@ -13,6 +13,7 @@ import { AboutSocialProof } from "@/components/about/AboutSocialProof";
 import { buildAboutView } from "@/lib/aboutPage";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
 import { getHotelContacts } from "@/lib/hotelContacts";
+import { getRestaurantSummary } from "@/lib/restaurant";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { hasReviews } from "@/lib/reviews";
 import { isSectionPageAvailable } from "@/lib/sitePages";
@@ -48,6 +49,8 @@ export default function AboutPage() {
     hasReviewsSection: hasReviews(),
     mapUrl: hotelMapUrl(contacts),
     contactsPageAvailable: isSectionPageAvailable("contacts"),
+    // Карточка ресторана читает те же слова и фото, что страница ресторана; раздел выключен — карточки нет
+    restaurant: getRestaurantSummary(),
     tilesApiKey: getYandexTilesApiKey(),
     mapZoom: location.mapZoom,
   });

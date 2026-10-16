@@ -10,6 +10,7 @@ import { handoffLeisureIllustrations } from "@/lib/db/leisureIllustrationsHandof
 import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
 import { handoffSocialLinks } from "@/lib/db/hotelSocialLinksHandoff";
 import { handoffLegalDetails } from "@/lib/db/legalDetailsHandoff";
+import { handoffRestaurantHours } from "@/lib/db/restaurantHoursHandoff";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
@@ -110,6 +111,9 @@ function prepareDatabase(database: Database.Database) {
   // Замена трёх фото CC BY-SA на сгенерированные иллюстрации в уже созданном каталоге (lib/db/leisureIllustrationsHandoff.ts, метка
   // 'leisure_illustrations'). После каталога; фото, изменённые владельцем, не трогаются
   handoffLeisureIllustrations(database);
+  // Часы ресторана и завтрака: один раз — прежние структурные расписания в текст (restaurant_hours), дальше они не читаются, а
+  // правки и очистка владельцем не перезаписываются (lib/db/restaurantHoursHandoff.ts). Ни от чего не зависит; пустая база строку не получает
+  handoffRestaurantHours(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

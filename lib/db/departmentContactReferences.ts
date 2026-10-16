@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { leisureConfig } from "@/config/things-to-do.config";
+import { restaurantDepartmentIds } from "@/config/restaurant.config";
 
 /**
  * Кто ссылается на контакт подразделения (hotel_department_contacts) — защита удаления. Удалить контакт,
@@ -23,8 +24,11 @@ export type DepartmentContactReference =
   | { kind: "ids"; label: string; ids: () => readonly number[] };
 
 /**
- * Потребители контактов подразделений. «Чем заняться»: студийная привязка «экскурсий с гидом» (`leisureConfig.guideDepartmentId`) —
- * привязанный контакт удалить нельзя, пока привязка не снята в конфиге.
+ * Потребители контактов подразделений — общий расширяемый реестр, раздел добавляет себя одной записью.
+ * - «Чем заняться»: студийная привязка «экскурсий с гидом» (`leisureConfig.guideDepartmentId`) — привязанный контакт удалить
+ *   нельзя, пока привязка не снята в конфиге.
+ * - «Ресторан»: студийная привязка живёт в конфиге страницы (`config/restaurant.config.ts`, `contact.departmentId`), поэтому
+ *   `kind: "ids"`; привязка не назначена — пустой список, ничто не мешает удалению.
  */
 export const DEPARTMENT_CONTACT_REFERENCES: readonly DepartmentContactReference[] = [
   {
@@ -32,6 +36,7 @@ export const DEPARTMENT_CONTACT_REFERENCES: readonly DepartmentContactReference[
     label: "Экскурсии с гидом («Чем заняться»)",
     ids: () => (leisureConfig.guideDepartmentId === null ? [] : [leisureConfig.guideDepartmentId]),
   },
+  { kind: "ids", label: "Страница «Ресторан» (настройка студии)", ids: () => restaurantDepartmentIds() },
 ];
 
 /** Только имена вида `restaurant_settings` / `contact_id`: они подставляются в запрос, а не передаются параметром */

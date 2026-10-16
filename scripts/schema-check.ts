@@ -99,6 +99,14 @@ const STORE_TABLES = [
   "legal_details",
   "legal_details_version",
   "documents",
+  // Ресторан: прежние структурные расписания (строка на день и версия) и PDF-меню (три позиции, BLOB). Переходов из конфига нет,
+  // инициализация их не наполняет. Состав и правила проверяет npm run check:restaurant
+  "restaurant_schedule_state",
+  "restaurant_schedule_days",
+  "restaurant_menu_slots",
+  // Часы ресторана и завтрака — две строки текста (прежние структурные расписания выше больше не источник, из них один раз
+  // переносит lib/db/restaurantHoursHandoff.ts при открытии базы, если в них были данные; пустая база строку не получает)
+  "restaurant_hours",
 ];
 
 /**
