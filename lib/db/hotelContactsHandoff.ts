@@ -7,7 +7,8 @@ import {
   sameHotelContactsRow,
 } from "@/lib/db/hotelContacts";
 import { readHandoff, writeHandoff } from "@/lib/db/roomCategoriesHandoff";
-import { checkHotelContacts, parseTelegram, parseVkUrl, parseWhatsapp } from "@/lib/hotelContactFields";
+import { checkHotelContacts, parseTelegram, parseWhatsapp } from "@/lib/hotelContactFields";
+import { parseSocialUrl } from "@/lib/socialLinkFields";
 import type { HotelContacts, HotelContactsSeed } from "@/types";
 
 /**
@@ -44,6 +45,18 @@ export class HotelContactsHandoffRefusal extends Error {
 
 const SOCIAL_LABELS = ["Telegram", "WhatsApp", "VK"] as const;
 type SocialLabel = (typeof SOCIAL_LABELS)[number];
+
+/**
+ * Прежняя страница ВКонтакте из footerSocials конфига. В HotelContacts её больше нет (соцсети — отдельный список,
+ * lib/hotelSocialLinks.ts): значение пишется в устаревшую колонку vk_url, откуда его один раз переносит
+ * lib/db/hotelSocialLinksHandoff.ts. Пустая — null.
+ */
+export function legacyVkFromSeed(seed: HotelContactsSeed): { ok: true; value: string | null } | { ok: false; error: string } {
+  const raw = seed.footerSocials.find((social) => social.label === "VK")?.href ?? "";
+  if (!raw.trim()) return { ok: true, value: null };
+  const parsed = parseSocialUrl("vk", raw);
+  return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, error: `footerSocials VK «${raw}»: ${parsed.error}` };
+}
 
 /**
  * Контакты из исходных значений конфига — в том виде, в каком их показывал сайт до переноса.
@@ -91,15 +104,14 @@ export function deriveHotelContacts(seed: HotelContactsSeed): HotelContacts {
   const telegram = merge("Telegram", parseTelegram, seed.contact.telegram, socials.get("Telegram"), (a, b) => a.toLowerCase() === b.toLowerCase());
   const whatsapp = merge("WhatsApp", parseWhatsapp, seed.contact.whatsapp, socials.get("WhatsApp"), (a, b) => a === b);
 
-  const vk = parseVkUrl(socials.get("VK") ?? "");
-  if (!vk.ok) reasons.push(`footerSocials VK «${socials.get("VK")}»: ${vk.error}`);
+  const vk = legacyVkFromSeed(seed);
+  if (!vk.ok) reasons.push(vk.error);
 
   const checked = checkHotelContacts({
     phone: seed.contact.phone,
     email: seed.contact.email,
     telegram: telegram ?? "",
     whatsapp: whatsapp ?? "",
-    vkUrl: vk.ok ? (vk.value ?? "") : "",
     address: seed.location.address,
     coordinates: seed.location.coordinates,
     yandexPlaceUrl: seed.location.mapUrl,
@@ -138,7 +150,8 @@ export function handoffHotelContacts(database: Database.Database, seed: HotelCon
       if (!existing) {
         // Отказ — исключение: транзакция откатывается, ни строки, ни метки
         const contacts = deriveHotelContacts(seed);
-        insertHotelContactsRow(database, hotelContactsToRow(contacts));
+        const vk = legacyVkFromSeed(seed);
+        insertHotelContactsRow(database, hotelContactsToRow(contacts), vk.ok ? vk.value : null);
         writeHandoff(database, MARKER_KEY, { switchedAt: new Date().toISOString() });
         return { kind: "imported", contacts };
       }
@@ -160,7 +173,7 @@ export function handoffHotelContacts(database: Database.Database, seed: HotelCon
 
   if (!outcome) return;
   if (outcome.kind === "imported") {
-    const channels = (["telegram", "whatsapp", "vkUrl"] as const).filter((key) => outcome.contacts[key] !== null);
+    const channels = (["telegram", "whatsapp"] as const).filter((key) => outcome.contacts[key] !== null);
     console.info(
       `[contacts] контакты и расположение отеля перенесены из конфига в базу; каналы: ${channels.join(", ") || "нет"}; ` +
         `точка: ${outcome.contacts.coordinates ? "есть" : "нет"}`

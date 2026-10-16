@@ -55,7 +55,7 @@ const eslintConfig = defineConfig([
     rules: { "no-restricted-syntax": "off" },
   },
   {
-    files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts", "scripts/presentation/data.ts", "scripts/guests-check.ts"],
+    files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts", "scripts/contacts-page-check.ts", "scripts/presentation/data.ts", "scripts/guests-check.ts"],
     rules: { "no-restricted-imports": "off" },
   },
   {

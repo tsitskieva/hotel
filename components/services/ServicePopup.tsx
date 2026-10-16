@@ -282,7 +282,7 @@ function ServicePopupDialog({
               </ul>
             )}
 
-            {popup.action === "contact" && (
+            {popup.action === "contact" && labels.contactHref && (
               <div className="mt-8">
                 <Button href={labels.contactHref} className="w-full sm:w-auto">
                   {labels.contactLabel}

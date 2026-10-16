@@ -15,6 +15,7 @@ import { hotelMapUrl } from "@/lib/hotelContactLinks";
 import { getHotelContacts } from "@/lib/hotelContacts";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { hasReviews } from "@/lib/reviews";
+import { isSectionPageAvailable } from "@/lib/sitePages";
 import { getAvailableSections } from "@/lib/siteSections";
 
 const page = siteConfig.aboutPage;
@@ -46,6 +47,7 @@ export default function AboutPage() {
     sections: getAvailableSections(),
     hasReviewsSection: hasReviews(),
     mapUrl: hotelMapUrl(contacts),
+    contactsPageAvailable: isSectionPageAvailable("contacts"),
     tilesApiKey: getYandexTilesApiKey(),
     mapZoom: location.mapZoom,
   });

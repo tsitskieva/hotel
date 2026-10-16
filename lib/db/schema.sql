@@ -590,6 +590,57 @@ CREATE TABLE IF NOT EXISTS hotel_contacts (
   CHECK ((latitude IS NULL) = (longitude IS NULL))
 );
 
+-- Страницы отеля в соцсетях — упорядоченный список «Мы в соцсетях» (общие данные отеля, не настройка одной страницы).
+-- Единственный источник для подвала и страницы контактов: читает только lib/hotelSocialLinks.ts, пишет только
+-- lib/db/hotelSocialLinks.ts. Платформа — системная (lib/socialPlatforms.ts: ВКонтакте, Telegram, MAX, Одноклассники,
+-- YouTube, Rutube), одна запись каждой; название и иконку задаёт система, владелец — ссылку и порядок. Допустимые
+-- платформы и форму ссылки держит код (lib/socialLinkFields.ts), в схеме — только уникальность платформы и порядка:
+-- набор платформ можно расширить без миграции. Весь список пишется целиком одной транзакцией (черновик в админке
+-- сохраняется явно), версия списка — hotel_social_links_state.revision: устаревшая вкладка получает `stale`.
+-- Прежнее поле hotel_contacts.vk_url больше ничего не читает: его однократно переносит
+-- lib/db/hotelSocialLinksHandoff.ts (метка 'social_links' в legacy_handoff), после чего удаление соцсети владельцем
+-- не восстанавливается; колонку не удаляют и не обнуляют.
+CREATE TABLE IF NOT EXISTS hotel_social_links (
+  platform   TEXT PRIMARY KEY CHECK (trim(platform) <> ''),
+  url        TEXT NOT NULL CHECK (trim(url) <> ''),
+  sort_order INTEGER NOT NULL UNIQUE,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS hotel_social_links_state (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0
+);
+
+-- Контакты подразделений («Отдел бронирования», «Ресторан», …) — до 5 записей, ведёт владелец в админке
+-- «Контакты и расположение». Читает сайт (страница контактов) через lib/hotelDepartmentContacts.ts,
+-- пишет только lib/db/hotelDepartmentContacts.ts. id — AUTOINCREMENT: стабильный и не переиспользуется
+-- даже после удаления последней записи, поэтому другие разделы ссылаются на подразделение по id, а не
+-- по названию (название владелец меняет свободно). Хотя бы один канал — телефон или почта. Часы работы —
+-- свободный текст ≤ 80 символов только для показа; расписанием (ресторана, завтрака) они не служат.
+-- Предел 5 и порядок держит запись (BEGIN IMMEDIATE), в схеме — только неповторимость порядкового номера.
+-- Пустой необязательный канал — NULL. Новая таблица: существующие данные не трогает, колонок в старых
+-- таблицах не добавляет.
+CREATE TABLE IF NOT EXISTS hotel_department_contacts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL CHECK (trim(name) <> ''),
+  phone      TEXT CHECK (phone IS NULL OR trim(phone) <> ''),
+  email      TEXT CHECK (email IS NULL OR trim(email) <> ''),
+  hours      TEXT CHECK (hours IS NULL OR trim(hours) <> ''),
+  sort_order INTEGER NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (phone IS NOT NULL OR email IS NOT NULL)
+);
+
+-- Версия списка контактов подразделений: растёт на единицу при каждой записи (создание, правка,
+-- удаление, порядок). Редактор присылает версию, с которой открыт, — устаревшая вкладка получает
+-- `stale` и ничего не затирает. Одна строка (id = 1), её создаёт первая запись или первое чтение.
+CREATE TABLE IF NOT EXISTS hotel_department_contacts_state (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0
+);
+
 -- Реквизиты организации — одна строка на сайт (id = 1), строки может не быть (реквизиты не указаны
 -- или владелец их очистил). Единственный источник для подвала, страницы /legal/details и секции
 -- «Реквизиты» на /guests: читает только lib/legalDetails.ts (getLegalDetails); до этой таблицы те

@@ -45,19 +45,22 @@ export function hotelMapUrl(contacts: Pick<HotelContacts, "yandexPlaceUrl" | "co
   return contacts.coordinates ? coordinatesMapUrl(contacts.coordinates) : null;
 }
 
-export interface HotelSocialLink {
-  /** map — «отель на Яндекс Картах» в ряду кнопок подвала (hotelMapUrl) */
-  key: "telegram" | "whatsapp" | "vk" | "map";
-  /** Название сети — подпись для скринридера и ключ значка (socialIcons) */
+/**
+ * Мессенджер отеля для связи (контакты hotel_contacts): Telegram и WhatsApp. Это НЕ соцсети отеля — страницы отеля в
+ * соцсетях (ВКонтакте, канал Telegram, MAX, …) ведёт отдельный список (lib/hotelSocialLinks.ts): личный Telegram для связи
+ * и канал отеля могут отличаться, поэтому один в другой не переносится.
+ */
+export interface HotelMessengerLink {
+  key: "telegram" | "whatsapp";
+  /** Название мессенджера — подпись для скринридера и ключ значка (socialIcons) */
   label: string;
   href: string;
 }
 
-/** Соцсети и мессенджеры отеля в постоянном порядке; канала без значения нет в списке */
-export function hotelSocialLinks(contacts: HotelContacts): HotelSocialLink[] {
-  const links: HotelSocialLink[] = [];
+/** Мессенджеры отеля в постоянном порядке; канала без значения нет в списке */
+export function hotelMessengerLinks(contacts: Pick<HotelContacts, "telegram" | "whatsapp">): HotelMessengerLink[] {
+  const links: HotelMessengerLink[] = [];
   if (contacts.telegram) links.push({ key: "telegram", label: "Telegram", href: telegramHref(contacts.telegram) });
   if (contacts.whatsapp) links.push({ key: "whatsapp", label: "WhatsApp", href: whatsappHref(contacts.whatsapp) });
-  if (contacts.vkUrl) links.push({ key: "vk", label: "VK", href: contacts.vkUrl });
   return links;
 }

@@ -24,8 +24,10 @@ export interface LocationPickerApi {
 
 export interface LocationPickerMapProps {
   apiKey: string;
-  /** Выбранная точка — на ней метка отеля; null — точки нет */
+  /** Показанная точка — на ней метка отеля; null — точки нет */
   point: MapPoint | null;
+  /** Режим изменения: клик по карте ставит метку. Выключен — карта только для просмотра и масштабирования */
+  interactive: boolean;
   markerLabel: string;
   ariaLabel: string;
   /** Владелец нажал на карте место */
@@ -40,14 +42,14 @@ export interface LocationPickerMapProps {
  * двигают её, «+» и «−» меняют масштаб, а точку ставит кнопка «в центр карты» рядом; центр
  * отмечен крестиком. Только клиент — подключается через next/dynamic без SSR.
  */
-export default function LocationPickerMap({ apiKey, point, markerLabel, ariaLabel, onPick, onReady }: LocationPickerMapProps) {
+export default function LocationPickerMap({ apiKey, point, interactive, markerLabel, ariaLabel, onPick, onReady }: LocationPickerMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   // Последние колбэки и точка — без пересоздания карты при каждом рендере формы
-  const latest = useRef({ onPick, onReady, point });
+  const latest = useRef({ onPick, onReady, point, interactive });
   useEffect(() => {
-    latest.current = { onPick, onReady, point };
+    latest.current = { onPick, onReady, point, interactive };
   });
 
   useEffect(() => {
@@ -61,6 +63,8 @@ export default function LocationPickerMap({ apiKey, point, markerLabel, ariaLabe
     });
     mapRef.current = map;
     map.on("click", (event: L.LeafletMouseEvent) => {
+      // Вне режима изменения клик ничего не меняет
+      if (!latest.current.interactive) return;
       latest.current.onPick({ lat: round(event.latlng.lat), lng: round(event.latlng.lng) });
     });
     const stopWatching = watchMapSize(map, container);
@@ -96,13 +100,15 @@ export default function LocationPickerMap({ apiKey, point, markerLabel, ariaLabe
         role="region"
         aria-label={ariaLabel}
         /* leaflet.css подключается вне слоёв и перебивает утилиты Tailwind — им нужен «!» */
-        className="@container absolute inset-0 rounded-[inherit] bg-transparent! [font-family:inherit]! cursor-crosshair! focus-visible:outline-2 focus-visible:-outline-offset-4! focus-visible:outline-accent"
+        className="@container absolute inset-0 rounded-[inherit] bg-transparent! [font-family:inherit]! focus-visible:outline-2 focus-visible:-outline-offset-4! focus-visible:outline-accent"
       />
       {/* Крестик в центре карты — куда встанет точка по кнопке «в центр карты» */}
+      {interactive && (
       <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 z-[400] h-6 w-6 -translate-x-1/2 -translate-y-1/2">
         <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-foreground/60" />
         <span className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-foreground/60" />
       </span>
+      )}
     </>
   );
 }

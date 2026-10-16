@@ -39,8 +39,8 @@ export function ExpandedServiceView({
   page: ExpandedServicePage;
   /** Подпись «Услуги» в хлебных крошках — заголовок страницы услуг */
   servicesTitle: string;
-  /** Глобальная кнопка связи — та же, что в окне подробностей услуг */
-  contact: { label: string; href: string };
+  /** Глобальная кнопка связи — та же, что в окне подробностей услуг; null — страницы, куда она ведёт, нет, кнопки нет */
+  contact: { label: string; href: string } | null;
 }) {
   return (
     <>
@@ -55,7 +55,7 @@ export function ExpandedServiceView({
         </section>
       )}
       {page.info && <UsefulInfo info={page.info} />}
-      {page.cta === "contact" && <ContactPlate contact={contact} />}
+      {page.cta === "contact" && contact && <ContactPlate contact={contact} />}
     </>
   );
 }

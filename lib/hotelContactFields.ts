@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HOTEL_CONTACT_LIMITS } from "@/lib/hotelContactLimits";
 import { parseGuestPhone } from "@/lib/phone";
+import type { HotelContactsEdit } from "@/lib/db/hotelContacts";
 import type { HotelContacts, PostalAddress } from "@/types";
 
 /**
@@ -20,7 +21,6 @@ export type HotelContactField =
   | "email"
   | "telegram"
   | "whatsapp"
-  | "vkUrl"
   | "postalCode"
   | "city"
   | "street"
@@ -108,20 +108,6 @@ export function parseWhatsapp(input: string): Parsed<string | null> {
   return phone ? ok(`+${phone.key}`) : fail("Проверьте номер WhatsApp");
 }
 
-const VK_HOSTS = new Set(["vk.com", "www.vk.com", "m.vk.com", "vk.ru", "www.vk.ru", "m.vk.ru"]);
-
-/** VK: ссылка на страницу на vk.com / vk.ru; «vk.com/hotel» без схемы тоже принимается */
-export function parseVkUrl(input: string): Parsed<string | null> {
-  const value = input.trim();
-  if (!value) return ok(null);
-  if (value.length > HOTEL_CONTACT_LIMITS.url) return fail(`Ссылка длиннее ${HOTEL_CONTACT_LIMITS.url} символов`);
-  const url = parseWebUrl(value);
-  if (!url || !VK_HOSTS.has(url.hostname.toLowerCase()) || url.pathname.replace(/\//g, "") === "") {
-    return fail("Нужна ссылка на страницу ВКонтакте: vk.com/hotel");
-  }
-  return ok(url.href);
-}
-
 /** Домены Яндекса, на которых открываются Яндекс Карты: yandex.ru, yandex.com, yandex.kz, ya.ru… */
 const YANDEX_HOST = /(^|\.)(yandex\.[a-z]{2,3}(\.[a-z]{2})?|ya\.ru)$/i;
 
@@ -162,7 +148,6 @@ export interface HotelContactsInput {
   email: string;
   telegram: string;
   whatsapp: string;
-  vkUrl: string;
   address: PostalAddress;
   coordinates: { lat: number; lng: number } | null;
   yandexPlaceUrl: string;
@@ -179,7 +164,6 @@ export function checkHotelContacts(input: HotelContactsInput): HotelContactsChec
     email: parseHotelEmail(input.email),
     telegram: parseTelegram(input.telegram),
     whatsapp: parseWhatsapp(input.whatsapp),
-    vkUrl: parseVkUrl(input.vkUrl),
     postalCode: parseAddressPart("postalCode", input.address.postalCode, false),
     city: parseAddressPart("city", input.address.city, false),
     street: parseAddressPart("street", input.address.street, true),
@@ -202,7 +186,6 @@ export function checkHotelContacts(input: HotelContactsInput): HotelContactsChec
       email: value(results.email),
       telegram: value(results.telegram),
       whatsapp: value(results.whatsapp),
-      vkUrl: value(results.vkUrl),
       address: {
         postalCode: value(results.postalCode),
         city: value(results.city),
@@ -216,9 +199,59 @@ export function checkHotelContacts(input: HotelContactsInput): HotelContactsChec
 }
 
 /**
- * Тело запроса редактора контактов в админке (PUT /api/admin/hotel-contacts): ровно эти поля —
- * лишний ключ отклоняется целиком. Здесь только форма запроса; смысл полей проверяет
- * checkHotelContacts — те же правила, что у переноса из конфига.
+ * Поля основной формы контактов — то, что редактор присылает и что запись принимает (HotelContactsEdit). Точки, района и
+ * страницы ВКонтакте здесь нет: точку ставит отдельное действие, район из админки убран (значение сохраняется), соцсети —
+ * отдельный список (lib/socialLinkFields.ts).
+ */
+export interface HotelContactsEditInput {
+  phone: string;
+  email: string;
+  telegram: string;
+  whatsapp: string;
+  address: { postalCode: string; city: string; street: string };
+  yandexPlaceUrl: string;
+}
+
+export type HotelContactsEditCheck =
+  | { ok: true; value: HotelContactsEdit }
+  | { ok: false; errors: Partial<Record<HotelContactField, string>> };
+
+/** Проверить поля формы разом: ошибки — по полям, значение — только если ошибок нет */
+export function checkHotelContactsEdit(input: HotelContactsEditInput): HotelContactsEditCheck {
+  const results = {
+    phone: parseHotelPhone(input.phone),
+    email: parseHotelEmail(input.email),
+    telegram: parseTelegram(input.telegram),
+    whatsapp: parseWhatsapp(input.whatsapp),
+    postalCode: parseAddressPart("postalCode", input.address.postalCode, false),
+    city: parseAddressPart("city", input.address.city, false),
+    street: parseAddressPart("street", input.address.street, true),
+    yandexPlaceUrl: parseYandexPlaceUrl(input.yandexPlaceUrl),
+  } satisfies Partial<Record<HotelContactField, Parsed<unknown>>>;
+
+  const errors: Partial<Record<HotelContactField, string>> = {};
+  for (const [field, result] of Object.entries(results) as [HotelContactField, Parsed<unknown>][]) {
+    if (!result.ok) errors[field] = result.error;
+  }
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+
+  const value = <T>(result: Parsed<T>): T => (result as { ok: true; value: T }).value;
+  return {
+    ok: true,
+    value: {
+      phone: value(results.phone),
+      email: value(results.email),
+      telegram: value(results.telegram),
+      whatsapp: value(results.whatsapp),
+      address: { postalCode: value(results.postalCode), city: value(results.city), street: value(results.street) },
+      yandexPlaceUrl: value(results.yandexPlaceUrl),
+    },
+  };
+}
+
+/**
+ * Тело запроса редактора контактов в админке (PUT /api/admin/hotel-contacts): ровно эти поля — лишний ключ (в том числе
+ * координаты, район и vkUrl) отклоняется целиком. Здесь только форма запроса; смысл полей проверяет checkHotelContactsEdit.
  */
 const editText = z.string().max(HOTEL_CONTACT_LIMITS.url);
 export const hotelContactsEditSchema = z.strictObject({
@@ -228,9 +261,15 @@ export const hotelContactsEditSchema = z.strictObject({
   email: editText,
   telegram: editText,
   whatsapp: editText,
-  vkUrl: editText,
-  address: z.strictObject({ postalCode: editText, city: editText, street: editText, district: editText }),
-  /** Точка отеля, выбранная на карте; null — точки нет */
-  coordinates: z.strictObject({ lat: z.number(), lng: z.number() }).nullable(),
+  address: z.strictObject({ postalCode: editText, city: editText, street: editText }),
   yandexPlaceUrl: editText,
+});
+
+/**
+ * Тело запроса «Сохранить точку» (POST /api/admin/hotel-contacts/point): версия строки и точка (null — убрать). Координаты
+ * проверяет parseCoordinates (обе числа, широта −90…90, долгота −180…180); лишний ключ — отказ.
+ */
+export const hotelPointSchema = z.strictObject({
+  updatedAt: z.string().min(1).max(40),
+  coordinates: z.strictObject({ lat: z.number(), lng: z.number() }).nullable(),
 });

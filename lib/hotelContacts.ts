@@ -5,8 +5,11 @@ import {
   readHotelContactsRow,
   rowToHotelContacts,
   writeHotelContacts,
+  writeHotelPoint,
+  type HotelContactsEdit,
   type HotelContactsForAdmin,
   type HotelContactsWrite,
+  type HotelPointWrite,
 } from "@/lib/db/hotelContacts";
 import type { HotelContacts } from "@/types";
 
@@ -37,8 +40,8 @@ export function getHotelContactsForAdmin(): HotelContactsForAdmin {
 }
 
 /**
- * Сохранить контакты владельца, включая точку на карте (значения уже проверены checkHotelContacts),
- * и обновить сайт.
+ * Сохранить основную форму контактов (значения уже проверены checkHotelContactsEdit) и обновить сайт. Точка на карте
+ * сюда не входит — её ставит saveHotelPoint; район и прежнее поле VK не затрагиваются.
  *
  * Контакты стоят на каждой странице — в шапке, подвале, на 404 — а часть страниц собрана заранее
  * (`/legal/details`, `/info/*`, `/_not-found`): без сброса они показывали бы старые данные до
@@ -47,8 +50,15 @@ export function getHotelContactsForAdmin(): HotelContactsForAdmin {
  * страницы и так собираются на каждый запрос, письма читают базу при отправке, карта на главной
  * берёт точку из базы при следующем показе.
  */
-export function saveHotelContacts(contacts: HotelContacts, expectedUpdatedAt: string): HotelContactsWrite {
-  const result = writeHotelContacts(db, contacts, expectedUpdatedAt);
+export function saveHotelContacts(edit: HotelContactsEdit, expectedUpdatedAt: string): HotelContactsWrite {
+  const result = writeHotelContacts(db, edit, expectedUpdatedAt);
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+/** Сохранить только точку отеля (null — убрать) и обновить сайт: карты на главной, «Об отеле» и в «Контактах» берут её из базы */
+export function saveHotelPoint(coordinates: { lat: number; lng: number } | null, expectedUpdatedAt: string): HotelPointWrite {
+  const result = writeHotelPoint(db, coordinates, expectedUpdatedAt);
   if (result.ok) revalidatePath("/", "layout");
   return result;
 }

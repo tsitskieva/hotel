@@ -9,43 +9,51 @@ import type { HotelContactField } from "@/lib/hotelContactFields";
 import { HOTEL_CONTACT_LIMITS } from "@/lib/hotelContactLimits";
 import type { PostalAddress } from "@/types";
 
-/** Значения формы — строки, как их видит владелец; пустое необязательное поле — «канала нет» */
+/**
+ * Значения основной формы — строки, как их видит владелец; пустое необязательное поле — «канала нет». Точки здесь нет
+ * (её ставит отдельное действие на карте), района и страницы ВКонтакте тоже: район из админки убран (значение в базе
+ * сохраняется), соцсети — отдельный список.
+ */
 export interface HotelContactsFormValues {
   phone: string;
   email: string;
   telegram: string;
   whatsapp: string;
-  vkUrl: string;
-  address: PostalAddress;
-  /** Точка отеля на карте — выбирается на карте, не вводится; null — точки нет */
-  coordinates: MapPoint | null;
+  address: Omit<PostalAddress, "district">;
   yandexPlaceUrl: string;
 }
 
-type AddressKey = keyof PostalAddress;
-type TextKey = Exclude<keyof HotelContactsFormValues, "address" | "coordinates">;
-type FieldKey = TextKey | AddressKey | "coordinates";
+type AddressKey = keyof HotelContactsFormValues["address"];
+type TextKey = Exclude<keyof HotelContactsFormValues, "address">;
+type FieldKey = TextKey | AddressKey;
 
-const ADDRESS_KEYS: AddressKey[] = ["postalCode", "city", "street", "district"];
+const ADDRESS_KEYS: AddressKey[] = ["postalCode", "city", "street"];
 
 /** Ключ ошибки сервера (HotelContactField) → поле формы; у адреса ключи совпадают */
-const SERVER_FIELD: Record<HotelContactField, FieldKey | null> = {
+const SERVER_FIELD: Partial<Record<HotelContactField, FieldKey>> = {
   phone: "phone",
   email: "email",
   telegram: "telegram",
   whatsapp: "whatsapp",
-  vkUrl: "vkUrl",
   postalCode: "postalCode",
   city: "city",
   street: "street",
-  district: "district",
   yandexPlaceUrl: "yandexPlaceUrl",
-  coordinates: "coordinates",
 };
 
 const same = (a: string, b: string) => a.trim() === b.trim();
-const samePoint = (a: MapPoint | null, b: MapPoint | null) =>
-  a === b || (a !== null && b !== null && Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7);
+
+/** Только поля формы: на сервер уходит ровно они (лишний ключ — отказ), точка и версия — отдельно */
+function formOf(source: HotelContactsFormValues): HotelContactsFormValues {
+  return {
+    phone: source.phone,
+    email: source.email,
+    telegram: source.telegram,
+    whatsapp: source.whatsapp,
+    address: { postalCode: source.address.postalCode, city: source.address.city, street: source.address.street },
+    yandexPlaceUrl: source.yandexPlaceUrl,
+  };
+}
 
 function sameValues(a: HotelContactsFormValues, b: HotelContactsFormValues): boolean {
   return (
@@ -53,9 +61,7 @@ function sameValues(a: HotelContactsFormValues, b: HotelContactsFormValues): boo
     same(a.email, b.email) &&
     same(a.telegram, b.telegram) &&
     same(a.whatsapp, b.whatsapp) &&
-    same(a.vkUrl, b.vkUrl) &&
     same(a.yandexPlaceUrl, b.yandexPlaceUrl) &&
-    samePoint(a.coordinates, b.coordinates) &&
     ADDRESS_KEYS.every((key) => same(a.address[key], b.address[key]))
   );
 }
@@ -73,11 +79,15 @@ function errorText(data: Record<string, unknown>): string {
 }
 
 /**
- * Редактор контактов, адреса и точки отеля на карте. Пишет в ту же строку hotel_contacts, из
- * которой их читает весь сайт, — весь набор разом (PUT /api/admin/hotel-contacts). Форма лишь
- * подсказывает: правила и приведение к единому виду — на сервере (lib/hotelContactFields.ts).
- * Адрес, точка и ссылка на карточку в Яндекс Картах независимы: ни одно не меняет другое — форма
- * только предупреждает, когда они могли разойтись.
+ * Редактор контактов, адреса и точки отеля на карте. Поля формы пишутся в ту же строку hotel_contacts, из которой их читает
+ * весь сайт, — весь набор разом (PUT /api/admin/hotel-contacts). Форма лишь подсказывает: правила и приведение к единому
+ * виду — на сервере (lib/hotelContactFields.ts).
+ *
+ * ТОЧКА НА КАРТЕ — отдельное действие (LocationPicker): «Изменить точку» → метка → «Сохранить точку» пишет ТОЛЬКО координаты
+ * (POST /api/admin/hotel-contacts/point), форма и её несохранённые поля не затрагиваются. Версия строки (`version`) у формы и
+ * у точки общая: успешная запись точки обновляет её здесь же, без обновления страницы, поэтому следующее «Сохранить» формы
+ * не получит отказ и не вернёт старые координаты (форма их не пишет), а запись из другой вкладки по-прежнему даёт `stale`.
+ * Адрес, точка и ссылка на карточку в Яндекс Картах независимы: ни одно не меняет другое.
  */
 export function HotelContactsEditor({
   initial,
@@ -85,7 +95,7 @@ export function HotelContactsEditor({
   markerLabel,
   phoneExample,
 }: {
-  initial: HotelContactsFormValues & { updatedAt: string };
+  initial: HotelContactsFormValues & { updatedAt: string; /** Сохранённая точка отеля; null — точки нет */ coordinates: MapPoint | null };
   /** Ключ API Тайлов Яндекса для карты выбора точки (lib/mapTiles.ts); пустой — карты нет */
   tilesApiKey: string;
   /** Подпись метки отеля — как на карте главной */
@@ -94,7 +104,11 @@ export function HotelContactsEditor({
 }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initial);
-  const [values, setValues] = useState<HotelContactsFormValues>(initial);
+  const [values, setValues] = useState<HotelContactsFormValues>(() => formOf(initial));
+  // Версия строки, с которой работает экран, и сохранённая точка: меняются записью точки без обновления страницы
+  const [version, setVersion] = useState(initial.updatedAt);
+  const [point, setPoint] = useState<MapPoint | null>(initial.coordinates);
+  const [pointSaved, setPointSaved] = useState(false);
   const [serverErrors, setServerErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [busy, setBusy] = useState(false);
   // Пока страница получает новую версию после сохранения, форма заперта — как в редакторе услуг
@@ -110,16 +124,21 @@ export function HotelContactsEditor({
     if (overlap > -8) window.scrollBy({ top: overlap + 16 });
   }
 
-  // Сервер прислал новую версию (router.refresh после сохранения) — форма берёт её
-  if (saved !== initial) {
+  // Сервер прислал новую версию строки (router.refresh после сохранения формы) — форма берёт её. Сравнение по версии
+  // (updatedAt), а не по объекту: страница может обновиться без смены контактов, и черновик при этом не сбрасывается. Версия,
+  // которую экран уже знает (запись точки), черновик формы тоже не сбрасывает
+  if (saved.updatedAt !== initial.updatedAt) {
     setSaved(initial);
-    setValues(initial);
-    setServerErrors({});
+    if (initial.updatedAt !== version) {
+      setValues(formOf(initial));
+      setServerErrors({});
+    }
+    setVersion(initial.updatedAt);
+    setPoint(initial.coordinates);
   }
 
   const changed = !sameValues(values, initial);
   const addressChanged = ADDRESS_KEYS.some((key) => !same(values.address[key], initial.address[key]));
-  const pointChanged = !samePoint(values.coordinates, initial.coordinates);
 
   // Обязательные поля — подсказка сразу; остальное проверяет сервер
   const problems: Partial<Record<FieldKey, string>> = { ...serverErrors };
@@ -149,18 +168,21 @@ export function HotelContactsEditor({
     clearProblem(key);
   }
 
-  function setPoint(point: MapPoint) {
-    setValues((current) => ({ ...current, coordinates: point }));
-    clearProblem("coordinates");
+  /** К карте из предупреждения про адрес: прокрутка и фокус на заголовок группы (без анимации при reduced-motion) */
+  function goToMap() {
+    const group = document.getElementById("hotel-location-group");
+    if (!group) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    group.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
+    group.focus({ preventScroll: true });
   }
 
   async function save() {
     setBusy(true);
     setMessage(null);
-    const addressOnly = addressChanged && !pointChanged && initial.coordinates !== null;
-    const pointMoved = pointChanged;
+    const addressOnly = addressChanged && point !== null;
     try {
-      const res = await sendJson("/api/admin/hotel-contacts", "PUT", { ...values, updatedAt: initial.updatedAt });
+      const res = await sendJson("/api/admin/hotel-contacts", "PUT", { ...formOf(values), updatedAt: version });
       if (!res) return;
       if (res.status !== 200) {
         const fields = (res.data.fields ?? {}) as Partial<Record<HotelContactField, string>>;
@@ -175,15 +197,46 @@ export function HotelContactsEditor({
       }
       setMessage({
         kind: "ok",
-        text: pointMoved
-          ? "Сохранено, новые данные уже на сайте. Карта на главной показывает новую точку."
-          : addressOnly
-            ? "Сохранено, новые данные уже на сайте. Точка на карте осталась прежней."
-            : "Сохранено, новые данные уже на сайте.",
+        text: addressOnly
+          ? "Сохранено, новые данные уже на сайте. Точка на карте осталась прежней."
+          : "Сохранено, новые данные уже на сайте.",
       });
       startRefresh(() => router.refresh());
     } catch {
       setMessage({ kind: "error", text: "Нет связи с сервером. Попробуйте ещё раз." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Сохранить только точку (null — убрать). Форма не затрагивается: на сервер уходит версия строки и координаты. Успех —
+   * экран получает новую версию и точку; отказ (`stale`, неверные данные, нет связи) ничего не меняет — окно карты
+   * остаётся как было, а сообщение называет причину.
+   */
+  async function savePoint(coordinates: MapPoint | null): Promise<{ ok: true } | { ok: false; text: string }> {
+    setBusy(true);
+    try {
+      const res = await sendJson("/api/admin/hotel-contacts/point", "POST", { updatedAt: version, coordinates });
+      if (!res) return { ok: false, text: "Сессия закончилась." };
+      if (res.status !== 200) {
+        const stale = res.data.error === "stale";
+        const text = stale
+          ? "Контакты уже изменили — в другой вкладке или другой администратор. Точка не записана. Обновите страницу: несохранённые поля формы выше при этом пропадут, скопируйте их."
+          : res.data.error === "bad_origin"
+            ? "Запрос отклонён: откройте админку по обычному адресу сайта и повторите."
+            : res.data.error === "invalid_fields"
+              ? "Точка не принята: проверьте, что она выбрана на карте."
+              : "Не удалось сохранить точку. Ничего не изменилось — попробуйте ещё раз.";
+        if (stale) setMessage({ kind: "error", text, stale: true });
+        return { ok: false, text };
+      }
+      setVersion(res.data.updatedAt as string);
+      setPoint((res.data.coordinates as MapPoint | null) ?? null);
+      setPointSaved(true);
+      return { ok: true };
+    } catch {
+      return { ok: false, text: "Нет связи с сервером. Точка не записана — попробуйте ещё раз." };
     } finally {
       setBusy(false);
     }
@@ -230,7 +283,7 @@ export function HotelContactsEditor({
         void save();
       }}
       onFocus={keepAboveSaveBar}
-      className="flex flex-col gap-6 pb-24"
+      className="flex flex-col gap-6 pb-2"
       noValidate
     >
       <fieldset disabled={locked} aria-busy={locked} className="flex flex-col gap-6 min-w-0">
@@ -256,8 +309,8 @@ export function HotelContactsEditor({
         </Group>
 
         <Group
-          title="Мессенджеры и соцсети"
-          intro="Необязательно. Если поле пустое, значка этой сети на сайте не будет."
+          title="Мессенджеры для связи"
+          intro="Необязательно. Если поле пустое, этого мессенджера на сайте не будет. Страницы отеля в соцсетях — в отдельном блоке «Социальные сети» ниже."
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
@@ -282,9 +335,6 @@ export function HotelContactsEditor({
               {input("whatsapp", { max: 40, inputMode: "tel", placeholder: phoneExample })}
             </Field>
           </div>
-          <Field id="field-vkUrl" label="Страница ВКонтакте" hint="Ссылка на страницу отеля, например vk.com/panorama_hotel." problem={problems.vkUrl}>
-            {input("vkUrl", { max: HOTEL_CONTACT_LIMITS.url, inputMode: "url", placeholder: "vk.com/…" })}
-          </Field>
         </Group>
 
         <Group
@@ -302,39 +352,28 @@ export function HotelContactsEditor({
               {addressInput("postalCode")}
             </Field>
           </div>
-          <Field id="field-district" label="Район" hint="Необязательно. Строка под улицей в «Расположении» и подвале." problem={problems.district}>
-            {addressInput("district")}
-          </Field>
-          {addressChanged && !pointChanged && initial.coordinates && (
-            <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
-              Адрес изменён, а точка на карте осталась прежней — сама она не переезжает. Если отель переехал,
-              передвиньте точку на карте ниже.
-            </p>
+          {addressChanged && point && (
+            <div role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl flex flex-col items-start gap-2">
+              <p>
+                Адрес изменён, а точка на карте осталась прежней — сама она не переезжает. Если отель переехал,
+                уточните точку на карте ниже.
+              </p>
+              <button type="button" onClick={goToMap} className={secondaryButton}>
+                Перейти к карте
+              </button>
+            </div>
           )}
         </Group>
 
         <Group
+          id="hotel-location-group"
           title="Точка на карте"
-          intro="По этой точке показывается карта на главной странице. Адрес и точка не связаны: изменение одного не меняет другое."
+          intro="По этой точке показывается карта на главной странице, странице «Об отеле» и в «Контактах». Адрес и точка не связаны: изменение одного не меняет другое."
         >
-          <LocationPicker
-            apiKey={tilesApiKey}
-            point={values.coordinates}
-            saved={initial.coordinates}
-            markerLabel={markerLabel}
-            disabled={locked}
-            onChange={setPoint}
-          />
-          {problems.coordinates && <p className="text-sm text-red-600">{problems.coordinates}</p>}
-          {pointChanged && !addressChanged && (
-            <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
-              Точка перемещена, а адрес отеля остался прежним — он не меняется вместе с точкой. Проверьте, что адрес
-              выше верный.
-            </p>
-          )}
+          <LocationPicker apiKey={tilesApiKey} saved={point} markerLabel={markerLabel} disabled={locked} onSave={savePoint} />
         </Group>
 
-        <Group title="Яндекс Карты" intro="Куда ведут «Построить маршрут» на главной и кнопка Яндекс Карт в подвале. На саму карту главной эта ссылка не влияет.">
+        <Group id="hotel-yandex-group" title="Яндекс Карты" intro="Куда ведут «Построить маршрут» на главной странице, странице «Об отеле» и в «Контактах» и кнопка Яндекс Карт в подвале. На сами карты эта ссылка не влияет.">
           <Field
             id="field-yandexPlaceUrl"
             label="Ссылка на карточку объекта в Яндекс Картах"
@@ -343,7 +382,7 @@ export function HotelContactsEditor({
           >
             {input("yandexPlaceUrl", { max: HOTEL_CONTACT_LIMITS.url, inputMode: "url", placeholder: "https://yandex.ru/maps/-/…" })}
           </Field>
-          {pointChanged && values.yandexPlaceUrl.trim() !== "" && (
+          {pointSaved && values.yandexPlaceUrl.trim() !== "" && (
             <p role="note" className="rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-sm max-w-3xl">
               Ссылка на карточку не меняется вместе с точкой. Если она вела на прежнее место, обновите её — или
               очистите поле, и ссылка будет построена по новой точке.
@@ -362,7 +401,7 @@ export function HotelContactsEditor({
             <button
               type="button"
               onClick={() => {
-                setValues(initial);
+                setValues(formOf(initial));
                 setServerErrors({});
                 setMessage(null);
               }}
@@ -387,9 +426,9 @@ export function HotelContactsEditor({
   );
 }
 
-function Group({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
+function Group({ id, title, intro, children }: { id?: string; title: string; intro?: string; children: ReactNode }) {
   return (
-    <section className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4">
+    <section id={id} tabIndex={id ? -1 : undefined} className="bg-card rounded-2xl shadow-sm p-5 md:p-6 flex flex-col gap-4 outline-none scroll-mt-4">
       <div>
         <h2 className="text-lg font-semibold">{title}</h2>
         {intro && <p className="mt-1 text-sm opacity-60 max-w-3xl">{intro}</p>}

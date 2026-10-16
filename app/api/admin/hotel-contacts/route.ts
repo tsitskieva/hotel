@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
-import { checkHotelContacts, hotelContactsEditSchema } from "@/lib/hotelContactFields";
+import { checkHotelContactsEdit, hotelContactsEditSchema } from "@/lib/hotelContactFields";
 import { getHotelContactsForAdmin, saveHotelContacts } from "@/lib/hotelContacts";
 
 /**
- * Сохранение контактов, адреса и точки отеля на карте из админки: весь набор разом, одной записью
- * (лишний ключ — 400). Адрес и точка — независимые поля: ни одно не меняет другое. Тело читается
- * и проверяется до обращения к базе; запись
- * сверяет версию формы (updatedAt): строку изменили после открытия формы — 409 `stale`, ничего не
- * пишется. После записи сайт обновляется сам (saveHotelContacts, lib/hotelContacts.ts).
+ * Сохранение контактов и адреса отеля из админки: поля основной формы одной записью (лишний ключ — 400, в том числе
+ * координаты, район и страница ВКонтакте: точку ставит отдельное действие `/api/admin/hotel-contacts/point`, соцсети — свой
+ * список). Тело читается и проверяется до обращения к базе; запись сверяет версию формы (updatedAt): строку изменили
+ * после открытия формы (другая вкладка, сохранение точки) — 409 `stale`, ничего не пишется. Точка, район и прежнее поле VK
+ * записью не затрагиваются. После записи сайт обновляется сам (saveHotelContacts, lib/hotelContacts.ts).
  */
 export async function PUT(request: NextRequest) {
   const session = await requireSession();
@@ -22,7 +22,7 @@ export async function PUT(request: NextRequest) {
   }
 
   const { updatedAt, ...fields } = parsed.data;
-  const checked = checkHotelContacts(fields);
+  const checked = checkHotelContactsEdit(fields);
   if (!checked.ok) {
     return NextResponse.json({ error: "invalid_fields", fields: checked.errors }, { status: 400 });
   }

@@ -258,7 +258,11 @@ export interface AboutPageSection {
    */
   gallery: { heading: string; allLabel: string; images: ImageAsset[] };
   extras: { heading: string; items: AboutPageExtra[] };
-  location: { heading: string; text: string };
+  /**
+   * `contactsLinkLabel` — спокойная ссылка на страницу «Контакты» под кнопкой маршрута; нет подписи или страницы
+   * контактов (раздел выключен) — ссылки нет
+   */
+  location: { heading: string; text: string; contactsLinkLabel?: string };
   /** `ctaLabel` — кнопка на секцию отзывов главной; секции отзывов на главной нет — кнопки нет */
   socialProof: { heading: string; ctaLabel: string };
   roomsCta: { heading: string; text: string; button: { label: string; href: string } };
@@ -749,7 +753,8 @@ export interface PostalAddress {
  * Контакты и расположение отеля — то, что видит сайт. Источник один: строка таблицы
  * hotel_contacts, читает её getHotelContacts() (lib/hotelContacts.ts). Клиентские компоненты
  * получают этот же объект через HotelContactsProvider. Только публичные данные: всё, что здесь
- * есть, уходит в браузер.
+ * есть, уходит в браузер. Страницы отеля в соцсетях — не здесь, а отдельным упорядоченным списком
+ * (hotel_social_links, lib/hotelSocialLinks.ts): Telegram и WhatsApp выше — мессенджеры для связи.
  */
 export interface HotelContacts {
   /** Основной телефон в виде lib/phone.ts: «+7 900 000 00 00» */
@@ -759,8 +764,6 @@ export interface HotelContacts {
   telegram: string | null;
   /** Номер WhatsApp в E.164: «+79000000000»; null — канала нет */
   whatsapp: string | null;
-  /** Страница ВКонтакте; null — канала нет */
-  vkUrl: string | null;
   /** Адрес здания отеля (не юридический адрес — тот в legal.legalAddress). Пустая часть — "" */
   address: PostalAddress;
   /** Точка отеля, градусы WGS 84; null — точки нет, карты и ссылки на точку тоже */
@@ -887,6 +890,8 @@ export interface SiteConfig {
   about: AboutSection;
   /** Страница /about */
   aboutPage: AboutPageSection;
+  /** Страница /contacts */
+  contactsPage: ContactsPageSection;
   rooms: Room[];
   services: Service[];
   /** Общая для всех номеров политика заезда/выезда — раздел "Условия проживания" на странице номера */
@@ -1699,4 +1704,55 @@ export interface GuestWithStats extends GuestRecord {
   lastRequestAt: string | null;
   /** Ближайший будущий заезд по заявке или подтверждённой брони */
   nextCheckIn: string | null;
+}
+
+/**
+ * Контакт подразделения («Отдел бронирования», «Ресторан», …) — таблица hotel_department_contacts
+ * (lib/db/hotelDepartmentContacts.ts). Заводит владелец в админке «Контакты и расположение»; до 5.
+ * `id` стабильный и не переиспользуется: на него ссылаются другие разделы сайта, название при этом
+ * можно менять. Хотя бы один из `phone` и `email` задан всегда.
+ */
+export interface DepartmentContact {
+  id: number;
+  name: string;
+  /** В том же виде, что основной телефон отеля (lib/phone.ts); нет — null */
+  phone: string | null;
+  email: string | null;
+  /** Свободный текст ≤ 80 символов, только для показа на странице контактов; расписанием не служит */
+  hours: string | null;
+}
+
+/** Пункт «Как добраться»: способ определяет иконку, `distanceLabel` — ориентир из `location.distances` */
+export type ContactsHowToGetKind = "car" | "airport" | "train";
+
+export interface ContactsHowToGetItem {
+  kind: ContactsHowToGetKind;
+  title: string;
+  /**
+   * Короткий текст. `{time}` и `{mode}` подставляются из ориентира `distanceLabel` в
+   * `location.distances` (одна копия цифр на весь сайт). Нет ориентира, а в тексте есть подстановка —
+   * пункта нет: подставлять нечего, а выдумывать цифру нельзя.
+   */
+  text: string;
+  distanceLabel?: string;
+  /** Необязательное фото пункта; нет — пункт без фото */
+  image?: ImageAsset;
+}
+
+/**
+ * Страница /contacts — студийное содержимое (владелец его не редактирует). Телефон, почта, мессенджеры,
+ * адрес, точка и ссылка на карту — контакты отеля из базы; дополнительные контакты — таблица
+ * hotel_department_contacts; ориентиры — `location.distances`. Секция, которой нечего показать, не
+ * выводится вместе с заголовком (lib/contactsPage.ts).
+ */
+export interface ContactsPageSection {
+  meta: { title: string; description: string };
+  /** Последнее звено хлебных крошек */
+  breadcrumbLabel: string;
+  hero: { heading: string; intro: string; image: ImageAsset };
+  location: { eyebrow: string; heading: string; text: string };
+  /** 0–3 пункта; лишние не показываются */
+  howToGet: { heading: string; intro: string; items: ContactsHowToGetItem[] };
+  departments: { heading: string; intro: string };
+  socials: { heading: string; intro: string };
 }

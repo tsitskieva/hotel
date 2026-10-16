@@ -4,6 +4,7 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { ExpandedServiceView } from "@/components/services/ExpandedServicePage";
 import { getExpandedServicePage } from "@/lib/expandedServices";
+import { contentLinkHref } from "@/lib/sitePages";
 
 // Содержимое ведёт владелец в админке — страница собирается на каждый запрос, списка адресов в сборке нет
 export const dynamic = "force-dynamic";
@@ -35,6 +36,7 @@ export default async function ExpandedServiceRoute({ params }: { params: Promise
   if (!page) notFound();
 
   const services = siteConfig.servicesPage;
+  const contactHref = contentLinkHref(services?.popup.contactHref ?? "/contacts");
   return (
     <>
       <main className="pb-12 md:pb-16">
@@ -42,7 +44,7 @@ export default async function ExpandedServiceRoute({ params }: { params: Promise
           page={page}
           servicesTitle={services?.meta.title ?? "Услуги отеля"}
           // Кнопка связи — та же, что в окне подробностей услуг (C6): единая страница контактов отеля
-          contact={{ label: services?.popup.contactLabel ?? "Связаться с отелем", href: services?.popup.contactHref ?? "/contacts" }}
+          contact={contactHref ? { label: services?.popup.contactLabel ?? "Связаться с отелем", href: contactHref } : null}
         />
       </main>
       <Footer />

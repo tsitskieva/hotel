@@ -537,7 +537,6 @@ const CONTACTS: HotelContacts = {
   email: "hotel@example.com",
   telegram: "hotel_tg",
   whatsapp: "+79000000000",
-  vkUrl: "https://vk.com/hotel",
   address: { postalCode: "", city: "", street: "ул. Тестовая, 1", district: "" },
   coordinates: null,
   yandexPlaceUrl: null,
@@ -1526,7 +1525,8 @@ async function httpPage(): Promise<void> {
   const mainHtml = /<main[\s\S]*?<\/main>/.exec(empty.text)?.[0] ?? "";
   const visibleText = mainHtml.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
   check("публичных пометок нет: ни «Пример», ни плашки «Демонстрационный сайт», ни «Здесь отель»; ссылки «Полные правила» без документа нет", !/Пример|ДЕМО|DEMO|Демонстрационный|не документ отеля|Здесь отель/.test(visibleText) && !visibleText.includes("Полные правила проживания"));
-  check("FAQ «другой вопрос»: реальные телефон и мессенджеры из глобальных контактов; ссылки «Перейти в контакты» нет, пока страницы /contacts нет; ни одной ссылки на /contacts", /href="tel:[^"]+"/.test(mainHtml) && /href="https:\/\/t\.me\//.test(mainHtml) && !visibleText.includes("Перейти в контакты") && !mainHtml.includes('href="/contacts"'));
+  // Страница /contacts появилась (задача Contacts): флаг SECTION_HAS_PAGE.contacts включён, ссылка «Перейти в контакты» выводится и ведёт на неё
+  check("FAQ «другой вопрос»: реальные телефон и мессенджеры из глобальных контактов; страница /contacts есть — «Перейти в контакты» ведёт на /contacts", /href="tel:[^"]+"/.test(mainHtml) && /href="https:\/\/t\.me\//.test(mainHtml) && visibleText.includes("Перейти в контакты") && mainHtml.includes('href="/contacts"'));
   const visible = /<main[\s\S]*?<\/main>/.exec(empty.text)?.[0].replace(/<[^>]+>/g, " ") ?? "";
   const stripped = visible.replaceAll(siteConfig.stayPolicy.checkIn, "").replaceAll(siteConfig.stayPolicy.checkOut, "").replace("с 23:00 до 08:00", "");
   check("в тексте страницы нет вымышленных обязательств: кроме времени из stayPolicy — ни часов (кроме времени тишины из утверждённых правил), ни сумм, ни процентов, ни сроков в днях", !/\d{1,2}[:.]\d{2}/.test(stripped) && !/\d+\s*(%|₽|руб|дн)/.test(stripped), stripped.match(/.{20}\d{1,2}[:.]\d{2}.{20}|.{20}\d+\s*(%|₽|руб|дн).{20}/)?.[0] ?? "");

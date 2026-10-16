@@ -12,7 +12,7 @@ import { MENU_CLOSE_MS, MENU_EASE_CSS, MENU_OPEN_MS } from "@/components/layout/
 import { socialIcons } from "@/components/landing/SocialIcons";
 import { useHasBookingAnchor } from "@/components/booking/bookingAnchor";
 import { Button } from "@/components/ui/Button";
-import { hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
+import { hotelMessengerLinks, telHref } from "@/lib/hotelContactLinks";
 import { headerNavigation, isSectionActive } from "@/lib/siteNavigation";
 import type { AvailableSection } from "@/lib/siteSections";
 
@@ -93,7 +93,7 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
   const isActive = (path: string) => isSectionActive(pathname, path);
   const hasBookingAnchor = useHasBookingAnchor();
   const contacts = useHotelContacts();
-  const messengers = hotelSocialLinks(contacts).filter((link) => link.key !== "vk");
+  const messengers = hotelMessengerLinks(contacts);
   const [scrolled, setScrolled] = useState(false);
 
   const entries = headerNavigation(sections, siteConfig.header.hotelGroupLabel);
