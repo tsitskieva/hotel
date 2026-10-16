@@ -3,13 +3,20 @@ import type {
   AboutPageExtra,
   AboutPageFactRef,
   AboutPageSection,
-  AggregateRating,
   HotelContacts,
   ImageAsset,
   LocationDistance,
+  ReviewsShowcase,
   SiteSectionKey,
 } from "@/types";
-import { REVIEWS_SECTION_ID } from "@/lib/reviews";
+import {
+  REVIEWS_SECTION_ID,
+  REVIEW_HIGHLIGHTS_MAX,
+  resolveReviewsCta,
+  resolveReviewsHighlights,
+  resolveReviewsRating,
+  type ReviewsView,
+} from "@/lib/reviews";
 
 /**
  * Что показывает страница /about — единственное место, где решается, какая секция видна.
@@ -33,7 +40,7 @@ export const GALLERY_MAX = 30;
 export const GALLERY_PREVIEW = 5;
 export const FACTS_MAX = 4;
 export const DISTANCES_MAX = 3;
-export const HIGHLIGHTS_MAX = 4;
+export const HIGHLIGHTS_MAX = REVIEW_HIGHLIGHTS_MAX;
 /** Якорь секции расположения: на неё ведёт ссылка из блока «О Панораме» */
 export const LOCATION_ANCHOR = "about-location";
 
@@ -95,7 +102,8 @@ export interface AboutSectionPath {
 }
 
 export interface AboutSocialProofView {
-  rating: AggregateRating | null;
+  /** Рейтинг в том виде, как его видит гость (`resolveReviewsRating`) — общий с главной */
+  rating: ReviewsView["rating"];
   highlights: string[];
   /** Якорь секции отзывов на главной (`/#reviews`); на главной секции нет — кнопки «Читать отзывы» нет */
   reviewsHref: string | null;
@@ -110,11 +118,7 @@ export interface AboutViewInput {
   /** `siteConfig.location.distances` */
   distances: LocationDistance[];
   /** `siteConfig.reviewsShowcase` (нужные поля) */
-  reviews: {
-    aggregateRating?: AggregateRating;
-    highlights: string[];
-    allReviews?: { label: string; url: string; source: string };
-  };
+  reviews: Pick<ReviewsShowcase, "aggregateRating" | "highlights" | "allReviews">;
   contacts: Pick<HotelContacts, "address" | "coordinates">;
   /** `getAvailableSections()`: адреса и доступность разделов — системное определение для ссылок карточек */
   sections: AboutSectionPath[];
@@ -259,12 +263,10 @@ export function resolveSocialProof(
   reviews: AboutViewInput["reviews"],
   hasReviewsSection = false
 ): AboutSocialProofView | null {
-  const rating =
-    reviews.aggregateRating && filled(reviews.aggregateRating.value) ? reviews.aggregateRating : null;
-  const highlights = reviews.highlights.filter(filled).slice(0, HIGHLIGHTS_MAX);
+  const rating = resolveReviewsRating(reviews.aggregateRating);
+  const highlights = resolveReviewsHighlights(reviews.highlights).map((highlight) => highlight.label);
   if (!rating && highlights.length === 0) return null;
-  const link = reviews.allReviews;
-  const sourceLink = link && filled(link.url) && filled(link.label) ? link : null;
+  const sourceLink = resolveReviewsCta(reviews.allReviews);
   return { rating, highlights, reviewsHref: hasReviewsSection ? `/#${REVIEWS_SECTION_ID}` : null, sourceLink };
 }
 

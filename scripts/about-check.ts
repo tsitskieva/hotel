@@ -110,9 +110,10 @@ check("четыре утверждённых факта по порядку: 201
 check("галерея: полный набор шире пяти видимых кадров", demo.gallery !== null && demo.gallery.all.length > GALLERY_PREVIEW && demo.gallery.preview.length === GALLERY_PREVIEW && demo.gallery.hasMore, `${demo.gallery?.all.length}/${demo.gallery?.preview.length}`);
 check("карточки: «Ресторан» → /restaurant, «Чем заняться» → /things-to-do (адреса из siteConfig.sections)", JSON.stringify(demo.extras.map((e) => [e.title, e.link?.href, e.link?.label])) === JSON.stringify([["Ресторан", siteConfig.sections.find((x) => x.key === "restaurant")!.path, "Подробнее о ресторане"], ["Чем заняться", siteConfig.sections.find((x) => x.key === "thingsToDo")!.path, "Смотреть идеи"]]) && demo.extras[0]!.link!.href === "/restaurant" && demo.extras[1]!.link!.href === "/things-to-do", JSON.stringify(demo.extras.map((e) => e.link)));
 check("расположение с картой, адресом и 3 ориентирами", Boolean(demo.location?.map) && Boolean(demo.location?.address) && demo.location?.distances.length === DISTANCES_MAX);
-check("рейтинг и темы из reviewsShowcase", demo.socialProof?.rating === siteConfig.reviewsShowcase.aggregateRating && demo.socialProof?.highlights.length === HIGHLIGHTS_MAX);
+check("рейтинг, число, дата и темы — из reviewsShowcase (единый источник)", demo.socialProof?.rating?.value === siteConfig.reviewsShowcase.aggregateRating?.value && demo.socialProof?.rating?.count === siteConfig.reviewsShowcase.aggregateRating?.count && demo.socialProof?.rating?.asOf === siteConfig.reviewsShowcase.aggregateRating?.asOf && demo.socialProof?.highlights.length === HIGHLIGHTS_MAX);
+check("рейтинг на /about называет площадку из тех же данных, что главная («на Яндекс Картах»)", demo.socialProof?.rating?.source === siteConfig.reviewsShowcase.aggregateRating?.source && demo.socialProof?.rating?.source === "на Яндекс Картах");
 check("кнопка отзывов ведёт на /#reviews", demo.socialProof?.reviewsHref === "/#reviews");
-check("у демо-площадки нет url — источник текстом, внешней ссылки нет", demo.socialProof?.sourceLink === null);
+check("ссылка на отзывы отеля на площадке (allReviews) настроена — /about выводит её тем же читателем, адрес общий с главной", demo.socialProof?.sourceLink?.url === siteConfig.reviewsShowcase.allReviews?.url && demo.socialProof?.sourceLink?.url === "https://yandex.ru/maps/-/CXB~4R-K");
 info("страницы /restaurant и /things-to-do пока не реализованы: до интеграции эти две кнопки ведут на 404 (решение владельца)");
 
 console.log("\n2. «О Панораме» и кнопка «Где мы находимся»:");
@@ -263,20 +264,21 @@ check("карта умеренной высоты: пол 300px на lg, без 
 
 console.log("\n9. Рейтинг:");
 const rating = { value: "4,8", source: "на Яндекс Картах", asOf: "по данным на сентябрь 2026", count: "126 отзывов" };
+const hl = (...labels: string[]) => labels.map((label) => ({ label }));
 check("нет рейтинга и тем — секции нет", resolveSocialProof({ highlights: [] }) === null);
 check("только темы — без рейтинга; только рейтинг — без тем", (() => {
-  const a = resolveSocialProof({ highlights: ["а", "б"] });
+  const a = resolveSocialProof({ highlights: hl("а", "б") });
   const b = resolveSocialProof({ aggregateRating: rating, highlights: [] });
-  return a?.rating === null && a.highlights.length === 2 && b?.rating === rating && b.highlights.length === 0;
+  return a?.rating === null && a.highlights.length === 2 && b?.rating?.value === rating.value && b.highlights.length === 0;
 })());
-check(`тем не больше ${HIGHLIGHTS_MAX}, пустые отбрасываются`, resolveSocialProof({ highlights: ["1", "2", "3", "4", "5", "6"] })?.highlights.length === HIGHLIGHTS_MAX && resolveSocialProof({ highlights: ["", " ", "а"] })?.highlights.length === 1);
-check("страница на площадке есть — ссылка, нет или пустой адрес — текст", resolveSocialProof({ aggregateRating: rating, highlights: [], allReviews: { label: "Читать отзывы на Яндексе", url: "https://example.com/r", source: "Яндекс Карты" } })?.sourceLink?.url === "https://example.com/r" && resolveSocialProof({ aggregateRating: rating, highlights: [] })?.sourceLink === null && resolveSocialProof({ aggregateRating: rating, highlights: [], allReviews: { label: "Все", url: " ", source: "с" } })?.sourceLink === null);
+check(`тем не больше ${HIGHLIGHTS_MAX}, пустые отбрасываются`, resolveSocialProof({ highlights: hl("1", "2", "3", "4", "5", "6") })?.highlights.length === HIGHLIGHTS_MAX && resolveSocialProof({ highlights: hl("", " ", "а") })?.highlights.length === 1);
+check("страница на площадке есть — ссылка, нет или пустой адрес — текст", resolveSocialProof({ aggregateRating: rating, highlights: [], allReviews: { label: "Читать отзывы на Яндексе", url: "https://example.com/r", source: "Яндекс Карты" } })?.sourceLink?.url === "https://example.com/r" && resolveSocialProof({ aggregateRating: rating, highlights: [] })?.sourceLink === null && resolveSocialProof({ aggregateRating: rating, highlights: [], allReviews: { label: "Все", url: " ", source: "с" } })?.sourceLink === null && resolveSocialProof({ aggregateRating: rating, highlights: [], allReviews: { label: "Все", url: "javascript:alert(1)", source: "с" } })?.sourceLink === null);
 const proofSource = read("components/about/AboutSocialProof.tsx");
-check("«на основе N отзывов» — только при числе отзывов в данных, дата «по данным на…» рядом", proofSource.includes("rating.count ? `на основе ${rating.count} ` : \"\"") && proofSource.includes("{rating.asOf}"));
+check("«на основе N отзывов» — только при числе отзывов в данных, дата «по данным на…» рядом", proofSource.includes("rating.count ? `на основе ${rating.count}` : \"\"") && proofSource.includes("{rating.asOf}"));
 check("кнопка «Читать отзывы» — только когда на главной есть секция отзывов", resolveSocialProof({ aggregateRating: rating, highlights: [] }, true)?.reviewsHref === "/#reviews" && resolveSocialProof({ aggregateRating: rating, highlights: [] }, false)?.reviewsHref === null && resolveSocialProof({ aggregateRating: rating, highlights: [] })?.reviewsHref === null);
 const reviewsSource = read("components/landing/Reviews.tsx");
 const homeSource = read("app/(site)/page.tsx");
-check("якорь настоящий: id секции отзывов на главной задан той же константой, что и кнопка; секция выводится только при отзывах", REVIEWS_SECTION_ID === "reviews" && /<section id=\{REVIEWS_SECTION_ID\}/.test(reviewsSource) && /\{hasReviews\(\) && \(/.test(homeSource) && /<Reviews \/>/.test(homeSource) && pageExists("/"));
+check("якорь настоящий: id секции отзывов на главной задан той же константой, что и кнопка; секция выводится только при отзывах", REVIEWS_SECTION_ID === "reviews" && /<section id=\{REVIEWS_SECTION_ID\}/.test(reviewsSource) && /\{hasReviews\(\) && <Reviews \/>\}/.test(homeSource) && pageExists("/"));
 check("секция отзывов на главной: шапку учитывает глобальный scroll-padding-top, своего scroll-mt нет (отступы не суммируются)", /<section id=\{REVIEWS_SECTION_ID\} className="px-6/.test(reviewsSource) && !/scroll-mt/.test(reviewsSource));
 check("кнопка — контурная, из конфига страницы, в крайней правой части на desktop (lg:ml-auto), ниже — под темами", siteConfig.aboutPage.socialProof.ctaLabel === "Читать отзывы" && /variant="outline"/.test(proofSource) && /lg:ml-auto/.test(proofSource) && /flex flex-col gap-5 lg:flex-row/.test(proofSource));
 check("пять декоративных звёзд под числом: ряд aria-hidden, число доступно как «Рейтинг 4,8»", /<p aria-hidden[^>]*>\s*★★★★★\s*<\/p>/.test(proofSource) && (proofSource.match(/★/g) ?? []).length === 5 && /<span className="sr-only">Рейтинг <\/span>/.test(proofSource));

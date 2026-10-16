@@ -6,7 +6,6 @@ import { Footer } from "@/components/landing/Footer";
 import { Hero } from "@/components/landing/Hero";
 import { Location } from "@/components/landing/Location";
 import { Reviews } from "@/components/landing/Reviews";
-import { ReviewsTransition } from "@/components/landing/ReviewsTransition";
 import { Rooms } from "@/components/landing/Rooms";
 import { BookingProvider } from "@/components/booking/BookingProvider";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
@@ -33,14 +32,8 @@ export default function Home() {
       <About />
       {care && <Care block={care} />}
       <Location tilesApiKey={getYandexTilesApiKey()} />
-      {/* Отзывов нет — уходят обе секции: тёмная зона подписана «из отзывов гостей»
-          и без отзывов обещает то, чего под ней не будет. Соседи смыкаются сами. */}
-      {hasReviews() && (
-        <>
-          <ReviewsTransition />
-          <Reviews />
-        </>
-      )}
+      {/* Отзывов нет — секции нет, соседи смыкаются сами */}
+      {hasReviews() && <Reviews />}
       <DirectBooking />
       <Faq />
       <Footer />
