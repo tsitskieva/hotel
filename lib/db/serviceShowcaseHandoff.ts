@@ -83,6 +83,7 @@ const MEDIA_USER_OF: Record<MediaReferenceKey, string> = {
   service_page: "страница расширенной услуги",
   service_feature: "пункт расширенной услуги",
   home_care: "«Сервис и забота» на главной",
+  leisure_place: "объект каталога «Чем заняться»",
 };
 
 class Apply {

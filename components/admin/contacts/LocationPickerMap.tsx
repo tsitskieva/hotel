@@ -33,6 +33,11 @@ export interface LocationPickerMapProps {
   /** Владелец нажал на карте место */
   onPick: (point: MapPoint) => void;
   onReady: (api: LocationPickerApi) => void;
+  /**
+   * Начальный вид, пока точки нет (по умолчанию — вся европейская часть России, как для точки отеля). Раздел «Чем заняться»
+   * показывает здесь округ отеля: объект почти всегда рядом с ним. Это вид карты, а не данные: точкой он не становится.
+   */
+  emptyView?: { center: MapPoint; zoom: number };
 }
 
 /**
@@ -42,24 +47,25 @@ export interface LocationPickerMapProps {
  * двигают её, «+» и «−» меняют масштаб, а точку ставит кнопка «в центр карты» рядом; центр
  * отмечен крестиком. Только клиент — подключается через next/dynamic без SSR.
  */
-export default function LocationPickerMap({ apiKey, point, interactive, markerLabel, ariaLabel, onPick, onReady }: LocationPickerMapProps) {
+export default function LocationPickerMap({ apiKey, point, interactive, markerLabel, ariaLabel, onPick, onReady, emptyView }: LocationPickerMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   // Последние колбэки и точка — без пересоздания карты при каждом рендере формы
-  const latest = useRef({ onPick, onReady, point, interactive });
+  const latest = useRef({ onPick, onReady, point, interactive, emptyView });
   useEffect(() => {
-    latest.current = { onPick, onReady, point, interactive };
+    latest.current = { onPick, onReady, point, interactive, emptyView };
   });
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const start = latest.current.point;
+    const fallback = latest.current.emptyView ?? NO_POINT_VIEW;
     const map = createYandexMap(container, {
       apiKey,
-      center: start ?? NO_POINT_VIEW.center,
-      zoom: start ? PICK_ZOOM : NO_POINT_VIEW.zoom,
+      center: start ?? fallback.center,
+      zoom: start ? PICK_ZOOM : fallback.zoom,
     });
     mapRef.current = map;
     map.on("click", (event: L.LeafletMouseEvent) => {

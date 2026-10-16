@@ -23,6 +23,8 @@ export const MEDIA_REFERENCES = [
   { key: "service_feature", table: "service_features", column: "media_id" },
   // Общее фото блока «Сервис и забота» на главной: подпись — media_alt этой же строки
   { key: "home_care", table: "home_care_block", column: "media_id" },
+  // Фото объектов каталога «Чем заняться»: одно фото — одна строка media, карточка, окно и главная берут те же связи
+  { key: "leisure_place", table: "leisure_place_media", column: "media_id" },
 ] as const;
 
 export type MediaReferenceKey = (typeof MEDIA_REFERENCES)[number]["key"];

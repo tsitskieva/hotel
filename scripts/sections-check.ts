@@ -1,3 +1,4 @@
+import { hasLeisurePlaces } from "@/lib/leisureAvailability";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -117,9 +118,9 @@ check(
 );
 check("isSectionAvailable() согласован со списком", KEYS.every((k) => isSectionAvailable(k) === available.includes(k)));
 
-console.log("\n6. «Чем заняться» — будущее условие по данным:");
+console.log("\n6. «Чем заняться» — условие по данным:");
 const leisure = (published: number) => ({ ...SECTION_DATA_CONDITIONS, thingsToDo: () => published > 0 });
-check("сейчас условия нет — раздел решает только конфиг", SECTION_DATA_CONDITIONS.thingsToDo === undefined && available.includes("thingsToDo"));
+check("условие подключено (есть места в каталоге) — раздел доступен", SECTION_DATA_CONDITIONS.thingsToDo === hasLeisurePlaces && hasLeisurePlaces() && available.includes("thingsToDo"));
 check("с условием и без опубликованных мест — раздела нет", !keys(resolveSections(siteConfig.sections, leisure(0))).includes("thingsToDo"));
 check("с условием и с опубликованными местами — раздел есть", keys(resolveSections(siteConfig.sections, leisure(3))).includes("thingsToDo"));
 

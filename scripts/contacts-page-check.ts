@@ -15,7 +15,7 @@ import {
   checkDepartmentContactPatch,
   parseDepartmentHours,
 } from "@/lib/departmentContactFields";
-import { DEPARTMENT_CONTACT_REFERENCES, type DepartmentContactReference } from "@/lib/db/departmentContactReferences";
+import { DEPARTMENT_CONTACT_REFERENCES, departmentContactUsedBy, type DepartmentContactReference } from "@/lib/db/departmentContactReferences";
 import {
   createDepartmentContact,
   deleteDepartmentContact,
@@ -407,8 +407,10 @@ function checkWrites(): void {
 
 function checkReferences(db: Database.Database, getVersion: () => string, setVersion: (v: string) => void): void {
   console.log("\n5б. Защита удаления используемого контакта:");
-  check("реестр ссылок сейчас пуст: ресторан и другие разделы ещё не подключены", DEPARTMENT_CONTACT_REFERENCES.length === 0);
   const target = readDepartmentContacts(db).contacts[0]!.id;
+  // Разделы подключаются записью в реестр («Чем заняться» — привязка гида), но студийные привязки в шаблоне не назначены (null):
+  // ни один потребитель реестра не держит контакт, и удаление не блокируется без причины
+  check("подключённые разделы не держат контакт, пока привязки студии не назначены", departmentContactUsedBy(db, target, DEPARTMENT_CONTACT_REFERENCES).length === 0);
 
   // 1. колонка чужой таблицы
   db.exec("CREATE TABLE fixture_consumer (id INTEGER PRIMARY KEY, contact_id INTEGER)");

@@ -707,3 +707,120 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_purpose ON documents(purpose) WHERE purpose IS NOT NULL;
+
+-- «Городские места рядом» на главной: выбор владельца из студийных мест досуга (экран «Чем заняться» в
+-- админке). Сами места — студийный контент в config/things-to-do.config.ts (id места — явный и
+-- стабильный), в базе только состав и порядок выбора. home_leisure_places — места блока: place_id —
+-- id места из конфига (внешнего ключа нет: контент в коде; место, убранное студией из конфига, сайт
+-- не показывает, а строка исчезает при ближайшем сохранении владельца), sort_order — порядок 0..N−1.
+-- Не больше трёх мест проверяет запись (lib/db/homeLeisure.ts). home_leisure_block — одна строка
+-- (id = 1) с версией: revision растёт на единицу при каждой записи, форма присылает её обратно, запись
+-- сверяет под BEGIN IMMEDIATE. Монотонный счётчик, а не отпечаток состава: список мог измениться и
+-- вернуться к прежнему виду (A → B → A), и устаревшая вкладка не должна сойти за актуальную.
+-- Заполняет таблицы один раз переход (lib/db/homeLeisureHandoff.ts, метка 'home_leisure' в
+-- legacy_handoff), дальше пишет только saveHomeLeisure.
+CREATE TABLE IF NOT EXISTS home_leisure_block (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS home_leisure_places (
+  place_id   TEXT PRIMARY KEY CHECK (length(place_id) BETWEEN 1 AND 64),
+  sort_order INTEGER NOT NULL CHECK (sort_order >= 0)
+);
+
+-- ── «Чем заняться»: каталог объектов (ведёт владелец в админке; прежде был студийным конфигом) ──────────────────
+-- leisure_places — объект каталога. id стабильный и непрозрачный у созданных владельцем (`leisure_<hex>`) и читаемый у
+-- студийных (`sulak-canyon`): адресов страниц у объектов нет, id хранится только в выборе главной и ссылках. kind: 'external'
+-- — внешнее место (может стоять на карте), 'hotel' — активность отеля (на карте никогда). origin: 'studio' — объект
+-- презентационного набора, 'legacy' — прежний демо-объект, сохранённый скрытым при переходе на каталог в базе, 'owner' —
+-- создан владельцем; метка нужна только админке (понятная пометка происхождения), сайт её не читает. Черновик хранится
+-- частично заполненным (пустые тексты допустимы): полноту проверяет публикация (lib/leisureFields.ts, leisureMissing).
+-- is_published = 0 — гостю объект не виден, но остаётся в выборе главной с предупреждением. revision растёт на единицу при
+-- каждой записи строки: форма присылает её обратно, запись сверяет под BEGIN IMMEDIATE (монотонный счётчик — устаревшая вкладка
+-- не примет прежний состав за актуальный). card_link_* — связанная страница из разрешённых сущностей проекта вместо окна
+-- подробностей ('section' — ключ раздела сайта, 'service' — id услуги с расширенной страницей); cta_kind — кнопка окна.
+CREATE TABLE IF NOT EXISTS leisure_places (
+  id               TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 64),
+  kind             TEXT NOT NULL CHECK (kind IN ('external', 'hotel')),
+  origin           TEXT NOT NULL DEFAULT 'owner' CHECK (origin IN ('studio', 'legacy', 'owner')),
+  title            TEXT NOT NULL DEFAULT '',
+  summary          TEXT NOT NULL DEFAULT '',
+  description      TEXT NOT NULL DEFAULT '',
+  note             TEXT NOT NULL DEFAULT '',
+  primary_category TEXT NOT NULL,
+  lat              REAL,
+  lng              REAL,
+  card_link_kind   TEXT CHECK (card_link_kind IS NULL OR card_link_kind IN ('section', 'service')),
+  card_link_ref    TEXT,
+  cta_kind         TEXT NOT NULL DEFAULT 'none' CHECK (cta_kind IN ('none', 'route', 'guide', 'hotel')),
+  is_published     INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
+  sort_order       INTEGER NOT NULL CHECK (sort_order >= 0),
+  revision         INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK ((lat IS NULL) = (lng IS NULL)),
+  CHECK (lat IS NULL OR (lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180)),
+  CHECK ((card_link_kind IS NULL) = (card_link_ref IS NULL))
+);
+
+-- Дополнительные категории объекта (основная — колонка primary_category). Набор значений фиксирован в коде.
+CREATE TABLE IF NOT EXISTS leisure_place_categories (
+  place_id     TEXT NOT NULL REFERENCES leisure_places(id) ON DELETE CASCADE,
+  category_key TEXT NOT NULL,
+  PRIMARY KEY (place_id, category_key)
+);
+
+-- Факты объекта по порядку. type — системный тип (подпись и значок задаёт код), placement: 'card' | 'popup' | 'both'.
+-- Дорога (type = 'travel') — minutes (+ minutes_max для диапазона), mode, approx («около»); остальные — text.
+CREATE TABLE IF NOT EXISTS leisure_place_facts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  place_id    TEXT NOT NULL REFERENCES leisure_places(id) ON DELETE CASCADE,
+  position    INTEGER NOT NULL CHECK (position >= 0),
+  type        TEXT NOT NULL,
+  placement   TEXT NOT NULL CHECK (placement IN ('card', 'popup', 'both')),
+  text        TEXT NOT NULL DEFAULT '',
+  minutes     INTEGER CHECK (minutes IS NULL OR minutes > 0),
+  minutes_max INTEGER CHECK (minutes_max IS NULL OR minutes_max > 0),
+  mode        TEXT CHECK (mode IS NULL OR mode IN ('walk', 'car', 'transit')),
+  approx      INTEGER NOT NULL DEFAULT 0 CHECK (approx IN (0, 1)),
+  UNIQUE (place_id, position)
+);
+
+-- Фото объекта по порядку: первое — главное (карточка, окно, главная — одни и те же связи). Подпись alt — у места показа
+-- (NULL — на сайте название объекта). Место показа внесено в реестр медиа (lib/db/mediaReferences.ts, key leisure_place):
+-- защита корзины, очистка и резервная копия.
+CREATE TABLE IF NOT EXISTS leisure_place_media (
+  place_id TEXT NOT NULL REFERENCES leisure_places(id) ON DELETE CASCADE,
+  media_id INTEGER NOT NULL REFERENCES media(id),
+  position INTEGER NOT NULL CHECK (position >= 0),
+  alt      TEXT,
+  PRIMARY KEY (place_id, media_id),
+  UNIQUE (place_id, position)
+);
+
+-- Авторство и лицензия файла — свойство файла, а не места показа (как focal): лицензированный снимок требует подписи везде,
+-- где он показан, в том числе загруженный владельцем. Внешнего ключа на media нет намеренно: проверка медиа считает каждый
+-- такой ключ местом показа (он удерживал бы файл от очистки); строку убирает триггер ниже вместе с файлом.
+CREATE TABLE IF NOT EXISTS media_credits (
+  media_id    INTEGER PRIMARY KEY,
+  author      TEXT NOT NULL,
+  license     TEXT NOT NULL,
+  license_url TEXT NOT NULL DEFAULT '',
+  source_url  TEXT NOT NULL DEFAULT '',
+  changes     TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_media_credits_cleanup
+AFTER DELETE ON media
+BEGIN
+  DELETE FROM media_credits WHERE media_id = OLD.id;
+END;
+
+-- Версия каталога, одна строка (id = 1): растёт на единицу при создании и удалении объекта и при перестановке. Строки
+-- объектов несут свою версию (правка), состав и порядок — эту. Заполняет её переход (lib/db/leisureCatalogHandoff.ts,
+-- метка 'leisure_catalog' в legacy_handoff); дальше пишет только lib/db/leisurePlaces.ts.
+CREATE TABLE IF NOT EXISTS leisure_catalog (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);

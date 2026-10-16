@@ -56,6 +56,8 @@
     "check:about": "tsx scripts/about-check.ts",
     "check:guests": "tsx scripts/guests-check.ts",
     "check:contacts-page": "tsx scripts/contacts-page-check.ts",
+    "check:leisure": "tsx scripts/leisure-check.ts",
+    "presentation:leisure": "tsx scripts/leisure-presentation.ts",
     "presentation:guests": "tsx scripts/guests-presentation.ts",
     "presentation:contacts": "tsx scripts/contacts-presentation.ts",
     "demo:guests": "tsx scripts/guests-presentation.ts",
