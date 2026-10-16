@@ -22,9 +22,11 @@ import {
   type AboutViewInput,
 } from "@/lib/aboutPage";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
+import { restaurantConfig } from "@/config/restaurant.config";
+import { buildRestaurantSummary } from "@/lib/restaurantPage";
 import { REVIEWS_SECTION_ID } from "@/lib/reviews";
 import { bindShortWords } from "@/components/landing/typography";
-import type { AboutPageExtra, AboutPageFactRef, ImageAsset } from "@/types";
+import type { AboutPageExtra, AboutPageFactRef, AboutPageOwnExtra, ImageAsset } from "@/types";
 
 /**
  * Страница /about (lib/aboutPage.ts, components/about/*, раскладка галереи, слои карты и общий просмотр
@@ -97,6 +99,8 @@ const input: AboutViewInput = {
   // Как отдаёт getAvailableSections(): все разделы конфига включены
   sections: siteConfig.sections.filter((section) => section.enabled).map(({ key, path }) => ({ key, path })),
   hasReviewsSection: true,
+  // Как отдаёт getRestaurantSummary() (lib/restaurant.ts), но без базы: слова и фото — конфиг ресторана, адрес — раздел
+  restaurant: { ...buildRestaurantSummary(restaurantConfig, ""), image: restaurantConfig.card.image ?? null, href: siteConfig.sections.find((section) => section.key === "restaurant")!.path },
   mapUrl: hotelMapUrl(contactsFull),
   tilesApiKey: "key",
   mapZoom: siteConfig.location.mapZoom,
@@ -113,7 +117,7 @@ check("расположение с картой, адресом и 3 ориен�
 check("рейтинг и темы из reviewsShowcase", demo.socialProof?.rating === siteConfig.reviewsShowcase.aggregateRating && demo.socialProof?.highlights.length === HIGHLIGHTS_MAX);
 check("кнопка отзывов ведёт на /#reviews", demo.socialProof?.reviewsHref === "/#reviews");
 check("у демо-площадки нет url — источник текстом, внешней ссылки нет", demo.socialProof?.sourceLink === null);
-info("страницы /restaurant и /things-to-do пока не реализованы: до интеграции эти две кнопки ведут на 404 (решение владельца)");
+info("страница /restaurant есть (карточка читает данные ресторана); страница /things-to-do до интеграции «Чем заняться» не реализована: её кнопка ведёт на 404 (решение владельца)");
 
 console.log("\n2. «О Панораме» и кнопка «Где мы находимся»:");
 const introPage = siteConfig.aboutPage.intro;
@@ -229,7 +233,7 @@ check("строка заголовка галереи переносится: «
 check("мозаика — один блок фиксированной пропорции на md+ (не пять огромных фото)", /md:aspect-\[2\.6\/1\]/.test(GALLERY_GRID_CLASS) && /md:grid-rows-2/.test(GALLERY_GRID_CLASS));
 
 console.log("\n7. «Больше, чем проживание»:");
-const extra = (title: string, teaser: string, rest: Partial<AboutPageExtra> = {}): AboutPageExtra => ({ title, teaser, ...rest });
+const extra = (title: string, teaser: string, rest: Partial<AboutPageOwnExtra> = {}): AboutPageExtra => ({ title, teaser, ...rest });
 const sectionPaths = input.sections;
 check("карточка без названия или teaser отбрасывается", resolveExtras([extra("", "т"), extra("н", " "), extra("Ок", "т")], sectionPaths).length === 1);
 check("пусто — секции нет", resolveExtras([], sectionPaths).length === 0);
@@ -238,8 +242,20 @@ check("ссылка берётся из системного определен�
 check("раздел недоступен (выключен студией) — карточка без кнопки", resolveExtras([extra("Ок", "т", { link: { sectionKey: "restaurant", label: "Подробнее" } })], sectionPaths.filter((s) => s.key !== "restaurant"))[0]?.link === undefined);
 check("ссылка без подписи или с пустым адресом раздела отбрасывается", resolveExtras([extra("Ок", "т", { link: { sectionKey: "restaurant", label: " " } })], sectionPaths)[0]?.link === undefined && resolveExtras([extra("Ок", "т", { link: { sectionKey: "restaurant", label: "П" } })], [{ key: "restaurant", path: " " }])[0]?.link === undefined);
 check("наличие страницы раздела в коде не проверяется (так решил владелец): ссылка есть при любом наличии файла", resolveExtras([extra("Ок", "т", { link: { sectionKey: "thingsToDo", label: "Смотреть идеи" } })], sectionPaths)[0]?.link?.href === "/things-to-do");
-check("в конфиге карточек нет редактируемых адресов — только ключ раздела и подпись", siteConfig.aboutPage.extras.items.every((item) => !item.link || (Object.keys(item.link).sort().join() === "label,sectionKey")) && !/"href"/.test(JSON.stringify(siteConfig.aboutPage.extras)));
-check("тексты карточек — как утверждены", siteConfig.aboutPage.extras.items[0]!.teaser === "Светлый зал отеля для спокойных завтраков и встреч в течение дня." && siteConfig.aboutPage.extras.items[1]!.teaser === "Места рядом с отелем, прогулки по городу, идеи для свободного времени.");
+check("в конфиге карточек нет редактируемых адресов — только ключ раздела и подпись", siteConfig.aboutPage.extras.items.every((item) => !("link" in item) || !item.link || (Object.keys(item.link).sort().join() === "label,sectionKey")) && !/"href"/.test(JSON.stringify(siteConfig.aboutPage.extras)));
+const secondExtra = siteConfig.aboutPage.extras.items[1];
+check("тексты карточек — как утверждены (ресторан — в своём источнике, `card` конфига ресторана)", restaurantConfig.card.teaser === "Светлый зал отеля для спокойных завтраков и встреч в течение дня." && restaurantConfig.card.title === "Ресторан" && restaurantConfig.card.linkLabel === "Подробнее о ресторане" && restaurantConfig.card.image?.src === "/images/rooms/shared/breakfast-area.png" && restaurantConfig.card.image?.alt === "Светлый зал отеля со столиками и мягкими креслами" && Boolean(secondExtra && "teaser" in secondExtra && secondExtra.teaser === "Места рядом с отелем, прогулки по городу, идеи для свободного времени."));
+// Единый источник карточки ресторана: в конфиге /about только ссылка на источник, копии слов и фото нет
+const siteConfigSource = stripComments(read("config/site.config.ts"));
+check("карточка ресторана — ссылка на источник (`{ source: \"restaurant\" }`), копии слов, фото и адреса в конфиге /about нет", JSON.stringify(siteConfig.aboutPage.extras.items[0]) === JSON.stringify({ source: "restaurant" }) && !siteConfigSource.includes("Светлый зал отеля для спокойных завтраков") && !siteConfigSource.includes("Подробнее о ресторане"));
+const restaurantCard = input.restaurant!;
+const resolvedCards = resolveExtras(siteConfig.aboutPage.extras.items, sectionPaths, restaurantCard);
+check("карточка ресторана: слова, фото, подпись кнопки — из источника ресторана; адрес — из системного определения раздела", resolvedCards[0]?.title === restaurantConfig.card.title && resolvedCards[0]?.teaser === restaurantConfig.card.teaser && resolvedCards[0]?.image?.src === restaurantConfig.card.image?.src && resolvedCards[0]?.link?.label === restaurantConfig.card.linkLabel && resolvedCards[0]?.link?.href === sectionPaths.find((s) => s.key === "restaurant")!.path);
+check("раздел «Ресторан» выключен (источник отдаёт null) — карточка исчезает целиком, не остаётся без кнопки; карточка «Чем заняться» и порядок не меняются", (() => {
+  const without = resolveExtras(siteConfig.aboutPage.extras.items, sectionPaths.filter((s) => s.key !== "restaurant"), null);
+  return without.length === resolvedCards.length - 1 && without[0]?.title === "Чем заняться" && JSON.stringify(without[0]) === JSON.stringify(resolvedCards[1]);
+})());
+check("часов и телефона в карточке ресторана нет (только слова, фото и ссылка)", Object.keys(resolvedCards[0]!).sort().join() === "image,link,teaser,title" && !/\d{1,2}[:.]\d{2}|\+7|tel:/.test(JSON.stringify(resolvedCards[0])));
 const extrasSource = stripComments(read("components/about/AboutExtras.tsx"));
 check("вложенных ссылок нет: единственная ссылка карточки — её кнопка, карточка целиком не ссылка", (extrasSource.match(/<Button\b/g) ?? []).length === 1 && !/<Link\b|<a\b/.test(extrasSource) && !/<article[^>]*href/.test(extrasSource));
 check("карточка: тонкая граница, небольшое скругление, светлая подложка; с xl фото 45% слева без отступов, справа контент", /rounded-xl border border-foreground\/10 bg-card\/60/.test(extrasSource) && /xl:flex-row/.test(extrasSource) && /xl:w-\[45%\]/.test(extrasSource) && /xl:aspect-auto/.test(extrasSource) && !/<div className="relative[^"]*\bp-\d/.test(extrasSource));
@@ -340,7 +356,7 @@ const shown: ImageAsset[] = [
   siteConfig.aboutPage.hero.image,
   siteConfig.aboutPage.intro.image,
   siteConfig.aboutPage.rooms.image,
-  ...siteConfig.aboutPage.extras.items.flatMap((i) => (i.image ? [i.image] : [])),
+  ...siteConfig.aboutPage.extras.items.flatMap((i) => ("source" in i ? (restaurantConfig.card.image ? [restaurantConfig.card.image] : []) : i.image ? [i.image] : [])),
   ...siteConfig.aboutPage.gallery.images.slice(0, GALLERY_PREVIEW),
 ];
 const everyImage: ImageAsset[] = [...shown, ...siteConfig.aboutPage.gallery.images];

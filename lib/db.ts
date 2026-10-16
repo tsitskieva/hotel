@@ -8,6 +8,7 @@ import { handoffHomeCare } from "@/lib/db/homeCareHandoff";
 import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
 import { handoffSocialLinks } from "@/lib/db/hotelSocialLinksHandoff";
 import { handoffLegalDetails } from "@/lib/db/legalDetailsHandoff";
+import { handoffRestaurantHours } from "@/lib/db/restaurantHoursHandoff";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
 import { handoffRoomCategories } from "@/lib/db/roomCategoriesHandoff";
@@ -101,6 +102,9 @@ function prepareDatabase(database: Database.Database) {
   // Реквизиты организации: один раз — из конфига в legal_details, дальше конфиг не читается, а
   // очистка владельцем метку не снимает (lib/db/legalDetailsHandoff.ts). Ни от чего не зависит
   handoffLegalDetails(database);
+  // Часы ресторана и завтрака: один раз — прежние структурные расписания в текст (restaurant_hours), дальше они не читаются, а
+  // правки и очистка владельцем не перезаписываются (lib/db/restaurantHoursHandoff.ts). Ни от чего не зависит; пустая база строку не получает
+  handoffRestaurantHours(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый

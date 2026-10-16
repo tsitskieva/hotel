@@ -14,7 +14,7 @@ import type { SiteSectionKey } from "@/types";
 export const SECTION_HAS_PAGE: Record<SiteSectionKey, boolean> = {
   rooms: true,
   services: true,
-  restaurant: false,
+  restaurant: true,
   thingsToDo: false,
   about: true,
   reviews: false,

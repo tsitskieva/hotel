@@ -15,7 +15,8 @@ import {
   checkDepartmentContactPatch,
   parseDepartmentHours,
 } from "@/lib/departmentContactFields";
-import { DEPARTMENT_CONTACT_REFERENCES, type DepartmentContactReference } from "@/lib/db/departmentContactReferences";
+import { DEPARTMENT_CONTACT_REFERENCES, departmentContactUsedBy, type DepartmentContactReference } from "@/lib/db/departmentContactReferences";
+import { restaurantConfig, restaurantDepartmentIds } from "@/config/restaurant.config";
 import {
   createDepartmentContact,
   deleteDepartmentContact,
@@ -407,7 +408,13 @@ function checkWrites(): void {
 
 function checkReferences(db: Database.Database, getVersion: () => string, setVersion: (v: string) => void): void {
   console.log("\n5б. Защита удаления используемого контакта:");
-  check("реестр ссылок сейчас пуст: ресторан и другие разделы ещё не подключены", DEPARTMENT_CONTACT_REFERENCES.length === 0);
+  // Реестр общий и расширяемый: потребителей может быть сколько угодно, число здесь не закрепляется. Проверяется, что запись
+  // ресторана есть и корректна, а защита работает на настоящей операции удаления (шаг 3б)
+  const restaurantRef = DEPARTMENT_CONTACT_REFERENCES.find((ref) => /Ресторан/.test(ref.label));
+  check(
+    "в реестре есть запись ресторана: `ids` (привязка — студийная настройка в конфиге), у неё название потребителя, значение — из конфига",
+    restaurantRef?.kind === "ids" && same(restaurantRef.ids(), restaurantDepartmentIds()) && restaurantRef.label.length > 0 && new Set(DEPARTMENT_CONTACT_REFERENCES.map((ref) => ref.label)).size === DEPARTMENT_CONTACT_REFERENCES.length
+  );
   const target = readDepartmentContacts(db).contacts[0]!.id;
 
   // 1. колонка чужой таблицы
@@ -437,6 +444,24 @@ function checkReferences(db: Database.Database, getVersion: () => string, setVer
   const otherOk = deleteDepartmentContact(db, otherId, getVersion(), [fromConfig]);
   check("ссылка на другой контакт не мешает удалению этого", otherOk.ok);
   if (otherOk.ok) setVersion(otherOk.version);
+
+  // 3б. Настоящий реестр по умолчанию и настоящая операция удаления: ресторан привязан в конфиге студии к этому контакту
+  const bound3b = readDepartmentContacts(db).contacts[0]!.id;
+  const savedBinding = restaurantConfig.contact.departmentId;
+  try {
+    restaurantConfig.contact.departmentId = bound3b;
+    const before3b = JSON.stringify(readDepartmentContacts(db));
+    const realBlocked = deleteDepartmentContact(db, bound3b, getVersion());
+    check(
+      "реестр по умолчанию: контакт, назначенный ресторану в конфиге, не удаляется — `in_use` с названием «Ресторан»; список и версия не изменились",
+      !realBlocked.ok && realBlocked.error === "in_use" && realBlocked.usedBy.some((label) => /Ресторан/.test(label)) && JSON.stringify(readDepartmentContacts(db)) === before3b
+    );
+    check("другие контакты при этом удаляются свободно (используется только назначенный)", departmentContactUsedBy(db, readDepartmentContacts(db).contacts.find((c) => c.id !== bound3b)!.id).length === 0);
+    restaurantConfig.contact.departmentId = null;
+    check("привязку сняли — тот же контакт больше никем не используется, удаление не заблокировано", departmentContactUsedBy(db, bound3b).length === 0);
+  } finally {
+    restaurantConfig.contact.departmentId = savedBinding;
+  }
 
   // 4. проверка — в той же транзакции, что удаление
   let inTransaction = false;

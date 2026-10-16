@@ -1,6 +1,7 @@
 import type {
   AboutFact,
   AboutPageExtra,
+  AboutPageOwnExtra,
   AboutPageFactRef,
   AboutPageSection,
   AggregateRating,
@@ -90,6 +91,19 @@ export interface AboutExtraView {
   link?: { label: string; href: string };
 }
 
+/**
+ * Карточка ресторана для `/about`: то, что отдаёт `getRestaurantSummary()` (lib/restaurant.ts). Слова, фото и подпись кнопки
+ * живут у ресторана (config/restaurant.config.ts), здесь копий нет; раздел выключен студией — null, карточки нет вовсе.
+ */
+export interface AboutRestaurantCard {
+  title: string;
+  teaser: string;
+  image: ImageAsset | null;
+  linkLabel: string;
+  /** Адрес раздела из `siteConfig.sections` */
+  href: string;
+}
+
 /** Раздел в том виде, как его отдаёт `getAvailableSections()`: ключ и адрес */
 export interface AboutSectionPath {
   key: SiteSectionKey;
@@ -126,6 +140,8 @@ export interface AboutViewInput {
   mapUrl: string | null;
   /** `isSectionPageAvailable("contacts")`: страница контактов существует и раздел доступен; нет — ссылки нет */
   contactsPageAvailable?: boolean;
+  /** `getRestaurantSummary()`: карточка ресторана из источника ресторана; раздел выключен — null (карточки нет) */
+  restaurant?: AboutRestaurantCard | null;
   tilesApiKey: string;
   /** `siteConfig.location.mapZoom` */
   mapZoom: number;
@@ -231,18 +247,29 @@ export function resolveGallery(images: ImageAsset[]): AboutGalleryView | null {
  * раздела: адрес из системного определения (`sections`), и только пока раздел доступен; нет раздела или подписи — карточка
  * без кнопки.
  */
-export function resolveExtras(items: AboutPageExtra[], sections: AboutSectionPath[]): AboutExtraView[] {
-  return items
-    .filter((item) => filled(item.title) && filled(item.teaser))
-    .map((item) => {
-      const resolved: AboutExtraView = { title: item.title, teaser: item.teaser };
-      if (hasImage(item.image)) resolved.image = item.image;
-      const section = item.link ? sections.find((entry) => entry.key === item.link!.sectionKey) : undefined;
-      if (item.link && section && filled(section.path) && filled(item.link.label)) {
-        resolved.link = { label: item.link.label, href: section.path };
-      }
-      return resolved;
-    });
+export function resolveExtras(items: AboutPageExtra[], sections: AboutSectionPath[], restaurant: AboutRestaurantCard | null = null): AboutExtraView[] {
+  return items.flatMap((item): AboutExtraView[] => {
+    // Карточка ресторана: слова, фото и адрес — у ресторана. Раздел выключен или слов нет — карточки нет совсем
+    if ("source" in item) {
+      if (!restaurant || !filled(restaurant.title) || !filled(restaurant.teaser)) return [];
+      const card: AboutExtraView = { title: restaurant.title, teaser: restaurant.teaser };
+      if (restaurant.image && hasImage(restaurant.image)) card.image = restaurant.image;
+      if (filled(restaurant.href) && filled(restaurant.linkLabel)) card.link = { label: restaurant.linkLabel, href: restaurant.href };
+      return [card];
+    }
+    return resolveOwnExtra(item, sections);
+  });
+}
+
+function resolveOwnExtra(item: AboutPageOwnExtra, sections: AboutSectionPath[]): AboutExtraView[] {
+  if (!filled(item.title) || !filled(item.teaser)) return [];
+  const resolved: AboutExtraView = { title: item.title, teaser: item.teaser };
+  if (hasImage(item.image)) resolved.image = item.image;
+  const section = item.link ? sections.find((entry) => entry.key === item.link!.sectionKey) : undefined;
+  if (item.link && section && filled(section.path) && filled(item.link.label)) {
+    resolved.link = { label: item.link.label, href: section.path };
+  }
+  return [resolved];
 }
 
 export function resolveLocation(input: AboutViewInput): AboutLocationView | null {
@@ -283,7 +310,7 @@ export function buildAboutView(input: AboutViewInput): AboutView {
     facts: resolveFacts(page.facts, input.aboutFacts, input.distances),
     rooms: resolveRooms(page.rooms),
     gallery: resolveGallery(page.gallery.images),
-    extras: resolveExtras(page.extras.items, input.sections),
+    extras: resolveExtras(page.extras.items, input.sections, input.restaurant ?? null),
     location,
     socialProof: resolveSocialProof(input.reviews, input.hasReviewsSection),
   };

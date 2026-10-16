@@ -32,6 +32,9 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
   // Компонент рендерится только на клиенте (условно, по клику), document уже доступен на первом рендере.
   const [portalTarget] = useState<HTMLElement>(() => document.body);
 
+  /* Один кадр: листать нечего — без стрелок, счётчика «01 / 01», ленты миниатюр и свайпа. Кадров больше — всё как прежде. */
+  const single = photos.length <= 1;
+
   const goNext = useCallback(() => setIndex((i) => (i + 1) % photos.length), [photos.length]);
   const goPrev = useCallback(() => setIndex((i) => (i - 1 + photos.length) % photos.length), [photos.length]);
 
@@ -121,7 +124,7 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
     touchStartX.current = e.touches[0].clientX;
   }
   function onTouchEnd(e: React.TouchEvent) {
-    if (touchStartX.current === null) return;
+    if (touchStartX.current === null || single) return;
     const delta = e.changedTouches[0].clientX - touchStartX.current;
     touchStartX.current = null;
     if (Math.abs(delta) < 40) return;
@@ -153,9 +156,13 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
       onTouchEnd={onTouchEnd}
     >
       <div className="flex items-center justify-between px-5 py-4 md:px-8 text-white/80">
-        <span className="text-sm tabular-nums">
-          {String(index + 1).padStart(2, "0")} / {String(photos.length).padStart(2, "0")}
-        </span>
+        {single ? (
+          <span aria-hidden />
+        ) : (
+          <span className="text-sm tabular-nums">
+            {String(index + 1).padStart(2, "0")} / {String(photos.length).padStart(2, "0")}
+          </span>
+        )}
         <button
           ref={closeButtonRef}
           type="button"
@@ -168,15 +175,17 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
       </div>
 
       <div className="relative flex-1 flex items-center justify-center px-4 pb-4 md:px-16 min-h-0">
-        <button
-          type="button"
-          onClick={goPrev}
-          aria-label="Предыдущее фото"
-          className="hidden md:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center
-            justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition"
-        >
-          ←
-        </button>
+        {!single && (
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Предыдущее фото"
+            className="hidden md:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center
+              justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition"
+          >
+            ←
+          </button>
+        )}
 
         <motion.div
           key={index}
@@ -198,43 +207,49 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
           />
         </motion.div>
 
-        <button
-          type="button"
-          onClick={goNext}
-          aria-label="Следующее фото"
-          className="hidden md:flex absolute right-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center
-            justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition"
-        >
-          →
-        </button>
+        {!single && (
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Следующее фото"
+            className="hidden md:flex absolute right-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center
+              justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition"
+          >
+            →
+          </button>
+        )}
       </div>
 
-      {/* Внешний блок прокручивается, внутренний центрируется margin:auto: влезает — по центру, не влезает —
-          с начала ленты (justify-center обрезал бы левые миниатюры без возможности до них добраться). */}
-      <div ref={stripRef} className="relative overflow-x-auto px-4 pt-1 pb-5 md:pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="mx-auto flex w-max items-center gap-2">
-          {photos.map((photo, i) => (
-            <button
-              key={`${photo.src}-${i}`}
-              type="button"
-              onClick={() => setIndex(i)}
-              aria-label={`Перейти к фото ${i + 1}: ${photo.alt}`}
-              aria-current={i === index}
-              className={`relative w-12 h-12 md:w-14 md:h-14 rounded-lg overflow-hidden shrink-0 transition
-                ${i === index ? "ring-2 ring-white" : "opacity-50 hover:opacity-80"}`}
-            >
-              <Image
-                src={photo.src}
-                alt=""
-                fill
-                sizes="56px"
-                unoptimized={photo.src.endsWith(".svg")}
-                className="object-cover"
-              />
-            </button>
-          ))}
-        </div>
-      </div>
+      {!single && (
+        <>
+          {/* Внешний блок прокручивается, внутренний центрируется margin:auto: влезает — по центру, не влезает —
+              с начала ленты (justify-center обрезал бы левые миниатюры без возможности до них добраться). */}
+          <div ref={stripRef} className="relative overflow-x-auto px-4 pt-1 pb-5 md:pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="mx-auto flex w-max items-center gap-2">
+              {photos.map((photo, i) => (
+                <button
+                  key={`${photo.src}-${i}`}
+                  type="button"
+                  onClick={() => setIndex(i)}
+                  aria-label={`Перейти к фото ${i + 1}: ${photo.alt}`}
+                  aria-current={i === index}
+                  className={`relative w-12 h-12 md:w-14 md:h-14 rounded-lg overflow-hidden shrink-0 transition
+                    ${i === index ? "ring-2 ring-white" : "opacity-50 hover:opacity-80"}`}
+                >
+                  <Image
+                    src={photo.src}
+                    alt=""
+                    fill
+                    sizes="56px"
+                    unoptimized={photo.src.endsWith(".svg")}
+                    className="object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </motion.div>,
     portalTarget
   );

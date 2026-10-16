@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
-type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form" | "home";
+type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form" | "home" | "restaurant";
 
 interface SubItem {
   label: string;
@@ -28,6 +28,8 @@ const SERVICES_BASE = "/admin/services";
 
 /** Адрес экрана «На главной» — сам и вложенные; услуга с id «home…» (/admin/services/homework) — это «Все услуги» */
 const inHomeScreen = (pathname: string) => pathname === `${SERVICES_BASE}/home` || pathname.startsWith(`${SERVICES_BASE}/home/`);
+
+const restaurantEnabled = siteConfig.sections.some((section) => section.key === "restaurant" && section.enabled);
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Дашборд", href: "/admin", icon: "dashboard" },
@@ -57,6 +59,8 @@ const NAV_ITEMS: NavItem[] = [
       { label: "Форма заявки", href: `${SERVICES_BASE}/booking-form`, icon: "form", match: (pathname) => pathname.startsWith(`${SERVICES_BASE}/booking-form`) },
     ],
   },
+  // PDF-меню и часы работы ресторана и завтрака; тексты и фото страницы ведёт студия. Пункта нет, если студия выключила раздел
+  ...(restaurantEnabled ? [{ label: "Ресторан", href: "/admin/restaurant", icon: "restaurant" as const }] : []),
   { label: "Гости", href: "/admin/guests", icon: "guests" },
   // Телефон, почта, мессенджеры и адрес отеля — для всего сайта
   { label: "Контакты и расположение", href: "/admin/contacts", icon: "contacts" },
@@ -76,6 +80,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   page: ["M4 4.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z", "M4 8h12", "M7 11h6", "M7 13.5h4"],
   form: ["M6 3.5h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z", "M7.5 8.2l1.3 1.3 2.4-2.6", "M7.5 13h5"],
   home: ["M3.5 9.5L10 4l6.5 5.5", "M5 8.5V16h10V8.5", "M8.5 16v-4h3v4"],
+  restaurant: ["M5 3.5v5a2 2 0 0 0 2 2v6", "M9 3.5v5a2 2 0 0 1-2 2", "M7 3.5v5", "M14.5 16.5v-13c-1.7 1.2-2.5 3.2-2.5 6v2.5h2.5"],
 };
 
 /** Небольшие линейные иконки в том же стиле (stroke), что и «Открыть сайт» ниже; текст остаётся основным */

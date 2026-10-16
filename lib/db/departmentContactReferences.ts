@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { restaurantDepartmentIds } from "@/config/restaurant.config";
 
 /**
  * Кто ссылается на контакт подразделения (hotel_department_contacts) — защита удаления. Удалить контакт,
@@ -21,8 +22,14 @@ export type DepartmentContactReference =
   | { kind: "column"; table: string; column: string; label: string }
   | { kind: "ids"; label: string; ids: () => readonly number[] };
 
-/** Сейчас ссылок нет: разделы, которые используют контакты подразделений, ещё не выложены */
-export const DEPARTMENT_CONTACT_REFERENCES: readonly DepartmentContactReference[] = [];
+/**
+ * Потребители контактов подразделений — общий расширяемый реестр, раздел добавляет себя одной записью.
+ * - «Ресторан»: студийная привязка живёт в конфиге страницы (`config/restaurant.config.ts`, `contact.departmentId`), поэтому
+ *   `kind: "ids"`; привязка не назначена — пустой список, ничто не мешает удалению.
+ */
+export const DEPARTMENT_CONTACT_REFERENCES: readonly DepartmentContactReference[] = [
+  { kind: "ids", label: "Страница «Ресторан» (настройка студии)", ids: () => restaurantDepartmentIds() },
+];
 
 /** Только имена вида `restaurant_settings` / `contact_id`: они подставляются в запрос, а не передаются параметром */
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;

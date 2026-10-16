@@ -195,13 +195,20 @@ export interface AboutSection {
  * доступен (`getAvailableSections()`: включён студией и выполнено условие по данным). Есть ли страница
  * раздела в коде, не проверяется — до её появления переход даёт 404. Нет `link` — карточка без кнопки.
  */
-export interface AboutPageExtra {
+export interface AboutPageOwnExtra {
   title: string;
   teaser: string;
   /** Нет — карточка без фото */
   image?: ImageAsset;
   link?: { sectionKey: SiteSectionKey; label: string };
 }
+
+/**
+ * Карточка «Больше, чем проживание»: своя (слова задаёт конфиг страницы) или карточка раздела «Ресторан». Карточка ресторана
+ * не хранит ни слов, ни фото, ни адреса — она читает их у ресторана (`getRestaurantSummary`, lib/restaurant.ts): единый
+ * источник для страницы ресторана и этой карточки. Раздел «Ресторан» выключен студией — карточка исчезает целиком.
+ */
+export type AboutPageExtra = AboutPageOwnExtra | { source: "restaurant" };
 
 /**
  * Какие факты показывать в полосе фактов /about (до четырёх). Где факт уже живёт в общем источнике, здесь только

@@ -707,3 +707,78 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_purpose ON documents(purpose) WHERE purpose IS NOT NULL;
+
+-- Ресторан (страница /restaurant): три таблицы владельца; тексты, фото и структуру страницы ведёт студия
+-- (config/restaurant.config.ts). Только добавление: старый код новых таблиц не читает, откат безопасен; переходов из
+-- конфига нет — пустое значение значит «не указано», а не «закрыто».
+--
+-- ПРЕЖНЕЕ ХРАНЕНИЕ (структурные расписания). Больше НЕ читается как источник сайта и админки: единственный источник — текстовые часы
+-- в restaurant_hours (ниже); данные из этих таблиц один раз переносятся туда при открытии базы (lib/db/restaurantHoursHandoff.ts). Таблицы
+-- остаются как есть и ничем не удаляются: откат на прежний код продолжает их читать.
+-- Расписания ресторана и завтрака (lib/db/restaurantSchedule.ts). Одна неделя на расписание: строка на день (1 — понедельник).
+-- НЕТ СТРОКИ = «не указано» (на сайте день не выводится). state: 'hours' — работает с opens до closes (HH:MM; closes <= opens
+-- значит «закрытие на следующие сутки», интервал принадлежит дню открытия; opens = closes запрещено), 'closed' — выходной,
+-- 'all_day' — круглосуточно. Контракт строки: у hours оба времени заданы и корректны, у closed/all_day оба времени NULL —
+-- «только opens» или «только closes» не пройдёт ни у одного состояния. restaurant_schedule_state — одна строка версии на ОБА
+-- расписания (один черновик, одно явное сохранение): монотонный счётчик, а не отпечаток состава (A → B → A — другая версия).
+CREATE TABLE IF NOT EXISTS restaurant_schedule_state (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS restaurant_schedule_days (
+  schedule TEXT    NOT NULL CHECK (schedule IN ('restaurant', 'breakfast')),
+  day      INTEGER NOT NULL CHECK (day BETWEEN 1 AND 7),
+  state    TEXT    NOT NULL CHECK (state IN ('hours', 'closed', 'all_day')),
+  opens    TEXT,
+  closes   TEXT,
+  PRIMARY KEY (schedule, day),
+  CHECK (
+    (
+      state = 'hours'
+      AND opens IS NOT NULL AND closes IS NOT NULL
+      AND opens <> closes
+      AND opens GLOB '[0-2][0-9]:[0-5][0-9]' AND CAST(substr(opens, 1, 2) AS INTEGER) <= 23
+      AND closes GLOB '[0-2][0-9]:[0-5][0-9]' AND CAST(substr(closes, 1, 2) AS INTEGER) <= 23
+    )
+    OR (state IN ('closed', 'all_day') AND opens IS NULL AND closes IS NULL)
+  )
+);
+
+-- PDF-меню ресторана: три фиксированные позиции (main — основное меню, breakfast — завтраки, bar — барная карта). Файл лежит
+-- в строке (BLOB), как у documents, но ЭТО ДРУГАЯ ТАБЛИЦА: меню не попадает в «Документы» страницы «Гостям», в админку
+-- реквизитов и в лимит юридических документов (lib/db/restaurantMenu.ts; общая только инфраструктура файла). Позиция без
+-- файла — content IS NULL; публикации отдельным флагом нет: позиция с файлом показывается, без файла — нет.
+-- revision — монотонный счётчик позиции: растёт при загрузке, замене и удалении и НЕ откатывается после удаления (иначе
+-- вкладка, открытая до «удалил и загрузил другой файл», сошла бы за актуальную). Размер bytes равен фактической длине BLOB.
+CREATE TABLE IF NOT EXISTS restaurant_menu_slots (
+  slot       TEXT PRIMARY KEY CHECK (slot IN ('main', 'breakfast', 'bar')),
+  revision   INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+  content    BLOB,
+  bytes      INTEGER,
+  sha256     TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  CHECK (
+    (content IS NULL AND bytes IS NULL AND sha256 IS NULL)
+    OR (
+      content IS NOT NULL AND bytes IS NOT NULL AND sha256 IS NOT NULL
+      AND bytes > 0 AND bytes = length(content)
+      AND length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'
+    )
+  )
+);
+
+-- Часы работы ресторана и завтрака (lib/db/restaurantHours.ts): ДВЕ СТРОКИ ТЕКСТА, которые владелец вводит так, как их должны видеть
+-- гости («Ежедневно 07:30–23:00»). Текст не разбирается и не интерпретируется, на сайте показывается как есть; пустая строка —
+-- «не указано». Лимит 80 символов держит код (клиент и сервер), а не схема: значения, перенесённые из прежних структурных расписаний, могут
+-- быть длиннее — они сохраняются полностью, не обрезаются, и лимит применяется, только когда владелец их меняет. Строка одна (id = 1)
+-- и создаётся первым сохранением или одноразовым переносом; пустая база её не получает. revision — монотонный счётчик ОБОИХ полей (один
+-- черновик, одно явное сохранение): растёт при каждой изменившей записи, в том числе при очистке, и не откатывается — устаревшая вкладка
+-- получает `stale`, а очищенное поле перенос заново не восстанавливает. Однострочность держит ограничение: переводов строки нет.
+CREATE TABLE IF NOT EXISTS restaurant_hours (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  restaurant TEXT NOT NULL DEFAULT '',
+  breakfast  TEXT NOT NULL DEFAULT '',
+  revision   INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+  CHECK (instr(restaurant, char(10)) = 0 AND instr(restaurant, char(13)) = 0 AND instr(breakfast, char(10)) = 0 AND instr(breakfast, char(13)) = 0)
+);
