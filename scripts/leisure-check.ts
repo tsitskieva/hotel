@@ -777,7 +777,12 @@ async function main(): Promise<void> {
     const thirdParty = [...referenced].filter((s) => s.startsWith(fields.THIRD_PARTY_PHOTOS));
     const ownPhotos = [leisureConfig.guide.image];
     check("фото блока гида — свой файл сайта (не из папки сторонних), лежит на диске, есть подпись", ownPhotos.every((p) => !p.src.startsWith(fields.THIRD_PARTY_PHOTOS) && fs.existsSync(path.join("public", p.src)) && p.alt.trim() !== "") && ownPhotos.map((p) => p.src).join() === "/images/things-to-do/guide.jpg");
-    check("исходные файлы заказчика сохранены (incoming/guide.png, incoming/rooms-cta.png)", fs.existsSync(path.join(dir, "incoming", "guide.png")) && fs.existsSync(path.join(dir, "incoming", "rooms-cta.png")));
+    // Необязательно: исходники заказчика (incoming/) лежат только на диске владельца и в репозиторий не входят
+    const incoming = path.join(dir, "incoming");
+    if (fs.existsSync(incoming)) {
+      const sources = ["guide.png", "matlas-plateau.png", "sarykum-dune.png", "tarki-tau-view.png"];
+      check("локальные исходники заказчика на месте (incoming/, необязательная проверка)", sources.every((n) => fs.existsSync(path.join(incoming, n))), sources.filter((n) => !fs.existsSync(path.join(incoming, n))).join());
+    } else console.log("  – incoming/ нет: проверка локальных исходников пропущена (не обязательна)");
     check("каждый файл из набора и конфига лежит на диске; каждый файл на диске использован", thirdParty.every((s) => fs.existsSync(path.join("public", s))) && onDisk.every((n) => referenced.has(`/images/leisure/${n}`)), onDisk.filter((n) => !referenced.has(`/images/leisure/${n}`)).join());
     check("у каждого стороннего фото в наборе есть автор и лицензия", thirdParty.every((s) => creditedSrc.get(s) === true), thirdParty.filter((s) => creditedSrc.get(s) !== true).join());
     const creditsDoc = fs.existsSync(path.join(dir, "CREDITS.md")) ? src(path.join(dir, "CREDITS.md")) : "";
