@@ -17,7 +17,7 @@ import {
   renewBackupLease,
   trashUnusedUploads,
 } from "@/lib/db/mediaLifecycle";
-import { expectedMediaLinkGuards, MEDIA_REFERENCES, MEDIA_TRASHED_ERROR } from "@/lib/db/mediaReferences";
+import { expectedMediaLinkGuards, MEDIA_REFERENCES, MEDIA_TRASHED_ERROR, mediaReferenceKeys } from "@/lib/db/mediaReferences";
 import { migratedAmenityServiceIds } from "@/lib/db/servicePublicHandoff";
 
 /**
@@ -196,6 +196,24 @@ function checkRegistry(label: string, dbPath: string): void {
     },
     true
   );
+}
+
+// 1б. база старше некоторых мест показа (нет их таблиц): чтение копии пропускает отсутствующую таблицу, изменяющие пути — нет
+function checkMissingReferenceTables(): void {
+  const old = new Database(":memory:");
+  try {
+    old.exec("CREATE TABLE media (id INTEGER PRIMARY KEY)");
+    let strictFails = false;
+    try {
+      mediaReferenceKeys(old, 1);
+    } catch {
+      strictFails = true;
+    }
+    check("база без таблиц мест показа: обычное чтение реестра падает (изменяющие пути не решают по неполному реестру)", strictFails);
+    check("…а чтение копии (skipMissingTables) считает, что ссылаться оттуда некому", mediaReferenceKeys(old, 1, { skipMissingTables: true }).length === 0);
+  } finally {
+    old.close();
+  }
 }
 
 // 1а. устаревший триггер: другой код (или `next dev` во время правки) оставил в базе другое тело
@@ -563,6 +581,7 @@ async function main(): Promise<void> {
     console.log("\n1. Реестр мест показа:");
     checkRegistry("обновлённая", updated);
     checkRegistry("новая", fresh);
+    checkMissingReferenceTables();
 
     console.log("\n1а. Устаревший защитный триггер чинится обычной инициализацией:");
     checkStaleGuardHealed(updated, workDir);

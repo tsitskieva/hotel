@@ -194,7 +194,7 @@ export async function createBackup(options: BackupOptions): Promise<BackupResult
       for (const row of rows) {
         const file = fileNameOfRow(row.path);
         if (!file) throw new BackupError("unsafe_path", `Нестандартный путь загрузки в базе (строка ${row.id}): ${row.path}. Исправьте вручную.`);
-        const state: BackupFileState = row.trashed_at !== null ? "trashed" : mediaReferenceKeys(snap, row.id).length > 0 ? "in_use" : "unattached";
+        const state: BackupFileState = row.trashed_at !== null ? "trashed" : mediaReferenceKeys(snap, row.id, { skipMissingTables: true }).length > 0 ? "in_use" : "unattached";
         files.set(file, { state, bytes: row.bytes });
       }
     } finally {

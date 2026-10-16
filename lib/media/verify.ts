@@ -44,7 +44,7 @@ export function verifyMediaState(db: Database.Database, mediaDir: string, option
     }
     known.add(name);
     const trashed = row.trashed_at !== null;
-    const used = mediaReferenceKeys(db, row.id).length > 0;
+    const used = mediaReferenceKeys(db, row.id, { skipMissingTables: true }).length > 0;
     if (trashed) report.trashed++;
     else if (used) report.inUse++;
     else report.unattached++;

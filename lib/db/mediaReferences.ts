@@ -32,11 +32,23 @@ export type MediaReferenceKey = (typeof MEDIA_REFERENCES)[number]["key"];
 /** Текст ошибки SQLite, когда кто-то привязывает изображение из корзины (триггер ниже) */
 export const MEDIA_TRASHED_ERROR = "media_trashed";
 
-/** Какие места ссылаются на изображение — в порядке реестра */
-export function mediaReferenceKeys(database: Database.Database, mediaId: number): MediaReferenceKey[] {
-  return MEDIA_REFERENCES.filter(
-    ({ table, column }) => database.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" = ? LIMIT 1`).get(mediaId) !== undefined
-  ).map(({ key }) => key);
+/**
+ * Какие места ссылаются на изображение — в порядке реестра.
+ *
+ * `skipMissingTables` — только для чтения копий и баз, созданных кодом старше некоторых мест показа (проверка копии,
+ * восстановление, классификация файлов в копии): таблицы места ещё нет — ссылаться оттуда некому. Изменяющие пути
+ * (очистка, корзина, переходы) его не передают: на непереведённой базе они по-прежнему падают, а не решают по неполному реестру.
+ */
+export function mediaReferenceKeys(
+  database: Database.Database,
+  mediaId: number,
+  options: { skipMissingTables?: boolean } = {}
+): MediaReferenceKey[] {
+  const exists = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+  return MEDIA_REFERENCES.filter(({ table, column }) => {
+    if (options.skipMissingTables && exists.get(table) === undefined) return false;
+    return database.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" = ? LIMIT 1`).get(mediaId) !== undefined;
+  }).map(({ key }) => key);
 }
 
 /** SQL-условие «на строку media с этим выражением id никто не ссылается» — для запросов очистки */
