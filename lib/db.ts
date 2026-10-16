@@ -6,6 +6,7 @@ import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 import { handoffHomeCare } from "@/lib/db/homeCareHandoff";
 import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
+import { handoffSocialLinks } from "@/lib/db/hotelSocialLinksHandoff";
 import { handoffLegalDetails } from "@/lib/db/legalDetailsHandoff";
 import { handoffRoomAmenities } from "@/lib/db/roomAmenitiesHandoff";
 import { handoffRoomCardSpecs } from "@/lib/db/roomCardSpecsHandoff";
@@ -93,6 +94,10 @@ function prepareDatabase(database: Database.Database) {
   // Контакты и расположение отеля: один раз — из конфига в hotel_contacts, дальше конфиг не
   // читается (lib/db/hotelContactsHandoff.ts). Ни от чего не зависит
   handoffHotelContacts(database);
+  // Соцсети отеля: один раз — прежняя страница ВКонтакте (hotel_contacts.vk_url) в список hotel_social_links, дальше
+  // прежнее поле не читается, а удалённая владельцем соцсеть не возвращается (lib/db/hotelSocialLinksHandoff.ts).
+  // После контактов: читает их строку
+  handoffSocialLinks(database);
   // Реквизиты организации: один раз — из конфига в legal_details, дальше конфиг не читается, а
   // очистка владельцем метку не снимает (lib/db/legalDetailsHandoff.ts). Ни от чего не зависит
   handoffLegalDetails(database);

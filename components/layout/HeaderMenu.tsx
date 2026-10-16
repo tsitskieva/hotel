@@ -9,7 +9,7 @@ import { ChevronIcon } from "@/components/layout/HeaderHotelMenu";
 import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { MENU_CLOSE_MS, MENU_EASE, MENU_OPEN_MS, MENU_SHIFT_IN, MENU_SHIFT_OUT } from "@/components/layout/menuMotion";
 import { socialIcons } from "@/components/landing/SocialIcons";
-import { hotelSocialLinks, telHref } from "@/lib/hotelContactLinks";
+import { hotelMessengerLinks, telHref } from "@/lib/hotelContactLinks";
 import type { HeaderNavEntry } from "@/lib/siteNavigation";
 
 export const MENU_ID = "site-menu";
@@ -46,7 +46,7 @@ function MenuContacts() {
   const { business, header } = siteConfig;
   const contacts = useHotelContacts();
   const phone = contacts.phone.trim();
-  const messengers = hotelSocialLinks(contacts).filter((link) => link.key !== "vk");
+  const messengers = hotelMessengerLinks(contacts);
   if (!phone && messengers.length === 0) return null;
 
   return (

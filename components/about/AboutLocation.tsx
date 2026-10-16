@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { LocationMap } from "@/components/landing/LocationMap";
 import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
@@ -19,15 +20,15 @@ interface Props {
  * тайлов блока «Расположение» главной): ни копии адреса, ни второй интеграции карты.
  *
  * Нет точки или ключа тайлов — колонки карты нет вовсе, текст занимает ширину. Нет ссылки на
- * карту — нет и кнопки. Телефон, почта и описание проезда сюда не попадают: это страница
- * контактов, которой пока нет, поэтому и кнопки «Контакты и как добраться» тоже нет.
+ * карту — нет и кнопки. Телефон, почта и описание проезда сюда не попадают: это страница «Контакты»,
+ * на неё ведёт спокойная текстовая ссылка под кнопкой маршрута (только пока страница есть и раздел доступен).
  *
  * `id` секции — цель кнопки «Узнать больше» из блока «О Панораме». Из-под закреплённой шапки секцию уводит глобальный
  * `scroll-padding-top` у html (globals.css), `scroll-mt-4` добавляет воздух; заголовок принимает программный фокус
  * (tabIndex -1) после перехода.
  */
 export function AboutLocation({ heading, view, hotelName, markerLabel, routeLabel }: Props) {
-  const { text, address, distances, map, routeUrl } = view;
+  const { text, address, distances, map, routeUrl, contactsLink } = view;
   return (
     <section
       id={LOCATION_ANCHOR}
@@ -89,6 +90,17 @@ export function AboutLocation({ heading, view, hotelName, markerLabel, routeLabe
                 →
               </span>
             </Button>
+          )}
+
+          {contactsLink && (
+            <p className={routeUrl ? "mt-4" : "mt-6"}>
+              <Link
+                href={contactsLink.href}
+                className="rounded-sm text-accent-deep underline underline-offset-4 transition hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                {contactsLink.label}
+              </Link>
+            </p>
           )}
         </Reveal>
 

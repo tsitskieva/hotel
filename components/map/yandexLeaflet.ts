@@ -1,11 +1,12 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { createTileStatusTracker, type TileStatus } from "@/lib/mapTileStatus";
 
 /**
  * Общая основа карт сайта на Leaflet с тайлами Яндекса: карта блока «Расположение» на главной
  * (components/landing/LocationLeafletMap.tsx) и выбор точки отеля в админке
- * (components/admin/contacts/LocationPickerMap.tsx). Тайлы, логотип и атрибуция по условиям
- * API Тайлов, кнопки масштаба и метка отеля — одни на обе карты. Только клиент: Leaflet обращается
+ * (components/admin/contacts/LocationPickerMap.tsx) и на странице контактов (components/contacts/ContactsLeafletMap.tsx).
+ * Тайлы, логотип и атрибуция по условиям API Тайлов, кнопки масштаба и метка отеля — одни на все карты. Только клиент: Leaflet обращается
  * к window при импорте, модули с ним подключаются через next/dynamic без SSR.
  */
 
@@ -77,11 +78,102 @@ const YandexLogo = L.Control.extend({
   },
 });
 
+export type { TileStatus };
+
+export interface YandexMapOptions {
+  apiKey: string;
+  center: MapPoint;
+  zoom: number;
+  /**
+   * Сообщить, что тайлы не загрузились совсем (lib/mapTileStatus.ts): ни один тайл не пришёл, а попытки были,
+   * или за TILE_TIMEOUT_MS не пришёл ни один. Один-два потерянных тайла — не повод: карта остаётся.
+   * Сообщение приходит один раз; потребитель решает, что показать вместо карты.
+   */
+  onTileStatus?: (status: TileStatus) => void;
+  /**
+   * Карта посреди прокручиваемой страницы (страница контактов): на сенсорном экране одним пальцем
+   * страница прокручивается, карта двигается двумя (limitTouchGestures). Мышь и клавиатура — как обычно.
+   */
+  pageScroll?: boolean;
+}
+
+/** Следим за тайлами слоя; возвращает снятие слежения */
+function watchTiles(layer: L.TileLayer, report: (status: TileStatus) => void): () => void {
+  const tracker = createTileStatusTracker(report);
+  layer.on("tileload", () => tracker.tileLoaded());
+  layer.on("tileerror", () => tracker.tileFailed());
+  // `load` — все видимые тайлы загрузились или отказали
+  layer.on("load", () => tracker.batchFinished());
+  return () => tracker.dispose();
+}
+
+/**
+ * Сенсорный экран: карта не перехватывает прокрутку страницы. Перемещение и масштаб жестом выключены, пока
+ * на карту не легли два пальца; один палец прокручивает страницу и показывает подсказку. Кнопки «+» и «−»,
+ * клавиатура и мышь работают всегда. На устройствах с мышью (`pointer: fine`) ничего не меняется.
+ * Возвращает снятие обработчиков.
+ */
+function limitTouchGestures(map: L.Map, container: HTMLElement): () => void {
+  if (!window.matchMedia("(pointer: coarse)").matches) return () => {};
+
+  map.dragging.disable();
+  map.touchZoom.disable();
+
+  const hint = document.createElement("div");
+  hint.setAttribute("aria-hidden", "true");
+  hint.className =
+    "pointer-events-none absolute inset-0 z-[1000] flex items-center justify-center bg-foreground/60 px-6 text-center text-sm font-medium text-background opacity-0 transition-opacity duration-200";
+  hint.textContent = "Чтобы двигать карту, проведите по ней двумя пальцами";
+  container.appendChild(hint);
+
+  let hideTimer = 0;
+  const showHint = () => {
+    hint.style.opacity = "1";
+    window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => (hint.style.opacity = "0"), 1500);
+  };
+  const hideHint = () => {
+    window.clearTimeout(hideTimer);
+    hint.style.opacity = "0";
+  };
+
+  const onStart = (event: TouchEvent) => {
+    if (event.touches.length >= 2) {
+      hideHint();
+      map.dragging.enable();
+      map.touchZoom.enable();
+    }
+  };
+  const onMove = (event: TouchEvent) => {
+    if (event.touches.length === 1) showHint();
+  };
+  const onEnd = (event: TouchEvent) => {
+    if (event.touches.length < 2) {
+      map.dragging.disable();
+      map.touchZoom.disable();
+    }
+  };
+  // Начало жеста — в фазе перехвата: обработчики Leaflet, включённые здесь, успевают получить это же касание
+  container.addEventListener("touchstart", onStart, { capture: true, passive: true });
+  container.addEventListener("touchmove", onMove, { passive: true });
+  container.addEventListener("touchend", onEnd, { passive: true });
+  container.addEventListener("touchcancel", onEnd, { passive: true });
+  return () => {
+    window.clearTimeout(hideTimer);
+    container.removeEventListener("touchstart", onStart, { capture: true });
+    container.removeEventListener("touchmove", onMove);
+    container.removeEventListener("touchend", onEnd);
+    container.removeEventListener("touchcancel", onEnd);
+    hint.remove();
+  };
+}
+
 /**
  * Карта с тайлами Яндекса, кнопками масштаба, логотипом и атрибуцией. Колесо мыши над картой
  * прокручивает страницу; масштаб — кнопками, щипком и с клавиатуры.
  */
-export function createYandexMap(container: HTMLElement, { apiKey, center, zoom }: { apiKey: string; center: MapPoint; zoom: number }): L.Map {
+export function createYandexMap(container: HTMLElement, options: YandexMapOptions): L.Map {
+  const { apiKey, center, zoom, onTileStatus, pageScroll } = options;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // Панели, popup и кнопки Leaflet несут z-index 400–1000 из leaflet.css. Пока у контейнера нет своего
@@ -104,7 +196,13 @@ export function createYandexMap(container: HTMLElement, { apiKey, center, zoom }
     markerZoomAnimation: !reducedMotion,
   });
 
-  L.tileLayer(tileUrl(apiKey, window.devicePixelRatio > 1 ? 2 : 1), { maxZoom: MAX_ZOOM }).addTo(map);
+  const tiles = L.tileLayer(tileUrl(apiKey, window.devicePixelRatio > 1 ? 2 : 1), { maxZoom: MAX_ZOOM }).addTo(map);
+  const stopWatchingTiles = onTileStatus ? watchTiles(tiles, onTileStatus) : null;
+  const stopTouchLimit = pageScroll ? limitTouchGestures(map, container) : null;
+  map.on("unload", () => {
+    stopWatchingTiles?.();
+    stopTouchLimit?.();
+  });
 
   // Стили Leaflet по умолчанию (серая рамка, 26–30 px) перекрываются под карточки сайта
   const zoomControl = L.control

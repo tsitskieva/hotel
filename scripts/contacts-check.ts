@@ -14,11 +14,11 @@ import {
   parseHotelEmail,
   parseHotelPhone,
   parseTelegram,
-  parseVkUrl,
   parseWhatsapp,
   parseYandexPlaceUrl,
 } from "@/lib/hotelContactFields";
-import { coordinatesMapUrl, hotelMapUrl, hotelSocialLinks } from "@/lib/hotelContactLinks";
+import { coordinatesMapUrl, hotelMapUrl, hotelMessengerLinks } from "@/lib/hotelContactLinks";
+import { parseSocialUrl } from "@/lib/socialLinkFields";
 import type { HotelContacts, HotelContactsSeed } from "@/types";
 
 /**
@@ -178,7 +178,6 @@ function expectedFrom(seed: HotelContactsSeed): HotelContacts {
     email: seed.contact.email,
     telegram: seed.contact.telegram ? seed.contact.telegram.replace(/^@/, "") : null,
     whatsapp: wa ? `+${wa.replace(/\D/g, "")}` : null,
-    vkUrl: social("VK"),
     address: seed.location.address,
     coordinates: seed.location.coordinates,
     yandexPlaceUrl: seed.location.mapUrl || null,
@@ -322,17 +321,19 @@ function checkOptional(): void {
   const row = withDb(dbPath, (db) => readHotelContactsRow(db));
   check(
     "пустые Telegram, WhatsApp, VK и карточка — NULL, а не пустые строки",
-    error === null && row?.telegram === null && row?.whatsapp === null && row?.vk_url === null && row?.yandex_place_url === null,
+    error === null && row?.telegram === null && row?.whatsapp === null && withDb(dbPath, (db) => db.prepare("SELECT vk_url FROM hotel_contacts WHERE id = 1").pluck().get()) === null && row?.yandex_place_url === null,
     error?.message ?? JSON.stringify(row)
   );
   const contacts = contactsOf(dbPath)!;
-  check("соцсетей на сайте нет", hotelSocialLinks(contacts).length === 0);
+  check("мессенджеров на сайте нет", hotelMessengerLinks(contacts).length === 0);
   check("без карточки ссылка на карту ведёт на точку", hotelMapUrl(contacts) === coordinatesMapUrl(SEED.location.coordinates));
   check("без точки и карточки ссылки на карту нет", hotelMapUrl({ coordinates: null, yandexPlaceUrl: null }) === null);
 
+  // Соцсети отеля — отдельный список: перенос прежнего VK уже положил в него страницу из копии базы. «Без каналов» — пустой список
+  withDb(dbPath, (db) => db.exec("DELETE FROM hotel_social_links"));
   const markup = site<string>(dbPath, `return render(React.createElement(Footer));`);
   check(
-    "подвал без каналов: нет ссылок Telegram, WhatsApp, VK; адрес ведёт на точку",
+    "подвал без каналов и соцсетей: нет ссылок Telegram, WhatsApp, VK; адрес ведёт на точку",
     !/t\.me|wa\.me|vk\.com/.test(markup) && markup.includes(coordinatesMapUrl(SEED.location.coordinates).replace(/&/g, "&amp;"))
   );
 }
@@ -497,7 +498,7 @@ function checkSingleSource(): void {
   );
   check(
     "getHotelContacts() — ровно публичные поля, без id и updated_at",
-    isDeepStrictEqual(keys.top, ["address", "coordinates", "email", "phone", "telegram", "vkUrl", "whatsapp", "yandexPlaceUrl"]) &&
+    isDeepStrictEqual(keys.top, ["address", "coordinates", "email", "phone", "telegram", "whatsapp", "yandexPlaceUrl"]) &&
       isDeepStrictEqual(keys.address, ["city", "district", "postalCode", "street"]),
     JSON.stringify(keys)
   );
@@ -520,9 +521,9 @@ function checkFields(): void {
     ["Telegram чужой домен — ошибка", parseTelegram("https://evil.example/panorama").ok, false],
     ["WhatsApp ссылкой", value(parseWhatsapp("https://wa.me/79000000000")), "+79000000000"],
     ["WhatsApp номером", value(parseWhatsapp("+7 900 000-00-00")), "+79000000000"],
-    ["VK без схемы", value(parseVkUrl("vk.com/panorama_hotel")), "https://vk.com/panorama_hotel"],
-    ["VK javascript: — ошибка", parseVkUrl("javascript:alert(1)").ok, false],
-    ["VK чужой домен — ошибка", parseVkUrl("https://vk.com.evil.example/x").ok, false],
+    ["VK без схемы", value(parseSocialUrl("vk", "vk.com/panorama_hotel")), "https://vk.com/panorama_hotel"],
+    ["VK javascript: — ошибка", parseSocialUrl("vk", "javascript:alert(1)").ok, false],
+    ["VK чужой домен — ошибка", parseSocialUrl("vk", "https://vk.com.evil.example/x").ok, false],
     ["карточка Яндекс Карт", value(parseYandexPlaceUrl("https://yandex.ru/maps/-/CXqhNZOJ")), "https://yandex.ru/maps/-/CXqhNZOJ"],
     ["карточка javascript: — ошибка", parseYandexPlaceUrl("javascript:alert(1)").ok, false],
     ["карточка не Яндекс — ошибка", parseYandexPlaceUrl("https://maps.example.com/x").ok, false],

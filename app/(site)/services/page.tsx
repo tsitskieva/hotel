@@ -6,6 +6,7 @@ import { ContactCta } from "@/components/layout/ContactCta";
 import { getExpandedIntro } from "@/lib/db/services";
 import { getExpandedPromos } from "@/lib/expandedServices";
 import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
+import { contentLinkHref } from "@/lib/sitePages";
 import { ServicesHero } from "@/components/services/ServicesHero";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
@@ -56,7 +57,7 @@ export default function ServicesPage() {
 
         {/* Окно подробностей — одно на оба блока: ключевые карточки и строки списка (шаг C6) */}
         {page && (
-          <ServicePopupProvider labels={page.popup} statusLabels={page.statusLabels}>
+          <ServicePopupProvider labels={{ ...page.popup, contactHref: contentLinkHref(page.popup.contactHref) ?? "" }} statusLabels={page.statusLabels}>
             {page.featured && (
               <FeaturedServices
                 heading={page.featured.heading}

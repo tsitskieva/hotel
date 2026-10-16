@@ -38,7 +38,11 @@
     "tmp/acceptance/next/types/**/*.ts",
     "tmp/acceptance/next/dev/types/**/*.ts",
     "tmp/guests-check/next/types/**/*.ts",
-    "tmp/guests-check/next/dev/types/**/*.ts"
+    "tmp/guests-check/next/dev/types/**/*.ts",
+    "tmp/contacts-page-check/next/types/**/*.ts",
+    "tmp/contacts-page-check/next/dev/types/**/*.ts",
+    "tmp/contacts-presentation/next/types/**/*.ts",
+    "tmp/contacts-presentation/next/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

@@ -85,6 +85,8 @@ export interface AboutLocationView {
   map: { center: { lat: number; lng: number }; apiKey: string; zoom: number } | null;
   /** «Построить маршрут» — внешняя ссылка на карточку или точку; нет ссылки — нет кнопки */
   routeUrl: string | null;
+  /** Ссылка на страницу «Контакты»: адрес из `sections`, только пока страница есть и раздел доступен */
+  contactsLink: { label: string; href: string } | null;
 }
 
 /** Карточка «Больше, чем проживание» с уже разрешённой ссылкой (адрес из `siteConfig.sections`) */
@@ -126,6 +128,8 @@ export interface AboutViewInput {
   hasReviewsSection: boolean;
   /** `hotelMapUrl(contacts)` */
   mapUrl: string | null;
+  /** `isSectionPageAvailable("contacts")`: страница контактов существует и раздел доступен; нет — ссылки нет */
+  contactsPageAvailable?: boolean;
   tilesApiKey: string;
   /** `siteConfig.location.mapZoom` */
   mapZoom: number;
@@ -256,7 +260,10 @@ export function resolveLocation(input: AboutViewInput): AboutLocationView | null
   const text = page.location.text.trim();
 
   if (!text && !address && distances.length === 0 && !map) return null;
-  return { text, address, distances, map, routeUrl: mapUrl };
+  const contactsSection = input.contactsPageAvailable ? input.sections.find((entry) => entry.key === "contacts") : undefined;
+  const contactsLabel = page.location.contactsLinkLabel?.trim() ?? "";
+  const contactsLink = contactsSection && filled(contactsSection.path) && contactsLabel ? { label: contactsLabel, href: contactsSection.path } : null;
+  return { text, address, distances, map, routeUrl: mapUrl, contactsLink };
 }
 
 export function resolveSocialProof(

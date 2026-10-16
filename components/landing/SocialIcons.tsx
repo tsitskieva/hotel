@@ -1,4 +1,5 @@
 import type { SVGProps } from "react";
+import type { SocialPlatform } from "@/lib/socialPlatforms";
 
 /* Библиотеки иконок в проекте нет — все иконки инлайн-SVG (см. LocationIcons).
    Брендовые глифы соцсетей рисуем заливкой: контурная версия делает их
@@ -36,8 +37,52 @@ function VkIcon(props: IconProps) {
   );
 }
 
+/* MAX, Одноклассники, YouTube и Rutube — упрощённые заливные глифы в той же сетке 24, без брендовых цветов (цвет задаёт
+   стиль «Панорамы»). Это не официальные логотипы: при необходимости студия заменит path на фирменный файл платформы. */
+function MaxIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path fillRule="evenodd" d="M12 2.5c-5.5 0-9 3.3-9 9 0 2.2.6 4.2 1.7 5.7L4 21.5l4.2-1.1c1.1.5 2.3.8 3.8.8 5.5 0 9-3.5 9-9.2 0-5.5-3.5-9-9-9ZM8 8.2h1.8l2.2 4 2.2-4H16v7.6h-1.7V11l-2.3 4h-.1L9.7 11v4.8H8V8.2Z" />
+    </svg>
+  );
+}
+
+function OkIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 11.5a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Zm0-6.1a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8Zm4.9 7.4a1.2 1.2 0 0 0-1.6-.4c-1.9 1.2-4.6 1.2-6.6 0a1.2 1.2 0 1 0-1.3 2c.8.5 1.7.9 2.6 1.1l-2.5 2.5a1.2 1.2 0 1 0 1.7 1.7l2.3-2.4 2.4 2.4a1.2 1.2 0 0 0 1.7-1.7l-2.5-2.5c.9-.2 1.8-.6 2.6-1.1a1.2 1.2 0 0 0 .4-1.6Z" />
+    </svg>
+  );
+}
+
+function YouTubeIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path fillRule="evenodd" d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8ZM10 15V9l5.2 3L10 15Z" />
+    </svg>
+  );
+}
+
+function RutubeIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M5 4h8.6c3 0 5 1.6 5 4.3 0 2-1.1 3.4-3 4l3.6 7.7h-3.4l-3.2-7H8V20H5V4Zm3 2.6v3.6h5.4c1.4 0 2.2-.7 2.2-1.8s-.8-1.8-2.2-1.8H8Z" />
+    </svg>
+  );
+}
+
 export const socialIcons: Record<string, (props: IconProps) => React.ReactElement> = {
   Telegram: TelegramIcon,
   WhatsApp: WhatsAppIcon,
   VK: VkIcon,
+};
+
+/** Значок системной платформы соцсетей отеля (lib/socialPlatforms.ts) */
+export const socialPlatformIcons: Record<SocialPlatform, (props: IconProps) => React.ReactElement> = {
+  vk: VkIcon,
+  telegram: TelegramIcon,
+  max: MaxIcon,
+  ok: OkIcon,
+  youtube: YouTubeIcon,
+  rutube: RutubeIcon,
 };

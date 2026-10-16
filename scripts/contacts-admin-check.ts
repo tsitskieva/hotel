@@ -113,7 +113,7 @@ interface Reply {
   json: Record<string, unknown>;
 }
 
-function request(method: string, url: string, body?: unknown): Promise<Reply> {
+function request(method: string, url: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<Reply> {
   // Отметка в журнале сервера: если в нём будет ошибка, видно, на каком запросе
   serverLog += `\n[проверка] ${method} ${url}\n`;
   return new Promise((resolve, reject) => {
@@ -127,6 +127,7 @@ function request(method: string, url: string, body?: unknown): Promise<Reply> {
         headers: {
           ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }),
           ...(cookie ? { cookie } : {}),
+          ...extraHeaders,
         },
       },
       (res) => {
@@ -219,7 +220,10 @@ function prepare(): void {
 
 // ── Сценарии ──────────────────────────────────────────────────────────────────
 
-/** Тело формы редактора из текущих контактов */
+/**
+ * Тело формы редактора из текущих контактов. Только поля формы: точки, района и страницы ВКонтакте в теле нет (точку ставит
+ * отдельное действие, район из админки убран, соцсети — отдельный список)
+ */
 function form(contacts: HotelContacts, updatedAt: string, patch: Record<string, unknown> = {}) {
   return {
     updatedAt,
@@ -227,12 +231,15 @@ function form(contacts: HotelContacts, updatedAt: string, patch: Record<string, 
     email: contacts.email,
     telegram: contacts.telegram ?? "",
     whatsapp: contacts.whatsapp ?? "",
-    vkUrl: contacts.vkUrl ?? "",
-    address: contacts.address,
-    coordinates: contacts.coordinates,
+    address: { postalCode: contacts.address.postalCode, city: contacts.address.city, street: contacts.address.street },
     yandexPlaceUrl: contacts.yandexPlaceUrl ?? "",
     ...patch,
   };
+}
+
+/** «Сохранить точку»: POST с Origin этого сайта (как делает браузер) */
+function savePoint(updatedAt: string, coordinates: { lat: number; lng: number } | null, withOrigin = true): Promise<Reply> {
+  return request("POST", "/api/admin/hotel-contacts/point", { updatedAt, coordinates }, withOrigin ? { origin: `http://127.0.0.1:${port}` } : {});
 }
 
 /** Страницы, где видны контакты: заранее собранные и собираемые на запрос */
@@ -251,15 +258,18 @@ async function checkAccess(original: HotelContacts, updatedAt: string): Promise<
   console.log("\n1. Доступ и страница редактора:");
   const before = fingerprint();
   const anonymous = await request("PUT", "/api/admin/hotel-contacts", form(original, updatedAt, { phone: "+7 900 111 22 33" }));
-  check("без входа — 401, ничего не записано", anonymous.status === 401 && fingerprint() === before, String(anonymous.status));
+  const anonymousPoint = await savePoint(updatedAt, { lat: 42.9, lng: 47.5 });
+  check("без входа — 401, ничего не записано (форма и «Сохранить точку»)", anonymous.status === 401 && anonymousPoint.status === 401 && fingerprint() === before, `${anonymous.status}/${anonymousPoint.status}`);
 
   const login = await request("POST", "/api/admin/auth/login", ADMIN);
   check("вход в админку", login.status === 200 && cookie !== "", String(login.status));
   const page = await request("GET", "/admin/contacts");
   check(
-    "страница редактора: текущие телефон, почта, улица; группы «Контакты», «Мессенджеры и соцсети», «Адрес отеля», «Яндекс Карты»",
+    "страница редактора: текущие телефон, почта, улица; группы «Контакты», «Мессенджеры для связи», «Адрес отеля», «Яндекс Карты»; «Района» и страницы ВКонтакте в форме нет",
     page.status === 200 &&
-      [original.phone, original.email, original.address.street, "Мессенджеры и соцсети", "Адрес отеля", "Яндекс Карты"].every((t) =>
+      !page.body.includes("Район") &&
+      !page.body.includes("Страница ВКонтакте") &&
+      [original.phone, original.email, original.address.street, "Мессенджеры для связи", "Адрес отеля", "Яндекс Карты"].every((t) =>
         page.body.includes(html(t))
       ),
     String(page.status)
@@ -281,27 +291,27 @@ async function checkInvalid(original: HotelContacts, updatedAt: string): Promise
     form(original, updatedAt, {
       email: "info@",
       telegram: "https://t.me/+invite",
-      vkUrl: "javascript:alert(1)",
       yandexPlaceUrl: "https://maps.example.com/x",
-      address: { ...original.address, street: "  " },
+      address: { postalCode: original.address.postalCode, city: original.address.city, street: "  " },
       phone: "12",
-      coordinates: { lat: 91, lng: 47.5 },
     })
   );
   const fields = Object.keys((bad.json.fields ?? {}) as object).sort();
   check(
-    "неверные почта, Telegram, VK, ссылка на карточку, пустая улица, телефон, точка — 400 с ошибкой у каждого поля",
+    "неверные почта, Telegram, ссылка на карточку, пустая улица, телефон — 400 с ошибкой у каждого поля",
     bad.status === 400 &&
-      isDeepStrictEqual(fields, ["coordinates", "email", "phone", "street", "telegram", "vkUrl", "yandexPlaceUrl"]),
+      isDeepStrictEqual(fields, ["email", "phone", "street", "telegram", "yandexPlaceUrl"]),
     `${bad.status} ${JSON.stringify(bad.json)}`
   );
   check("одно неверное поле — не записано ни одно (сохранение целиком)", fingerprint() === before);
 
   for (const [name, body] of [
+    ["координаты в теле формы (их пишет отдельное действие)", form(original, updatedAt, { coordinates: { lat: 1, lng: 2 } })],
     ["координаты отдельными полями", { ...form(original, updatedAt), latitude: 1, longitude: 2 }],
-    ["лишнее поле у точки", form(original, updatedAt, { coordinates: { lat: 1, lng: 2, zoom: 16 } })],
+    ["страница ВКонтакте в теле формы (её ведёт список соцсетей)", form(original, updatedAt, { vkUrl: "vk.com/x" })],
+    ["район в теле формы (поля в админке нет)", form(original, updatedAt, { address: { postalCode: "", city: "", street: "ул. А, 1", district: "Район" } })],
     ["незнакомое поле", { ...form(original, updatedAt), legalAddress: "x" }],
-    ["незнакомая часть адреса", form(original, updatedAt, { address: { ...original.address, country: "RU" } })],
+    ["незнакомая часть адреса", form(original, updatedAt, { address: { postalCode: "", city: "", street: "ул. А, 1", country: "RU" } })],
     ["без версии формы", { ...form(original, updatedAt), updatedAt: undefined }],
   ] as const) {
     const reply = await request("PUT", "/api/admin/hotel-contacts", body);
@@ -317,6 +327,8 @@ async function checkSave(original: HotelContacts, updatedAt: string): Promise<vo
     Object.values(before).every((body) => body.includes(original.phone)),
     Object.entries(before).filter(([, b]) => !b.includes(original.phone)).map(([u]) => u).join(", ")
   );
+  // Район из админки убран, значение остаётся: заводим его напрямую и ждём, что сохранение формы его не тронет
+  withDb((db) => db.prepare("UPDATE hotel_contacts SET address_district = 'Центр' WHERE id = 1").run());
   const rest = fingerprint(["hotel_contacts"]);
   const rowBefore = rawRow();
 
@@ -328,8 +340,7 @@ async function checkSave(original: HotelContacts, updatedAt: string): Promise<vo
       email: "new-hotel@example.com",
       telegram: "https://t.me/new_hotel",
       whatsapp: "8 (900) 222-33-44",
-      vkUrl: "vk.com/new_hotel",
-      address: { postalCode: "", city: "Каспийск", street: "ул. Новая, 7", district: "Центр" },
+      address: { postalCode: "", city: "Каспийск", street: "ул. Новая, 7" },
       yandexPlaceUrl: "",
     })
   );
@@ -341,15 +352,15 @@ async function checkSave(original: HotelContacts, updatedAt: string): Promise<vo
     email: "new-hotel@example.com",
     telegram: "new_hotel",
     whatsapp: "+79002223344",
-    vkUrl: "https://vk.com/new_hotel",
     address: { postalCode: "", city: "Каспийск", street: "ул. Новая, 7", district: "Центр" },
     coordinates: original.coordinates,
     yandexPlaceUrl: null,
   };
-  check("в базе — приведённые значения (телефон, имя Telegram, номер WhatsApp, ссылка VK)", isDeepStrictEqual(saved.contacts, expected), JSON.stringify(saved.contacts));
+  check("в базе — приведённые значения (телефон, имя Telegram, номер WhatsApp); район прежний, хотя формы он не присылал", isDeepStrictEqual(saved.contacts, expected), JSON.stringify(saved.contacts));
   const row = rawRow();
   check("пустые индекс и ссылка на карточку — NULL, а не пустая строка", row.address_postal_code === null && row.yandex_place_url === null);
-  check("точка на карте не изменилась", row.latitude === rowBefore.latitude && row.longitude === rowBefore.longitude);
+  check("точка на карте не изменилась (форма её не пишет)", row.latitude === rowBefore.latitude && row.longitude === rowBefore.longitude);
+  check("прежнее поле VK (vk_url) и район сохранены как были, форма их не затрагивает", row.vk_url === rowBefore.vk_url && row.address_district === "Центр");
   check("остальная база не изменилась (в том числе метка переноса)", fingerprint(["hotel_contacts"]) === rest);
   const columns = withDb((db) => (db.prepare("PRAGMA table_info(hotel_contacts)").all() as { name: string }[]).map((c) => c.name));
   check(
@@ -388,8 +399,8 @@ async function checkPublic(original: HotelContacts): Promise<void> {
   const footer = after["/info/privacy"];
   const pointUrl = html(coordinatesMapUrl(original.coordinates!));
   check(
-    "подвал: новые Telegram, WhatsApp, VK, район; без карточки адрес ведёт на точку",
-    ["https://t.me/new_hotel", "https://wa.me/79002223344", "https://vk.com/new_hotel", "Центр", pointUrl].every((t) => footer.includes(t)) &&
+    "подвал: новые Telegram и WhatsApp, район из базы; соцсеть из списка (перенесённая страница ВКонтакте); без карточки адрес ведёт на точку",
+    ["https://t.me/new_hotel", "https://wa.me/79002223344", "https://vk.com/", "Центр", pointUrl].every((t) => footer.includes(t)) &&
       !footer.includes("yandex.ru/maps/-/")
   );
   const home = after["/"];
@@ -419,12 +430,12 @@ async function checkStale(staleVersion: string): Promise<void> {
 async function checkChannels(original: HotelContacts): Promise<void> {
   console.log("\n6. Каналы и ссылка на карточку:");
   let current = admin();
-  let reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { telegram: "", whatsapp: "", vkUrl: "" }));
+  let reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { telegram: "", whatsapp: "" }));
   const removed = rawRow();
   const page = (await request("GET", "/info/privacy")).body;
   check(
-    "Telegram, WhatsApp, VK сняты — NULL, на сайте их нет",
-    reply.status === 200 && removed.telegram === null && removed.whatsapp === null && removed.vk_url === null && !/t\.me\/|wa\.me\/|vk\.com\//.test(page)
+    "Telegram и WhatsApp сняты — NULL, на сайте их нет; соцсети отеля (список) от этого не зависят",
+    reply.status === 200 && removed.telegram === null && removed.whatsapp === null && !/t\.me\/|wa\.me\//.test(page) && /vk\.com\//.test(page)
   );
 
   current = admin();
@@ -444,32 +455,66 @@ async function checkChannels(original: HotelContacts): Promise<void> {
 }
 
 async function checkPoint(original: HotelContacts): Promise<void> {
-  console.log("\n8. Точка на карте:");
+  console.log("\n8. Точка на карте («Сохранить точку» — отдельное действие):");
   const moved = { lat: 42.967289, lng: 47.503021 };
   let current = admin();
-  const before = { address: current.contacts.address, placeUrl: current.contacts.yandexPlaceUrl };
-  let reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { coordinates: moved }));
-  const saved = admin().contacts;
+  const rowBefore = rawRow();
+  const other = (row: Record<string, unknown>) => ({ ...row, latitude: null, longitude: null, updated_at: null });
+
+  // Защиты: вход, источник запроса, тело
+  const noOrigin = await savePoint(current.updatedAt, moved, false);
+  check("без заголовка Origin — 403 bad_origin, ничего не записано", noOrigin.status === 403 && noOrigin.json.error === "bad_origin" && isDeepStrictEqual(rawRow(), rowBefore), String(noOrigin.status));
+  const foreign = await request("POST", "/api/admin/hotel-contacts/point", { updatedAt: current.updatedAt, coordinates: moved }, { origin: "https://evil.example" });
+  check("Origin чужого сайта — 403, ничего не записано", foreign.status === 403 && isDeepStrictEqual(rawRow(), rowBefore));
+  for (const [name, coordinates] of [
+    ["широта вне диапазона", { lat: 91, lng: 47 }],
+    ["долгота вне диапазона", { lat: 42, lng: 181 }],
+    ["только одна координата", { lat: 42 }],
+    ["лишнее поле у точки", { lat: 42, lng: 47, zoom: 16 }],
+  ] as const) {
+    const reply = await savePoint(current.updatedAt, coordinates as never);
+    check(`${name} — 400, ничего не записано`, reply.status === 400 && isDeepStrictEqual(rawRow(), rowBefore), String(reply.status));
+  }
+
+  // Запись меняет только координаты
+  const staleVersion = current.updatedAt;
+  let reply = await savePoint(current.updatedAt, moved);
+  const saved = admin();
+  check("сохранение точки — 200 и новая версия", reply.status === 200 && typeof reply.json.updatedAt === "string" && reply.json.updatedAt !== staleVersion && saved.updatedAt === reply.json.updatedAt, `${reply.status} ${JSON.stringify(reply.json)}`);
   check(
-    "сохранение только точки: точка новая, адрес и ссылка на карточку прежние",
-    reply.status === 200 &&
-      isDeepStrictEqual(saved.coordinates, moved) &&
-      isDeepStrictEqual(saved.address, before.address) &&
-      saved.yandexPlaceUrl === before.placeUrl,
-    `${reply.status} ${JSON.stringify(saved)}`
+    "записаны только координаты: адрес, телефон, ссылка на карточку, район, прежнее поле VK и остальные колонки прежние",
+    isDeepStrictEqual(saved.contacts.coordinates, moved) && isDeepStrictEqual(other(rawRow()), other(rowBefore)),
+    JSON.stringify(rawRow())
   );
   const home = (await request("GET", "/")).body;
   check("главная получает новую точку для карты", home.includes(String(moved.lat)) && home.includes(String(moved.lng)));
 
+  // Две вкладки: версия до записи точки устарела и конфликт не скрывается
+  const before = fingerprint();
+  const staleForm = await request("PUT", "/api/admin/hotel-contacts", form(saved.contacts, staleVersion, { phone: "+7 900 777 77 77" }));
+  check("форма со старой версией (другая вкладка) — 409 stale, ничего не записано: точка записана, а чужая вкладка о ней не знает", staleForm.status === 409 && staleForm.json.error === "stale" && fingerprint() === before, String(staleForm.status));
+  const stalePoint = await savePoint(staleVersion, { lat: 43.1, lng: 47.1 });
+  check("точка со старой версией — 409 stale, сохранённая точка не перезаписана", stalePoint.status === 409 && stalePoint.json.error === "stale" && isDeepStrictEqual(admin().contacts.coordinates, moved) && fingerprint() === before, String(stalePoint.status));
+
+  // Версия после записи точки ведёт дальше: форма сохраняется и НЕ возвращает старые координаты
   current = admin();
-  reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { yandexPlaceUrl: "" }));
+  reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, saved.updatedAt, { yandexPlaceUrl: "" }));
+  check("форма с версией после записи точки сохраняется (200), а точка остаётся новой", reply.status === 200 && isDeepStrictEqual(admin().contacts.coordinates, moved), `${reply.status}`);
   const homeNoPlace = (await request("GET", "/")).body;
   check(
     "без карточки «Построить маршрут» ведёт на новую точку",
-    reply.status === 200 && homeNoPlace.includes(html(coordinatesMapUrl(moved))) && !homeNoPlace.includes(html(coordinatesMapUrl(original.coordinates!)))
+    homeNoPlace.includes(html(coordinatesMapUrl(moved))) && !homeNoPlace.includes(html(coordinatesMapUrl(original.coordinates!)))
   );
   const page = await request("GET", "/admin/contacts");
   check("после перезагрузки редактор показывает сохранённую точку", page.body.includes(String(moved.lat)) && page.body.includes(String(moved.lng)));
+
+  // Убрать точку и поставить снова: тоже только координаты
+  current = admin();
+  const removedPoint = await savePoint(current.updatedAt, null);
+  const afterRemove = rawRow();
+  check("точку можно убрать: обе координаты NULL, остальное прежнее", removedPoint.status === 200 && afterRemove.latitude === null && afterRemove.longitude === null && afterRemove.address_street === current.contacts.address.street);
+  const putBack = await savePoint(admin().updatedAt, original.coordinates);
+  check("точку можно поставить снова", putBack.status === 200 && isDeepStrictEqual(admin().contacts.coordinates, original.coordinates));
 }
 
 function checkMail(): void {

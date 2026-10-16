@@ -160,7 +160,7 @@ const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category
  * содержимое проверяет npm run check:contacts
  */
 const HANDOFF_KEYS =
-  "home_care,hotel_contacts,legal_details,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase";
+  "home_care,hotel_contacts,legal_details,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase,social_links";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -434,6 +434,9 @@ function checkUpdate(before: string, updated: string): boolean {
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'hotel_contacts'") > 0,
     legalSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'legal_details'") > 0,
+    // Соцсети отеля: метка 'social_links' (перенос прежнего VK в список, lib/db/hotelSocialLinksHandoff.ts)
+    socialSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'social_links'") > 0,
     // Без того, что у прежних услуг пишут переходы этапа 9 и шага C2
     serviceCore: tables(db).includes("services")
       ? keptServices(
@@ -512,6 +515,8 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.contactsSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
         // Реквизиты организации, если не перенесены: метка в legacy_handoff (таблицы реквизитов в источнике тогда новые)
         ...(was.legalSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
+        // Соцсети отеля, если не перенесены: метка в legacy_handoff (таблицы списка в источнике тогда новые)
+        ...(was.socialSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
       ]),
     ];
     let rows = 0;

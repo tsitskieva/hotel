@@ -1,14 +1,17 @@
 import Link from "next/link";
 import { siteConfig } from "@/config/site.config";
 import { hotelToday } from "@/lib/dates";
-import { hotelMapUrl, hotelSocialLinks, telHref, type HotelSocialLink } from "@/lib/hotelContactLinks";
+import { hotelMapUrl, hotelMessengerLinks, telHref } from "@/lib/hotelContactLinks";
 import { getHotelContacts } from "@/lib/hotelContacts";
+import { getHotelSocialLinks } from "@/lib/hotelSocialLinks";
 import { getLegalDetails } from "@/lib/legalDetails";
 import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
 import { resolveLinkHref } from "@/lib/links";
 import { footerColumns } from "@/lib/siteNavigation";
 import { getAvailableSections } from "@/lib/siteSections";
-import { SocialLinks } from "@/components/landing/SocialLinks";
+import { PinIcon } from "@/components/landing/LocationIcons";
+import { socialIcons, socialPlatformIcons } from "@/components/landing/SocialIcons";
+import { SocialLinks, type SocialButton } from "@/components/landing/SocialLinks";
 
 /**
  * Ховер в подвале — осветление и подчёркивание, а не акцентный цвет: `--accent` на тёмном
@@ -36,9 +39,23 @@ export function Footer() {
   // Год отеля: у гостя за линией смены даты Новый год наступает в другой момент
   const year = hotelToday().slice(0, 4);
   const columns = footerColumns(getAvailableSections());
-  const actions: HotelSocialLink[] = [
-    ...hotelSocialLinks(contacts),
-    ...(mapUrl ? [{ key: "map" as const, label: "Яндекс Карты", href: mapUrl }] : []),
+  // Кнопки: мессенджеры для связи (контакты отеля), страницы отеля в соцсетях (общий список) и карта — в этом порядке
+  const actions: SocialButton[] = [
+    ...hotelMessengerLinks(contacts).map((link) => ({
+      id: `messenger-${link.key}`,
+      label: link.label,
+      href: link.href,
+      ariaLabel: `${link.label} — ${business.name}`,
+      Icon: socialIcons[link.label],
+    })),
+    ...getHotelSocialLinks().map((link) => ({
+      id: `social-${link.platform}`,
+      label: link.label,
+      href: link.href,
+      ariaLabel: `${link.label} — страница отеля «${business.name}» в соцсетях`,
+      Icon: socialPlatformIcons[link.platform],
+    })),
+    ...(mapUrl ? [{ id: "map", label: "Яндекс Карты", href: mapUrl, ariaLabel: `Яндекс Карты — ${business.name}`, Icon: PinIcon }] : []),
   ];
   const privacyHref = resolveLinkHref(footer.privacyLink.href, footer.privacyLink.stub);
   const { studio } = footer;
@@ -80,7 +97,8 @@ export function Footer() {
             </ul>
 
             {actions.length > 0 && (
-              <div className="lg:col-start-1 lg:row-start-2">
+              // Ширина — не больше четырёх кнопок в ряд: при многих соцсетях колонка не раздвигается, а переносится
+              <div className="lg:col-start-1 lg:row-start-2 lg:max-w-[12.5rem]">
                 <SocialLinks tone="onDark" links={actions} />
               </div>
             )}

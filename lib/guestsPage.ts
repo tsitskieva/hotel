@@ -1,4 +1,4 @@
-import { telHref, hotelSocialLinks } from "@/lib/hotelContactLinks";
+import { telHref, hotelMessengerLinks } from "@/lib/hotelContactLinks";
 import { legalRequisiteGroups, legalRequisiteRows, type RequisiteGroup } from "@/lib/legal";
 import type { HotelContacts, ImageAsset, LegalDetails } from "@/types";
 
@@ -186,9 +186,7 @@ const resolveTexts = (texts: GuestText[], facts: GuestFacts): string[] => texts.
 export function resolveContacts(contacts: HotelContacts): ResolvedContacts {
   return {
     phone: { label: contacts.phone, href: telHref(contacts.phone) },
-    channels: hotelSocialLinks(contacts)
-      .filter((link) => link.key === "telegram" || link.key === "whatsapp")
-      .map((link) => ({ label: link.label, href: link.href })),
+    channels: hotelMessengerLinks(contacts).map((link) => ({ label: link.label, href: link.href })),
   };
 }
 

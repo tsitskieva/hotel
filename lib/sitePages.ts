@@ -1,3 +1,4 @@
+import { siteConfig } from "@/config/site.config";
 import { isSectionAvailable } from "@/lib/siteSections";
 import type { SiteSectionKey } from "@/types";
 
@@ -18,10 +19,21 @@ export const SECTION_HAS_PAGE: Record<SiteSectionKey, boolean> = {
   about: true,
   reviews: false,
   guests: true,
-  contacts: false,
+  contacts: true,
 };
 
 /** Страница раздела существует и раздел доступен гостю — на неё можно ссылаться из контента */
 export function isSectionPageAvailable(key: SiteSectionKey): boolean {
   return SECTION_HAS_PAGE[key] && isSectionAvailable(key);
+}
+
+/**
+ * Адрес ссылки из контента (кнопка «Связаться с отелем» в услугах и т. п.). Системный адрес раздела «Контакты»
+ * ведёт только на существующую, доступную страницу: раздел выключили — ссылки нет (null), а не 404. Любой другой
+ * адрес — ссылка клиента (форма, мессенджер) — возвращается как есть.
+ */
+export function contentLinkHref(href: string): string | null {
+  const contacts = siteConfig.sections.find((section) => section.key === "contacts");
+  if (contacts && href === contacts.path) return isSectionPageAvailable("contacts") ? href : null;
+  return href;
 }
