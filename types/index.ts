@@ -728,21 +728,6 @@ export interface LocationDistance {
   icon: LocationDistanceIcon;
 }
 
-export interface NearbyPlace {
-  title: string;
-  category: string;
-  travelTime: string;
-  description: string;
-  image: string;
-  alt: string;
-  /**
-   * Адрес места на внешнем ресурсе. Поля нет — карточка выводится без ссылки «Подробнее»:
-   * название и время в пути несут всё нужное. Подставлять сюда общий пин отеля или поиск
-   * по названию нельзя — и то и другое уводит гостя не туда, куда обещает подпись.
-   */
-  href?: string;
-}
-
 /**
  * Адрес здания отеля — **один на весь сайт**. Секция «Расположение» и колонка контактов в
  * подвале показывают короткий вид (street + district), страница реквизитов — полный почтовый
@@ -928,7 +913,6 @@ export interface SiteConfig {
     nearbyEyebrow: string;
     nearbyHeading: string;
     nearbyLinkLabel: string;
-    nearbyPlaces: NearbyPlace[];
   };
   directBooking: DirectBookingSection;
   /** Тексты страницы каталога /rooms */

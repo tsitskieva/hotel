@@ -28,6 +28,17 @@ const homeCareConfigRead = {
 };
 
 /**
+ * Состав блока «Идеи для вашего отдыха» на главной сайт читает из базы (lib/homeLeisure.ts). `homeDefault` и
+ * `legacyHomeSelection` студийного набора — исходные значения для одноразового перехода (lib/db/leisureCatalogHandoff.ts):
+ * прочитай их другой компонент — на сайте появился бы второй источник, который не видит выбора владельца.
+ */
+const homeLeisureSeedRead = {
+  selector: "MemberExpression[property.name=/^(homeDefault|legacyHomeSelection)$/]",
+  message:
+    "Состав блока «Идеи для вашего отдыха» читается из базы: getHomeLeisure() (lib/homeLeisure.ts). homeDefault и legacyHomeSelection — только для перехода (lib/db/leisureCatalogHandoff.ts).",
+};
+
+/**
  * Реквизиты организации сайт читает из базы (getLegalDetails). `siteConfig.legal` — исходные значения для
  * одноразового переноса (lib/db/legalDetailsHandoff.ts): прочитай их компонент — на сайте появился бы второй
  * источник реквизитов, который не видит правок владельца. Исключения — сам перенос и проверки, которые
@@ -46,13 +57,17 @@ const eslintConfig = defineConfig([
   {
     rules: {
       "no-restricted-imports": ["error", { paths: [hotelContactsSeedImport] }],
-      "no-restricted-syntax": ["error", homeCareConfigRead],
+      "no-restricted-syntax": ["error", homeCareConfigRead, homeLeisureSeedRead],
       "no-restricted-properties": ["error", legalConfigRead],
     },
   },
   {
     files: ["lib/db/homeCareHandoff.ts", "lib/contentBootstrap/sources.ts", "components/landing/Care.tsx", "scripts/home-care-check.ts"],
     rules: { "no-restricted-syntax": "off" },
+  },
+  {
+    files: ["lib/db/leisureCatalogHandoff.ts", "lib/leisureFields.ts", "scripts/leisure-check.ts"],
+    rules: { "no-restricted-syntax": ["error", homeCareConfigRead] },
   },
   {
     files: ["lib/db/hotelContactsHandoff.ts", "scripts/contacts-check.ts", "scripts/contacts-page-check.ts", "scripts/presentation/data.ts", "scripts/guests-check.ts"],

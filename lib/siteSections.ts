@@ -1,4 +1,5 @@
 import { siteConfig } from "@/config/site.config";
+import { hasLeisurePlaces } from "@/lib/leisureAvailability";
 import { hasReviews } from "@/lib/reviews";
 import type { SiteSectionConfig, SiteSectionKey } from "@/types";
 
@@ -30,13 +31,12 @@ export type SectionDataCondition = () => boolean;
 /**
  * Условия по данным у разделов. Раздела нет в списке — у него условий нет, решает только `enabled`.
  *
- * Точка подключения «Чем заняться»: когда появится модель мест досуга, сюда добавляется
- * `thingsToDo: () => countPublishedLeisure() > 0` — и раздел пропадёт из навигации, пока
- * опубликованных мест нет. Потребители списка при этом не меняются.
+ * «Чем заняться» показывается, пока в студийном каталоге (config/things-to-do.config.ts) есть хотя бы одно место.
  */
 export const SECTION_DATA_CONDITIONS: Partial<Record<SiteSectionKey, SectionDataCondition>> = {
   // Отзывы считаются там же, где их считает главная (lib/reviews.ts): ноль отзывов — нет раздела
   reviews: hasReviews,
+  thingsToDo: hasLeisurePlaces,
 };
 
 /** Доступные разделы из данной конфигурации и условий — в порядке конфигурации */

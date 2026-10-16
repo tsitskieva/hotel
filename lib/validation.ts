@@ -665,6 +665,17 @@ export const homeCareSchema = z
   })
   .strict();
 
+/**
+ * «Чем заняться» → «На главной»: весь выбор одной записью (lib/db/homeLeisure.ts). Число мест (не больше трёх),
+ * повторы и существование мест проверяет запись под блокировкой и отвечает причиной; здесь — только форма тела.
+ */
+export const homeLeisureSchema = z
+  .object({
+    expectedVersion: z.string().max(64),
+    ids: z.array(z.string().min(1).max(64)).max(50),
+  })
+  .strict();
+
 /** Порядок услуг в форме заявки — весь список */
 export const serviceOrderSchema = z.object({ ids: z.array(z.string().min(1).max(64)).max(500) }).strict();
 

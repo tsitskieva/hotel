@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { siteConfig } from "@/config/site.config";
+import { leisureSeed } from "@/config/things-to-do.seed";
 import { GALLERY_GRID_CLASS, galleryTiles } from "@/components/about/galleryLayout";
 import {
   DISTANCES_MAX,
@@ -22,6 +23,7 @@ import {
   type AboutViewInput,
 } from "@/lib/aboutPage";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
+import { formatLeisureFact, seedFactToRecord } from "@/lib/leisureFields";
 import { REVIEWS_SECTION_ID } from "@/lib/reviews";
 import { bindShortWords } from "@/components/landing/typography";
 import type { AboutPageExtra, AboutPageFactRef, ImageAsset } from "@/types";
@@ -114,7 +116,7 @@ check("рейтинг, число, дата и темы — из reviewsShowcase
 check("рейтинг на /about называет площадку из тех же данных, что главная («на Яндекс Картах»)", demo.socialProof?.rating?.source === siteConfig.reviewsShowcase.aggregateRating?.source && demo.socialProof?.rating?.source === "на Яндекс Картах");
 check("кнопка отзывов ведёт на /#reviews", demo.socialProof?.reviewsHref === "/#reviews");
 check("ссылка на отзывы отеля на площадке (allReviews) настроена — /about выводит её тем же читателем, адрес общий с главной", demo.socialProof?.sourceLink?.url === siteConfig.reviewsShowcase.allReviews?.url && demo.socialProof?.sourceLink?.url === "https://yandex.ru/maps/-/CXB~4R-K");
-info("страницы /restaurant и /things-to-do пока не реализованы: до интеграции эти две кнопки ведут на 404 (решение владельца)");
+info("страницы /things-to-do и /contacts есть; /restaurant — в соседней задаче: до её интеграции эта кнопка может вести на 404");
 
 console.log("\n2. «О Панораме» и кнопка «Где мы находимся»:");
 const introPage = siteConfig.aboutPage.intro;
@@ -175,9 +177,11 @@ const manyDist = many.map((m, i) => ({ label: (m as { label: string }).label, ti
 check(`не больше ${FACTS_MAX}`, resolveFacts(many, undefined, manyDist).length === FACTS_MAX);
 const sharedRooms = siteConfig.about.facts?.find((f) => f.label === "номера");
 const sharedSquare = siteConfig.location.distances.find((d) => d.label === "Главная площадь");
-const nearbySquare = siteConfig.location.nearbyPlaces.find((p) => p.title === "Главная площадь");
+const nearbySquare = leisureSeed.places.find((p) => p.id === "main-square");
+const nearbyFact = nearbySquare?.facts?.[0];
+const nearbyText = nearbyFact ? formatLeisureFact(seedFactToRecord(nearbyFact)) : "";
 check("единый источник числа номеров: главная и полоса фактов читают один объект со значением 42", sharedRooms?.value === "42" && demo.facts[1]!.value === sharedRooms.value);
-check("единый источник расстояния: список ориентиров (и блок расположения), карточка «рядом с отелем» и полоса фактов — 7 минут пешком", sharedSquare?.time === "7 мин" && sharedSquare.mode === "пешком" && demo.facts[3]!.caption === `${spellMinutes(sharedSquare.time)} до главной площади` && (nearbySquare?.travelTime ?? "") === "7 мин пешком" && demo.location?.distances[0]?.time === sharedSquare.time, `${sharedSquare?.time} / ${nearbySquare?.travelTime}`);
+check("единый источник расстояния: список ориентиров (и блок расположения), карточка «рядом с отелем» и полоса фактов — 7 минут пешком", sharedSquare?.time === "7 мин" && sharedSquare.mode === "пешком" && demo.facts[3]!.caption === `${spellMinutes(sharedSquare.time)} до главной площади` && nearbyText === "7 мин пешком" && demo.location?.distances[0]?.time === sharedSquare.time, `${sharedSquare?.time} / ${nearbyText}`);
 check("остальные ориентиры не менялись: деловой центр 10 мин, вокзал 15 мин, аэропорт 25 мин", ["Деловой центр:10 мин", "Железнодорожный вокзал:15 мин", "Аэропорт:25 мин"].every((pair) => { const [label, time] = pair.split(":"); return siteConfig.location.distances.find((d) => d.label === label)?.time === time; }));
 check("в конфиге страницы утверждённое значение без общего источника одно — 24/7", siteConfig.aboutPage.facts.filter((ref) => ref.from === "fixed").length === 1 && siteConfig.aboutPage.facts.some((ref) => ref.from === "fixed" && ref.value === "24/7"));
 check("общие факты в конфиге страницы — только ссылки: ни цифр расстояния, ни года, ни числа номеров (у расстояния только слово «В центре» и шаблон {time})", siteConfig.aboutPage.facts.filter((ref) => ref.from !== "fixed").every((ref) => !/\d/.test(JSON.stringify(ref).replace(/"icon":"[a-z]+"/, ""))) && siteConfig.aboutPage.facts.filter((ref) => ref.from === "about").every((ref) => !("value" in ref)));
@@ -240,7 +244,7 @@ check("раздел недоступен (выключен студией) — �
 check("ссылка без подписи или с пустым адресом раздела отбрасывается", resolveExtras([extra("Ок", "т", { link: { sectionKey: "restaurant", label: " " } })], sectionPaths)[0]?.link === undefined && resolveExtras([extra("Ок", "т", { link: { sectionKey: "restaurant", label: "П" } })], [{ key: "restaurant", path: " " }])[0]?.link === undefined);
 check("наличие страницы раздела в коде не проверяется (так решил владелец): ссылка есть при любом наличии файла", resolveExtras([extra("Ок", "т", { link: { sectionKey: "thingsToDo", label: "Смотреть идеи" } })], sectionPaths)[0]?.link?.href === "/things-to-do");
 check("в конфиге карточек нет редактируемых адресов — только ключ раздела и подпись", siteConfig.aboutPage.extras.items.every((item) => !item.link || (Object.keys(item.link).sort().join() === "label,sectionKey")) && !/"href"/.test(JSON.stringify(siteConfig.aboutPage.extras)));
-check("тексты карточек — как утверждены", siteConfig.aboutPage.extras.items[0]!.teaser === "Светлый зал отеля для спокойных завтраков и встреч в течение дня." && siteConfig.aboutPage.extras.items[1]!.teaser === "Места рядом с отелем, прогулки по городу, идеи для свободного времени.");
+check("тексты карточек — как утверждены", siteConfig.aboutPage.extras.items[0]!.teaser === "Светлый зал отеля для спокойных завтраков и встреч в течение дня." && siteConfig.aboutPage.extras.items[1]!.teaser === "Поездки по Дагестану, активный отдых и впечатления в отеле.");
 const extrasSource = stripComments(read("components/about/AboutExtras.tsx"));
 check("вложенных ссылок нет: единственная ссылка карточки — её кнопка, карточка целиком не ссылка", (extrasSource.match(/<Button\b/g) ?? []).length === 1 && !/<Link\b|<a\b/.test(extrasSource) && !/<article[^>]*href/.test(extrasSource));
 check("карточка: тонкая граница, небольшое скругление, светлая подложка; с xl фото 45% слева без отступов, справа контент", /rounded-xl border border-foreground\/10 bg-card\/60/.test(extrasSource) && /xl:flex-row/.test(extrasSource) && /xl:w-\[45%\]/.test(extrasSource) && /xl:aspect-auto/.test(extrasSource) && !/<div className="relative[^"]*\bp-\d/.test(extrasSource));

@@ -72,6 +72,17 @@ const STORE_TABLES = [
   "showcase_placements",
   // «Сервис и забота» на главной: настройки блока, одна строка (переход из конфига наполняет её при открытии базы)
   "home_care_block",
+  // «Городские места рядом» на главной: выбор владельца (версия блока и места). Переход (lib/db/homeLeisureHandoff.ts) наполняет их при открытии базы
+  "home_leisure_block",
+  "home_leisure_places",
+  // Каталог «Чем заняться» (lib/db/leisureCatalogHandoff.ts): объекты, дополнительные категории, факты, фото объектов, авторство файлов и
+  // версия каталога. Переход наполняет их при открытии базы
+  "leisure_places",
+  "leisure_place_categories",
+  "leisure_place_facts",
+  "leisure_place_media",
+  "media_credits",
+  "leisure_catalog",
   // Публичная модель услуги (шаг C1): факты и настройки системных категорий. Инициализация их не наполняет
   "service_facts",
   "service_categories",
@@ -124,9 +135,21 @@ const PHOTO_TABLES = ["room_category_media"];
 const EXPANDED_TABLES = ["service_page_media"];
 /** «Сервис и забота» на главной (lib/db/homeCareHandoff.ts): строка настроек блока и фото из конфига; места пунктов — showcase_placements */
 const HOME_CARE_TABLES = ["home_care_block"];
+/** «Чем заняться»: выбор для главной и каталог идей (lib/db/leisureCatalogHandoff.ts): строки версий, исходный состав, объекты и их содержимое */
+const HOME_LEISURE_TABLES = [
+  "home_leisure_block",
+  "home_leisure_places",
+  // Каталог «Чем заняться» (lib/db/leisureCatalogHandoff.ts): объекты, их категории, факты, фото, авторство файлов и версия каталога
+  "leisure_places",
+  "leisure_place_categories",
+  "leisure_place_facts",
+  "leisure_place_media",
+  "media_credits",
+  "leisure_catalog",
+];
 /** Реквизиты организации: перенос один раз кладёт строку и версию (lib/db/legalDetailsHandoff.ts) */
 const LEGAL_TABLES = ["legal_details", "legal_details_version"];
-const INIT_FILLED = [...LEGAL_TABLES, ...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES];
+const INIT_FILLED = [...LEGAL_TABLES, ...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES, ...HOME_LEISURE_TABLES];
 
 /**
  * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
@@ -152,7 +175,7 @@ function keptServiceMedia(db: Database.Database, cols: string[]): { count: numbe
 /** Строки media, на которые ссылается «Главное в номере» */
 const FEATURE_MEDIA = "SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL";
 /** Строки media, которые создают переключения (этап 8, 9 и C7): фото блока, галереи категорий, карточек услуг и возможностей */
-const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media UNION SELECT media_id FROM home_care_block WHERE media_id IS NOT NULL`;
+const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category_media UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media UNION SELECT media_id FROM home_care_block WHERE media_id IS NOT NULL UNION SELECT media_id FROM leisure_place_media`;
 
 /**
  * Метки переключений в legacy_handoff после инициализации. hotel_contacts — перенос контактов и
@@ -160,7 +183,7 @@ const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category
  * содержимое проверяет npm run check:contacts
  */
 const HANDOFF_KEYS =
-  "home_care,hotel_contacts,legal_details,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase,social_links";
+  "home_care,home_leisure,hotel_contacts,legal_details,leisure_catalog,leisure_illustrations,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase,social_links";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -437,6 +460,11 @@ function checkUpdate(before: string, updated: string): boolean {
     // Соцсети отеля: метка 'social_links' (перенос прежнего VK в список, lib/db/hotelSocialLinksHandoff.ts)
     socialSwitched:
       tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'social_links'") > 0,
+    leisureSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'leisure_catalog'") > 0,
+    // Замена фото CC BY-SA на сгенерированные иллюстрации (lib/db/leisureIllustrationsHandoff.ts): метка и три таблицы каталога
+    illustrationsSwitched:
+      tables(db).includes("legacy_handoff") && count(db, "SELECT COUNT(*) AS n FROM legacy_handoff WHERE key = 'leisure_illustrations'") > 0,
     // Без того, что у прежних услуг пишут переходы этапа 9 и шага C2
     serviceCore: tables(db).includes("services")
       ? keptServices(
@@ -451,7 +479,7 @@ function checkUpdate(before: string, updated: string): boolean {
       ? rowsDigest(db, "room_categories", columns(db, "room_categories").filter((c) => !c.startsWith("feature_")))
       : null,
     // Счётчики автонумерации без media: фото категорий (C7) создают строки media, и счётчик растёт
-    sequenceFree: tables(db).includes("sqlite_sequence") ? rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name <> 'media'") : null,
+    sequenceFree: tables(db).includes("sqlite_sequence") ? rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name NOT IN ('media', 'leisure_place_facts')") : null,
     mediaIds: tables(db).includes("media") ? (db.prepare("SELECT id FROM media ORDER BY id").all() as { id: number }[]).map((r) => r.id) : [],
   }));
   // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
@@ -517,6 +545,9 @@ function checkUpdate(before: string, updated: string): boolean {
         ...(was.legalSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
         // Соцсети отеля, если не перенесены: метка в legacy_handoff (таблицы списка в источнике тогда новые)
         ...(was.socialSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
+        // «Чем заняться», если каталог не перенесён: метки (таблицы выбора и каталога в источнике тогда новые)
+        ...(was.leisureSwitched || !was.tables.includes("legacy_handoff") ? [] : HANDOFF_TABLES),
+        ...(was.illustrationsSwitched || !was.tables.includes("legacy_handoff") ? [] : [...HANDOFF_TABLES, "leisure_places", "leisure_place_media", "media_credits"]),
       ]),
     ];
     let rows = 0;
@@ -534,10 +565,10 @@ function checkUpdate(before: string, updated: string): boolean {
       } else if (!was.publicSwitched && table === "service_media" && was.serviceMediaCore) {
         before = { ...before, ...was.serviceMediaCore };
         after = keptServiceMedia(db, before.cols);
-      } else if ((!was.photosSwitched || !was.expandedSwitched) && table === "sqlite_sequence" && was.sequenceFree) {
+      } else if ((!was.photosSwitched || !was.expandedSwitched || !was.leisureSwitched || !was.illustrationsSwitched) && table === "sqlite_sequence" && was.sequenceFree) {
         before = { ...before, ...was.sequenceFree };
-        after = rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name <> 'media'");
-      } else if ((!was.featureSwitched || !was.showcaseSwitched || !was.photosSwitched || !was.expandedSwitched) && table === "media") {
+        after = rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name NOT IN ('media', 'leisure_place_facts')");
+      } else if ((!was.featureSwitched || !was.showcaseSwitched || !was.photosSwitched || !was.expandedSwitched || !was.leisureSwitched || !was.illustrationsSwitched) && table === "media") {
         const ids = was.mediaIds.join(",") || "NULL";
         const list = before.cols.map((c) => `"${c}"`).join(", ");
         const kept = db.prepare(`SELECT ${list} FROM media WHERE id IN (${ids}) ORDER BY rowid`).raw().all();
@@ -909,7 +940,7 @@ function checkConstraints(fresh: string): void {
     // Новая база уже с каталогом удобств (этап 7) и витриной (этап 9) из конфига: ограничения
     // проверяются на пустых таблицах
     db.exec(
-      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities; DELETE FROM service_page_media; DELETE FROM service_features; DELETE FROM home_care_block;"
+      "DELETE FROM room_category_amenities; DELETE FROM amenities; DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities; DELETE FROM service_page_media; DELETE FROM service_features; DELETE FROM home_care_block; DELETE FROM leisure_place_media;"
     );
     const service = (db.prepare("SELECT id FROM services ORDER BY sort_order LIMIT 1").get() as { id: string }).id;
 

@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { useAdminLive } from "@/components/admin/live/AdminLiveProvider";
 
-type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form" | "home";
+type IconName = "dashboard" | "requests" | "chessboard" | "rooms" | "services" | "guests" | "contacts" | "list" | "page" | "form" | "home" | "leisure";
 
 interface SubItem {
   label: string;
@@ -57,6 +57,8 @@ const NAV_ITEMS: NavItem[] = [
       { label: "Форма заявки", href: `${SERVICES_BASE}/booking-form`, icon: "form", match: (pathname) => pathname.startsWith(`${SERVICES_BASE}/booking-form`) },
     ],
   },
+  // Какие места показывать на главной в блоке «Городские места рядом» (сами места ведёт студия)
+  { label: "Чем заняться", href: "/admin/leisure", icon: "leisure" },
   { label: "Гости", href: "/admin/guests", icon: "guests" },
   // Телефон, почта, мессенджеры и адрес отеля — для всего сайта
   { label: "Контакты и расположение", href: "/admin/contacts", icon: "contacts" },
@@ -76,6 +78,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   page: ["M4 4.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z", "M4 8h12", "M7 11h6", "M7 13.5h4"],
   form: ["M6 3.5h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z", "M7.5 8.2l1.3 1.3 2.4-2.6", "M7.5 13h5"],
   home: ["M3.5 9.5L10 4l6.5 5.5", "M5 8.5V16h10V8.5", "M8.5 16v-4h3v4"],
+  leisure: ["M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14z", "M12.8 7.2l-1.6 4-4 1.6 1.6-4z"],
 };
 
 /** Небольшие линейные иконки в том же стиле (stroke), что и «Открыть сайт» ниже; текст остаётся основным */

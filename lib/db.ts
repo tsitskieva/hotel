@@ -5,6 +5,8 @@ import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
 import { handoffHomeCare } from "@/lib/db/homeCareHandoff";
+import { handoffLeisureCatalog } from "@/lib/db/leisureCatalogHandoff";
+import { handoffLeisureIllustrations } from "@/lib/db/leisureIllustrationsHandoff";
 import { handoffHotelContacts } from "@/lib/db/hotelContactsHandoff";
 import { handoffSocialLinks } from "@/lib/db/hotelSocialLinksHandoff";
 import { handoffLegalDetails } from "@/lib/db/legalDetailsHandoff";
@@ -101,6 +103,13 @@ function prepareDatabase(database: Database.Database) {
   // Реквизиты организации: один раз — из конфига в legal_details, дальше конфиг не читается, а
   // очистка владельцем метку не снимает (lib/db/legalDetailsHandoff.ts). Ни от чего не зависит
   handoffLegalDetails(database);
+  // «Чем заняться»: один раз — каталог объектов и выбор для главной переносятся из студийного набора в базу; прежний
+  // исходный выбор, которого владелец не менял, заменяется выбором по умолчанию (одной транзакцией с меткой), изменённый
+  // выбор не трогается, расхождение — отказ без записи (lib/db/leisureCatalogHandoff.ts). Ни от чего не зависит
+  handoffLeisureCatalog(database);
+  // Замена трёх фото CC BY-SA на сгенерированные иллюстрации в уже созданном каталоге (lib/db/leisureIllustrationsHandoff.ts, метка
+  // 'leisure_illustrations'). После каталога; фото, изменённые владельцем, не трогаются
+  handoffLeisureIllustrations(database);
 }
 
 // Синглтон через globalThis: без него hot-reload в dev открывал бы новый
