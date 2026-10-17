@@ -38,15 +38,15 @@ export function Rooms() {
   /* Ниже lg все раскладки — один столбик равноправных карточек: колонки сетки просто встают
      друг под друга, а карточка сама берёт общий для всех вид (RoomCollectionCard). */
   return (
-    <motion.section
-      id="rooms"
-      className="relative z-10 -mt-4 rounded-t-[28px] md:rounded-t-[40px] bg-background pt-16 md:pt-24 pb-6 px-6 md:px-12"
-      variants={sectionRiseVariants}
-      initial="hidden"
-      whileInView="show"
-      viewport={{ once: true, amount: 0.15 }}
-    >
-      <div className="max-w-[var(--container-width)] mx-auto">
+    <section id="rooms" className="relative bg-background pt-16 md:pt-24 pb-6 px-6 md:px-12">
+      {/* Фон секции неподвижен: граница с Hero ровная. Подъём при появлении — у содержимого */}
+      <motion.div
+        className="max-w-[var(--container-width)] mx-auto"
+        variants={sectionRiseVariants}
+        initial="hidden"
+        whileInView="show"
+        viewport={{ once: true, amount: 0.15 }}
+      >
         {visibleRooms.length === 1 && (
           <div>
             <SectionIntro />
@@ -107,7 +107,7 @@ export function Rooms() {
           </Link>
           <span className="h-px min-w-8 flex-1 bg-foreground/15" aria-hidden />
         </div>
-      </div>
-    </motion.section>
+      </motion.div>
+    </section>
   );
 }
