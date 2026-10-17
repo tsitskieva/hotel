@@ -999,12 +999,145 @@ export interface SiteConfig {
      */
     flow: {
       eyebrow: string;
-      steps: { rooms: string; guests: string; services: string; contacts: string; review: string };
-      /** Подпись шагов, которые ещё не подключены (этап 4б) */
-      stepSoon: string;
+      steps: { placement: string; extras: string; review: string };
       stepOf: (parts: { current: number; total: number; name: string }) => string;
-      rooms: { heading: string; intro: string; listLabel: string };
-      guests: { heading: string; intro: string };
+      /** Шаг 1 «Размещение» */
+      placement: {
+        heading: string;
+        intro: string;
+        listLabel: string;
+        availableHeading: string;
+        unavailableHeading: string;
+        unavailableNote: string;
+        details: string;
+        distributionHeading: string;
+        /** Всё распределено / сколько осталось — общие тексты distribute.* */
+        continue: string;
+        /** Ответ на «Продолжить» без дат: форма параметров раскрыта */
+        pickDatesHint: string;
+        /** Липкая плашка выбора под шапкой (только шаг 1, от lg) */
+        bar: {
+          none: string;
+          selected: (parts: { roomsLabel: string; priceLabel: string }) => string;
+          priceNote: string;
+          toggle: string;
+          line: (parts: { name: string; count: number }) => string;
+        };
+        /** Цены карточки категории */
+        priceNight: (parts: { priceLabel: string }) => string;
+        priceStay: (parts: { priceLabel: string; nightsLabel: string }) => string;
+        priceSelected: (parts: { count: number; priceLabel: string }) => string;
+        /** Короткие причины, по которым «Продолжить» недоступно (подробности — рядом с блоком проблемы) */
+        blocked: {
+          noDates: string;
+          noGuests: string;
+          noRooms: string;
+          checking: string;
+          checkFailed: string;
+          datesRejected: string;
+          fewAdults: string;
+          capacityShort: string;
+          overFree: string;
+          tooManyRooms: string;
+          remaining: (parts: { partsLabel: string }) => string;
+          excess: string;
+          roomNoAdult: string;
+          roomOverCapacity: string;
+        };
+        /** Параметры: два поля и панели */
+        fields: {
+          dates: string;
+          datesPlaceholder: string;
+          guests: string;
+          guestsPlaceholder: string;
+          done: string;
+          adults: string;
+          children: string;
+        };
+      };
+      /** Шаг 2 «Дополнительно» */
+      extras: {
+        heading: string;
+        intro: string;
+        servicesHeading: string;
+        roomTitle: (parts: { index: number; name: string }) => string;
+        guestsInRoom: (parts: { guestsLabel: string }) => string;
+        add: string;
+        remove: string;
+        addLabel: (parts: { serviceName: string; roomIndex: number }) => string;
+        removeLabel: (parts: { serviceName: string; roomIndex: number }) => string;
+        forAllGuests: string;
+        contactsHeading: string;
+        contactsIntro: string;
+        nameLabel: string;
+        namePlaceholder: string;
+        phoneLabel: string;
+        nameError: string;
+        optional: string;
+        continue: string;
+        back: string;
+        /** Услуги, исчезшие из предложения после восстановления черновика */
+        servicesDropped: (parts: { count: number }) => string;
+      };
+      /** Шаг 3 «Проверка» */
+      review: {
+        heading: string;
+        intro: string;
+        stay: string;
+        extras: string;
+        contacts: string;
+        change: string;
+        changeLabel: (parts: { section: string }) => string;
+        noExtras: string;
+        guestsInRoom: (parts: { guestsLabel: string }) => string;
+        total: string;
+        terms: string;
+        /** «Принимаю {link}» */
+        termsText: string;
+        termsLinkLabel: string;
+        termsError: string;
+        privacyError: string;
+        submit: string;
+        sending: string;
+        resend: string;
+        back: string;
+        /** Результат отправки не подтверждён; метка `{phone}` — ссылка на телефон отеля */
+        unknownResult: string;
+        gotoSubmit: string;
+        roomsGone: string;
+        servicesGone: string;
+      };
+      /** Боковая сводка «Ваше бронирование» и нижняя панель на телефоне */
+      aside: {
+        title: string;
+        stay: string;
+        placement: string;
+        extras: string;
+        total: string;
+        totalNote: string;
+        empty: string;
+        details: string;
+        close: string;
+        continue: string;
+        nights: (parts: { nightsLabel: string }) => string;
+        roomLine: (parts: { index: number; name: string }) => string;
+      };
+      /** «Заявка отправлена» */
+      done: {
+        heading: string;
+        text: string;
+        requestNumber: string;
+        dates: string;
+        rooms: string;
+        guests: string;
+        total: string;
+        nextHeading: string;
+        emailSent: (parts: { email: string }) => string;
+        home: string;
+        contact: string;
+        openRequest: string;
+        another: string;
+      };
       stay: {
         datesLabel: string;
         guestsLabel: string;
@@ -1056,6 +1189,10 @@ export interface SiteConfig {
         /** Подробный текст про даты стоит над списком, на карточке — короткая причина */
         datesRejected: string;
         unknownCategory: string;
+        /** Даты есть, гостей нет: категории и цены видны, добавить номер нельзя */
+        noGuests: string;
+        /** Номеров столько же, сколько взрослых */
+        adultsLimit: string;
         noFree: string;
         freeLimit: (parts: { free: number; freeLabel: string }) => string;
         maxRooms: (parts: { max: number }) => string;
@@ -1097,13 +1234,6 @@ export interface SiteConfig {
         /** Категории подборки сняты с продажи: `namesLabel` — «„Люкс“» или «„Люкс“, „Стандарт“» */
         withdrawn: (parts: { namesLabel: string; count: number }) => string;
       };
-      actions: {
-        toGuests: string;
-        backToRooms: string;
-        next: string;
-        /** Следующий шаг пока не подключён — честная подпись, не обещание */
-        nextSoon: string;
-      };
       distribute: {
         roomTitle: (parts: { index: number }) => string;
         adults: string;
@@ -1112,7 +1242,6 @@ export interface SiteConfig {
         remaining: (parts: { partsLabel: string }) => string;
         excess: (parts: { partsLabel: string }) => string;
         allDone: string;
-        singleRoom: string;
         roomNoAdult: string;
         roomOverCapacity: (parts: { guestsLabel: string }) => string;
         allAdults: string;
@@ -1123,6 +1252,9 @@ export interface SiteConfig {
         decrease: (parts: { kindLabel: string; roomIndex: number }) => string;
         /** Параметры или наличие изменились, выбор номеров больше не подходит */
         roomsInvalid: string;
+        /** Подсказка над списком позиций */
+        intro: string;
+        position: (parts: { index: number; name: string }) => string;
       };
     };
     /**

@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { HotelContactText } from "@/components/booking/HotelContactText";
-import { formatDateLong, nightsLabel, roomsWord, adultsWord, placesWord } from "@/components/booking/formatting";
+import { formatDateLong, nightsLabel, roomsWord, adultsWord, childrenWord, placesWord } from "@/components/booking/formatting";
 import { MAX_STAY_NIGHTS, bookingHorizonEnd } from "@/lib/availability";
 import { hotelToday } from "@/lib/dates";
-import type { AddBlock, RoomsIssue } from "@/lib/bookingDraft";
+import { distribution, guestsIssues, roomsIssues, type AddBlock, type DraftContext, type DraftState, type RoomsIssue } from "@/lib/bookingDraft";
 
 /**
  * Тексты страницы заявки для причин и проблем из `lib/bookingDraft.ts`. Само правило — там;
@@ -42,6 +42,10 @@ export function AddBlockText({ block, short = false }: { block: AddBlock; short?
       return texts.checkFailed;
     case "unknown_category":
       return texts.unknownCategory;
+    case "no_guests":
+      return texts.noGuests;
+    case "adults_limit":
+      return texts.adultsLimit;
     case "no_free":
       return texts.noFree;
     case "free_limit":
@@ -89,4 +93,63 @@ export function roomsIssueText(
     case "capacity_short":
       return summary.short({ missingLabel: `${issue.missing} ${placesWord(issue.missing)}` });
   }
+}
+
+/**
+ * «2 взрослых · 1 ребёнок» — только то, что не нулевое. `accusative` — после «уберите»: у единицы
+ * винительный падеж одушевлённого другой («1 взрослого», «1 ребёнка»), у остальных чисел тот же.
+ */
+export function partsLabel(adults: number, children: number, accusative = false): string {
+  const one = (n: number) => n % 10 === 1 && n % 100 !== 11;
+  const adultsText = accusative && one(adults) ? "взрослого" : adultsWord(adults);
+  const childrenText = accusative && one(children) ? "ребёнка" : childrenWord(children);
+  return [adults > 0 ? `${adults} ${adultsText}` : null, children > 0 ? `${children} ${childrenText}` : null]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Короткая причина, по которой «Продолжить» на шаге «Размещение» недоступно, — первая по порядку
+ * показа: наличие и выбор, затем конфликты, затем распределение гостей. `null` — можно продолжать.
+ * `conflict` — реальный конфликт параметров (красным); иначе шаг просто не завершён (нейтрально).
+ * Подробный текст проблемы стоит рядом с её блоком (карточка категории, заметка о конфликте,
+ * распределение): здесь он не повторяется.
+ */
+export function placementBlock(state: DraftState, ctx: DraftContext): { text: string; conflict: boolean } | null {
+  const texts = flow.placement.blocked;
+  const rooms = roomsIssues(state, ctx);
+  if (rooms.length > 0) {
+    const first = rooms[0];
+    switch (first.code) {
+      case "no_dates":
+        return { text: texts.noDates, conflict: false };
+      case "dates_rejected":
+        return { text: texts.datesRejected, conflict: true };
+      case "checking":
+        return { text: texts.checking, conflict: false };
+      case "check_failed":
+        return { text: texts.checkFailed, conflict: true };
+      case "no_rooms":
+        return { text: state.stay.party ? texts.noRooms : texts.noGuests, conflict: false };
+      case "no_guests":
+        return { text: texts.noGuests, conflict: false };
+      case "over_free":
+        return { text: texts.overFree, conflict: true };
+      case "too_many_rooms":
+        return { text: texts.tooManyRooms, conflict: true };
+      case "few_adults":
+        return { text: texts.fewAdults, conflict: true };
+      case "capacity_short":
+        return { text: texts.capacityShort, conflict: true };
+    }
+  }
+  const first = guestsIssues(state, ctx)[0];
+  if (!first) return null;
+  if (first.code === "remaining") {
+    const left = distribution(state);
+    return left.remainingAdults < 0 || left.remainingChildren < 0
+      ? { text: texts.excess, conflict: true }
+      : { text: texts.remaining({ partsLabel: partsLabel(Math.max(0, left.remainingAdults), Math.max(0, left.remainingChildren)) }), conflict: false };
+  }
+  return first.code === "room_no_adult" ? { text: texts.roomNoAdult, conflict: false } : { text: texts.roomOverCapacity, conflict: true };
 }

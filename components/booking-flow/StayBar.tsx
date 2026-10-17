@@ -1,62 +1,75 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
 import { StayCalendar } from "@/components/booking/StayCalendar";
-import { formatDateRange, guestsLabelFull, nightsLabel } from "@/components/booking/formatting";
+import { formatDateRange, nightsLabel } from "@/components/booking/formatting";
 import { QuantityStepper } from "@/components/booking-flow/QuantityStepper";
+import { partsLabel } from "@/components/booking-flow/flowTexts";
 import { MAX_STAY_NIGHTS, bookingWindow } from "@/lib/availability";
 import { MAX_GUESTS_OF_KIND, makeParty, type DraftStay } from "@/lib/bookingDraft";
 import { nightsBetween } from "@/lib/pricing";
 import type { StayCalendarRules } from "@/lib/stayCalendar";
 
-/** Клетка календаря по умолчанию и то, что в колонке занимает не клетки: поля и рамка карточки */
+/** Клетка календаря по умолчанию и то, что в панели занимает не клетки: поля и рамка карточки */
 const DEFAULT_CELL = 42;
 const CARD_CHROME = 34;
 
-/**
- * Правка во временной копии: даты и счётчики гостей. Счётчики стартуют с 0, пока состав не
- * выбран, — «0 взрослых» не превращается в 1, а правка одних дат состав не создаёт.
- */
-interface StayEdit {
-  checkIn: string | null;
-  checkOut: string | null;
-  adults: number;
-  children: number;
-}
-
-function editOf(stay: DraftStay): StayEdit {
-  return { checkIn: stay.checkIn, checkOut: stay.checkOut, adults: stay.party?.adults ?? 0, children: stay.party?.children ?? 0 };
-}
+type Panel = "dates" | "guests";
 
 interface Props {
   stay: DraftStay;
   onApply: (stay: DraftStay) => void;
-  /** Раскрыть правку при первом показе — страница открыта без дат. Фокус не переносится */
+  /** Раскрыть панель дат при первом показе — страница открыта без дат. Фокус не переносится */
   initiallyOpen?: boolean;
 }
 
+const texts = siteConfig.booking.flow.stay;
+const fields = siteConfig.booking.flow.placement.fields;
+
+function CalendarIcon() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3.5" y="5" width="17" height="15" rx="2.5" />
+      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    </svg>
+  );
+}
+
+function GuestsIcon() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6" />
+    </svg>
+  );
+}
+
 /**
- * Даты и гости заявки одной строкой и их правка. Правка живёт во временной копии и доходит
- * до заявки только по «Применить»: пока гость листает календарь, наличие не перезапрашивается
- * и выбор номеров не дёргается. Применённые даты и гости ничего не переписывают в номерах —
- * то, что перестало подходить, страница помечает сама (lib/bookingDraft.ts).
+ * Даты и гости заявки — два отдельных поля, каждое открывает свою небольшую панель. Правка живёт во
+ * временной копии и доходит до заявки только по «Готово»; закрытие без «Готово» (Escape, щелчок вне
+ * панели, повторный щелчок по полю) параметры не меняет. Открыта одна панель за раз; при закрытии
+ * по Escape или «Готово» фокус возвращается на поле. Применённые даты и гости ничего не переписывают
+ * в номерах — несоответствия называет страница (lib/bookingDraft.ts).
  */
 export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
-  const texts = siteConfig.booking.flow.stay;
-  const panelId = useId();
-  const [open, setOpen] = useState(initiallyOpen);
-  const [edit, setEdit] = useState<StayEdit>(() => editOf(stay));
-  const [showError, setShowError] = useState(false);
-  const [showGuestsError, setShowGuestsError] = useState(false);
-  const toggleRef = useRef<HTMLButtonElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const datesButton = useRef<HTMLButtonElement>(null);
+  const guestsButton = useRef<HTMLButtonElement>(null);
   const calendarRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const [open, setOpen] = useState<Panel | null>(initiallyOpen ? "dates" : null);
+  const [dates, setDates] = useState<{ checkIn: string | null; checkOut: string | null }>({ checkIn: stay.checkIn, checkOut: stay.checkOut });
+  const [counts, setCounts] = useState({ adults: stay.party?.adults ?? 0, children: stay.party?.children ?? 0 });
+  const [datesError, setDatesError] = useState(false);
+  const [guestsError, setGuestsError] = useState(false);
   const [cell, setCell] = useState(DEFAULT_CELL);
 
-  // На узком телефоне 7 клеток по 42 px не помещаются в колонку: клетка сужается по ширине места
+  // На узком телефоне 7 клеток по 42 px не помещаются в панель: клетка сужается по ширине места
   useLayoutEffect(() => {
     const box = calendarRef.current;
-    if (!open || !box) return;
+    if (open !== "dates" || !box) return;
     const update = () => setCell(Math.min(DEFAULT_CELL, Math.floor((box.clientWidth - CARD_CHROME) / 7)));
     update();
     const observer = new ResizeObserver(update);
@@ -64,147 +77,187 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
     return () => observer.disconnect();
   }, [open]);
 
+  // Щелчок вне блока параметров закрывает панель без применения
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
   const nights = stay.checkIn && stay.checkOut ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
-
-  function openEditor() {
-    setEdit(editOf(stay));
-    setShowError(false);
-    setShowGuestsError(false);
-    setOpen(true);
-  }
-
-  function close() {
-    setOpen(false);
-    // Фокус возвращается на кнопку, с которой начали, — иначе он остаётся на исчезнувшем элементе
-    requestAnimationFrame(() => toggleRef.current?.focus());
-  }
-
-  function apply() {
-    if (!edit.checkIn || !edit.checkOut) {
-      setShowError(true);
-      return;
-    }
-    // Дети без взрослого состава не образуют; пустой выбор (0 и 0) — состав не выбран, и это нормально
-    if (edit.adults < 1 && edit.children > 0) {
-      setShowGuestsError(true);
-      return;
-    }
-    onApply({ checkIn: edit.checkIn, checkOut: edit.checkOut, party: makeParty(edit.adults, edit.children) });
-    close();
-  }
-
   const { notBefore, notAfter } = bookingWindow();
   const rules: StayCalendarRules = { notBefore, notAfter, maxNights: MAX_STAY_NIGHTS };
 
+  function openPanel(panel: Panel) {
+    if (open === panel) {
+      close(panel);
+      return;
+    }
+    // Правка начинается с применённых значений: недоведённое в другой панели не переносится
+    setDates({ checkIn: stay.checkIn, checkOut: stay.checkOut });
+    setCounts({ adults: stay.party?.adults ?? 0, children: stay.party?.children ?? 0 });
+    setDatesError(false);
+    setGuestsError(false);
+    setOpen(panel);
+  }
+
+  function close(panel: Panel, restoreFocus = true) {
+    setOpen(null);
+    if (restoreFocus) requestAnimationFrame(() => (panel === "dates" ? datesButton : guestsButton).current?.focus());
+  }
+
+  function applyDates() {
+    if (!dates.checkIn || !dates.checkOut) {
+      setDatesError(true);
+      return;
+    }
+    onApply({ ...stay, checkIn: dates.checkIn, checkOut: dates.checkOut });
+    close("dates");
+  }
+
+  function applyGuests() {
+    // Дети без взрослого состав не образуют; пустой выбор (0 и 0) — состав не выбран, и это нормально
+    if (counts.adults < 1 && counts.children > 0) {
+      setGuestsError(true);
+      return;
+    }
+    onApply({ ...stay, party: makeParty(counts.adults, counts.children) });
+    close("guests");
+  }
+
+  const fieldClass = (active: boolean) =>
+    `flex min-h-[64px] w-full items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      active ? "border-accent ring-2 ring-accent/20" : "border-black/12 hover:border-accent/50"
+    }`;
+
+  const field = (panel: Panel, label: string, value: ReactNode, sub: ReactNode, icon: ReactNode, ref: typeof datesButton) => (
+    <button
+      ref={ref}
+      type="button"
+      aria-expanded={open === panel}
+      aria-controls={open === panel ? `${panelId}-${panel}` : undefined}
+      onClick={() => openPanel(panel)}
+      className={fieldClass(open === panel)}
+    >
+      {icon}
+      <span className="min-w-0">
+        <span className="block text-xs text-foreground/65">{label}</span>
+        <span className="block truncate text-base font-semibold leading-snug">{value}</span>
+        {sub && <span className="block text-xs text-foreground/65">{sub}</span>}
+      </span>
+    </button>
+  );
+
   return (
     <section
+      ref={rootRef}
       aria-label="Параметры проживания"
-      className="rounded-2xl border border-black/8 bg-card"
+      className="relative"
       onKeyDown={(event) => {
         if (event.key === "Escape" && open) {
           event.stopPropagation();
-          close();
+          close(open);
         }
       }}
     >
-      <div className="flex flex-col gap-4 p-5 md:flex-row md:items-center md:gap-8 md:px-7">
-        <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-8">
-          <div className="min-w-0">
-            <p className="text-xs text-foreground/65">{texts.datesLabel}</p>
-            <p className="mt-0.5 text-lg font-semibold leading-snug">
-              {stay.checkIn && stay.checkOut ? formatDateRange(stay.checkIn, stay.checkOut) : texts.noDates}
-            </p>
-            {nights > 0 && <p className="text-sm text-foreground/65">{texts.nights({ nightsLabel: nightsLabel(nights) })}</p>}
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs text-foreground/65">{texts.guestsLabel}</p>
-            <p className="mt-0.5 text-lg font-semibold leading-snug">{stay.party ? guestsLabelFull(stay.party.adults, stay.party.children) : texts.noGuests}</p>
-          </div>
-        </div>
-        <button
-          ref={toggleRef}
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => (open ? close() : openEditor())}
-          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-accent/40 px-5 text-sm font-medium
-            text-accent transition hover:bg-accent-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          {texts.edit}
-        </button>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {field(
+          "dates",
+          fields.dates,
+          stay.checkIn && stay.checkOut ? formatDateRange(stay.checkIn, stay.checkOut) : fields.datesPlaceholder,
+          nights > 0 ? nightsLabel(nights) : null,
+          <CalendarIcon />,
+          datesButton
+        )}
+        {field(
+          "guests",
+          fields.guests,
+          stay.party ? partsLabel(stay.party.adults, stay.party.children) : fields.guestsPlaceholder,
+          null,
+          <GuestsIcon />,
+          guestsButton
+        )}
       </div>
 
-      {open && (
-        <div id={panelId} className="border-t border-black/8 p-5 md:px-7 md:pb-7">
+      {open === "dates" && (
+        <div
+          id={`${panelId}-dates`}
+          role="group"
+          aria-label={fields.dates}
+          className="mt-3 max-w-full rounded-2xl border border-black/10 bg-card p-4 shadow-lg sm:absolute sm:left-0 sm:top-full sm:z-30 sm:mt-2 sm:w-fit md:p-5"
+        >
           <div ref={calendarRef}>
-          <StayCalendar
-            rules={rules}
-            cellSize={cell < DEFAULT_CELL ? cell : undefined}
-            checkIn={edit.checkIn}
-            checkOut={edit.checkOut}
-            onChange={(checkIn, checkOut) => {
-              setEdit((current) => ({ ...current, checkIn, checkOut }));
-              if (checkIn && checkOut) setShowError(false);
-            }}
-            cardClassName="border border-black/10 bg-background"
-          />
+            <StayCalendar
+              rules={rules}
+              twoMonthsFrom={900}
+              cellSize={cell < DEFAULT_CELL ? cell : undefined}
+              checkIn={dates.checkIn}
+              checkOut={dates.checkOut}
+              onChange={(checkIn, checkOut) => {
+                setDates({ checkIn, checkOut });
+                if (checkIn && checkOut) setDatesError(false);
+              }}
+              cardClassName="border border-black/10 bg-background"
+            />
           </div>
+          {datesError && (
+            <p role="alert" className="mt-3 text-sm text-red-700">
+              {texts.needBothDates}
+            </p>
+          )}
+          <div className="mt-4 flex justify-end">
+            <Button size="sm" emphasis="strong" onClick={applyDates}>
+              {fields.done}
+            </Button>
+          </div>
+        </div>
+      )}
 
-          <div className="mt-5 grid gap-5 sm:grid-cols-2">
+      {open === "guests" && (
+        <div
+          id={`${panelId}-guests`}
+          role="group"
+          aria-label={fields.guests}
+          className="mt-3 rounded-2xl border border-black/10 bg-card p-4 shadow-lg sm:absolute sm:right-0 sm:top-full sm:z-30 sm:mt-2 sm:w-[22rem] md:p-5"
+        >
+          <div className="flex flex-col gap-3">
             {(["adults", "children"] as const).map((kind) => {
-              const label = texts[kind];
+              const label = fields[kind];
               return (
-                <div key={kind} className="flex items-center justify-between gap-4 rounded-xl bg-background px-4 py-3">
+                <div key={kind} className="flex items-center justify-between gap-4">
                   <span className="text-sm font-medium">{label}</span>
                   <QuantityStepper
-                    value={edit[kind]}
+                    value={counts[kind]}
                     groupLabel={label}
                     decreaseLabel={`Уменьшить: ${label}`}
                     increaseLabel={`Увеличить: ${label}`}
-                    canDecrease={edit[kind] > 0}
-                    blocked={edit[kind] >= MAX_GUESTS_OF_KIND}
+                    canDecrease={counts[kind] > 0}
+                    blocked={counts[kind] >= MAX_GUESTS_OF_KIND}
                     onDecrease={() => {
-                      setShowGuestsError(false);
-                      setEdit((current) => ({ ...current, [kind]: Math.max(0, current[kind] - 1) }));
+                      setGuestsError(false);
+                      setCounts((current) => ({ ...current, [kind]: Math.max(0, current[kind] - 1) }));
                     }}
                     onIncrease={() => {
-                      setShowGuestsError(false);
-                      setEdit((current) => ({ ...current, [kind]: Math.min(MAX_GUESTS_OF_KIND, current[kind] + 1) }));
+                      setGuestsError(false);
+                      setCounts((current) => ({ ...current, [kind]: Math.min(MAX_GUESTS_OF_KIND, current[kind] + 1) }));
                     }}
                   />
                 </div>
               );
             })}
           </div>
-
-          {showError && (
-            <p role="alert" className="mt-4 text-sm text-red-600">
-              {texts.needBothDates}
-            </p>
-          )}
-          {showGuestsError && (
-            <p role="alert" className="mt-4 text-sm text-red-600">
+          {guestsError && (
+            <p role="alert" className="mt-3 text-sm text-red-700">
               {texts.needGuests}
             </p>
           )}
-
-          <div className="mt-5 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={apply}
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white
-                transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              {texts.apply}
-            </button>
-            <button
-              type="button"
-              onClick={close}
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-accent/40 px-6 text-sm font-medium text-accent
-                transition hover:bg-accent-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              {texts.cancel}
-            </button>
+          <div className="mt-4 flex justify-end">
+            <Button size="sm" emphasis="strong" onClick={applyGuests}>
+              {fields.done}
+            </Button>
           </div>
         </div>
       )}

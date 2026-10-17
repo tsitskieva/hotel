@@ -1,0 +1,222 @@
+"use client";
+
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { siteConfig } from "@/config/site.config";
+import { Button } from "@/components/ui/Button";
+import { HotelContactText } from "@/components/booking/HotelContactText";
+import { formatDateRange, formatPrice, nightsLabel } from "@/components/booking/formatting";
+import { partsLabel } from "@/components/booking-flow/flowTexts";
+import type { DraftTotals } from "@/lib/bookingFlowTotals";
+import type { DraftContact, DraftStay, DraftStep } from "@/lib/bookingDraft";
+
+interface Props {
+  stay: DraftStay;
+  totals: DraftTotals;
+  contact: DraftContact;
+  submitting: boolean;
+  /** Отказ сервера или проверки перед отправкой; null — нет */
+  error: ReactNode;
+  /** Результат прошлой отправки не подтверждён: данные сохранены, повтор — только по решению гостя */
+  unknown: boolean;
+  /** Начало блока согласий и отправки — к нему ведёт «Перейти к отправке», за его видимостью следит страница */
+  anchorRef: RefObject<HTMLDivElement | null>;
+  onChange: (step: DraftStep) => void;
+  onSubmit: () => void;
+  onBack: () => void;
+}
+
+const flow = siteConfig.booking.flow;
+const texts = flow.review;
+
+function SectionCard({ title, change, onChange, children }: { title: string; change: string; onChange: () => void; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-black/8 bg-card p-4 md:p-6" aria-label={title}>
+      <div className="flex items-start justify-between gap-4">
+        <h2 className="text-xl font-semibold">{title}</h2>
+        <button
+          type="button"
+          onClick={onChange}
+          aria-label={texts.changeLabel({ section: title })}
+          className="shrink-0 rounded-lg px-1 text-sm font-medium text-accent-deep underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          {change}
+        </button>
+      </div>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Текст согласия без ссылки: условия бронирования и согласие на обработку данных в существующем механизме
+ * документов (`documents`) назначений не имеют — назначены может быть только «Правила проживания». Ссылку
+ * на демо-страницу вместо реального документа не ставим.
+ */
+const consentText = (text: string, linkLabel: string): string => text.replace("{link}", linkLabel);
+
+/**
+ * Шаг «Проверка»: компактная сводка без фото и описаний номеров, «Изменить» к нужному шагу,
+ * предварительная стоимость и два отдельных согласия (не отмечены заранее, проверяются здесь).
+ * Согласия и отправка — одним блоком в потоке страницы, не в панели.
+ */
+export function ReviewStep({ stay, totals, contact, submitting, error, unknown, anchorRef, onChange, onSubmit, onBack }: Props) {
+  const idPrefix = useId();
+  const termsRef = useRef<HTMLInputElement>(null);
+  const privacyRef = useRef<HTMLInputElement>(null);
+  const [terms, setTerms] = useState(false);
+  const [privacy, setPrivacy] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+
+  const consent = siteConfig.directBooking.consent;
+  const termsError = attempted && !terms ? texts.termsError : null;
+  const privacyError = attempted && !privacy ? texts.privacyError : null;
+
+  function submit() {
+    if (submitting) return;
+    setAttempted(true);
+    if (!terms) {
+      termsRef.current?.focus();
+      return;
+    }
+    if (!privacy) {
+      privacyRef.current?.focus();
+      return;
+    }
+    onSubmit();
+  }
+
+  const extrasCount = totals.rooms.reduce((sum, room) => sum + room.services.length, 0);
+
+  return (
+    <div className="mt-8 flex flex-col gap-4">
+      <SectionCard title={texts.stay} change={texts.change} onChange={() => onChange("placement")}>
+        <p className="text-sm font-medium">
+          {stay.checkIn && stay.checkOut ? formatDateRange(stay.checkIn, stay.checkOut) : ""}
+          {totals.nights > 0 && <span className="font-normal text-foreground/70"> · {nightsLabel(totals.nights)}</span>}
+        </p>
+        <p className="text-sm text-foreground/70">
+          {partsLabel(
+            totals.rooms.reduce((sum, room) => sum + room.adults, 0),
+            totals.rooms.reduce((sum, room) => sum + room.children, 0)
+          )}
+        </p>
+        <ul className="mt-3 divide-y divide-black/8">
+          {totals.rooms.map((room) => (
+            <li key={room.key} className="flex items-baseline justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{flow.aside.roomLine({ index: room.index + 1, name: room.name })}</p>
+                <p className="text-sm text-foreground/65">{partsLabel(room.adults, room.children)}</p>
+              </div>
+              <p className="shrink-0 text-sm font-medium tabular-nums">{formatPrice(room.stayAmount)}</p>
+            </li>
+          ))}
+        </ul>
+      </SectionCard>
+
+      <SectionCard title={texts.extras} change={texts.change} onChange={() => onChange("extras")}>
+        {extrasCount === 0 ? (
+          <p className="text-sm text-foreground/70">{texts.noExtras}</p>
+        ) : (
+          <ul className="divide-y divide-black/8">
+            {totals.rooms
+              .filter((room) => room.services.length > 0)
+              .map((room) => (
+                <li key={room.key} className="py-2.5 first:pt-0 last:pb-0">
+                  <p className="text-sm font-medium">{flow.aside.roomLine({ index: room.index + 1, name: room.name })}</p>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {room.services.map(({ service, line }) => (
+                      <li key={service.id} className="flex items-baseline justify-between gap-4 text-sm">
+                        <span className="min-w-0 text-foreground/80">{service.name}</span>
+                        <span className="shrink-0 tabular-nums">{formatPrice(line.amount)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+          </ul>
+        )}
+      </SectionCard>
+
+      <SectionCard title={texts.contacts} change={texts.change} onChange={() => onChange("extras")}>
+        <p className="text-sm font-medium">{contact.name.trim()}</p>
+        <p className="text-sm text-foreground/75">{contact.phone.trim()}</p>
+        {contact.email.trim() && <p className="break-words text-sm text-foreground/75">{contact.email.trim()}</p>}
+      </SectionCard>
+
+      <section className="rounded-2xl border border-black/8 bg-card p-4 md:p-6" aria-label={texts.total}>
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="text-xl font-semibold">{texts.total}</h2>
+          <p className="text-2xl font-semibold tabular-nums">{formatPrice(totals.total)}</p>
+        </div>
+        <p className="mt-1 text-sm text-foreground/70">
+          {texts.terms}
+        </p>
+      </section>
+
+      <div ref={anchorRef} className="scroll-mt-[calc(var(--header-height)+16px)] rounded-2xl border border-black/8 bg-card p-4 md:p-6">
+        <div className="flex flex-col gap-4">
+          <div>
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
+              <input
+                ref={termsRef}
+                type="checkbox"
+                checked={terms}
+                onChange={(event) => setTerms(event.target.checked)}
+                aria-invalid={Boolean(termsError)}
+                aria-describedby={termsError ? `${idPrefix}-terms-error` : undefined}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+              <span>{consentText(texts.termsText, texts.termsLinkLabel)}</span>
+            </label>
+            {termsError && (
+              <p id={`${idPrefix}-terms-error`} className="mt-1.5 text-sm text-red-700">
+                {termsError}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
+              <input
+                ref={privacyRef}
+                type="checkbox"
+                checked={privacy}
+                onChange={(event) => setPrivacy(event.target.checked)}
+                aria-invalid={Boolean(privacyError)}
+                aria-describedby={privacyError ? `${idPrefix}-privacy-error` : undefined}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+              <span>{consentText(consent.text, consent.linkLabel)}</span>
+            </label>
+            {privacyError && (
+              <p id={`${idPrefix}-privacy-error`} className="mt-1.5 text-sm text-red-700">
+                {privacyError}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div aria-live="polite" className="empty:hidden">
+          {unknown ? (
+            <p role="alert" className="mt-4 rounded-xl border border-red-700/30 px-4 py-3 text-sm text-red-700">
+              <HotelContactText text={texts.unknownResult} />
+            </p>
+          ) : error ? (
+            <p role="alert" className="mt-4 rounded-xl border border-red-700/30 px-4 py-3 text-sm text-red-700">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Button variant="outline" onClick={onBack} disabled={submitting}>
+            <span aria-hidden>←</span> {texts.back}
+          </Button>
+          <Button emphasis="strong" onClick={submit} disabled={submitting} aria-busy={submitting} className="disabled:cursor-wait sm:min-w-64">
+            {submitting ? texts.sending : unknown ? texts.resend : texts.submit}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

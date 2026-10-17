@@ -35,7 +35,18 @@ interface Props {
   className?: string;
   /** Нижняя часть страницы: цена и действия. Интерактивное здесь не открывает страницу номера */
   children?: ReactNode;
+  /**
+   * Вариант `/booking`: компактная горизонтальная карточка (фото ~четверть, в центре название,
+   * характеристики первого уровня и `children`, справа `side` — цена и счётчик); на узком экране —
+   * вертикально. Без описания и удобств; характеристики — только значения с иконками. Остальные
+   * страницы не передают `variant` и выглядят как прежде.
+   */
+  variant?: "default" | "booking";
+  side?: ReactNode;
 }
+
+/** Какие характеристики показывает вариант booking: площадь, вместимость, спальные места, число комнат */
+const BOOKING_SPEC_KEYS: readonly string[] = ["area", "capacity", "beds", "rooms"];
 
 /** Колонки характеристик по их числу (0–4): с 17rem — до двух, с xl — все в ряд */
 const specColumns: Record<number, string> = {
@@ -72,12 +83,62 @@ export function RoomCard({
   id,
   className = "border-black/8",
   children,
+  variant = "default",
+  side,
 }: Props) {
   const titleId = useId();
   // Нет своих фото — одна заглушка (`photo`); есть — список владельца, первое главное
   const images = room.photos.length > 0 ? room.photos : [{ src: room.photo, alt: null }];
   const ownerCapsule = room.contextLabel.trim();
   const shownCapsule = capsule !== undefined ? capsule : ownerCapsule ? { text: ownerCapsule, tone: "owner" as const } : null;
+
+  if (variant === "booking") {
+    const specs = room.cardSpecs.filter((spec) => BOOKING_SPEC_KEYS.includes(spec.key));
+    return (
+      <article
+        id={id}
+        aria-labelledby={titleId}
+        className={`@container relative overflow-hidden rounded-2xl border bg-card transition-colors ${className}`}
+      >
+        <div className="grid grid-cols-1 @2xl:grid-cols-[minmax(0,24fr)_minmax(0,44fr)_minmax(0,32fr)]">
+          <div className="relative aspect-[3/2] overflow-hidden bg-accent-soft/30 @2xl:aspect-auto @2xl:min-h-[176px]">
+            <RoomCardGallery images={images} roomName={room.name} href={href} carryStay={carryStay} dimmed={dimmed} priority={priority} />
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-2.5 p-4 @2xl:p-5">
+            {capsule && (
+              <span className={`inline-block self-start rounded-full px-3 py-1 text-xs font-medium ${capsuleTone[capsule.tone]}`}>{capsule.text}</span>
+            )}
+            <h3 id={titleId} className="text-xl font-semibold leading-tight @2xl:text-2xl">
+              <RoomCardLink href={href} carryStay={carryStay} className={href ? "transition hover:text-accent-deep" : undefined}>
+                {room.name}
+              </RoomCardLink>
+            </h3>
+            {specs.length > 0 && (
+              <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
+                {specs.map((spec) => {
+                  const Icon = roomCardSpecIcons[spec.key];
+                  return (
+                    <li key={spec.key} className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                      <Icon aria-hidden className="h-[18px] w-[18px] shrink-0 text-accent" />
+                      <span className="min-w-0 break-words">{spec.value}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {children && <div className="mt-auto">{children}</div>}
+          </div>
+
+          {side && (
+            <div className="flex flex-col gap-3 border-t border-black/8 p-4 @2xl:items-end @2xl:justify-between @2xl:border-l @2xl:border-t-0 @2xl:p-5">
+              {side}
+            </div>
+          )}
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article

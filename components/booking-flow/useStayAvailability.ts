@@ -16,6 +16,27 @@ interface StayAvailabilityResponse {
  * сама. Ответ привязан к ключу «даты + повтор»: ответ на прежние даты новым не становится,
  * пока идёт новый запрос, показывается «проверяем».
  */
+/**
+ * Свободно номеров по категориям прямо сейчас — тот же ответ `GET /api/availability/stay`, но разовым
+ * запросом (перед отправкой заявки). Это проверка, а не удержание: номер за гостем она не оставляет.
+ */
+export async function fetchStayFree(checkIn: string, checkOut: string): Promise<Settled> {
+  try {
+    const response = await fetch(`/api/availability/stay?${new URLSearchParams({ checkIn, checkOut })}`, { cache: "no-store" });
+    const body = (await response.json().catch(() => ({}))) as StayAvailabilityResponse;
+    if (response.ok && Array.isArray(body.rooms)) {
+      return { status: "ready", free: Object.fromEntries(body.rooms.map((room) => [room.roomId, room.free])) };
+    }
+    if (body.error === "invalid_dates" || body.error === "past_date" || body.error === "beyond_horizon") {
+      return { status: "rejected", error: body.error };
+    }
+    if (response.status === 400) return { status: "rejected", error: "invalid_dates" };
+    return { status: "error" };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 export function useStayAvailability(
   checkIn: string | null,
   checkOut: string | null

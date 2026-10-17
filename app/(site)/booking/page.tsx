@@ -4,6 +4,7 @@ import { Footer } from "@/components/landing/Footer";
 import { BookingFlow } from "@/components/booking-flow/BookingFlow";
 import type { BookingRoom } from "@/components/booking-flow/RoomParts";
 import { parseBookingQuery } from "@/lib/bookingDraft";
+import { listActiveServices } from "@/lib/db/services";
 import { getRooms } from "@/lib/rooms";
 import { orderByShortlist } from "@/lib/roomsShortlist";
 import { recommendedOrder } from "@/lib/roomOrder";
@@ -16,8 +17,8 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 /**
- * Страница заявки (задача 11, этап 4а): выбор номеров и распределение гостей. Пока на неё нет
- * ссылок с остальных страниц, кроме каталога. Даты и гости приходят из адреса
+ * Страница заявки: «Размещение» → «Дополнительно» → «Проверка» и «Заявка отправлена» (components/booking-flow).
+ * Сервер и правила бронирования — прежние (`POST /api/bookings`). Даты и гости приходят из адреса
  * (`checkIn`, `checkOut`, `adults`, `children`), `room=<id>` — категория, с которой гость пришёл,
  * `shortlist=a,b` — подборка из каталога `/rooms` (`lib/roomsShortlist.ts`): эти категории идут
  * первыми, отдельной группой, но счётчики, как и везде, начинаются с 0.
@@ -60,6 +61,10 @@ export default async function BookingPage({
     amenities: room.amenities,
   }));
 
+  // Услуги, которые гость добавляет к номеру, — существующие активные (`upsellIds` заявки): без своих копий.
+  // Цена и способ расчёта те же, по которым сервер посчитает заявку
+  const services = listActiveServices().map(({ id, name, description, price, unit }) => ({ id, name, description, price, unit }));
+
   // `room=` с адресом чужой или снятой категории — просто без подсветки
   const highlightRoomId = rooms.some((room) => room.id === query.roomId) ? query.roomId : null;
 
@@ -67,6 +72,7 @@ export default async function BookingPage({
     <>
       <BookingFlow
         rooms={rooms}
+        services={services}
         initialStay={query.stay}
         highlightRoomId={highlightRoomId}
         shortlist={shortlist}

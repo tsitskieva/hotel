@@ -1,38 +1,29 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import Link from "next/link";
+import type { ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { HotelContactText } from "@/components/booking/HotelContactText";
-import {
-  formatPrice,
-  guestsGenitiveLabel,
-  guestsLabel,
-  nightsLabel,
-  nightsWord,
-  roomsWord,
-  placesWord,
-} from "@/components/booking/formatting";
-import { FlowBar } from "@/components/booking-flow/FlowBar";
+import { formatPrice, guestsGenitiveLabel, guestsLabel, nightsLabel } from "@/components/booking/formatting";
+import { withStay } from "@/components/booking/stayParams";
 import { QuantityStepper } from "@/components/booking-flow/QuantityStepper";
 import type { BookingRoom } from "@/components/booking-flow/RoomParts";
-import { RoomCard as RoomCardCore } from "@/components/room-card/RoomCard";
 import { AddBlockText, datesRejectedText, roomsIssueText } from "@/components/booking-flow/flowTexts";
+import { RoomCard as RoomCardCore } from "@/components/room-card/RoomCard";
 import {
   addBlock,
-  canAddAny,
   capacitySummary,
   countOf,
   exceedsOnlineLimit,
   freeOf,
-  guestsNeeded,
   restoreBlock,
   roomsIssues,
   type DraftContext,
   type DraftState,
 } from "@/lib/bookingDraft";
 import { calculateRoomTotal } from "@/lib/pricing";
-import { roomCardCapsule } from "@/lib/roomCardSpecs";
+import { availabilityCapsule, type RoomCardCapsule } from "@/lib/roomCardSpecs";
 
 interface Props {
   rooms: BookingRoom[];
@@ -50,25 +41,23 @@ interface Props {
   onRestore: () => void;
   onDismissRemoved: () => void;
   onRetry: () => void;
-  onNext: () => void;
 }
 
 const flow = siteConfig.booking.flow;
 const problemClass = "text-sm text-red-700";
 
-/** Состояние наличия над списком: дат нет, проверяем, не вышло или даты не приняты */
+/** Состояние наличия над списком: проверка, сбой, отказ по датам. Нейтральное, не конфликт */
 function AvailabilityNotice({ ctx, onRetry }: { ctx: DraftContext; onRetry: () => void }) {
   const { availability } = ctx;
-  if (availability.status === "ready") return null;
+  if (availability.status === "ready" || availability.status === "idle") return null;
 
   let content: ReactNode;
-  if (availability.status === "idle") content = flow.availability.noDates;
-  else if (availability.status === "loading") content = flow.availability.checking;
+  if (availability.status === "loading") content = flow.availability.checking;
   else if (availability.status === "rejected") content = datesRejectedText(availability.error);
   else content = flow.availability.failed;
 
   return (
-    <div role="status" className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-black/10 bg-accent-soft/40 px-5 py-4 text-sm">
+    <div role="status" className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-black/10 bg-accent-soft/40 px-5 py-3 text-sm">
       <p className={availability.status === "rejected" || availability.status === "error" ? "font-medium" : ""}>{content}</p>
       {availability.status === "error" && (
         <Button size="sm" variant="outline" onClick={onRetry}>
@@ -79,55 +68,41 @@ function AvailabilityNotice({ ctx, onRetry }: { ctx: DraftContext; onRetry: () =
   );
 }
 
-/** Итог по вместимости: сколько гостей, хватает ли выбранных номеров, что делать, если нет */
-function SelectionSummary({ state, ctx }: { state: DraftState; ctx: DraftContext }) {
-  const summary = capacitySummary(state, ctx);
-  const texts = flow.summary;
+/**
+ * Заметки шага: конфликты (красным, один раз и рядом с каталогом), «все занято» и предел онлайн-заявки.
+ * Незавершённость — «выберите номера», «осталось распределить» — здесь не показывается вовсе:
+ * об этом говорят плашка выбора и блок распределения.
+ */
+function PlacementNotes({ state, ctx }: { state: DraftState; ctx: DraftContext }) {
   const issues = roomsIssues(state, ctx);
-  // Состав не выбран (`need` — `null`) — вместимость не сравнивается ни с чем: ни «хватает», ни «не хватает»
-  const needLabel = summary.need === null ? null : guestsGenitiveLabel(summary.need);
-  const tooBig = exceedsOnlineLimit(ctx, summary.need);
+  const summary = capacitySummary(state, ctx);
   const ready = ctx.availability.status === "ready";
-  const short = summary.rooms > 0 && summary.missing !== null && summary.missing > 0;
-  const fits = summary.rooms > 0 && summary.missing === 0;
-  const fewAdults = issues.find((issue) => issue.code === "few_adults");
-  const tooMany = issues.find((issue) => issue.code === "too_many_rooms");
+  const everythingBusy = ready && ctx.categories.length > 0 && ctx.categories.every((category) => freeOf(ctx, category.id) === 0);
+  const tooBig = exceedsOnlineLimit(ctx, summary.need);
+  const conflicts = issues.filter((issue) => issue.code === "few_adults" || issue.code === "capacity_short" || issue.code === "too_many_rooms");
 
   return (
-    <div role="status" className="mt-6 rounded-2xl border border-black/8 bg-card px-5 py-4 md:px-6">
-      {needLabel === null ? (
-        <p className="text-base font-semibold">{texts.noGuests}</p>
-      ) : (
-        <>
-          <p className="text-base font-semibold">{texts.need({ guestsLabel: needLabel })}</p>
-          <p className={`mt-1 text-sm ${short ? "font-medium text-red-700" : "text-foreground/75"}`}>
-            {fits
-              ? texts.fits({ capacityLabel: guestsGenitiveLabel(summary.capacity) })
-              : short && summary.missing !== null
-                ? texts.short({ missingLabel: `${summary.missing} ${placesWord(summary.missing)}` })
-                : texts.pickRooms}
-          </p>
-        </>
-      )}
-
-      {tooBig && needLabel !== null ? (
-        <p className={`mt-3 ${problemClass}`}>
-          <HotelContactText
-            text={texts.groupTooBig({ guestsLabel: needLabel, max: siteConfig.booking.maxRoomsPerRequest })}
-          />
+    <>
+      {everythingBusy && state.rooms.length === 0 && (
+        <p role="status" className="mt-6 rounded-2xl border border-black/10 bg-card px-5 py-3 text-sm">
+          <HotelContactText text={flow.summary.allBusy} />
         </p>
-      ) : (
-        ready &&
-        !canAddAny(state, ctx) &&
-        (short || summary.rooms === 0) && (
-          <p className={`mt-3 ${problemClass}`}>
-            <HotelContactText text={summary.rooms === 0 ? texts.allBusy : texts.cannotAddMore} />
-          </p>
-        )
       )}
-      {fewAdults && <p className={`mt-3 ${problemClass}`}>{roomsIssueText(fewAdults)}</p>}
-      {tooMany && <p className={`mt-3 ${problemClass}`}>{roomsIssueText(tooMany)}</p>}
-    </div>
+      {tooBig && summary.need !== null && (
+        <p role="status" className="mt-6 rounded-2xl border border-black/10 bg-card px-5 py-3 text-sm">
+          <HotelContactText text={flow.summary.groupTooBig({ guestsLabel: guestsGenitiveLabel(summary.need), max: siteConfig.booking.maxRoomsPerRequest })} />
+        </p>
+      )}
+      {conflicts.length > 0 && (
+        <div role="alert" className="mt-6 flex flex-col gap-1 rounded-2xl border border-red-700/30 bg-card px-5 py-3">
+          {conflicts.map((issue, index) => (
+            <p key={`${issue.code}-${index}`} className={problemClass}>
+              {roomsIssueText(issue)}
+            </p>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -159,72 +134,78 @@ function RoomCard({
   const block = addBlock(state, ctx, room.id);
   const overFree = free !== null && count > free;
   const reasonId = `booking-reason-${room.id}`;
-  const noFree = free === 0;
+  const busy = free === 0 && count === 0;
   const stayPrice = nights > 0 ? calculateRoomTotal({ pricePerNight: room.pricePerNight, nights }) : 0;
+  const href = withStay(`/rooms/${room.slug}`, state.stay);
 
-  // Остаток на даты — тот же ответ наличия, что ограничивает «+»; 3 и больше — капсула владельца
-  const capsule = roomCardCapsule(free, room.contextLabel, texts);
+  // Только бейдж наличия на даты (остаток 1–2 и «нет мест»); маркетинговые подписи категории здесь не выводятся
+  const left = availabilityCapsule(free);
+  const capsule: RoomCardCapsule | null =
+    left?.kind === "none"
+      ? { text: texts.noneLeft, tone: "muted" }
+      : left?.kind === "last"
+        ? { text: texts.fewLeft({ free: left.free }), tone: "alert" }
+        : null;
 
   return (
     <RoomCardCore
       id={`booking-room-${room.id}`}
+      variant="booking"
       room={room}
-      // Без ссылок на страницу номера: переход сбросил бы выбранные номера (как и до карточки)
+      // Страница категории — существующая; выбор не теряется: черновик лежит в sessionStorage, в ссылке даты и гости
+      href={href}
       capsule={capsule}
-      dimmed={noFree}
+      dimmed={busy}
       priority={priority}
-      aside={highlighted && <p className="text-xs font-medium uppercase tracking-wide text-accent-deep">{texts.fromRoomPage}</p>}
-      className={`scroll-mt-[calc(var(--header-height)+16px)] ${
-        highlighted
-          ? "border-accent ring-2 ring-accent/25"
-          : count > 0
-            ? "border-accent/60"
-            : shortlisted
-              ? "border-accent/35"
-              : "border-black/8"
+      className={`scroll-mt-[calc(var(--header-height)+72px)] ${
+        highlighted ? "border-accent ring-2 ring-accent/25" : count > 0 ? "border-accent/60" : shortlisted ? "border-accent/35" : "border-black/8"
       }`}
+      side={
+        <>
+          <div className="@2xl:text-right">
+            <p className="text-xl font-semibold tabular-nums">{flow.placement.priceNight({ priceLabel: formatPrice(room.pricePerNight) })}</p>
+            {stayPrice > 0 && (
+              <p className="text-sm text-foreground/75">{flow.placement.priceStay({ priceLabel: formatPrice(stayPrice), nightsLabel: nightsLabel(nights) })}</p>
+            )}
+            {count > 1 && stayPrice > 0 && (
+              <p className="text-sm font-medium">{flow.placement.priceSelected({ count, priceLabel: formatPrice(stayPrice * count) })}</p>
+            )}
+          </div>
+
+          {busy ? null : (
+            <div className="flex flex-col gap-2 @2xl:items-end">
+              <QuantityStepper
+                value={count}
+                groupLabel={texts.quantity({ roomName: room.name })}
+                decreaseLabel={texts.decrease({ roomName: room.name })}
+                increaseLabel={texts.increase({ roomName: room.name })}
+                canDecrease={count > 0}
+                blocked={block !== null}
+                reasonId={reasonId}
+                onDecrease={onRemove}
+                onIncrease={onAdd}
+              />
+              {/* Причина стоит рядом со счётчиком, пока «+» заблокирован */}
+              {block && (
+                <p id={reasonId} className="max-w-[16rem] text-sm text-foreground/75 @2xl:text-right">
+                  <AddBlockText block={block} short />
+                </p>
+              )}
+            </div>
+          )}
+
+          {overFree && free !== null && (
+            <p role="alert" className={`${problemClass} @2xl:text-right`}>
+              {texts.overFree({ selected: count, free })}
+            </p>
+          )}
+        </>
+      }
     >
-      <div className="flex flex-col gap-3 border-t border-black/8 pt-4 @md:flex-row @md:flex-wrap @md:items-end @md:justify-between">
-        <div>
-          <p className="text-xl font-semibold tabular-nums">
-            {formatPrice(room.pricePerNight)}
-            <span className="text-sm font-normal text-foreground/65"> / {nightsWord(1)}</span>
-          </p>
-          {stayPrice > 0 && (
-            <p className="text-sm text-foreground/65">
-              {formatPrice(stayPrice)} {texts.forStay({ nightsLabel: nightsLabel(nights) })}
-            </p>
-          )}
-          {free !== null && free > 0 && <p className="mt-1 text-sm font-medium">{texts.free({ free })}</p>}
-        </div>
-
-        <div className="flex flex-col gap-2 @md:items-end">
-          <QuantityStepper
-            value={count}
-            groupLabel={texts.quantity({ roomName: room.name })}
-            decreaseLabel={texts.decrease({ roomName: room.name })}
-            increaseLabel={texts.increase({ roomName: room.name })}
-            canDecrease={count > 0}
-            blocked={block !== null}
-            reasonId={reasonId}
-            onDecrease={onRemove}
-            onIncrease={onAdd}
-          />
-
-          {/* Причина стоит рядом со счётчиком всегда, пока «+» заблокирован */}
-          {block && (
-            <p id={reasonId} className="max-w-xs text-sm text-foreground/75 @md:text-right">
-              <AddBlockText block={block} short />
-            </p>
-          )}
-        </div>
-
-        {overFree && free !== null && (
-          <p role="alert" className={`${problemClass} @md:basis-full`}>
-            {texts.overFree({ selected: count, free })}
-          </p>
-        )}
-      </div>
+      <Link href={href} className="text-sm font-medium text-accent-deep underline-offset-2 hover:underline">
+        {flow.placement.details}
+        <span className="sr-only"> «{room.name}»</span> <span aria-hidden>→</span>
+      </Link>
     </RoomCardCore>
   );
 }
@@ -242,58 +223,43 @@ export function RoomPickStep({
   onRestore,
   onDismissRemoved,
   onRetry,
-  onNext,
 }: Props) {
-  const issues = roomsIssues(state, ctx);
-  const summary = capacitySummary(state, ctx);
-  const canContinue = issues.length === 0;
   const removed = state.removed.at(-1);
   const removedRoom = removed ? rooms.find((room) => room.id === removed.roomId) : undefined;
   const restoreReason = restoreBlock(state, ctx);
 
-  // Подборка из каталога — своя группа сверху; без подборки список один и без подзаголовков.
-  // Порядок уже задала страница (lib/roomsShortlist.ts → orderByShortlist), здесь только деление
+  // Категории без мест на даты — отдельной группой после доступных: видны, выбор не предлагают.
+  // Категория, где номера уже выбраны, остаётся в основном списке: конфликт показывает её карточка
+  const isBusy = (room: BookingRoom) => freeOf(ctx, room.id) === 0 && countOf(state.rooms, room.id) === 0;
+  const busyRooms = rooms.filter(isBusy);
+  const openRooms = rooms.filter((room) => !isBusy(room));
+
+  // Подборка из каталога — своя группа сверху; без подборки список один. Порядок уже задала страница
   const picked = new Set(shortlist);
-  const pickedRooms = rooms.filter((room) => picked.has(room.id));
-  const otherRooms = rooms.filter((room) => !picked.has(room.id));
+  const pickedRooms = openRooms.filter((room) => picked.has(room.id));
+  const otherRooms = openRooms.filter((room) => !picked.has(room.id));
   const groups =
     pickedRooms.length === 0
-      ? [{ key: "all", heading: null, rooms }]
+      ? [{ key: "all", heading: flow.placement.availableHeading, rooms: openRooms, busy: false }]
       : [
-          { key: "shortlist", heading: flow.shortlist.heading, rooms: pickedRooms },
-          ...(otherRooms.length > 0 ? [{ key: "others", heading: flow.shortlist.othersHeading, rooms: otherRooms }] : []),
+          { key: "shortlist", heading: flow.shortlist.heading, rooms: pickedRooms, busy: false },
+          ...(otherRooms.length > 0 ? [{ key: "others", heading: flow.shortlist.othersHeading, rooms: otherRooms, busy: false }] : []),
         ];
-
-  const total =
-    nights > 0
-      ? state.rooms.reduce((sum, picked) => {
-          const room = rooms.find((candidate) => candidate.id === picked.roomId);
-          return room ? sum + calculateRoomTotal({ pricePerNight: room.pricePerNight, nights }) : sum;
-        }, 0)
-      : 0;
-
-  const composition = rooms
-    .map((room) => ({ room, count: countOf(state.rooms, room.id) }))
-    .filter((entry) => entry.count > 0);
-
-  const needed = guestsNeeded(state.stay);
-  const blockingText = issues.length > 0 ? roomsIssueText(issues[0], {
-        guestsNeededLabel: needed === null ? undefined : guestsGenitiveLabel(needed),
-        roomName: (id) => rooms.find((room) => room.id === id)?.name,
-      }) : null;
+  if (busyRooms.length > 0) groups.push({ key: "busy", heading: flow.placement.unavailableHeading, rooms: busyRooms, busy: true });
 
   return (
     <>
       <AvailabilityNotice ctx={ctx} onRetry={onRetry} />
-      <SelectionSummary state={state} ctx={ctx} />
+      <PlacementNotes state={state} ctx={ctx} />
 
       {removed && removedRoom && (
-        <div role="status" className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-black/10 bg-accent-soft/40 px-5 py-4 text-sm">
+        <div role="status" className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-black/10 bg-accent-soft/40 px-5 py-3 text-sm">
           <p>
             {flow.removed.notice({
               roomName: removedRoom.name,
               guestsLabel: guestsLabel(removed.adults, removed.children),
             })}
+            {removed.services.length > 0 && " Выбранные для него услуги тоже убраны."}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -318,7 +284,7 @@ export function RoomPickStep({
       )}
 
       {withdrawnShortlist.length > 0 && (
-        <p role="status" className="mt-4 rounded-2xl border border-black/10 px-5 py-4 text-sm">
+        <p role="status" className="mt-4 rounded-2xl border border-black/10 px-5 py-3 text-sm">
           {flow.shortlist.withdrawn({
             namesLabel: withdrawnShortlist.map((name) => `«${name}»`).join(", "),
             count: withdrawnShortlist.length,
@@ -326,85 +292,33 @@ export function RoomPickStep({
         </p>
       )}
 
-      {groups.map((group, groupIndex) => (
-        <section key={group.key} aria-labelledby={group.heading ? `booking-group-${group.key}` : undefined}>
-          {group.heading && (
-            <h2 id={`booking-group-${group.key}`} className={`font-sans! text-sm font-medium uppercase tracking-wide text-foreground/65 ${groupIndex === 0 ? "mt-8" : "mt-10"}`}>
+      {groups
+        .filter((group) => group.rooms.length > 0)
+        .map((group, groupIndex) => (
+          <section key={group.key} aria-labelledby={`booking-group-${group.key}`}>
+            <h2 id={`booking-group-${group.key}`} className={`text-2xl font-semibold ${groupIndex === 0 ? "mt-6" : "mt-10"}`}>
               {group.heading}
             </h2>
-          )}
-          <div role="list" aria-label={group.heading ?? flow.rooms.listLabel} className={`${group.heading ? "mt-3" : "mt-6"} flex flex-col gap-5`}>
-            {group.rooms.map((room) => (
-              <div role="listitem" key={room.id}>
-                <RoomCard
-                  room={room}
-                  state={state}
-                  ctx={ctx}
-                  nights={nights}
-                  highlighted={highlightRoomId === room.id}
-                  shortlisted={picked.has(room.id)}
-                  priority={room.id === rooms[0]?.id}
-                  onAdd={() => onAdd(room.id)}
-                  onRemove={() => onRemove(room.id)}
-                />
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-
-      <FlowBar>
-        <div className="min-w-0 text-sm">
-          <p className="font-semibold">
-            {flow.summary.selectedRooms({ roomsLabel: `${summary.rooms} ${roomsWord(summary.rooms)}` })}
-            {summary.rooms > 0 && (
-              <span className="font-normal text-foreground/70">
-                {" · "}
-                {flow.summary.capacityLine({ capacityLabel: guestsGenitiveLabel(summary.capacity) })}
-              </span>
-            )}
-          </p>
-          {composition.length > 0 && (
-            <p className="mt-0.5 hidden truncate text-foreground/70 md:block">
-              {composition.map(({ room, count }, index) => (
-                <Fragment key={room.id}>
-                  {index > 0 && " · "}
-                  {room.name} × {count}
-                </Fragment>
+            {group.busy && <p className="mt-1 text-sm text-foreground/75">{flow.placement.unavailableNote}</p>}
+            <div role="list" aria-label={group.heading} className="mt-4 flex flex-col gap-4">
+              {group.rooms.map((room) => (
+                <div role="listitem" key={room.id}>
+                  <RoomCard
+                    room={room}
+                    state={state}
+                    ctx={ctx}
+                    nights={nights}
+                    highlighted={highlightRoomId === room.id}
+                    shortlisted={picked.has(room.id)}
+                    priority={room.id === rooms[0]?.id}
+                    onAdd={() => onAdd(room.id)}
+                    onRemove={() => onRemove(room.id)}
+                  />
+                </div>
               ))}
-            </p>
-          )}
-          {!canContinue && blockingText && (
-            <p
-              id="booking-next-reason"
-              className={`mt-1 line-clamp-2 max-w-[56ch] text-xs md:line-clamp-none md:text-sm ${issues[0].code === "no_rooms" ? "text-foreground/70" : "text-red-700"}`}
-            >
-              {blockingText}
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end md:shrink-0">
-          {total > 0 && (
-            <p className="text-sm sm:text-right">
-              <span className="block text-lg font-semibold tabular-nums">
-                {flow.summary.total({ priceLabel: formatPrice(total), nightsLabel: nightsLabel(nights) })}
-              </span>
-              <span className="block text-xs text-foreground/65">{flow.summary.totalNote}</span>
-            </p>
-          )}
-          <Button
-            emphasis="strong"
-            aria-disabled={!canContinue}
-            aria-describedby={!canContinue ? "booking-next-reason" : undefined}
-            className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:w-auto"
-            onClick={() => canContinue && onNext()}
-          >
-            {flow.actions.toGuests}
-            <span aria-hidden>→</span>
-          </Button>
-        </div>
-      </FlowBar>
+            </div>
+          </section>
+        ))}
     </>
   );
 }
