@@ -88,7 +88,7 @@ else
 fi
 
 echo "  npm run build"
-run_capped npm run build
+run_capped env NODE_OPTIONS=--max-old-space-size=900 npm run build
 
 # Кэш сборки для next start не нужен и занимает сотни мегабайт.
 # Но сам каталог нужен: во время работы туда пишется оптимизированная графика, и он
