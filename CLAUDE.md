@@ -745,7 +745,7 @@ Playfair Display и Manrope, кнопки только через `components/ui
   файла и `CREDITS.md`; папка `incoming/` с исходниками заказчика необязательна и не входит в репозиторий), HTTP (страница, главная, `/about`, все ручки: 401/403/400/409/201/200/404, скрытый объект и предупреждение).
   **Обязательна** при правке `config/things-to-do.*.ts`, `lib/leisure*.ts`, `lib/homeLeisure.ts`, `lib/db/leisure*.ts`,
   `lib/db/homeLeisure.ts`, `components/leisure/**`, `components/admin/leisure/**`, `/api/admin/leisure/**`, блока «Идеи для вашего
-  отдыха» на главной (`Location.tsx`, `NearbyPlaceCard.tsx`), `DEPARTMENT_CONTACT_REFERENCES` и условия раздела в `lib/siteSections.ts`;
+  отдыха» на главной (`components/landing/Leisure.tsx`), `DEPARTMENT_CONTACT_REFERENCES` и условия раздела в `lib/siteSections.ts`;
   вместе с `check:sections`, `check:about`, `check:schema`, `check:media-lifecycle`, `check:media-maintenance` и
   `check:first-run -- --prod`. `npm run presentation:leisure` (`-- --home=0..3`, `YANDEX_TILES_API_KEY=…` для карты) — стенд для глаз
   на временной базе; это не проверка.

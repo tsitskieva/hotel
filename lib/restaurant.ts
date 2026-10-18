@@ -16,7 +16,7 @@ import { getServiceById } from "@/lib/db/services";
 import { readHours, replaceHours, type HoursInput, type HoursSnapshot, type HoursWrite } from "@/lib/db/restaurantHours";
 import { getResolvedDepartmentChannels } from "@/lib/hotelDepartmentContacts";
 import { isMenuSlot, type MenuSlotState, type RestaurantMenuSlot } from "@/lib/restaurantMenu";
-import { buildRestaurantSummary, buildRestaurantView, resolveCtaButton, type RestaurantSummary, type RestaurantView } from "@/lib/restaurantPage";
+import { buildHomeRestaurant, buildRestaurantSummary, buildRestaurantView, resolveCtaButton, type HomeRestaurant, type RestaurantSummary, type RestaurantView } from "@/lib/restaurantPage";
 import { isSectionPageAvailable } from "@/lib/sitePages";
 import { isSectionAvailable } from "@/lib/siteSections";
 
@@ -93,6 +93,17 @@ export function getRestaurantSummary(): (RestaurantSummary & { href: string }) |
   const section = siteConfig.sections.find((entry) => entry.key === "restaurant");
   if (!section || !isRestaurantAvailable() || !section.path.trim()) return null;
   return { ...buildRestaurantSummary(restaurantConfig, readHours(db).restaurant), href: section.path };
+}
+
+/**
+ * Блок «Ресторан» на главной. Включается разделом «Ресторан» (`siteConfig.sections`), своего переключателя нет; часы и меню — те же
+ * данные, что у страницы ресторана. Раздел выключен — null: блока нет вовсе.
+ */
+export function getHomeRestaurant(): HomeRestaurant | null {
+  const section = siteConfig.sections.find((entry) => entry.key === "restaurant");
+  if (!section || !isRestaurantAvailable() || !section.path.trim()) return null;
+  const menuCount = readMenuSlots(db).filter((state) => state.bytes !== null && isMenuSlotInUse(state.slot)).length;
+  return buildHomeRestaurant(restaurantConfig, readHours(db).restaurant, menuCount, section.path);
 }
 
 // ── Админка ───────────────────────────────────────────────────────────────────────────────────

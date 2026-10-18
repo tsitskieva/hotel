@@ -919,6 +919,7 @@ export interface SiteConfig {
     mapZoom: number;
     nearbyEyebrow: string;
     nearbyHeading: string;
+    nearbyBody: string;
     nearbyLinkLabel: string;
   };
   directBooking: DirectBookingSection;

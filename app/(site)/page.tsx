@@ -4,7 +4,9 @@ import { DirectBooking } from "@/components/landing/DirectBooking";
 import { Faq } from "@/components/landing/Faq";
 import { Footer } from "@/components/landing/Footer";
 import { Hero } from "@/components/landing/Hero";
+import { Leisure } from "@/components/landing/Leisure";
 import { Location } from "@/components/landing/Location";
+import { Restaurant } from "@/components/landing/Restaurant";
 import { Reviews } from "@/components/landing/Reviews";
 import { Rooms } from "@/components/landing/Rooms";
 import { BookingProvider } from "@/components/booking/BookingProvider";
@@ -13,6 +15,7 @@ import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
 import { getHomeCare } from "@/lib/homeCare";
 import { getHomeLeisure } from "@/lib/homeLeisure";
+import { getHomeRestaurant } from "@/lib/restaurant";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { getActiveRooms } from "@/lib/rooms";
 import { leisureConfig } from "@/config/things-to-do.config";
@@ -29,8 +32,10 @@ export const dynamic = "force-dynamic";
 export default function Home() {
   // «Сервис и забота» — из базы; нет блока (выключен, неполный, меньше двух доступных услуг) — нет секции
   const care = getHomeCare();
-  // «Городские места рядом» — выбор владельца из каталога «Чем заняться»; пусто — тёмной полосы нет
+  // «Идеи для вашего отдыха» — выбор владельца из каталога «Чем заняться»; пусто — секции нет
+  // Ресторан — по доступности раздела «Ресторан»; нет — секции нет
   const places = getHomeLeisure();
+  const restaurant = getHomeRestaurant();
   const allPlacesHref = isSectionPageAvailable("thingsToDo")
     ? (siteConfig.sections.find((section) => section.key === "thingsToDo")?.path ?? null)
     : null;
@@ -41,8 +46,10 @@ export default function Home() {
       <Rooms />
       <About />
       {care && <Care block={care} />}
+      {restaurant && <Restaurant restaurant={restaurant} />}
       <LeisurePopupProvider labels={leisureConfig.page.popup}>
-        <Location tilesApiKey={getYandexTilesApiKey()} places={places} allPlacesHref={allPlacesHref} />
+        <Location tilesApiKey={getYandexTilesApiKey()} />
+        <Leisure places={places} allPlacesHref={allPlacesHref} />
       </LeisurePopupProvider>
       {/* Отзывов нет — секции нет, соседи смыкаются сами */}
       {hasReviews() && <Reviews />}

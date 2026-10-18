@@ -57,6 +57,11 @@ export interface RestaurantPageConfig {
     menuButtonLabel: string;
     bookButtonLabel: string;
   };
+  /**
+   * Блок «Ресторан» на главной: тексты, фото и подпись факта расположения задаёт студия, часы — текст владельца (как на
+   * странице ресторана), PDF-меню — те же загруженные позиции. Показ блока зависит только от доступности раздела.
+   */
+  home: { eyebrow: string; heading: string; text: string; image?: ImageAsset; location?: string; linkLabel: string; menuLinkLabel: string };
   about: { eyebrow: string; heading: string; paragraphs: string[]; image?: ImageAsset };
   /** null — завтрака в ресторане нет (блок и часы завтрака отключены студией) */
   breakfast: RestaurantBreakfastConfig | null;
@@ -288,5 +293,39 @@ export function buildRestaurantSummary(config: RestaurantPageConfig, restaurantH
     image: hasImage(config.card.image) ? config.card.image : null,
     linkLabel: config.card.linkLabel,
     hoursText: filled(restaurantHours) ? restaurantHours : null,
+  };
+}
+
+// ── Блок на главной ───────────────────────────────────────────────────────────────────────────
+
+export interface HomeRestaurant {
+  eyebrow: string;
+  heading: string;
+  text: string;
+  image: ImageAsset | null;
+  /** Не больше двух коротких фактов с системными значками: часы владельца как есть и расположение студии; пустой не возвращается */
+  facts: RestaurantFactView[];
+  href: string;
+  linkLabel: string;
+  /** Вторичная ссылка на секцию меню страницы ресторана; есть, только если загружен хотя бы один PDF */
+  menuLink: { label: string; href: string } | null;
+}
+
+/** Блок главной из тех же данных, что страница: часы — поле владельца, меню — число показанных PDF. Раздел недоступен — null */
+export function buildHomeRestaurant(config: RestaurantPageConfig, restaurantHours: string, menuCount: number, href: string): HomeRestaurant | null {
+  const { home } = config;
+  if (!filled(href) || !filled(home.heading) || !filled(home.text)) return null;
+  const facts: RestaurantFactView[] = [];
+  if (filled(restaurantHours)) facts.push({ icon: "clock", text: restaurantHours });
+  if (filled(home.location)) facts.push({ icon: "pin", text: home.location });
+  return {
+    eyebrow: home.eyebrow,
+    heading: home.heading,
+    text: home.text,
+    image: hasImage(home.image) ? home.image : null,
+    facts,
+    href,
+    linkLabel: home.linkLabel,
+    menuLink: menuCount > 0 && filled(home.menuLinkLabel) ? { label: home.menuLinkLabel, href: `${href}#${RESTAURANT_MENU_ANCHOR}` } : null,
   };
 }

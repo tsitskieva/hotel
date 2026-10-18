@@ -1,40 +1,25 @@
 "use client";
 
-import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
-import { NearbyPlaceCard } from "@/components/landing/NearbyPlaceCard";
-import { useLeisurePopup } from "@/components/leisure/LeisurePopup";
 import { PinIcon, distanceIcons } from "@/components/landing/LocationIcons";
 import { LocationMap } from "@/components/landing/LocationMap";
 import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { fadeUpVariants, fadeInRowVariants, mapRevealVariants } from "@/components/landing/motionVariants";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
-import type { LeisurePlaceView } from "@/types/leisure";
-
-/** Колонок сетки на lg по числу мест: 1 — одна широкая карточка, 2 — две, 3 — три; пустых слотов нет */
-const GRID_COLUMNS: Record<number, string> = {
-  0: "",
-  1: "lg:grid-cols-1",
-  2: "lg:grid-cols-2",
-  3: "lg:grid-cols-3",
-};
 
 /**
  * tilesApiKey — ключ API Тайлов Яндекса из .env (lib/mapTiles.ts), передаёт серверная страница.
- * places — «Городские места рядом»: выбор владельца из каталога «Чем заняться» (lib/homeLeisure.ts), 0–3 места
- * по порядку владельца; пусто — тёмной полосы с карточками нет. `allPlacesHref` — ссылка «Смотреть все места»:
- * страница каталога, если она доступна гостю; иначе ссылки нет. Окно подробностей — общее (LeisurePopupProvider).
+ * Блок «Идеи для вашего отдыха» — отдельная секция (components/landing/Leisure.tsx).
  */
-export function Location({ tilesApiKey, places, allPlacesHref }: { tilesApiKey: string; places: LeisurePlaceView[]; allPlacesHref: string | null }) {
+export function Location({ tilesApiKey }: { tilesApiKey: string }) {
   const { location } = siteConfig;
   // Адрес, точка и ссылка на карту — контакты отеля из базы; тексты блока и масштаб карты — конфиг
   const contacts = useHotelContacts();
   const { address, coordinates } = contacts;
   const mapUrl = hotelMapUrl(contacts);
   const prefersReducedMotion = useReducedMotion();
-  const popup = useLeisurePopup();
 
   return (
     <section id="location">
@@ -137,61 +122,6 @@ export function Location({ tilesApiKey, places, allPlacesHref }: { tilesApiKey: 
           </motion.div>
         </div>
       </div>
-
-      {places.length > 0 && (
-        <div className="bg-surface-warm text-background px-6 md:px-12 pt-14 pb-16 md:pb-20">
-          <div className="max-w-[var(--container-width)] mx-auto">
-            <motion.div
-              className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-10"
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, amount: 0.3 }}
-            >
-              <motion.div variants={fadeUpVariants} custom={0}>
-                <p className="uppercase tracking-wide text-sm text-accent mb-2">{location.nearbyEyebrow}</p>
-                <h2 className="text-3xl md:text-4xl font-semibold whitespace-pre-line">
-                  {location.nearbyHeading}
-                </h2>
-              </motion.div>
-
-              {allPlacesHref && (
-                <Link
-                  href={allPlacesHref}
-                  aria-label={`${location.nearbyLinkLabel}: раздел «Чем заняться»`}
-                  className="group shrink-0 inline-flex items-center gap-2 text-base font-medium hover:text-accent transition sm:mt-7"
-                >
-                  {location.nearbyLinkLabel}
-                  <span
-                    aria-hidden
-                    className="text-accent text-lg leading-none transition-transform duration-300 group-hover:translate-x-1"
-                  >
-                    →
-                  </span>
-                </Link>
-              )}
-            </motion.div>
-
-            <div
-              className={`flex gap-4 overflow-x-auto snap-x snap-mandatory -mx-6 px-6 md:-mx-12 md:px-12
-                lg:mx-0 lg:px-0 lg:grid lg:gap-8 lg:overflow-visible ${GRID_COLUMNS[Math.min(places.length, 3)]}`}
-            >
-              {places.map((place, index) => (
-                <motion.div
-                  key={place.id}
-                  className={`snap-start ${places.length === 1 ? "w-full" : "shrink-0 w-[85vw] sm:w-[60vw] lg:w-auto lg:shrink"}`}
-                  initial="hidden"
-                  whileInView="show"
-                  viewport={{ once: true, amount: 0.2 }}
-                  variants={fadeUpVariants}
-                  custom={index * 0.09}
-                >
-                  <NearbyPlaceCard place={place} onOpen={popup.open} />
-                </motion.div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
