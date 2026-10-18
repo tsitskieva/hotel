@@ -1384,6 +1384,7 @@ export const siteConfig: SiteConfig = {
     },
     cta: {
       checkDates: "Проверить даты",
+      headerBook: "Забронировать",
       changeDates: "Изменить даты",
       changeGuests: "Изменить гостей",
       proceed: "Перейти к заявке",

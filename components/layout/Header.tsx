@@ -359,7 +359,7 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
                   size="sm"
                   className="shrink-0"
                 >
-                  {siteConfig.booking.cta.checkDates}
+                  {siteConfig.booking.cta.headerBook}
                 </Button>
               </div>
 
@@ -390,7 +390,7 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
         entries={entries}
         isActive={isActive}
         ctaHref={ctaHref}
-        ctaLabel={siteConfig.booking.cta.checkDates}
+        ctaLabel={siteConfig.booking.cta.headerBook}
         onClick={closeOnLink}
         onExitComplete={() => setPanelMounted(false)}
       />

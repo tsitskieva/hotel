@@ -9,7 +9,10 @@ import type { SiteSectionKey } from "@/types";
  */
 
 /** Разделы, которые шапка и мобильное меню собирают в группу «Отель ⌄» */
-export const HOTEL_GROUP: readonly SiteSectionKey[] = ["about", "reviews", "guests"];
+export const HOTEL_GROUP: readonly SiteSectionKey[] = ["about", "guests"];
+
+/** Разделы, которых нет в шапке и мобильном меню; в подвале они остаются */
+export const HEADER_HIDDEN: readonly SiteSectionKey[] = ["reviews"];
 
 /** Колонки навигации подвала: подвал группу «Отель» не повторяет, все разделы — прямые ссылки */
 export const FOOTER_COLUMNS: readonly (readonly SiteSectionKey[])[] = [
@@ -26,9 +29,10 @@ export type HeaderNavEntry =
  * доступного раздела; ни одного доступного — группы нет вовсе.
  */
 export function headerNavigation(sections: AvailableSection[], groupLabel: string): HeaderNavEntry[] {
-  const grouped = sections.filter((section) => HOTEL_GROUP.includes(section.key));
+  const visible = sections.filter((section) => !HEADER_HIDDEN.includes(section.key));
+  const grouped = visible.filter((section) => HOTEL_GROUP.includes(section.key));
   const entries: HeaderNavEntry[] = [];
-  for (const section of sections) {
+  for (const section of visible) {
     if (!HOTEL_GROUP.includes(section.key)) entries.push({ kind: "link", section });
     else if (section === grouped[0]) entries.push({ kind: "group", label: groupLabel, sections: grouped });
   }
