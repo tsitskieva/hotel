@@ -1,13 +1,12 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useId } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { formatPrice } from "@/components/booking/formatting";
 import { roomCardSpecIcons } from "@/components/room-card/RoomCardIcons";
 import { imageMaskVariants } from "@/components/landing/motionVariants";
-import { isSvg, roomPhotoAlt } from "@/lib/roomPhotos";
+import { RoomCardGallery } from "@/components/room-card/RoomCardGallery";
 import type { ResolvedRoom } from "@/types";
 
 /** Сколько характеристик на главной: первые в порядке владельца, остальные — на странице номера */
@@ -34,8 +33,8 @@ const imageClass: Record<RoomCollectionCardVariant, string> = {
   // Панорамный кадр на десктопе: на всю ширину фото 3:1 — около 300–430 px высоты, а не баннер
   single: `${stackedImage} lg:aspect-[3/1]`,
   pair: `${stackedImage} lg:aspect-[2/1]`,
-  featured: `${stackedImage} lg:aspect-[2/1] lg:grow`,
-  compact: `${stackedImage} lg:aspect-[3/1] lg:grow`,
+  featured: `${stackedImage} lg:aspect-[5/2] lg:grow`,
+  compact: `${stackedImage} lg:aspect-[7/2] lg:grow`,
 };
 
 /** Ширина фото для оптимизатора (C7): ниже lg — столбик во всю ширину, с lg — доля колонки варианта */
@@ -88,18 +87,17 @@ export function RoomCollectionCard({ room, variant }: { room: ResolvedRoom; vari
         custom={prefersReducedMotion}
         className={`relative shrink-0 overflow-hidden rounded-2xl bg-accent-soft/30 ${imageClass[variant]}`}
       >
-        {/* Дубль ссылки названия для мыши: скрыт от клавиатуры и чтения с экрана */}
-        <Link href={href} tabIndex={-1} aria-hidden className="absolute inset-0 block">
-          {/* Заглушка вместо фото — не изображение номера: без подписи и без оптимизатора (SVG) */}
-          <Image
-            src={room.photo}
-            alt={room.hasPhotos ? roomPhotoAlt(room.photos[0], room.name) : ""}
-            fill
-            unoptimized={isSvg(room.photo)}
-            sizes={imageSizes[variant]}
-            className="object-cover"
-          />
-        </Link>
+        {/* Общая галерея карточки /rooms: фото — дубль ссылки названия для мыши (вне табуляции),
+            точки не открывают страницу. Заглушка вместо фото — одно «фото» без управления */}
+        <RoomCardGallery
+          images={room.photos.length > 0 ? room.photos : [{ src: room.photo, alt: null }]}
+          roomName={room.name}
+          href={href}
+          carryStay={false}
+          dimmed={false}
+          priority={false}
+          sizes={imageSizes[variant]}
+        />
       </motion.div>
 
       <div className={`flex flex-col pt-4 ${bodyClass[variant]}`}>

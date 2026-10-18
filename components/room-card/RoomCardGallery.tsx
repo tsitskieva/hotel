@@ -17,6 +17,8 @@ interface Props {
   dimmed: boolean;
   /** Первая карточка списка — LCP страницы */
   priority: boolean;
+  /** Атрибут sizes оптимизатора; по умолчанию — половина экрана с lg (карточка каталога) */
+  sizes?: string;
 }
 
 /** Больше точек индикатор не показывает: окно едет за активной, крайние уменьшаются */
@@ -31,7 +33,7 @@ const MAX_DOTS = 5;
  * Клик по фото — переход на страницу категории (свайп клик не вызывает). Ссылки фото вне порядка
  * табуляции: доступная ссылка карточки одна — в названии.
  */
-export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, priority }: Props) {
+export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, priority, sizes = "(min-width: 1024px) 50vw, 100vw" }: Props) {
   const track = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
   // Фото после первого грузятся лениво; как только гость тянется к галерее — все сразу, чтобы при
@@ -49,7 +51,7 @@ export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, pri
           fill
           unoptimized={isSvg(images[0]!.src)}
           priority={priority}
-          sizes="(min-width: 1024px) 50vw, 100vw"
+          sizes={sizes}
           className={imageClass}
         />
       </RoomCardLink>
@@ -118,7 +120,7 @@ export function RoomCardGallery({ images, roomName, href, carryStay, dimmed, pri
               priority={priority && i === 0}
               loading={priority && i === 0 ? undefined : warm || i === 0 ? "eager" : "lazy"}
               draggable={false}
-              sizes="(min-width: 1024px) 50vw, 100vw"
+              sizes={sizes}
               className={imageClass}
             />
           </RoomCardLink>

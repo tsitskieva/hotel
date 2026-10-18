@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Button } from "@/components/ui/Button";
 import { motion } from "motion/react";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import { RoomCollectionCard } from "@/components/landing/RoomCollectionCard";
@@ -23,7 +23,7 @@ function SectionIntro() {
 export function Rooms() {
   const { rooms } = useCatalog();
   /* На главной всегда максимум 3 карточки, независимо от того, сколько номеров у отеля —
-     4-й и далее уходят по ссылке «Все номера». Порядок — тот же «Рекомендуемые»,
+     4-й и далее уходят по кнопке «Смотреть все номера». Порядок — тот же «Рекомендуемые»,
      что и в каталоге /rooms (sortPriority, lib/roomOrder.ts), а не порядок в конфиге. */
   const visibleRooms = recommendedOrder(rooms).slice(0, HOME_ROOMS_LIMIT);
 
@@ -93,19 +93,11 @@ export function Rooms() {
           </div>
         )}
 
-        {/* Завершение блока и переход к каталогу — действие всей секции, а не последней карточки:
-            ссылка между линиями и без стрелки, чтобы не повторять «Подробнее о номере →».
-            Кликабелен только текст; линии делят остаток ширины, но не исчезают и на 320 px */}
-        <div className="mt-12 flex items-center gap-6">
-          <span className="h-px min-w-8 flex-1 bg-foreground/15" aria-hidden />
-          <Link
-            href="/rooms"
-            className="shrink-0 whitespace-nowrap rounded-sm text-base font-semibold text-foreground transition hover:text-accent
-              focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
-          >
-            Все номера
-          </Link>
-          <span className="h-px min-w-8 flex-1 bg-foreground/15" aria-hidden />
+        {/* Переход к каталогу — действие всей секции, а не последней карточки */}
+        <div className="mt-6 flex justify-center">
+          <Button href="/rooms" variant="outline">
+            Смотреть все номера →
+          </Button>
         </div>
       </motion.div>
     </section>
