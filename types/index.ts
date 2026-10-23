@@ -328,7 +328,7 @@ export interface AggregateRating {
 }
 
 /** Ключ значка темы отзывов — закрытый набор системных значков (`components/landing/ReviewIcons.tsx`) */
-export type ReviewHighlightIcon = "quiet" | "location" | "staff" | "view";
+export type ReviewHighlightIcon = "quiet" | "location" | "staff" | "view" | "clean" | "checkin";
 
 export interface ReviewHighlight {
   label: string;
@@ -347,6 +347,11 @@ export interface ReviewsShowcase {
   highlightsLabel: string;
   /** Пустой массив — блок тем не выводится вместе с подписью. Выводятся первые четыре. */
   highlights: ReviewHighlight[];
+  /**
+   * Дополнительные темы только для главной: выводятся после `highlights` (повторы по названию отбрасываются), всего не больше
+   * `REVIEW_HOME_HIGHLIGHTS_MAX`. /about читает один `highlights` и этих тем не показывает. Необязательно.
+   */
+  homeExtraHighlights?: ReviewHighlight[];
   /** От свежих к старым. Выводятся первые шесть; меньше шести — фактическое число, без добивки. */
   reviews: Review[];
   /**

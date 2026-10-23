@@ -56,11 +56,33 @@ function ViewIcon(props: IconProps) {
   );
 }
 
+/** Чистота: искры */
+function CleanIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6Z" />
+      <path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z" />
+    </svg>
+  );
+}
+
+/** Заселение: ключ */
+function CheckinIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="8" cy="15" r="3.5" />
+      <path d="M10.5 12.5L20 3M16.5 6.5l2.5 2.5M13.5 9.5l1.8 1.8" />
+    </svg>
+  );
+}
+
 const ICONS: Record<ReviewHighlightIcon, (props: IconProps) => React.JSX.Element> = {
   quiet: QuietIcon,
   location: LocationIcon,
   staff: StaffIcon,
   view: ViewIcon,
+  clean: CleanIcon,
+  checkin: CheckinIcon,
 };
 
 export function ReviewHighlightGlyph({ name, ...props }: IconProps & { name: ReviewHighlightIcon }) {

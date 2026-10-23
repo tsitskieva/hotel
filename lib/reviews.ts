@@ -7,6 +7,8 @@ export const REVIEWS_SECTION_ID = "reviews";
 /** Сколько отзывов и тем выводится: лишние в конфиге не показываются, недостающие не добиваются */
 export const REVIEWS_MAX = 6;
 export const REVIEW_HIGHLIGHTS_MAX = 4;
+/** Тем на главной: основные (`highlights`) и дополнительные (`homeExtraHighlights`) вместе */
+export const REVIEW_HOME_HIGHLIGHTS_MAX = 8;
 
 const filled = (value: string | undefined | null): value is string => Boolean(value && value.trim());
 
@@ -30,6 +32,8 @@ export interface ReviewsView {
   rating: { value: string; source: string | null; count: string | null; asOf: string } | null;
   highlightsLabel: string;
   highlights: ReviewHighlight[];
+  /** Темы главной: `highlights` и затем дополнительные без повторов; /about их не читает */
+  homeHighlights: ReviewHighlight[];
   reviews: ReviewCardView[];
   /** Внешняя ссылка под рейтингом: только при настоящей настроенной ссылке */
   cta: { label: string; url: string; source: string } | null;
@@ -72,6 +76,19 @@ export function resolveReviewsHighlights(highlights: ReviewHighlight[]): ReviewH
   return highlights.filter((highlight) => filled(highlight.label)).slice(0, REVIEW_HIGHLIGHTS_MAX);
 }
 
+/** Темы главной: основные первыми, дополнительные следом; повтор по названию (без учёта регистра и краёв) отбрасывается */
+export function resolveHomeHighlights(highlights: ReviewHighlight[], extra: ReviewHighlight[] = []): ReviewHighlight[] {
+  const seen = new Set<string>();
+  const result: ReviewHighlight[] = [];
+  for (const highlight of [...resolveReviewsHighlights(highlights), ...extra]) {
+    const key = highlight.label.trim().toLocaleLowerCase("ru-RU");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(highlight);
+  }
+  return result.slice(0, REVIEW_HOME_HIGHLIGHTS_MAX);
+}
+
 function resolveReviewCard(review: Review): ReviewCardView {
   const rating =
     review.rating !== undefined && Number.isInteger(review.rating) && review.rating >= 1 && review.rating <= 5
@@ -98,6 +115,7 @@ export function buildReviewsView(showcase: ReviewsShowcase): ReviewsView {
     rating: resolveReviewsRating(showcase.aggregateRating),
     highlightsLabel: showcase.highlightsLabel,
     highlights: resolveReviewsHighlights(showcase.highlights),
+    homeHighlights: resolveHomeHighlights(showcase.highlights, showcase.homeExtraHighlights),
     reviews: showcase.reviews
       .filter((review) => filled(review.text) && filled(review.name))
       .slice(0, REVIEWS_MAX)
