@@ -100,7 +100,7 @@ export function RoomCollectionCard({ room, variant }: { room: ResolvedRoom; vari
         />
       </motion.div>
 
-      <div className={`flex flex-col pt-4 ${bodyClass[variant]}`}>
+      <div className={`flex flex-col px-4 pt-4 md:px-6 ${bodyClass[variant]}`}>
         {capsule && (
           <span className="mb-2 self-start rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-deep">
             {capsule}
