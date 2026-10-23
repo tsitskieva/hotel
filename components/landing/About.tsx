@@ -126,7 +126,7 @@ export function About() {
                  блока. Свободное место справа — это нормально. Перенос по строкам сам
                  отрабатывает и на мобильном, и на четырёх пунктах: пустых ячеек тут нет
                  в принципе, выстраивать раскладку по количеству нечего. */
-              className="mt-8 flex flex-wrap gap-x-10 gap-y-6"
+              className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-6 overflow-hidden"
               variants={fadeUpVariants}
               custom={0.15}
               initial="hidden"
@@ -134,12 +134,19 @@ export function About() {
               viewport={{ once: true, amount: 0.5 }}
             >
               {facts.map((fact) => (
-                <li key={`${fact.value}-${fact.label}`} className="min-w-0 max-w-[11rem]">
-                  {/* Цифра набрана заголовочным шрифтом, но без акцентного цвета и подложки:
-                      главный акцент колонки — кнопка, факты её не перебивают.
+                <li
+                  key={`${fact.value}-${fact.label}`}
+                  className="relative min-w-0 max-w-[11rem] before:absolute before:inset-y-0 before:-left-5 before:w-px before:bg-foreground/15 first:before:hidden"
+                >
+                  {/* Разделитель — левая линия пункта на середине зазора gap-x-10 (-left-5), высотой в сам пункт
+                      (значение + подпись). Первый пункт без линии; у пункта в начале перенесённой
+                      строки линия уходит за левый край списка, и её срезает overflow-hidden у ul —
+                      на внешних краях рядов разделителей не остаётся. */}
+                  {/* Цифра набрана заголовочным шрифтом, приглушённым терракотовым (accent-deep) и без подложки;
+                      размер и насыщенность у всех значений одни, поэтому базовая линия общая.
                       break-words — только для слова шире пункта: иначе оно наезжало на соседа,
                       а на 320px давало горизонтальную прокрутку страницы. */}
-                  <p className="font-heading text-2xl leading-tight break-words">{fact.value}</p>
+                  <p className="font-heading text-3xl leading-tight text-accent-deep break-words">{fact.value}</p>
                   <p className="mt-2 text-sm leading-snug text-foreground/70 text-pretty break-words">
                     {fact.label}
                   </p>
