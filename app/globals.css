@@ -164,13 +164,27 @@ html {
   border: 1px solid rgb(255 255 255 / 0.38);
 }
 
+/* Карточки преимуществ в «Прямом бронировании»: та же стеклянная поверхность, что у плашек Hero, без тени */
+.hero-glass-card {
+  background: rgb(255 255 255 / 0.14);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgb(255 255 255 / 0.3);
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .hero-glass-chip {
+  .hero-glass-chip,
+  .hero-glass-card {
     background: rgb(30 22 16 / 0.42);
   }
   .hero-form-shell {
     background: rgb(255 255 255 / 0.2);
   }
+}
+
+/* Тёмная тёплая база под фото блока «Прямое бронирование»: на телефоне фото плавно уходит в неё */
+:root {
+  --booking-base: color-mix(in oklab, var(--accent) 24%, #150d07);
 }
 
 /* Форма дат в Hero: тёплая белая поверхность без тени (под выступающей частью формы фон чистый) */

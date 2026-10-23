@@ -8,7 +8,7 @@ import { siteConfig } from "@/config/site.config";
 import { hasStayDatesInSearch } from "@/components/booking/stayParams";
 
 /**
- * Форма в секции «Прямое бронирование» главной: только даты, дальше — страница `/booking`. Старый
+ * Форма в секции «Прямое бронирование» главной (оформление — то же, что у формы Hero): только даты, дальше — страница `/booking`. Старый
  * полный виджет (`BookingWidget`) здесь больше не показывается; его код остаётся до отдельной чистки.
  */
 export function DirectBookingForm() {
@@ -48,6 +48,7 @@ export function DirectBookingForm() {
   return (
     <DateCheckPanel
       variant="card"
+      appearance="hero"
       target="section"
       submitLabel={siteConfig.directBooking.submitLabel}
       onSubmitSuccess={openBooking}

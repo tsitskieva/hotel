@@ -53,6 +53,24 @@ function CheckCircleIcon(props: IconProps) {
   );
 }
 
+function TagIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M3.8 12.4V5.2a1.4 1.4 0 0 1 1.4-1.4h7.2a1.4 1.4 0 0 1 1 .4l7.2 7.2a1.4 1.4 0 0 1 0 2l-6.6 6.6a1.4 1.4 0 0 1-2 0l-7.2-7.2a1.4 1.4 0 0 1-.4-1Z" />
+      <circle cx="8.3" cy="8.3" r="1.3" />
+    </svg>
+  );
+}
+
+function ChatIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.4-4.3A7.5 7.5 0 1 1 20 11.5Z" />
+      <path d="M8.5 10.5h7M8.5 13.5h4" />
+    </svg>
+  );
+}
+
 /** Календарь со стрелкой, входящей слева: заезд */
 export function CalendarInIcon(props: IconProps) {
   return (
@@ -96,5 +114,14 @@ export function HeroPinIcon({ className }: { className?: string }) {
 export function HeroTrustIcon({ index, className }: { index: number; className?: string }) {
   if (index === 1) return <RestaurantIcon name="cup" className={className} />;
   const Icon = [StarIcon, undefined, ParkingIcon, WifiIcon][index] ?? CheckCircleIcon;
+  return <Icon className={`shrink-0 ${className ?? ""}`} />;
+}
+
+/**
+ * Значок преимущества блока «Прямое бронирование» по порядку в `siteConfig.directBooking.highlights`:
+ * условия (ценник), связь с отелем (диалог), подтверждение (галка в круге). Лишние пункты — та же галка.
+ */
+export function BookingBenefitIcon({ index, className }: { index: number; className?: string }) {
+  const Icon = [TagIcon, ChatIcon, CheckCircleIcon][index] ?? CheckCircleIcon;
   return <Icon className={`shrink-0 ${className ?? ""}`} />;
 }
