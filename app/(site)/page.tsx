@@ -53,8 +53,8 @@ export default function Home() {
       </LeisurePopupProvider>
       {/* Отзывов нет — секции нет, соседи смыкаются сами */}
       {hasReviews() && <Reviews />}
-      <DirectBooking />
       <Faq />
+      <DirectBooking />
       <Footer />
       </BookingProvider>
     </CatalogProvider>
