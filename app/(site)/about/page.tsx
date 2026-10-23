@@ -6,17 +6,15 @@ import { AboutFacts } from "@/components/about/AboutFacts";
 import { AboutGallery } from "@/components/about/AboutGallery";
 import { AboutHero } from "@/components/about/AboutHero";
 import { AboutIntro } from "@/components/about/AboutIntro";
-import { AboutLocation } from "@/components/about/AboutLocation";
+import { Location } from "@/components/landing/Location";
+import { SECTION_GAP_WIDE } from "@/components/about/spacing";
 import { AboutRooms } from "@/components/about/AboutRooms";
 import { AboutRoomsCta } from "@/components/about/AboutRoomsCta";
 import { AboutSocialProof } from "@/components/about/AboutSocialProof";
-import { buildAboutView } from "@/lib/aboutPage";
-import { hotelMapUrl } from "@/lib/hotelContactLinks";
-import { getHotelContacts } from "@/lib/hotelContacts";
+import { LOCATION_ANCHOR, buildAboutView } from "@/lib/aboutPage";
 import { getRestaurantSummary } from "@/lib/restaurant";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { hasReviews } from "@/lib/reviews";
-import { isSectionPageAvailable } from "@/lib/sitePages";
 import { getAvailableSections } from "@/lib/siteSections";
 
 const page = siteConfig.aboutPage;
@@ -37,22 +35,17 @@ export const metadata: Metadata = {
  * сверху (плотнее, чем на других страницах), нижний держит обёртка, поэтому пропуск секции соседей не раздвигает.
  */
 export default function AboutPage() {
-  const contacts = getHotelContacts();
-  const { location, reviewsShowcase, about, business } = siteConfig;
+  const { location, reviewsShowcase, about } = siteConfig;
+  const tilesApiKey = getYandexTilesApiKey();
   const view = buildAboutView({
     page,
     aboutFacts: about.facts,
     distances: location.distances,
     reviews: reviewsShowcase,
-    contacts,
     sections: getAvailableSections(),
     hasReviewsSection: hasReviews(),
-    mapUrl: hotelMapUrl(contacts),
-    contactsPageAvailable: isSectionPageAvailable("contacts"),
     // Карточка ресторана читает те же слова и фото, что страница ресторана; раздел выключен — карточки нет
     restaurant: getRestaurantSummary(),
-    tilesApiKey: getYandexTilesApiKey(),
-    mapZoom: location.mapZoom,
   });
 
   return (
@@ -66,15 +59,12 @@ export default function AboutPage() {
           <AboutGallery heading={page.gallery.heading} allLabel={page.gallery.allLabel} view={view.gallery} />
         )}
         {view.extras.length > 0 && <AboutExtras heading={page.extras.heading} items={view.extras} />}
-        {view.location && (
-          <AboutLocation
-            heading={page.location.heading}
-            view={view.location}
-            hotelName={business.name}
-            markerLabel={business.shortName}
-            routeLabel={location.routeButtonLabel}
-          />
-        )}
+        {/* Тот же блок, что на главной и в «Контактах»; id — цель кнопки «Узнать больше» из «О Панораме» */}
+        <Location
+          tilesApiKey={tilesApiKey}
+          id={LOCATION_ANCHOR}
+          className={`scroll-mt-4 px-6 md:px-12 ${SECTION_GAP_WIDE}`}
+        />
         {view.socialProof && (
           <AboutSocialProof
             heading={page.socialProof.heading}

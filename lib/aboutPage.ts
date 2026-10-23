@@ -4,7 +4,6 @@ import type {
   AboutPageOwnExtra,
   AboutPageFactRef,
   AboutPageSection,
-  HotelContacts,
   ImageAsset,
   LocationDistance,
   ReviewsShowcase,
@@ -77,19 +76,6 @@ export interface AboutRoomsView {
   image: ImageAsset;
 }
 
-export interface AboutLocationView {
-  text: string;
-  /** Адрес из контактов отеля; нет улицы — строки адреса нет */
-  address: { street: string; district: string } | null;
-  distances: LocationDistance[];
-  /** Нет точки отеля или ключа тайлов — карты нет, текстовая часть занимает всю ширину */
-  map: { center: { lat: number; lng: number }; apiKey: string; zoom: number } | null;
-  /** «Построить маршрут» — внешняя ссылка на карточку или точку; нет ссылки — нет кнопки */
-  routeUrl: string | null;
-  /** Ссылка на страницу «Контакты»: адрес из `sections`, только пока страница есть и раздел доступен */
-  contactsLink: { label: string; href: string } | null;
-}
-
 /** Карточка «Больше, чем проживание» с уже разрешённой ссылкой (адрес из `siteConfig.sections`) */
 export interface AboutExtraView {
   title: string;
@@ -135,20 +121,12 @@ export interface AboutViewInput {
   distances: LocationDistance[];
   /** `siteConfig.reviewsShowcase` (нужные поля) */
   reviews: Pick<ReviewsShowcase, "aggregateRating" | "highlights" | "allReviews">;
-  contacts: Pick<HotelContacts, "address" | "coordinates">;
   /** `getAvailableSections()`: адреса и доступность разделов — системное определение для ссылок карточек */
   sections: AboutSectionPath[];
   /** `hasReviews()`: секция отзывов на главной выводится только при наличии отзывов */
   hasReviewsSection: boolean;
-  /** `hotelMapUrl(contacts)` */
-  mapUrl: string | null;
-  /** `isSectionPageAvailable("contacts")`: страница контактов существует и раздел доступен; нет — ссылки нет */
-  contactsPageAvailable?: boolean;
   /** `getRestaurantSummary()`: карточка ресторана из источника ресторана; раздел выключен — null (карточки нет) */
   restaurant?: AboutRestaurantCard | null;
-  tilesApiKey: string;
-  /** `siteConfig.location.mapZoom` */
-  mapZoom: number;
 }
 
 export interface AboutView {
@@ -157,7 +135,6 @@ export interface AboutView {
   rooms: AboutRoomsView | null;
   gallery: AboutGalleryView | null;
   extras: AboutExtraView[];
-  location: AboutLocationView | null;
   socialProof: AboutSocialProofView | null;
 }
 
@@ -276,23 +253,6 @@ function resolveOwnExtra(item: AboutPageOwnExtra, sections: AboutSectionPath[]):
   return [resolved];
 }
 
-export function resolveLocation(input: AboutViewInput): AboutLocationView | null {
-  const { page, contacts, tilesApiKey, mapUrl, mapZoom } = input;
-  const street = contacts.address.street.trim();
-  const address = street ? { street, district: contacts.address.district.trim() } : null;
-  const distances = input.distances.slice(0, DISTANCES_MAX);
-  // Без ключа тайлов карта не рисуется вовсе — пустую плашку не оставляем
-  const apiKey = tilesApiKey.trim();
-  const map = contacts.coordinates && apiKey ? { center: contacts.coordinates, apiKey, zoom: mapZoom } : null;
-  const text = page.location.text.trim();
-
-  if (!text && !address && distances.length === 0 && !map) return null;
-  const contactsSection = input.contactsPageAvailable ? input.sections.find((entry) => entry.key === "contacts") : undefined;
-  const contactsLabel = page.location.contactsLinkLabel?.trim() ?? "";
-  const contactsLink = contactsSection && filled(contactsSection.path) && contactsLabel ? { label: contactsLabel, href: contactsSection.path } : null;
-  return { text, address, distances, map, routeUrl: mapUrl, contactsLink };
-}
-
 export function resolveSocialProof(
   reviews: AboutViewInput["reviews"],
   hasReviewsSection = false
@@ -306,14 +266,13 @@ export function resolveSocialProof(
 
 export function buildAboutView(input: AboutViewInput): AboutView {
   const { page } = input;
-  const location = resolveLocation(input);
   return {
-    intro: resolveIntro(page.intro, location !== null),
+    // Секция расположения — общий блок (components/landing/Location.tsx), он на странице всегда: якорь не пустой
+    intro: resolveIntro(page.intro, true),
     facts: resolveFacts(page.facts, input.aboutFacts, input.distances),
     rooms: resolveRooms(page.rooms),
     gallery: resolveGallery(page.gallery.images),
     extras: resolveExtras(page.extras.items, input.sections, input.restaurant ?? null),
-    location,
     socialProof: resolveSocialProof(input.reviews, input.hasReviewsSection),
   };
 }

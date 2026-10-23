@@ -47,16 +47,6 @@ export interface ContactsMainView {
   routeUrl: string | null;
 }
 
-export interface ContactsLocationView {
-  eyebrow: string;
-  heading: string;
-  text: string;
-  landmarks: LocationDistance[];
-  address: { line: string; district: string } | null;
-  routeUrl: string | null;
-  map: { apiKey: string; center: { lat: number; lng: number }; zoom: number } | null;
-}
-
 export interface ContactsHowToGetItemView {
   kind: ContactsHowToGetKind;
   title: string;
@@ -75,7 +65,6 @@ export interface ContactsDepartmentView {
 export interface ContactsView {
   main: ContactsMainView;
   hasMain: boolean;
-  location: ContactsLocationView | null;
   howToGet: { heading: string; intro: string; items: ContactsHowToGetItemView[] } | null;
   departments: { heading: string; intro: string; items: ContactsDepartmentView[] } | null;
   socials: { heading: string; intro: string; links: SocialNetworkLink[] } | null;
@@ -91,7 +80,6 @@ export interface ContactsViewInput {
   /** `hotelMapUrl(contacts)` */
   mapUrl: string | null;
   tilesApiKey: string;
-  mapZoom: number;
 }
 
 /** «Город, улица и дом» — полный адрес для карточки; район отдельной строкой */
@@ -131,7 +119,7 @@ const linkValue = (value: string | null, href: (v: string) => string): ContactsL
   filled(value) ? { value, href: href(value) } : null;
 
 export function buildContactsView(input: ContactsViewInput): ContactsView {
-  const { page, contacts, departments, socialLinks, distances, mapUrl, tilesApiKey, mapZoom } = input;
+  const { page, contacts, departments, socialLinks, mapUrl, tilesApiKey } = input;
 
   const apiKey = tilesApiKey.trim();
   const hasMap = Boolean(contacts.coordinates && apiKey);
@@ -147,23 +135,6 @@ export function buildContactsView(input: ContactsViewInput): ContactsView {
 
   const { view: howToGet } = resolveHowToGet(input);
 
-  // Все ориентиры из общего источника: названия и время не копируются в конфиг страницы
-  const landmarks = [...distances];
-  const map = contacts.coordinates && apiKey ? { apiKey, center: contacts.coordinates, zoom: mapZoom } : null;
-  const text = page.location.text.trim();
-  const location: ContactsLocationView | null =
-    text || landmarks.length > 0 || main.address || mapUrl || map
-      ? {
-          eyebrow: page.location.eyebrow,
-          heading: page.location.heading,
-          text,
-          landmarks,
-          address: main.address,
-          routeUrl: mapUrl,
-          map,
-        }
-      : null;
-
   const departmentItems: ContactsDepartmentView[] = departments
     .filter((contact) => filled(contact.name) && (filled(contact.phone) || filled(contact.email)))
     .map((contact) => ({
@@ -177,7 +148,6 @@ export function buildContactsView(input: ContactsViewInput): ContactsView {
   return {
     main,
     hasMain,
-    location,
     howToGet,
     departments: departmentItems.length > 0 ? { heading: page.departments.heading, intro: page.departments.intro, items: departmentItems } : null,
     socials: socialLinks.length > 0 ? { heading: page.socials.heading, intro: page.socials.intro, links: socialLinks } : null,

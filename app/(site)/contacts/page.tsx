@@ -4,7 +4,7 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { ContactsHero } from "@/components/contacts/ContactsHero";
 import { ContactsMapStateProvider } from "@/components/contacts/ContactsMapState";
-import { ContactsLocation } from "@/components/contacts/ContactsLocation";
+import { ContactsLocationSection } from "@/components/contacts/ContactsLocationSection";
 import { ContactsDepartments, ContactsHowToGet, ContactsSocials } from "@/components/contacts/ContactsSections";
 import { buildContactsView } from "@/lib/contactsPage";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
@@ -34,6 +34,7 @@ export default function ContactsPage() {
   if (!isSectionAvailable("contacts")) notFound();
 
   const contacts = getHotelContacts();
+  const tilesApiKey = getYandexTilesApiKey();
   const view = buildContactsView({
     page,
     contacts,
@@ -41,8 +42,7 @@ export default function ContactsPage() {
     socialLinks: getHotelSocialLinks(),
     distances: siteConfig.location.distances,
     mapUrl: hotelMapUrl(contacts),
-    tilesApiKey: getYandexTilesApiKey(),
-    mapZoom: siteConfig.location.mapZoom,
+    tilesApiKey,
   });
 
   return (
@@ -59,7 +59,7 @@ export default function ContactsPage() {
             hasMain={view.hasMain}
             routeLabel={siteConfig.location.routeButtonLabel}
           />
-          {view.location && <ContactsLocation view={view.location} routeLabel={siteConfig.location.routeButtonLabel} />}
+          <ContactsLocationSection tilesApiKey={tilesApiKey} />
           {view.howToGet && <ContactsHowToGet view={view.howToGet} />}
           {view.departments && <ContactsDepartments view={view.departments} />}
           {view.socials && <ContactsSocials view={view.socials} />}

@@ -246,7 +246,6 @@ function viewInput(over: Omit<Partial<ContactsViewInput>, "contacts"> & { contac
     distances: siteConfig.location.distances,
     mapUrl: hotelMapUrl(merged),
     tilesApiKey: "key",
-    mapZoom: 16,
     ...rest,
   };
 }
@@ -254,25 +253,21 @@ function viewInput(over: Omit<Partial<ContactsViewInput>, "contacts"> & { contac
 function checkView(): void {
   console.log("\n3. Сборка страницы (lib/contactsPage.ts):");
   const full = buildContactsView(viewInput());
-  check("полный набор: четыре основные карточки, расположение, «Как добраться», соцсети; подразделений нет — секции нет", !!full.main.phone && !!full.main.email && full.main.messengers.length === 2 && !!full.main.address && !!full.location && !!full.howToGet && !!full.socials && full.departments === null);
+  check("полный набор: четыре основные карточки, расположение, «Как добраться», соцсети; подразделений нет — секции нет", !!full.main.phone && !!full.main.email && full.main.messengers.length === 2 && !!full.main.address && !!full.howToGet && !!full.socials && full.departments === null);
   check("адрес: «город, улица», район отдельно", full.main.address?.line === "Махачкала, ул. Ирчи Казака, 41" && full.main.address.district === "Центр");
   check("соцсети — из общего списка в порядке владельца: ВКонтакте, Telegram (канал); название без повторов, личные Telegram и WhatsApp остаются мессенджерами", same(full.socials?.links.map((l) => l.platform), ["vk", "telegram"]) && same(full.socials?.links.map((l) => l.label), ["ВКонтакте", "Telegram"]) && same(full.main.messengers.map((m) => m.key), ["telegram", "whatsapp"]));
   check("нет мессенджеров — карточки нет (соцсети от этого не зависят); пустой список соцсетей — секции нет", buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null } })).main.messengers.length === 0 && buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null } })).socials !== null && buildContactsView(viewInput({ socialLinks: [] })).socials === null);
   check("одна соцсеть — секция есть, одна ссылка; без мессенджеров карточки нет", (() => { const v = buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null }, socialLinks: [SOCIALS[0]!] })); return v.main.messengers.length === 0 && v.socials?.links.length === 1; })());
   const noStreet = buildContactsView(viewInput({ contacts: { address: { ...CONTACTS.address, street: " " } } }));
-  check("нет улицы — карточки и строки адреса нет", noStreet.main.address === null && noStreet.location?.address === null);
+  check("нет улицы — карточки и строки адреса нет", noStreet.main.address === null);
   check("нет телефона и почты — карточек нет, hasMain зависит от остального", (() => { const v = buildContactsView(viewInput({ contacts: { phone: " ", email: "" } })); return v.main.phone === null && v.main.email === null && v.hasMain; })());
   check("нет ни одного основного контакта — hasMain=false", !buildContactsView(viewInput({ contacts: { phone: "", email: "", telegram: null, whatsapp: null, address: { ...CONTACTS.address, street: "" } } })).hasMain);
 
-  check("карта есть при точке и ключе; нет ключа — карты нет; нет точки — карты нет", !!full.location?.map && buildContactsView(viewInput({ tilesApiKey: "  " })).location?.map === null && buildContactsView(viewInput({ contacts: { coordinates: null } })).location?.map === null);
-  const noMap = buildContactsView(viewInput({ tilesApiKey: "", contacts: { coordinates: null } }));
-  check("без карты остаются текст, адрес и ссылка на маршрут", !!noMap.location && !!noMap.location.address && noMap.location.text !== "" && noMap.location.routeUrl === null && (buildContactsView(viewInput({ tilesApiKey: "", contacts: { coordinates: null, yandexPlaceUrl: "https://yandex.ru/maps/-/abc" } })).location?.routeUrl ?? "").includes("yandex.ru"));
-  const bare = buildContactsView(viewInput({ page: { ...siteConfig.contactsPage, location: { ...siteConfig.contactsPage.location, text: "" } }, distances: [], tilesApiKey: "", contacts: { coordinates: null, address: { ...CONTACTS.address, street: "" } } }));
-  check("в расположении нечего показать — секции нет", bare.location === null);
+  check("карточка адреса: карта есть при точке и ключе (hasMap); нет ключа или точки — нет; ссылка на маршрут — как у общего блока", full.main.hasMap && !buildContactsView(viewInput({ tilesApiKey: "  " })).main.hasMap && !buildContactsView(viewInput({ contacts: { coordinates: null } })).main.hasMap && (buildContactsView(viewInput({ tilesApiKey: "", contacts: { coordinates: null, yandexPlaceUrl: "https://yandex.ru/maps/-/abc" } })).main.routeUrl ?? "").includes("yandex.ru"));
 
   const items = full.howToGet?.items ?? [];
   check("«Как добраться»: три пункта в порядке конфига, время из ориентиров (одна копия цифр)", same(items.map((i) => i.kind), ["car", "airport", "train"]) && items[1]?.text.includes("25 мин") && items[2]?.text.includes("15 мин"), JSON.stringify(items));
-  check("ориентиры расположения — ВСЕ из общего источника (location.distances), без ограничения числа, названия и время не копируются", same(full.location!.landmarks, siteConfig.location.distances) && full.location!.landmarks.length === siteConfig.location.distances.length && full.location!.landmarks.length >= 4 && !JSON.stringify(siteConfig.contactsPage).includes("Главная площадь"));
+  check("ориентиры расположения — ВСЕ из общего источника (location.distances) показывает общий блок, без ограничения числа", /location\.distances\.map/.test(fs.readFileSync("components/landing/Location.tsx", "utf8")) && siteConfig.location.distances.length >= 4);
   const noDistances = buildContactsView(viewInput({ distances: [] }));
   check("нет ориентира — пункт с подстановкой пропадает, цифра не выдумывается; пункт без подстановки остаётся", same(noDistances.howToGet?.items.map((i) => i.kind), ["car"]));
   check("пунктов нет совсем — секции нет", buildContactsView(viewInput({ page: { ...siteConfig.contactsPage, howToGet: { ...siteConfig.contactsPage.howToGet, items: [] } } })).howToGet === null);
@@ -748,14 +743,14 @@ async function checkHttp(dbPath: string): Promise<void> {
     check("Telegram, WhatsApp и VK в странице по одному разу (канал не дублируется между секциями)", count(main0, "t.me/") === 1 && count(main0, "wa.me/") === 1 && count(main0, "vk.com/") === 1, `${count(main0, "t.me/")}/${count(main0, "wa.me/")}/${count(main0, "vk.com/")}`);
     check("нет секции дополнительных контактов, пока их нет", !main0.includes("contacts-departments-heading") && !main0.includes("Дополнительные контакты"));
     check("нет лишнего: часов и обещаний ответа из референса, формы, FAQ, отзывов, каталога, «Остались вопросы»", !/Ежедневно 08|Ответим в течение|Остались вопросы|<form|Частые вопросы|FAQ|Отзывы гостей/.test(main0));
-    check("расположение: заголовок, адрес, «Построить маршрут» — один раз, внешняя ссылка", main0.includes("В центре города") && count(main0, "Построить маршрут") >= 1 && /href="https:\/\/yandex\.ru\/maps[^"]*"[^>]*target="_blank"/.test(main0));
+    check("расположение: заголовок, адрес, «Построить маршрут» — один раз, внешняя ссылка", main0.includes(siteConfig.location.heading.split("\n")[0]!) && count(main0, "Построить маршрут") >= 1 && /href="https:\/\/yandex\.ru\/maps[^"]*"[^>]*target="_blank"/.test(main0));
     check("«Как добраться»: три пункта, цифры из ориентиров, без ссылок и стрелок внутри пунктов", (() => { const how = sectionOf(main0, "contacts-how-heading"); return how.includes("На автомобиле") && how.includes("Из аэропорта") && how.includes("С ж/д вокзала") && how.includes("25 мин") && !/<a[\s>]/.test(how) && !how.includes("→"); })());
     check("колонка карты на месте (есть точка и ключ), карта грузится на клиенте", main0.includes("aspect-[4/3]"));
     const landmarkLabels = siteConfig.location.distances.map((d) => d.label);
-    const locationHtml = sectionOf(main0, "contacts-location-heading");
+    const locationHtml = main0.slice(main0.indexOf('<section id="contacts-location"'), main0.indexOf("</section>", main0.indexOf('<section id="contacts-location"')) + 10);
     check(`расположение: все ${landmarkLabels.length} ориентира из общего источника (${landmarkLabels.join(", ")}) с временем, а не первые два`, landmarkLabels.length >= 4 && landmarkLabels.every((l) => locationHtml.includes(l)) && siteConfig.location.distances.every((d) => locationHtml.includes(d.time)));
     check("карточка адреса: «Показать на карте ↓» — якорь на блок карты, пока карта есть; блок карты имеет этот id", main0.includes("Показать на карте") && main0.includes('href="#contacts-map"') && main0.includes('id="contacts-map"'));
-    const cardsHtml = main0.slice(0, main0.indexOf("contacts-location-heading"));
+    const cardsHtml = main0.slice(0, main0.indexOf('<section id="contacts-location"'));
     const messengerCard = cardsHtml.slice(cardsHtml.indexOf("Мессенджеры"), cardsHtml.indexOf("Адрес"));
     check("мессенджеры — «Telegram →», «WhatsApp →»: ссылка на всю строку, hover и видимый фокус, без вложенных ссылок", /Telegram[\s\S]{0,300}→/.test(messengerCard) && /WhatsApp[\s\S]{0,300}→/.test(messengerCard) && messengerCard.includes("hover:bg-accent-soft") && messengerCard.includes("focus-visible:outline-2") && !/<a\b(?:(?!<\/a>)[\s\S])*<a\b/.test(messengerCard));
 
@@ -769,7 +764,7 @@ async function checkHttp(dbPath: string): Promise<void> {
     const card = db.prepare("SELECT yandex_place_url FROM hotel_contacts").pluck().get();
     db.prepare("UPDATE hotel_contacts SET latitude = NULL, longitude = NULL, yandex_place_url = NULL").run();
     const noPoint = mainOf((await request("GET", "/contacts", undefined, false)).body);
-    check("нет точки и ссылки на карточку — нет колонки карты и нет кнопки маршрута (строить нечего); остаются текст и адрес, пустой плашки нет", !noPoint.includes("aspect-[4/3]") && noPoint.includes("В центре города") && noPoint.includes("ул. ") && !noPoint.includes("Построить маршрут"), String(noPoint.includes("Построить маршрут")));
+    check("нет точки и ссылки на карточку — нет колонки карты и нет кнопки маршрута (строить нечего); остаются текст и адрес, пустой плашки нет", !noPoint.includes("aspect-[4/3]") && noPoint.includes(siteConfig.location.heading.split("\n")[0]!) && noPoint.includes("ул. ") && !noPoint.includes("Построить маршрут"), String(noPoint.includes("Построить маршрут")));
     db.prepare("UPDATE hotel_contacts SET yandex_place_url = 'https://yandex.ru/maps/-/CHECK'").run();
     const withCard = mainOf((await request("GET", "/contacts", undefined, false)).body);
     check("нет точки, но есть ссылка на карточку — «Построить маршрут» остаётся рабочей ссылкой", withCard.includes("https://yandex.ru/maps/-/CHECK") && !withCard.includes("aspect-[4/3]"));
@@ -877,7 +872,7 @@ async function checkHttp(dbPath: string): Promise<void> {
     const guests = await request("GET", "/guests", undefined, false);
     check("/guests: «Перейти в контакты» ведёт на /contacts (страница теперь есть)", /href="\/contacts"[^>]*>[^<]*Перейти в контакты/.test(guests.body) || (guests.body.includes("Перейти в контакты") && guests.body.includes('href="/contacts"')));
     const about = await request("GET", "/about", undefined, false);
-    check("/about: прежняя «Построить маршрут» и спокойная ссылка на /contacts", about.body.includes("Построить маршрут") && /href="\/contacts"[^>]*>Все контакты и как добраться/.test(about.body), "");
+    check("/about: тот же общий блок расположения — заголовок, «Построить маршрут», якорь секции; отдельной ссылки на /contacts под кнопкой больше нет", about.body.includes(siteConfig.location.heading.split("\n")[0]!) && about.body.includes("Построить маршрут") && about.body.includes('id="about-location"') && !about.body.includes("Все контакты и как добраться"), "");
     const home = await request("GET", "/", undefined, false);
     check("шапка и подвал: пункт «Контакты» ведёт на /contacts", /href="\/contacts"/.test(home.body));
     const adminPage = await request("GET", "/admin/contacts");
@@ -1206,9 +1201,9 @@ function checkSource(): void {
   const src = (file: string) => fs.readFileSync(file, "utf-8");
   const map = src("components/map/yandexLeaflet.ts");
   check("изоляция слоёв карты сохранена (карта и кнопки ниже шапки и меню)", /container\.style\.isolation\s*=\s*"isolate"/.test(map));
-  check("режим страницы и отчёт о тайлах — необязательные: прежние карты (главная, About, выбор точки в админке) их не включают", ["components/landing/LocationLeafletMap.tsx", "components/admin/contacts/LocationPickerMap.tsx"].every((f) => !/pageScroll|onTileStatus/.test(src(f))) && /pageScroll:\s*true/.test(src("components/contacts/ContactsLeafletMap.tsx")));
+  check("режим страницы не включает никто (общий блок расположения — одна карта на трёх страницах); отчёт о тайлах необязателен и нужен только /contacts; выбор точки в админке не включает ничего", !/pageScroll/.test(src("components/landing/LocationLeafletMap.tsx")) && /onTileStatus\?:/.test(src("components/landing/LocationLeafletMap.tsx")) && !/pageScroll|onTileStatus/.test(src("components/admin/contacts/LocationPickerMap.tsx")) && !fs.existsSync("components/contacts/ContactsLeafletMap.tsx"));
   check("страница: раздел можно выключить (`isSectionAvailable` → notFound), флаг страницы включён, файл страницы есть", /isSectionAvailable\("contacts"\)/.test(src("app/(site)/contacts/page.tsx")) && /notFound\(\)/.test(src("app/(site)/contacts/page.tsx")) && /contacts:\s*true/.test(src("lib/sitePages.ts")) && fs.existsSync("app/(site)/contacts/page.tsx"));
-  check("реестра страниц второго нет: ссылки проверяют существующий `isSectionPageAvailable`", /isSectionPageAvailable\("contacts"\)/.test(src("app/(site)/about/page.tsx")) && /isSectionPageAvailable\("contacts"\)/.test(src("lib/sitePages.ts")));
+  check("реестра страниц второго нет: ссылки проверяют существующий `isSectionPageAvailable`", /isSectionPageAvailable\("contacts"\)/.test(src("lib/sitePages.ts")) && !/["'`]\/contacts["'`]/.test(src("app/(site)/about/page.tsx")));
 
   const adminFiles = ["components/admin/contacts/HotelContactsEditor.tsx", "components/admin/contacts/LocationPicker.tsx", "components/admin/contacts/DepartmentContactDialog.tsx", "components/admin/contacts/DepartmentContactsSection.tsx"];
   const technical = adminFiles.filter((f) => /(^|[\s"'`(«])\/(about|contacts)(?![\w/-])/.test(src(f).replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));

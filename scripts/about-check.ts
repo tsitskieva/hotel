@@ -4,7 +4,6 @@ import { siteConfig } from "@/config/site.config";
 import { leisureSeed } from "@/config/things-to-do.seed";
 import { GALLERY_GRID_CLASS, galleryTiles } from "@/components/about/galleryLayout";
 import {
-  DISTANCES_MAX,
   FACTS_MAX,
   GALLERY_MAX,
   GALLERY_MIN,
@@ -16,7 +15,6 @@ import {
   resolveFacts,
   resolveGallery,
   resolveIntro,
-  resolveLocation,
   resolveRooms,
   resolveSocialProof,
   spellMinutes,
@@ -87,25 +85,16 @@ function pageExists(href: string): boolean {
   return ["app", path.join("app", "(site)")].some((root) => fs.existsSync(path.join(root, segment, "page.tsx")));
 }
 
-const contactsFull = {
-  address: { postalCode: "", city: "", street: "ул. Тестовая, 1", district: "Центр" },
-  coordinates: { lat: 45, lng: 41 },
-  yandexPlaceUrl: null,
-};
 const input: AboutViewInput = {
   page: siteConfig.aboutPage,
   aboutFacts: siteConfig.about.facts,
   distances: siteConfig.location.distances,
   reviews: siteConfig.reviewsShowcase,
-  contacts: contactsFull,
   // Как отдаёт getAvailableSections(): все разделы конфига включены
   sections: siteConfig.sections.filter((section) => section.enabled).map(({ key, path }) => ({ key, path })),
   hasReviewsSection: true,
   // Как отдаёт getRestaurantSummary() (lib/restaurant.ts), но без базы: слова и фото — конфиг ресторана, адрес — раздел
   restaurant: { ...buildRestaurantSummary(restaurantConfig, ""), image: restaurantConfig.card.image ?? null, href: siteConfig.sections.find((section) => section.key === "restaurant")!.path },
-  mapUrl: hotelMapUrl(contactsFull),
-  tilesApiKey: "key",
-  mapZoom: siteConfig.location.mapZoom,
 };
 
 console.log("\n1. Демо-страница:");
@@ -115,7 +104,7 @@ check("блок номеров ведёт на /rooms", demo.rooms?.link.href ==
 check("четыре утверждённых факта по порядку: 2019 / 42 / 24/7 / «В центре» — 7 минут до главной площади", JSON.stringify(demo.facts.map((f) => [f.value, f.caption])) === JSON.stringify([["2019", "год открытия"], ["42", "номера"], ["24/7", "стойка регистрации"], ["В центре", "7 минут до главной площади"]]), JSON.stringify(demo.facts));
 check("галерея: полный набор шире пяти видимых кадров", demo.gallery !== null && demo.gallery.all.length > GALLERY_PREVIEW && demo.gallery.preview.length === GALLERY_PREVIEW && demo.gallery.hasMore, `${demo.gallery?.all.length}/${demo.gallery?.preview.length}`);
 check("карточки: «Ресторан» → /restaurant, «Чем заняться» → /things-to-do (адреса из siteConfig.sections)", JSON.stringify(demo.extras.map((e) => [e.title, e.link?.href, e.link?.label])) === JSON.stringify([["Ресторан", siteConfig.sections.find((x) => x.key === "restaurant")!.path, "Подробнее о ресторане"], ["Чем заняться", siteConfig.sections.find((x) => x.key === "thingsToDo")!.path, "Смотреть идеи"]]) && demo.extras[0]!.link!.href === "/restaurant" && demo.extras[1]!.link!.href === "/things-to-do", JSON.stringify(demo.extras.map((e) => e.link)));
-check("расположение с картой, адресом и 3 ориентирами", Boolean(demo.location?.map) && Boolean(demo.location?.address) && demo.location?.distances.length === DISTANCES_MAX);
+check("расположение — общий блок главной (components/landing/Location.tsx) с якорем LOCATION_ANCHOR, отдельной секции страницы нет", /<Location\b[^>]*id=\{LOCATION_ANCHOR\}/.test(read("app/(site)/about/page.tsx")) && !fs.existsSync("components/about/AboutLocation.tsx"));
 check("рейтинг, число, дата и темы — из reviewsShowcase (единый источник)", demo.socialProof?.rating?.value === siteConfig.reviewsShowcase.aggregateRating?.value && demo.socialProof?.rating?.count === siteConfig.reviewsShowcase.aggregateRating?.count && demo.socialProof?.rating?.asOf === siteConfig.reviewsShowcase.aggregateRating?.asOf && demo.socialProof?.highlights.length === HIGHLIGHTS_MAX);
 check("рейтинг на /about называет площадку из тех же данных, что главная («на Яндекс Картах»)", demo.socialProof?.rating?.source === siteConfig.reviewsShowcase.aggregateRating?.source && demo.socialProof?.rating?.source === "на Яндекс Картах");
 check("кнопка отзывов ведёт на /#reviews", demo.socialProof?.reviewsHref === "/#reviews");
@@ -128,17 +117,10 @@ check("без заголовка, абзацев или фото блока не
 check("пустые абзацы отбрасываются, остальные остаются", resolveIntro({ ...introPage, paragraphs: ["а", " ", "б"] }, true)?.paragraphs.join() === "а,б");
 check("секция расположения есть — кнопка есть", resolveIntro(introPage, true)?.locationLinkLabel === "Где мы находимся");
 check("секции расположения нет — кнопки нет", resolveIntro(introPage, false)?.locationLinkLabel === null);
-check("совсем нечего показывать в расположении — «О Панораме» без кнопки", buildAboutView({
-  ...input,
-  page: { ...input.page, location: { heading: "Где", text: " " } },
-  contacts: { ...contactsFull, address: { ...contactsFull.address, street: "" }, coordinates: null },
-  distances: [],
-  mapUrl: null,
-}).intro?.locationLinkLabel === null);
 const anchorSource = read("components/about/AboutAnchorButton.tsx");
-const locationSource = read("components/about/AboutLocation.tsx");
-check("цель одна: id секции расположения = targetId кнопки, адрес якоря строится из него", LOCATION_ANCHOR === "about-location" && locationSource.includes("id={LOCATION_ANCHOR}") && read("components/about/AboutIntro.tsx").includes("targetId={LOCATION_ANCHOR}") && anchorSource.includes("`#${targetId}`"));
-check("кнопка контурная (того же вида, что «Построить маршрут»): Button variant=\"outline\" со стрелкой", /variant="outline"/.test(anchorSource) && /variant="outline"/.test(locationSource) && anchorSource.includes("→"));
+const locationSource = read("components/landing/Location.tsx");
+check("цель одна: id секции расположения = targetId кнопки, адрес якоря строится из него", LOCATION_ANCHOR === "about-location" && /<Location\b[^>]*id=\{LOCATION_ANCHOR\}/.test(read("app/(site)/about/page.tsx")) && locationSource.includes("<section id={id}") && read("components/about/AboutIntro.tsx").includes("targetId={LOCATION_ANCHOR}") && anchorSource.includes("`#${targetId}`"));
+check("кнопка «Узнать больше» контурная со стрелкой; «Построить маршрут» в общем блоке — основная кнопка главной (принятый вид), контурного дубля нет", /variant="outline"/.test(anchorSource) && anchorSource.includes("→") && !/variant="outline"/.test(locationSource) && /<Button\b[^>]*href=\{mapUrl\}/.test(locationSource));
 check("прокрутка плавная, а при prefers-reduced-motion — мгновенная (instant: глобальный scroll-behavior: smooth безусловный, auto оставил бы плавность)", /prefers-reduced-motion: reduce/.test(anchorSource) && /behavior: reduced \? "instant" : "smooth"/.test(anchorSource) && /scrollIntoView\(/.test(anchorSource));
 check("без JavaScript остаётся обычная ссылка-якорь; фокус уходит на заголовок секции программно", /event\.preventDefault\(\)/.test(anchorSource) && /focus\(\{ preventScroll: true \}\)/.test(anchorSource) && /tabIndex=\{-1\}/.test(locationSource));
 check("шапку учитывает глобальный scroll-padding-top у html, а секция не удваивает его: только scroll-mt-4", /scroll-padding-top: var\(--header-height\)/.test(read("app/globals.css")) && /scroll-mt-4/.test(locationSource) && !/scroll-mt-\[/.test(locationSource));
@@ -185,7 +167,7 @@ const nearbySquare = leisureSeed.places.find((p) => p.id === "main-square");
 const nearbyFact = nearbySquare?.facts?.[0];
 const nearbyText = nearbyFact ? formatLeisureFact(seedFactToRecord(nearbyFact)) : "";
 check("единый источник числа номеров: главная и полоса фактов читают один объект со значением 42", sharedRooms?.value === "42" && demo.facts[1]!.value === sharedRooms.value);
-check("единый источник расстояния: список ориентиров (и блок расположения), карточка «рядом с отелем» и полоса фактов — 7 минут пешком", sharedSquare?.time === "7 мин" && sharedSquare.mode === "пешком" && demo.facts[3]!.caption === `${spellMinutes(sharedSquare.time)} до главной площади` && nearbyText === "7 мин пешком" && demo.location?.distances[0]?.time === sharedSquare.time, `${sharedSquare?.time} / ${nearbyText}`);
+check("единый источник расстояния: список ориентиров (и блок расположения), карточка «рядом с отелем» и полоса фактов — 7 минут пешком", sharedSquare?.time === "7 мин" && sharedSquare.mode === "пешком" && demo.facts[3]!.caption === `${spellMinutes(sharedSquare.time)} до главной площади` && nearbyText === "7 мин пешком" && siteConfig.location.distances[0]?.time === sharedSquare.time, `${sharedSquare?.time} / ${nearbyText}`);
 check("остальные ориентиры не менялись: деловой центр 10 мин, вокзал 15 мин, аэропорт 25 мин", ["Деловой центр:10 мин", "Железнодорожный вокзал:15 мин", "Аэропорт:25 мин"].every((pair) => { const [label, time] = pair.split(":"); return siteConfig.location.distances.find((d) => d.label === label)?.time === time; }));
 check("в конфиге страницы утверждённое значение без общего источника одно — 24/7", siteConfig.aboutPage.facts.filter((ref) => ref.from === "fixed").length === 1 && siteConfig.aboutPage.facts.some((ref) => ref.from === "fixed" && ref.value === "24/7"));
 check("общие факты в конфиге страницы — только ссылки: ни цифр расстояния, ни года, ни числа номеров (у расстояния только слово «В центре» и шаблон {time})", siteConfig.aboutPage.facts.filter((ref) => ref.from !== "fixed").every((ref) => !/\d/.test(JSON.stringify(ref).replace(/"icon":"[a-z]+"/, ""))) && siteConfig.aboutPage.facts.filter((ref) => ref.from === "about").every((ref) => !("value" in ref)));
@@ -266,21 +248,13 @@ check("вложенных ссылок нет: единственная ссыл
 check("карточка: тонкая граница, небольшое скругление, светлая подложка; с xl фото 45% слева без отступов, справа контент", /rounded-xl border border-foreground\/10 bg-card\/60/.test(extrasSource) && /xl:flex-row/.test(extrasSource) && /xl:w-\[45%\]/.test(extrasSource) && /xl:aspect-auto/.test(extrasSource) && !/<div className="relative[^"]*\bp-\d/.test(extrasSource));
 check("две карточки рядом с md, на мобильном друг под другом (фото над текстом)", /md:grid-cols-2/.test(extrasSource) && /grid-cols-1/.test(extrasSource) && /flex h-full flex-col/.test(extrasSource));
 
-console.log("\n8. Расположение:");
-check("нет координат — карты нет, текст и адрес остаются", (() => {
-  const view = resolveLocation({ ...input, contacts: { ...contactsFull, coordinates: null } });
-  return view !== null && view.map === null && view.text !== "" && view.address !== null;
-})());
-check("нет ключа тайлов — карты нет (пустой плашки нет)", resolveLocation({ ...input, tilesApiKey: "  " })?.map === null);
-check("есть точка и ключ — карта с центром и масштабом из конфига", (() => {
-  const map = resolveLocation(input)?.map;
-  return map?.center.lat === 45 && map.apiKey === "key" && map.zoom === siteConfig.location.mapZoom;
-})());
-check("нет ссылки на карту — нет кнопки маршрута", resolveLocation({ ...input, mapUrl: null })?.routeUrl === null);
+console.log("\n8. Расположение (общий блок):");
+const sharedLocation = read("components/landing/Location.tsx");
+check("страница не держит своей секции расположения: общий блок один на главной, «Об отеле» и «Контакты»", /<Location\b/.test(read("app/(site)/page.tsx")) && /<Location\b/.test(read("app/(site)/about/page.tsx")) && /<Location\b/.test(read("components/contacts/ContactsLocationSection.tsx")));
+check("нет точки или ключа тайлов — карты нет, текст остаётся; нет ссылки на карту — нет кнопки маршрута", /showMap = Boolean\(coordinates && apiKey\)/.test(sharedLocation) && /\{mapUrl && \(/.test(sharedLocation));
 check("ссылка на карточку объекта приоритетнее точки", hotelMapUrl({ yandexPlaceUrl: "https://yandex.ru/maps/org/1", coordinates: { lat: 1, lng: 2 } }) === "https://yandex.ru/maps/org/1");
-check("пустая улица — строки адреса нет", resolveLocation({ ...input, contacts: { ...contactsFull, address: { ...contactsFull.address, street: " " } } })?.address === null);
-check(`ориентиров не больше ${DISTANCES_MAX}`, resolveLocation({ ...input, distances: [...siteConfig.location.distances, ...siteConfig.location.distances] })?.distances.length === DISTANCES_MAX);
-check("карта умеренной высоты: пол 300px на lg, без экранной высоты", /lg:min-h-\[300px\]/.test(read("components/about/AboutLocation.tsx")) && !/min-h-\[(4|5|6)\d\d/.test(read("components/about/AboutLocation.tsx")));
+check("карта и ориентиры — из общих источников: siteConfig.location и контакты отеля", /location\.distances\.map/.test(sharedLocation) && /useHotelContacts\(\)/.test(sharedLocation) && /zoom=\{location\.mapZoom\}/.test(sharedLocation));
+check("карта: пол 420px на lg, без экранной высоты", /lg:min-h-\[420px\]/.test(sharedLocation) && !/min-h-\[(5|6)\d\d/.test(sharedLocation));
 
 console.log("\n9. Рейтинг:");
 const rating = { value: "4,8", source: "на Яндекс Картах", asOf: "по данным на сентябрь 2026", count: "126 отзывов" };
@@ -326,7 +300,7 @@ check("галерея About открывает весь набор: «Смотр
 
 console.log("\n11. Исходники и материалы:");
 const pageSource = stripComments(read("app/(site)/about/page.tsx"));
-const order = ["<AboutHero", "<AboutIntro", "<AboutFacts", "<AboutRooms ", "<AboutGallery", "<AboutExtras", "<AboutLocation", "<AboutSocialProof", "<AboutRoomsCta"].map((tag) => pageSource.indexOf(tag));
+const order = ["<AboutHero", "<AboutIntro", "<AboutFacts", "<AboutRooms ", "<AboutGallery", "<AboutExtras", "<Location", "<AboutSocialProof", "<AboutRoomsCta"].map((tag) => pageSource.indexOf(tag));
 check("порядок секций: Hero → О Панораме → факты → номера → галерея → карточки → расположение → рейтинг → финал", order.every((pos, i) => pos >= 0 && (i === 0 || pos > order[i - 1]!)), order.join());
 check("прежней истории из трёх блоков нет", !fs.existsSync("components/about/AboutStory.tsx") && !("story" in siteConfig.aboutPage));
 check("адреса разделов страница берёт из системного определения, а не пишет сама", !/["'`]\/(contacts|restaurant|things-to-do|reviews)["'`]/.test(pageSource) && /getAvailableSections\(\)/.test(pageSource));
@@ -352,8 +326,8 @@ const base = { mobile: gap(/SECTION_GAP = "pt-(\d+) /), md: gap(/SECTION_GAP = "
 const wide = { mobile: gap(/SECTION_GAP_WIDE = "pt-(\d+) /), md: gap(/SECTION_GAP_WIDE = "pt-\d+ md:pt-(\d+)"/) };
 check("единый шаг отступов: широкий шаг больше обычного, но ненамного (не больше +8 единиц Tailwind = 2rem)", wide.mobile > base.mobile && wide.md > base.md && wide.mobile - base.mobile <= 8 && wide.md - base.md <= 8, `${JSON.stringify(base)} → ${JSON.stringify(wide)}`);
 const usesGap = (file: string, name: string) => new RegExp(`\\$\\{${name}\\}`).test(read(`components/about/${file}`));
-check("широкий шаг — перед «О Панораме», галереей, «Больше, чем проживание» и расположением", [["AboutIntro.tsx", "SECTION_GAP_WIDE"], ["AboutGallery.tsx", "SECTION_GAP_WIDE"], ["AboutExtras.tsx", "SECTION_GAP_WIDE"], ["AboutLocation.tsx", "SECTION_GAP_WIDE"]].every(([f, n]) => usesGap(f!, n!)));
-check("остальные секции (факты, номера, рейтинг, финал) держат обычный шаг — их интервалы не менялись", [["AboutFacts.tsx", "SECTION_GAP"], ["AboutRooms.tsx", "SECTION_GAP"], ["AboutSocialProof.tsx", "SECTION_GAP"], ["AboutRoomsCta.tsx", "SECTION_GAP"]].every(([f, n]) => usesGap(f!, n!)) && !/pt-1[2-6] md:pt-/.test(["AboutIntro", "AboutGallery", "AboutExtras", "AboutLocation", "AboutFacts", "AboutRooms", "AboutSocialProof", "AboutRoomsCta"].map((f) => read(`components/about/${f}.tsx`)).join("\n")));
+check("широкий шаг — перед «О Панораме», галереей, «Больше, чем проживание» и расположением", [["AboutIntro.tsx", "SECTION_GAP_WIDE"], ["AboutGallery.tsx", "SECTION_GAP_WIDE"], ["AboutExtras.tsx", "SECTION_GAP_WIDE"]].every(([f, n]) => usesGap(f!, n!)) && /<Location\b[^>]*SECTION_GAP_WIDE/.test(pageSource));
+check("остальные секции (факты, номера, рейтинг, финал) держат обычный шаг — их интервалы не менялись", [["AboutFacts.tsx", "SECTION_GAP"], ["AboutRooms.tsx", "SECTION_GAP"], ["AboutSocialProof.tsx", "SECTION_GAP"], ["AboutRoomsCta.tsx", "SECTION_GAP"]].every(([f, n]) => usesGap(f!, n!)) && !/pt-1[2-6] md:pt-/.test(["AboutIntro", "AboutGallery", "AboutExtras", "AboutFacts", "AboutRooms", "AboutSocialProof", "AboutRoomsCta"].map((f) => read(`components/about/${f}.tsx`)).join("\n")));
 check("блок «Номера, в которых удобно остаться» не менялся: фото слева, текст справа, те же тексты", siteConfig.aboutPage.rooms.heading === "Номера, в которых удобно остаться" && siteConfig.aboutPage.rooms.text.startsWith("Светлые пространства, большие окна") && siteConfig.aboutPage.rooms.link.label === "Посмотреть номера" && /lg:order-2/.test(read("components/about/AboutRooms.tsx")));
 check("финальный переход и блок номеров ведут на /rooms", siteConfig.aboutPage.roomsCta.button.href === "/rooms" && siteConfig.aboutPage.rooms.link.href === "/rooms" && pageExists("/rooms"));
 check("тексты блоков — как согласованы", siteConfig.aboutPage.intro.heading === "Отель для города в вашем ритме" && siteConfig.aboutPage.roomsCta.heading === "Найдите номер для вашей поездки" && siteConfig.aboutPage.hero.heading === "Город рядом, спокойствие — внутри");

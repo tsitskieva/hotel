@@ -269,7 +269,6 @@ export interface AboutPageSection {
    * `contactsLinkLabel` — спокойная ссылка на страницу «Контакты» под кнопкой маршрута; нет подписи или страницы
    * контактов (раздел выключен) — ссылки нет
    */
-  location: { heading: string; text: string; contactsLinkLabel?: string };
   /** `ctaLabel` — кнопка на секцию отзывов главной; секции отзывов на главной нет — кнопки нет */
   socialProof: { heading: string; ctaLabel: string };
   roomsCta: { heading: string; text: string; button: { label: string; href: string } };
@@ -1887,7 +1886,6 @@ export interface ContactsPageSection {
   /** Последнее звено хлебных крошек */
   breadcrumbLabel: string;
   hero: { heading: string; intro: string; image: ImageAsset };
-  location: { eyebrow: string; heading: string; text: string };
   /** 0–3 пункта; лишние не показываются */
   howToGet: { heading: string; intro: string; items: ContactsHowToGetItem[] };
   departments: { heading: string; intro: string };
