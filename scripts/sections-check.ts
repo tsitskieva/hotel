@@ -1,3 +1,4 @@
+import "./presentation/scratchEnv"; // ПЕРВЫМ: `lib/siteSections` и `lib/leisureAvailability` тянут `@/lib/db`, а он при импорте открывает базу — путь и MEDIA_DIR уходят во временную папку ОС до любого импорта
 import { hasLeisurePlaces } from "@/lib/leisureAvailability";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,8 @@ import type { SiteSectionConfig, SiteSectionKey } from "@/types";
 
 /**
  * Доступность разделов сайта (lib/siteSections.ts): конфигурация студии (siteConfig.sections) плюс
- * условия по данным. Без базы и сервера.
+ * условия по данным. Без сервера; условия «Отзывы» и «Чем заняться» читают базу, поэтому скрипт работает на пустой временной
+ * базе во временной папке ОС (scripts/presentation/scratchEnv.ts), рабочие базы не открываются.
  *
  *   npm run check:sections
  *
@@ -42,6 +44,7 @@ const ROUTES: Record<SiteSectionKey, string> = {
 };
 
 const failures: string[] = [];
+console.log(`База проверки (временная): ${process.env.DATABASE_PATH}`);
 
 function check(name: string, ok: boolean, detail = ""): void {
   console.log(`  ${ok ? "✓" : "✗"} ${name}${ok || !detail ? "" : ` — ${detail}`}`);
@@ -129,14 +132,14 @@ const shape = (entries: ReturnType<typeof headerNavigation>) =>
   entries.map((e) => (e.kind === "link" ? e.section.key : `${e.label}[${e.sections.map((s) => s.key).join(",")}]`)).join(" ");
 const allAvailable = resolveSections(all(), { reviews: () => true });
 check(
-  "шапка: Номера · Услуги · Ресторан · Чем заняться · Отель[Об отеле, Отзывы, Гостям] · Контакты",
-  shape(headerNavigation(allAvailable, "Отель")) === "rooms services restaurant thingsToDo Отель[about,reviews,guests] contacts",
+  "шапка: Номера · Услуги · Ресторан · Чем заняться · Отель[Об отеле, Гостям] · Контакты (отзывы в шапку не входят — HEADER_HIDDEN)",
+  shape(headerNavigation(allAvailable, "Отель")) === "rooms services restaurant thingsToDo Отель[about,guests] contacts",
   shape(headerNavigation(allAvailable, "Отель"))
 );
 check(
   "ресторан выключен — в шапке его нет, остальное на месте",
   shape(headerNavigation(resolveSections(withEnabled("restaurant", false), { reviews: () => true }), "Отель")) ===
-    "rooms services thingsToDo Отель[about,reviews,guests] contacts"
+    "rooms services thingsToDo Отель[about,guests] contacts"
 );
 check(
   "отзывов нет — «Отель» без них",

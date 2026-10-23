@@ -703,8 +703,13 @@ export interface FooterSocialLink {
 }
 
 export interface FooterSection {
-  /** Заголовок навигации подвала */
-  navHeading: string;
+  /** Заголовки двух групп навигации подвала — по порядку колонок `FOOTER_COLUMNS` (lib/siteNavigation.ts) */
+  navGroupHeadings: readonly [string, string];
+  /** Подписи блоков подвала: соцсети под логотипом, блок связи (звонок и личные мессенджеры) */
+  socialsHeading: string;
+  helpHeading: string;
+  callLabel: string;
+  messagesHeading: string;
   /**
    * Ссылка на политику конфиденциальности в нижней строке. Пустой href — документа ещё нет:
    * ссылка ведёт на заглушку (demoStubs) или не выводится вовсе (lib/links.ts, resolveLinkHref)

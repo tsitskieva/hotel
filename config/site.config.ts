@@ -1043,8 +1043,12 @@ export const siteConfig: SiteConfig = {
   },
 
   footer: {
-    // Разделы в навигации подвала — доступные из sections, в две колонки (lib/siteNavigation.ts)
-    navHeading: "НАВИГАЦИЯ",
+    // Разделы в навигации подвала — доступные из sections, две группы с заголовками (lib/siteNavigation.ts)
+    navGroupHeadings: ["Отдых в Панораме", "Информация"],
+    socialsHeading: "Мы в соцсетях",
+    helpHeading: "Остались вопросы?",
+    callLabel: "Позвонить в отель",
+    messagesHeading: "Написать нам",
     // Пустой href — документа на демо нет: ссылка ведёт на раздел-заглушку. При reskin сюда кладут
     // настоящий адрес, и заглушка перестаёт использоваться сама
     privacyLink: { label: "Политика конфиденциальности", href: "", stub: "privacy" },

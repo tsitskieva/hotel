@@ -14,10 +14,13 @@ export const HOTEL_GROUP: readonly SiteSectionKey[] = ["about", "guests"];
 /** Разделы, которых нет в шапке и мобильном меню; в подвале они остаются */
 export const HEADER_HIDDEN: readonly SiteSectionKey[] = ["reviews"];
 
-/** Колонки навигации подвала: подвал группу «Отель» не повторяет, все разделы — прямые ссылки */
+/**
+ * Колонки навигации подвала: подвал группу «Отель» не повторяет, все разделы — прямые ссылки. «Отзывы» в подвал не входят
+ * (секция отзывов живёт на главной; шапка их тоже не выводит), адрес `/reviews` остаётся прежним.
+ */
 export const FOOTER_COLUMNS: readonly (readonly SiteSectionKey[])[] = [
   ["rooms", "services", "restaurant", "thingsToDo"],
-  ["about", "reviews", "guests", "contacts"],
+  ["about", "guests", "contacts"],
 ];
 
 export type HeaderNavEntry =
@@ -44,6 +47,20 @@ export function footerColumns(sections: AvailableSection[]): AvailableSection[][
   return FOOTER_COLUMNS.map((keys) => sections.filter((section) => keys.includes(section.key))).filter(
     (column) => column.length > 0
   );
+}
+
+/**
+ * Колонки подвала с заголовками групп: заголовок стоит по номеру колонки в `FOOTER_COLUMNS` (пустая колонка выпадает
+ * вместе со своим заголовком, второй не сдвигается на место первого).
+ */
+export function footerGroups(
+  sections: AvailableSection[],
+  headings: readonly string[]
+): { heading: string; sections: AvailableSection[] }[] {
+  return FOOTER_COLUMNS.map((keys, index) => ({
+    heading: headings[index] ?? "",
+    sections: sections.filter((section) => keys.includes(section.key)),
+  })).filter((group) => group.sections.length > 0);
 }
 
 /** Открыт ли раздел: его адрес или вложенный (`/rooms/standard` — раздел «Номера») */
