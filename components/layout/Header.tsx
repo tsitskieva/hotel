@@ -41,7 +41,7 @@ type FitLevel = 0 | 1 | 2;
 /** Ширина, с которой до измерения показывается полная шапка — по замеру на демо-данных */
 const DESKTOP_FALLBACK = "min-[1320px]";
 
-/* Длительность и кривая переходов, синхронных с панелью: значок, кнопка и цвет шапки.
+/* Длительность и кривая переходов, синхронных с панелью: значок и кнопка.
    Открытие — как у панели, закрытие — быстрее. */
 function menuTiming(open: boolean) {
   return {
@@ -89,7 +89,6 @@ function MenuIcon({ open }: { open: boolean }) {
  */
 export function Header({ sections }: { sections: AvailableSection[] }) {
   const pathname = usePathname();
-  const isHome = pathname === "/";
   const isActive = (path: string) => isSectionActive(pathname, path);
   const hasBookingAnchor = useHasBookingAnchor();
   const contacts = useHotelContacts();
@@ -107,11 +106,6 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
     setMenuPath(pathname);
     setOpen(false);
   }
-  /* Панель ещё на экране, пока играет анимация закрытия: шапка остаётся сплошной до её конца,
-     иначе белый текст шапки на миг оказался бы на светлой панели. */
-  const [panelMounted, setPanelMounted] = useState(false);
-  const menuShown = open || panelMounted;
-  const isTransparent = isHome && !scrolled && !menuShown;
 
   const headerRef = useRef<HTMLElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -134,7 +128,6 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
   }, []);
 
   function openMenu() {
-    setPanelMounted(true);
     setOpen(true);
   }
 
@@ -286,98 +279,101 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
       <header
         ref={headerRef}
         onClick={closeOnLink}
-        /* Цвет шапки при открытии меню меняется за то же время и по той же кривой, что и панель: иначе
-           белый логотип на миг оказывается на уже светлой панели. Вне меню — обычные 150 мс. */
-        style={menuShown ? menuTiming(open) : undefined}
-        className={`sticky top-0 z-50 h-[var(--header-height)] transition-colors motion-reduce:transition-none ${
-          isTransparent ? "bg-transparent" : "bg-background/80 backdrop-blur shadow-md"
-        } ${isTransparent ? "text-white" : "text-foreground"}`}
+        /* Элемент занимает всю высоту шапки (--header-height: поле + фрейм + просвет) и держит её в потоке,
+           но сам для мыши прозрачен: нажатия ловит только сам фрейм. Закрепление и z-50 — прежние. */
+        className="sticky top-0 z-50 h-[var(--header-height)] pointer-events-none pt-[var(--header-top)] pb-[var(--header-gap)]"
       >
-        <div className="h-full px-6 md:px-12">
+        <div className="site-frame h-full">
+          {/* Светлый стеклянный фрейм (globals.css, .site-header-frame). Внутренний отступ на 1px меньше
+              --frame-inner: рамка занимает этот пиксель, и левый край логотипа совпадает с левым краем H1 Hero. */}
           <div
-            ref={rowRef}
-            className="relative max-w-[var(--container-width)] mx-auto h-full flex items-center justify-between gap-3"
+            data-scrolled={scrolled}
+            className="site-header-frame pointer-events-auto h-full rounded-[var(--frame-radius)] px-[calc(var(--frame-inner)-1px)] text-foreground"
           >
-            <div ref={logoRef} className={fit === 2 ? "min-w-0" : "shrink-0"}>
-              <HeaderLogoLink />
-            </div>
-
-            <nav aria-label="Основная навигация" className={`${desktopClass} min-w-0 flex-1 justify-center`}>
-              <ul ref={navListRef} className="flex items-center gap-8 text-base">
-                {entries.map((entry) =>
-                  entry.kind === "link" ? (
-                    <li key={entry.section.key}>
-                      <a
-                        href={entry.section.path}
-                        aria-current={isActive(entry.section.path) ? "page" : undefined}
-                        className={topLinkClass(isActive(entry.section.path))}
-                      >
-                        {entry.section.label}
-                      </a>
-                    </li>
-                  ) : (
-                    <li key="hotel-group">
-                      <HeaderHotelMenu label={entry.label} sections={entry.sections} isActive={isActive} />
-                    </li>
-                  )
-                )}
-              </ul>
-            </nav>
-
-            <div ref={rightRef} className="flex shrink-0 items-center gap-3 md:gap-6 text-sm">
-              {messengers.length > 0 && (
-                <ul className={`${desktopClass} items-center gap-2`}>
-                  {messengers.map((link) => {
-                    const Icon = socialIcons[link.label];
-                    return (
-                      <li key={link.key}>
-                        <a
-                          href={link.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`${link.label} — ${siteConfig.business.name} (откроется в новой вкладке)`}
-                          className="flex h-9 w-9 items-center justify-center rounded-full border border-current/30 opacity-80 transition hover:opacity-100 hover:border-current/60"
-                        >
-                          {Icon && <Icon className="h-4 w-4" />}
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-
-              <a href={telHref(contacts.phone)} className={`${desktopClass} whitespace-nowrap opacity-80 hover:opacity-100 transition`}>
-                {contacts.phone}
-              </a>
-
-              <div className={ctaClass} style={menuTiming(open)} inert={open}>
-                <Button
-                  /* Общее правило шаблона (см. bookingAnchor.ts): на странице с реальным виджетом
-                     бронирования — относительный якорь к полосе дат, гостя никуда не уводим;
-                     на странице без виджета — каталог /rooms, где даты действительно выбираются. */
-                  href={ctaHref}
-                  size="sm"
-                  className="shrink-0"
-                >
-                  {siteConfig.booking.cta.headerBook}
-                </Button>
+            <div
+              ref={rowRef}
+              className="relative h-full flex items-center justify-between gap-3"
+            >
+              <div ref={logoRef} className={fit === 2 ? "min-w-0" : "shrink-0"}>
+                <HeaderLogoLink />
               </div>
 
-              <div className={burgerClass}>
-                <Button
-                  ref={burgerRef}
-                  size="sm"
-                  variant="outline"
-                  aria-label="Меню"
-                  aria-expanded={open}
-                  aria-controls={MENU_ID}
-                  onClick={() => (open ? closeMenu(true) : openMenu())}
-                  /* Иконка наследует цвет шапки (белый на фото, тёмный после прокрутки), а не акцент:
-                     иначе на прозрачной фазе она терялась бы на снимке. */
-                  className="w-10 shrink-0 px-0 text-current border-current/40 hover:bg-current/10"
-                >
-                  <MenuIcon open={open} />
-                </Button>
+              <nav aria-label="Основная навигация" className={`${desktopClass} min-w-0 flex-1 justify-center`}>
+                <ul ref={navListRef} className="flex items-center gap-8 text-base">
+                  {entries.map((entry) =>
+                    entry.kind === "link" ? (
+                      <li key={entry.section.key}>
+                        <a
+                          href={entry.section.path}
+                          aria-current={isActive(entry.section.path) ? "page" : undefined}
+                          className={topLinkClass(isActive(entry.section.path))}
+                        >
+                          {entry.section.label}
+                        </a>
+                      </li>
+                    ) : (
+                      <li key="hotel-group">
+                        <HeaderHotelMenu label={entry.label} sections={entry.sections} isActive={isActive} />
+                      </li>
+                    )
+                  )}
+                </ul>
+              </nav>
+
+              <div ref={rightRef} className="flex shrink-0 items-center gap-3 md:gap-6 text-sm">
+                {messengers.length > 0 && (
+                  <ul className={`${desktopClass} items-center gap-2`}>
+                    {messengers.map((link) => {
+                      const Icon = socialIcons[link.label];
+                      return (
+                        <li key={link.key}>
+                          <a
+                            href={link.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`${link.label} — ${siteConfig.business.name} (откроется в новой вкладке)`}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-current/30 opacity-80 transition hover:opacity-100 hover:border-current/60"
+                          >
+                            {Icon && <Icon className="h-4 w-4" />}
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                <a href={telHref(contacts.phone)} className={`${desktopClass} whitespace-nowrap opacity-80 hover:opacity-100 transition`}>
+                  {contacts.phone}
+                </a>
+
+                <div className={ctaClass} style={menuTiming(open)} inert={open}>
+                  <Button
+                    /* Общее правило шаблона (см. bookingAnchor.ts): на странице с реальным виджетом
+                       бронирования — относительный якорь к полосе дат, гостя никуда не уводим;
+                       на странице без виджета — каталог /rooms, где даты действительно выбираются. */
+                    href={ctaHref}
+                    size="sm"
+                    className="shrink-0 max-sm:px-4"
+                  >
+                    {siteConfig.booking.cta.headerBook}
+                  </Button>
+                </div>
+
+                <div className={burgerClass}>
+                  <Button
+                    ref={burgerRef}
+                    size="sm"
+                    variant="outline"
+                    aria-label="Меню"
+                    aria-expanded={open}
+                    aria-controls={MENU_ID}
+                    onClick={() => (open ? closeMenu(true) : openMenu())}
+                    /* Иконка наследует цвет шапки, а не акцент. */
+                    className="w-10 shrink-0 px-0 text-current border-current/40 hover:bg-current/10"
+                  >
+                    <MenuIcon open={open} />
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
@@ -392,7 +388,6 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
         ctaHref={ctaHref}
         ctaLabel={siteConfig.booking.cta.headerBook}
         onClick={closeOnLink}
-        onExitComplete={() => setPanelMounted(false)}
       />
     </>
   );

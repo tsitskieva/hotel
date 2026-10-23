@@ -23,11 +23,9 @@ interface Props {
   ctaLabel: string;
   ref: Ref<HTMLDivElement>;
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
-  /** Панель ушла окончательно — после конца анимации закрытия, не в момент нажатия */
-  onExitComplete: () => void;
 }
 
-type PanelProps = Omit<Props, "open" | "onExitComplete">;
+type PanelProps = Omit<Props, "open">;
 
 const itemClass =
   "flex min-h-14 w-full items-center justify-between gap-3 py-3 text-left font-heading text-2xl transition hover:text-accent " +
@@ -134,7 +132,7 @@ function MenuGroup({
 }
 
 /**
- * Панель мобильного меню: на весь экран, под полосой шапки (та остаётся видимой и несёт
+ * Панель мобильного меню: на весь экран, под фреймом шапки (тот остаётся видимым и несёт
  * кнопку закрытия). Не dialog: кнопка-открыватель лежит вне панели, а aria-modal увёл бы
  * её из дерева скринридера. Управляет панелью Header — здесь только разметка и анимация.
  *
@@ -209,8 +207,6 @@ function MenuPanel({ entries, isActive, ctaHref, ctaLabel, ref, onClick }: Panel
   );
 }
 
-export function HeaderMenu({ open, onExitComplete, ...panel }: Props) {
-  return (
-    <AnimatePresence onExitComplete={onExitComplete}>{open && <MenuPanel key="menu" {...panel} />}</AnimatePresence>
-  );
+export function HeaderMenu({ open, ...panel }: Props) {
+  return <AnimatePresence>{open && <MenuPanel key="menu" {...panel} />}</AnimatePresence>;
 }

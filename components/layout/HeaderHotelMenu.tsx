@@ -89,7 +89,7 @@ export function HeaderHotelMenu({
         <ChevronIcon open={open} />
       </button>
 
-      {/* Список всегда светлый — и на прозрачной шапке главной поверх фото */}
+      {/* Список сплошной светлый: стеклянный фрейм шапки под ним может стоять над фото */}
       <ul
         id={listId}
         hidden={!open}

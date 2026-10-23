@@ -6,6 +6,7 @@ import { useBooking, type DateFocusTarget } from "@/components/booking/BookingPr
 import { DateRangePicker } from "@/components/booking/DateRangePicker";
 import { StaySummary } from "@/components/booking/StaySummary";
 import { Button } from "@/components/ui/Button";
+import { ArrowRightIcon, CalendarInIcon, CalendarOutIcon } from "@/components/landing/HeroIcons";
 import { formatDateShort } from "@/components/booking/formatting";
 import {
   firstInvalidField,
@@ -44,6 +45,12 @@ interface Props {
   /** card — самостоятельная светлая полоса (hero и свёрнутое состояние секции);
    *  bar — та же полоса как верхняя строка раскрытого контейнера. */
   variant: "card" | "bar";
+  /**
+   * Оформление карточки: "hero" — форма на нижней границе фото главной (тёплая белая поверхность,
+   * значки у полей, стрелка в кнопке). Меняется только внешний вид, логика и разметка полей те же.
+   * У остальных форм — прежний вид.
+   */
+  appearance?: "default" | "hero";
   /** Адресат запросов фокуса: полос на главной две. */
   target: DateFocusTarget;
   submitLabel?: string;
@@ -80,8 +87,19 @@ interface Props {
   collapseKey?: number;
 }
 
+/** Высота, занятая шапкой (--header-height — выражение calc(), в число его переводит браузер) */
+function readHeaderHeight(): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;height:var(--header-height)";
+  document.body.appendChild(probe);
+  const height = probe.offsetHeight;
+  probe.remove();
+  return height;
+}
+
 export function DateCheckPanel({
   variant,
+  appearance = "default",
   target,
   submitLabel,
   onSubmitSuccess,
@@ -128,6 +146,7 @@ export function DateCheckPanel({
 
   const errorIdPrefix = useId();
   const isBar = variant === "bar";
+  const isHero = appearance === "hero" && !isBar;
 
   useEffect(() => {
     if (!datesOpen) return;
@@ -136,8 +155,19 @@ export function DateCheckPanel({
         setDatesOpen(false);
       }
     }
+    // Escape закрывает календарь; если фокус был внутри него, он возвращается в поле «Заезд»
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      const insidePopup = datesPopupRef.current?.contains(document.activeElement) ?? false;
+      setDatesOpen(false);
+      if (insidePopup) fieldRefs.current.checkIn?.focus();
+    }
     document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [datesOpen]);
 
   // Календарь привязан к левому краю поля «Заезд», а поле стоит в разных местах разных форм
@@ -158,7 +188,7 @@ export function DateCheckPanel({
       if (isBar || !anchor) return;
       const field = anchor.getBoundingClientRect();
       const height = popup.offsetHeight + margin;
-      const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-height")) || 0;
+      const headerHeight = readHeaderHeight();
       const roomAbove = field.top - headerHeight;
       // Вниз страница прокручивается, а вверх за шапку — нет: поэтому «не помещается сверху» — повод перевернуть
       const down = roomAbove < height;
@@ -251,10 +281,64 @@ export function DateCheckPanel({
 
   // Подпись и значение поля не переносятся: «Выберите дату» в две строки ломает ряд полей.
   // truncate — страховка для экранов уже 375 px, а не способ спрятать текст
-  const labelClassName = `block mb-1 truncate ${isBar ? "text-xs" : "text-xs md:text-sm"} text-foreground/65`;
-  const dateValueClassName = `block truncate font-medium ${isBar ? "text-base" : "text-base md:text-lg"}`;
+  const labelClassName = `block mb-1 truncate ${isBar ? "text-xs" : "text-xs md:text-sm"} ${
+    isHero ? "text-foreground/75" : "text-foreground/65"
+  }`;
+  const dateValueClassName = (hasValue: boolean) =>
+    `block truncate font-medium ${isBar ? "text-base" : "text-base md:text-lg"} ${
+      isHero && !hasValue ? "text-foreground/65" : ""
+    }`;
 
   const errorId = (field: SearchField) => `${errorIdPrefix}-${field}`;
+
+  /* Поле «Заезд» / «Выезд»: технически кнопка, раскрывающая общий календарь. В Hero слева от подчёркивания
+     стоит значок (вход / выход), подчёркивание идёт только под подписью и значением. */
+  function renderDateField(field: SearchField, label: string, value: string | null) {
+    const Icon = field === "checkIn" ? CalendarInIcon : CalendarOutIcon;
+    const invalid = Boolean(errors[field]);
+    const text = (
+      <>
+        <span className={labelClassName}>{label}</span>
+        <span className={dateValueClassName(Boolean(value))}>{value ? formatDateShort(value) : "Выберите дату"}</span>
+      </>
+    );
+    return (
+      <div className="min-w-0 lg:flex-1">
+        <button
+          ref={(node) => {
+            fieldRefs.current[field] = node;
+          }}
+          type="button"
+          onClick={() => setDatesOpen((v) => !v)}
+          aria-expanded={datesOpen}
+          aria-describedby={invalid ? errorId(field) : undefined}
+          className={
+            isHero
+              ? "group flex w-full items-end gap-3 text-left focus:outline-none"
+              : `w-full text-left border-b pb-2 focus:outline-none focus:border-accent transition-colors ${
+                  invalid ? "border-red-500" : "border-black/15"
+                }`
+          }
+        >
+          {isHero ? (
+            <>
+              <Icon className="mb-2 h-7 w-7 shrink-0 text-foreground/80 transition-colors group-focus-visible:text-accent md:h-8 md:w-8" />
+              <span
+                className={`block min-w-0 flex-1 border-b pb-2 transition-[border-color,box-shadow] group-focus-visible:border-accent group-focus-visible:shadow-[0_1px_0_0_var(--accent)] ${
+                  invalid ? "border-red-500" : "border-black/20"
+                }`}
+              >
+                {text}
+              </span>
+            </>
+          ) : (
+            text
+          )}
+        </button>
+        <FieldError id={errorId(field)} message={errors[field]} />
+      </div>
+    );
+  }
 
   return (
     <div ref={rootRef} aria-live="polite">
@@ -292,9 +376,13 @@ export function DateCheckPanel({
             ? `flex flex-col gap-4 px-5 pt-5 pb-5 md:px-8 md:pt-7 md:pb-6 ${
                 dense ? "md:px-5 md:pt-5" : stacked ? "" : "lg:flex-row lg:items-end lg:gap-8"
               } ${compact ? (collapse === "always" ? "hidden" : "max-md:hidden") : ""}`
-            : `rounded-xl bg-card shadow-lg p-5 md:p-8 flex flex-col gap-5 ${
-                stacked ? "" : "lg:px-12 lg:py-8 lg:flex-row lg:items-end lg:gap-10"
-              }`
+            : isHero
+              ? `hero-booking-card rounded-[1.25rem] p-5 md:px-8 md:py-6 flex flex-col gap-5 ${
+                  stacked ? "" : "lg:px-10 lg:py-7 lg:flex-row lg:items-end lg:gap-10"
+                }`
+              : `rounded-xl bg-card shadow-lg p-5 md:p-8 flex flex-col gap-5 ${
+                  stacked ? "" : "lg:px-12 lg:py-8 lg:flex-row lg:items-end lg:gap-10"
+                }`
         }
       >
       {/* Горизонтальная раскладка включается с lg, а не с md: на планшете
@@ -303,49 +391,12 @@ export function DateCheckPanel({
           клик по любому открывает один и тот же календарь (см. datesOpen ниже). */}
       <div
         ref={datesRef}
-        className={`relative grid grid-cols-2 gap-4 ${
+        className={`relative grid ${isHero ? "grid-cols-1 gap-5 sm:grid-cols-2 sm:gap-4" : "grid-cols-2 gap-4"} ${
           stacked ? "" : "lg:flex lg:gap-6 lg:flex-[2] lg:min-w-0"
         }`}
       >
-        <div className="min-w-0 lg:flex-1">
-          <button
-            ref={(node) => {
-              fieldRefs.current.checkIn = node;
-            }}
-            type="button"
-            onClick={() => setDatesOpen((v) => !v)}
-            aria-expanded={datesOpen}
-            aria-describedby={errors.checkIn ? errorId("checkIn") : undefined}
-            className={`w-full text-left border-b pb-2 focus:outline-none focus:border-accent transition-colors
-              ${errors.checkIn ? "border-red-500" : "border-black/15"}`}
-          >
-            <span className={labelClassName}>Заезд</span>
-            <span className={dateValueClassName}>
-              {checkIn ? formatDateShort(checkIn) : "Выберите дату"}
-            </span>
-          </button>
-          <FieldError id={errorId("checkIn")} message={errors.checkIn} />
-        </div>
-
-        <div className="min-w-0 lg:flex-1">
-          <button
-            ref={(node) => {
-              fieldRefs.current.checkOut = node;
-            }}
-            type="button"
-            onClick={() => setDatesOpen((v) => !v)}
-            aria-expanded={datesOpen}
-            aria-describedby={errors.checkOut ? errorId("checkOut") : undefined}
-            className={`w-full text-left border-b pb-2 focus:outline-none focus:border-accent transition-colors
-              ${errors.checkOut ? "border-red-500" : "border-black/15"}`}
-          >
-            <span className={labelClassName}>Выезд</span>
-            <span className={dateValueClassName}>
-              {checkOut ? formatDateShort(checkOut) : "Выберите дату"}
-            </span>
-          </button>
-          <FieldError id={errorId("checkOut")} message={errors.checkOut} />
-        </div>
+        {renderDateField("checkIn", "Заезд", checkIn)}
+        {renderDateField("checkOut", "Выезд", checkOut)}
 
         {datesOpen && (
           <div
@@ -387,6 +438,7 @@ export function DateCheckPanel({
           className="w-full lg:w-auto shrink-0 lg:px-11 tracking-wide disabled:cursor-wait"
         >
           {checking ? "Проверяем…" : submitLabel}
+          {isHero && !checking && <ArrowRightIcon className="h-4 w-4 shrink-0" />}
         </Button>
       )}
 

@@ -21,9 +21,162 @@ html {
      Заметно темнее --surface-warm, чтобы футер не сливался с блоком
      "Городские места рядом", который идёт выше. */
   --surface-dark: #2f2218;
-  --header-height: 80px;
   /* Единая максимальная ширина контентного контейнера сайта (= Tailwind max-w-7xl). */
   --container-width: 80rem;
+
+  /* Каркас шапки и первого экрана главной. Шапка — отдельный светлый фрейм с внешними полями,
+     а фото Hero главной стоит в той же колонке (.site-frame): боковые границы совпадают при любой
+     ширине окна. Все размеры — здесь, по брейкпоинтам ниже; компоненты берут только эти переменные.
+       --page-gutter  внешнее поле слева и справа от фрейма и фото
+       --frame-inner  внутренний отступ фрейма шапки и текста в Hero (левый край логотипа = левый край H1)
+       --header-top   поле над фреймом;  --header-gap  просвет под фреймом до фото / содержимого
+     --header-height — всё занятое шапкой по высоте (поле + фрейм + просвет). Его читают
+     scroll-padding-top, sticky-панели и якоря страниц: отдельных поправок на шапку нет. */
+  --page-gutter: 1rem;
+  --frame-inner: 1rem;
+  --frame-radius: 1.25rem;
+  --photo-radius: 1.5rem;
+  --header-top: 0.75rem;
+  --header-frame-h: 3.75rem;
+  --header-gap: 0.75rem;
+  --header-height: calc(var(--header-top) + var(--header-frame-h) + var(--header-gap));
+}
+
+@media (min-width: 768px) {
+  :root {
+    --page-gutter: 1.5rem;
+    --frame-inner: 2rem;
+    --photo-radius: 1.75rem;
+    --header-top: 1rem;
+    --header-frame-h: 4.25rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --frame-inner: 2.75rem;
+  }
+}
+
+/* Колонка шапки и фото Hero: одна ширина и одни поля. Потолок 90rem включает поля. */
+.site-frame {
+  width: 100%;
+  max-width: 90rem;
+  margin-inline: auto;
+  padding-inline: var(--page-gutter);
+}
+
+/* Светлая стеклянная поверхность шапки. Без поддержки backdrop-filter заливка почти сплошная —
+   текст остаётся читаемым на любом фоне. */
+.site-header-frame {
+  background: color-mix(in srgb, var(--background) 74%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid color-mix(in srgb, var(--foreground) 11%, transparent);
+  box-shadow: 0 10px 28px -18px rgb(43 33 24 / 0.38);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.site-header-frame[data-scrolled="true"] {
+  background: color-mix(in srgb, var(--background) 86%, transparent);
+  box-shadow: 0 12px 30px -16px rgb(43 33 24 / 0.45);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .site-header-frame,
+  .site-header-frame[data-scrolled="true"] {
+    background: color-mix(in srgb, var(--background) 96%, var(--foreground));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-header-frame {
+    transition: none;
+  }
+}
+
+/* Hero главной. Фото — отдельный блок со скруглениями; форма дат пересекает его нижний край.
+   --hero-form-overlap — сколько формы лежит на фото; --hero-form-below — сколько её выступает ниже
+   (для высоты фото, чтобы первый экран не вырастал за окно). Значения подобраны под фактическую
+   высоту формы и на нижнем пороге ширины проверяются в браузере. */
+.hero-section {
+  --hero-form-overlap: 3.5rem;
+  --hero-form-below: 3.5rem;
+  --hero-form-inset: 1.5rem;
+  --hero-form-w: min(100% - 2 * var(--hero-form-inset), 66rem);
+}
+
+@media (min-width: 768px) {
+  .hero-section {
+    --hero-form-inset: 2.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .hero-section {
+    --hero-form-inset: 4rem;
+  }
+}
+
+/* Фото не ниже окна за вычетом шапки и выступающей части формы, но с нижним пределом: на низком
+   окне Hero просто выше экрана, а не сжимает текст. */
+.hero-photo {
+  min-height: clamp(
+    34rem,
+    calc(100svh - var(--header-height) - var(--hero-form-below) - 1rem),
+    50rem
+  );
+}
+
+@media (max-width: 1023.98px) {
+  .hero-section {
+    --hero-form-below: 10.5rem;
+  }
+  /* Ниже 640px поля дат встают в столбик — форма выше, выступает дальше */
+  @media (max-width: 639.98px) {
+    .hero-section {
+      --hero-form-below: 12.5rem;
+    }
+  }
+  .hero-photo {
+    min-height: clamp(
+      32rem,
+      calc(100svh - var(--header-height) - var(--hero-form-below) - 1rem),
+      46rem
+    );
+  }
+}
+
+/* Стеклянная оболочка за формой: лежит внутри фото и обрезается его нижним краем (overflow фото).
+   Выступает на 20px сверху и по бокам формы; ниже фото её нет. */
+.hero-form-shell {
+  background: rgb(255 255 255 / 0.12);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgb(255 255 255 / 0.4);
+}
+
+/* Преимущества в Hero: самостоятельные лёгкие стеклянные плашки (не кнопки) */
+.hero-glass-chip {
+  background: rgb(255 255 255 / 0.14);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgb(255 255 255 / 0.38);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .hero-glass-chip {
+    background: rgb(30 22 16 / 0.42);
+  }
+  .hero-form-shell {
+    background: rgb(255 255 255 / 0.2);
+  }
+}
+
+/* Форма дат в Hero: тёплая белая поверхность без тени (под выступающей частью формы фон чистый) */
+.hero-booking-card {
+  background: #fffcf8;
+  border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
 }
 
 @theme inline {
@@ -57,19 +210,6 @@ h2,
 h3,
 h4 {
   font-family: var(--font-heading), serif;
-}
-
-/* Hero: 100svh учитывает адресную строку мобильных браузеров и не дёргается
-   при скролле, в отличие от 100vh. Пишем оба свойства — 100vh как фолбэк
-   для браузеров без поддержки svh, 100svh переопределяет его там, где есть. */
-/* Hero занимает весь экран и "подныривает" под sticky-шапку на величину её
-   высоты — иначе sticky резервирует своё место в потоке и шапка оказывается
-   НАД hero, а не поверх фото (прозрачный фон в этом случае показывает цвет
-   страницы, а не фото). Суммарная высота Header+Hero в потоке не меняется. */
-.hero-viewport {
-  height: 100vh;
-  height: 100svh;
-  margin-top: calc(-1 * var(--header-height));
 }
 
 @keyframes hero-ken-burns {
