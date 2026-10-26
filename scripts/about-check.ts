@@ -54,7 +54,7 @@ import type { AboutPageExtra, AboutPageFactRef, AboutPageOwnExtra, ImageAsset } 
  *    отзывы» на реальный id секции главной, без обрамляющих линий, ссылка на площадку только при адресе;
  * 10. слои карты и общий просмотр: карта изолирована ниже шапки, просмотр выше шапки, прежние вызовы
  *     просмотра совместимы, лента миниатюр прокручивается;
- * 11. исходники и материалы: порядок секций, Hero 50/50 без карточки, единый шаг отступов, нет реестра маршрутов,
+ * 11. исходники и материалы: порядок секций, Hero на общем PageHero (фото, крошки со слэшем, без кнопок), единый шаг отступов, нет реестра маршрутов,
  *     кадры на диске, alt заполнены, чужой вывески нет, видимые кадры не повторяют другие секции.
  *
  * Падение — код 1. Обязательна при правке lib/aboutPage.ts, components/about/**, siteConfig.aboutPage,
@@ -310,14 +310,13 @@ check("модуль не заводит свой реестр маршрутов
 const heroSource = read("components/about/AboutHero.tsx");
 const heroCode = stripComments(heroSource);
 check("Hero: текст и H1 не менялись", siteConfig.aboutPage.hero.eyebrow === "ОБ ОТЕЛЕ" && siteConfig.aboutPage.hero.heading === "Город рядом, спокойствие — внутри" && siteConfig.aboutPage.hero.intro === "«Панорама» — городской отель в центре: светлые номера, внимательная команда и город в нескольких минутах от входа.");
-check("Hero 50/50: текстовая половина и фото во всю правую половину секции (absolute inset-y-0 right-0 w-1/2)", /lg:w-1\/2/.test(heroCode) && /lg:absolute lg:inset-y-0 lg:right-0 lg:aspect-auto lg:w-1\/2/.test(heroCode));
-check("Hero: у фото нет карточки — ни скругления, ни рамки, ни тени, ни внутренних отступов", !/rounded|border|shadow|ring-/.test(heroCode.replace(/<Breadcrumbs[^>]*\/>/, "")) && /<div className="relative aspect-\[3\/2\][^"]*">\s*(\{\s*\}\s*)?<CoverImage/.test(heroCode));
-check("Hero: фото заполняет object-cover (CoverImage), грузится сразу, без анимации появления", /<CoverImage image=\{image\} eager/.test(heroCode) && !/Reveal|motion/.test(heroCode));
-check("Hero без кнопки и CTA, фото в разметке после текста (mobile: текст, затем фото)", !/Button|href=/.test(heroCode.replace(/<Breadcrumbs[^>]*\/>/, "")) && heroCode.indexOf("<h1") < heroCode.indexOf("<CoverImage"));
-check("Hero: мягкий горизонтальный градиент у левого края фото — реальный фон сайта (var(--background)) → прозрачный, без чёрного, узкий (≤ 30% ширины фото)", /lg:bg-\[linear-gradient\(to_right,var\(--background\)_0%,[^\]]*transparent_100%\)\]/.test(heroCode) && /lg:inset-y-0 lg:right-auto lg:left-0 lg:h-auto lg:w-\[(\d+)%\]/.test(heroCode) && Number(/lg:w-\[(\d+)%\]/.exec(heroCode.replace(/lg:w-1\/2/g, ""))?.[1]) <= 30 && !/black|#000|rgb\(0|rgba\(0/i.test(heroCode));
-check("Hero: ниже lg градиент — по вертикали у верхнего края (боковой от desktop не остаётся), слой декоративный и не перехватывает клики", /bg-\[linear-gradient\(to_bottom,var\(--background\)_0%/.test(heroCode) && /h-\[18%\]/.test(heroCode) && /aria-hidden/.test(heroCode) && /pointer-events-none/.test(heroCode) && !/(?<!lg:)bg-\[linear-gradient\(to_right/.test(heroCode));
-check("Hero: слегка сниженные насыщенность и контраст только у фото Hero (на его обёртке, градиент и текст вне фильтра), у других фото страницы фильтра нет", /<CoverImage image=\{image\} eager[^>]*className="saturate-\[0\.92\] contrast-\[0\.97\]"/.test(heroCode) && fs.readdirSync("components/about").filter((f) => f !== "AboutHero.tsx" && f.endsWith(".tsx")).every((f) => !/saturate-|contrast-|brightness-|grayscale|blur-/.test(read(`components/about/${f}`))));
-check("Hero: точка кадрирования фото задана (вывеска отеля справа)", siteConfig.aboutPage.hero.image.focal === "68% 40%");
+check("Hero: общий PageHero — единый прямоугольник с фоновым фото в рамке шапки, своей разметки секции, фото и скруглений в AboutHero нет", /<PageHero\b/.test(heroCode) && /from "@\/components\/layout\/PageHero"/.test(heroCode) && !/<section|<CoverImage|aspect-|rounded|lg:absolute|lg:w-1\/2/.test(heroCode));
+check("Hero: крошки на фото со слэшем — «Главная / Об отеле» (tone=onPhoto, separator=slash)", /<Breadcrumbs tone="onPhoto" separator="slash"/.test(heroCode) && /label: "Главная", href: "\/"/.test(heroCode) && siteConfig.aboutPage.meta.title === "Об отеле");
+check("Hero: фото передаётся в PageHero (он грузит его сразу через CoverImage), без анимации появления", /image=\{image\}/.test(heroCode) && !/Reveal|motion/.test(heroCode));
+check("Hero без кнопки, бейджей, фактов и CTA: нет actions, aside и ссылок, кроме крошек; порядок — крошки, надзаголовок, H1, вступление", !/actions=|aside=|Button|<a |Link/.test(heroCode) && heroCode.indexOf("breadcrumbs=") < heroCode.indexOf("eyebrow=") && heroCode.indexOf("eyebrow=") < heroCode.indexOf("heading=") && heroCode.indexOf("heading=") < heroCode.indexOf("caption="));
+check("Hero: затемнение даёт общий PageHero — своих градиентов и фильтров в AboutHero нет, `tall` не применяется, на телефоне включён `dense`", !/linear-gradient|saturate-|contrast-|brightness-|backdrop|bg-black/.test(heroCode) && /^\s*dense\s*$/m.test(heroCode) && !/\btall\b/.test(heroCode));
+check("Hero: у других фото страницы фильтров нет (насыщенность и контраст не трогаются)", fs.readdirSync("components/about").filter((f) => f.endsWith(".tsx")).every((f) => !/saturate-|contrast-|brightness-|grayscale|blur-/.test(read(`components/about/${f}`))));
+check("Hero: фото — лаунж-зона hero-lounge.webp (WebP, лежит в public/), alt без места, точка кадрирования задана; другие блоки сохранили прежний lobby.png", siteConfig.aboutPage.hero.image.src === "/images/about_hotel/hero-lounge.webp" && fs.existsSync("public/images/about_hotel/hero-lounge.webp") && siteConfig.aboutPage.hero.image.alt === "Лаунж-зона с мягкими креслами и панорамными окнами" && siteConfig.aboutPage.hero.image.focal === "70% 35%" && fs.existsSync("public/images/about_hotel/lobby.png"));
 check("тире в H1 не начинает строку: неразрывный пробел перед ним, и в коде он виден как константа", heroSource.includes('const NBSP = "\\u00A0";') && heroSource.includes("text.replace(/ ([—–]) /g, `${NBSP}$1 `)") && !heroSource.includes("\u00a0"));
 
 const spacing = read("components/about/spacing.ts");
