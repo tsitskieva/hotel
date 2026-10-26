@@ -9,6 +9,11 @@ interface Props {
   /** Нет текста — нет надзаголовка: страница ничего не придумывает */
   eyebrow?: string;
   caption?: string;
+  /**
+   * Необязательные кнопки под подписью, внутри левой колонки (в порядке чтения — сразу после текста, до aside). Нет `actions` —
+   * разметка и отступы страницы прежние. Кнопки на фото страница стилизует сама: светлая рамка и белый текст, видимый фокус.
+   */
+  actions?: ReactNode;
   /** Нет фото — тёплая заливка с тем же затемнением */
   image?: ImageAsset;
   /**
@@ -34,7 +39,7 @@ interface Props {
  * Фото — LCP страницы: грузится сразу и без анимации появления. Затемнение `.page-hero-shade` не зависит от снимка, который
  * подставит отель: контраст текста обеспечивает оно.
  */
-export function PageHero({ breadcrumbs, heading, eyebrow, caption, image, aside, dense = false, headingId = "page-hero-heading" }: Props) {
+export function PageHero({ breadcrumbs, heading, eyebrow, caption, actions, image, aside, dense = false, headingId = "page-hero-heading" }: Props) {
   return (
     <section aria-labelledby={headingId} className="site-frame">
       <div className="page-hero relative isolate flex flex-col overflow-hidden rounded-[var(--photo-radius)] bg-surface-warm text-white">
@@ -55,6 +60,7 @@ export function PageHero({ breadcrumbs, heading, eyebrow, caption, image, aside,
               {heading}
             </h1>
             {caption && <p className="mt-3 text-pretty text-base leading-relaxed text-white/90 md:mt-4 md:text-lg">{caption}</p>}
+            {actions && <div className="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center md:mt-6">{actions}</div>}
           </div>
           {aside && <div className="lg:col-start-2 lg:row-start-2 lg:w-[19rem] xl:w-[21rem]">{aside}</div>}
         </div>

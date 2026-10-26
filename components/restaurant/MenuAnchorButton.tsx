@@ -7,6 +7,8 @@ interface Props {
   /** `id` секции на этой же странице */
   targetId: string;
   label: string;
+  /** Отличия места показа (например, цвет фокуса на фото); побеждает собственные классы кнопки */
+  className?: string;
 }
 
 /**
@@ -17,7 +19,7 @@ interface Props {
  * высоту шапки в `scroll-margin` класть нельзя: отступы суммируются. В адрес дописывается якорь, фокус переходит на заголовок
  * секции (программно, без второй прокрутки). Та же логика, что у AboutAnchorButton, но кнопка главная (accent) и без отступа.
  */
-export function MenuAnchorButton({ targetId, label }: Props) {
+export function MenuAnchorButton({ targetId, label, className = "" }: Props) {
   function onClick(event: MouseEvent<HTMLAnchorElement>) {
     const target = document.getElementById(targetId);
     if (!target) return;
@@ -29,7 +31,7 @@ export function MenuAnchorButton({ targetId, label }: Props) {
   }
 
   return (
-    <Button href={`#${targetId}`} onClick={onClick} className="group gap-3">
+    <Button href={`#${targetId}`} onClick={onClick} className={`group gap-3 ${className}`}>
       {label}
       <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
         →
