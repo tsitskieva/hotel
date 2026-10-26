@@ -93,6 +93,8 @@ export type GuestsSectionConfig =
 export interface GuestsPageConfig {
   meta: { title: string; description: string };
   breadcrumbLabel: string;
+  /** Надзаголовок первого экрана; нет текста — нет плашки */
+  eyebrow?: string;
   heading: string;
   intro: string;
   heroImage?: ImageAsset;

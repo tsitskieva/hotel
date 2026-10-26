@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { guestsPageConfig } from "@/config/guests-page.config";
 import { Footer } from "@/components/landing/Footer";
-import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { GuestsAnchors } from "@/components/guests/GuestsAnchors";
 import { GuestsHero } from "@/components/guests/GuestsHero";
 import { GuestsSection } from "@/components/guests/GuestsSections";
@@ -45,14 +44,16 @@ export default function GuestsPage() {
 
   return (
     <>
-      <main className="px-6 pb-16 pt-8 md:px-12 md:pb-20 md:pt-10">
-        <div className="mx-auto max-w-[var(--container-width)]">
-          <Breadcrumbs items={[{ label: "Главная", href: "/" }, { label: config.breadcrumbLabel }]} />
-          <GuestsHero heading={config.heading} intro={config.intro} image={config.heroImage} />
-          <GuestsAnchors anchors={page.anchors} />
-          {page.sections.map((section) => (
-            <GuestsSection key={section.id} section={section} />
-          ))}
+      <main className="pb-16 md:pb-20">
+        <GuestsHero eyebrow={config.eyebrow} heading={config.heading} intro={config.intro} image={config.heroImage} crumbLabel={config.breadcrumbLabel} />
+        {/* Якорная навигация держит свой верхний отступ (mt-5 / mt-6); к нему добавляется небольшой, чтобы зазор под плашкой был обычным */}
+        <div className="px-6 pt-3 md:px-12 md:pt-4">
+          <div className="mx-auto max-w-[var(--container-width)]">
+            <GuestsAnchors anchors={page.anchors} />
+            {page.sections.map((section) => (
+              <GuestsSection key={section.id} section={section} />
+            ))}
+          </div>
         </div>
       </main>
       <Footer />
