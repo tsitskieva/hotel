@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import sharp from "sharp";
+import { unreferencedMediaSql } from "@/lib/db/mediaReferences";
 
 /**
  * Фото категорий номеров (C7, «Фото категорий номеров»):
@@ -294,7 +295,10 @@ async function main(): Promise<void> {
     fs.copyFileSync(DB_FILE, PARALLEL);
     {
       const x = new Database(PARALLEL);
-      x.exec("DELETE FROM room_category_media; DELETE FROM legacy_handoff WHERE key = 'room_photos'; DELETE FROM media WHERE id NOT IN (SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL UNION SELECT media_id FROM service_media UNION SELECT media_id FROM hotel_amenities WHERE media_id IS NOT NULL UNION SELECT media_id FROM service_page_media UNION SELECT media_id FROM home_care_block WHERE media_id IS NOT NULL)");
+      // Строки media, на которые больше никто не ссылается (после очистки галерей), — по реестру мест показа (lib/db/mediaReferences.ts):
+      // новое место показа (каталог «Чем заняться», фото пунктов услуг и т. д.) не нужно дописывать сюда руками, иначе удаление
+      // строки, на которую оно ссылается, нарушает внешний ключ
+      x.exec(`DELETE FROM room_category_media; DELETE FROM legacy_handoff WHERE key = 'room_photos'; DELETE FROM media WHERE ${unreferencedMediaSql("media.id")}`);
       x.close();
     }
     const together = spawnSync("bash", ["-c", `for i in 1 2 3 4 5 6 7 8; do "${TSX}" scripts/ensure-admin.ts & done; wait`], {
