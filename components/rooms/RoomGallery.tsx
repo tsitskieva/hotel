@@ -47,6 +47,11 @@ export function RoomGallery({ room }: { room: ResolvedRoom }) {
     );
   }
 
+  /* Единственное фото: правой сетки нет, поэтому высоту большой плитке не у кого занять (`lg:h-full` при пустой сетке давал полосу
+     в высоту одного зазора). Колонка одна, плитка на всю ширину с устойчивой высотой по соотношению сторон — как у заглушки без
+     фото; фото заполняет её object-cover без искажений. Ниже lg вид прежний (4:3). */
+  const single = photos.length === 1;
+
   return (
     <>
       <motion.div
@@ -54,19 +59,21 @@ export function RoomGallery({ room }: { room: ResolvedRoom }) {
         custom={0.15}
         initial="hidden"
         animate="show"
-        className="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-3 mb-10 md:mb-14"
+        className={`grid grid-cols-1 ${single ? "" : "lg:grid-cols-[1.55fr_1fr]"} gap-3 mb-10 md:mb-14`}
       >
         <button
           type="button"
           onClick={(e) => openLightbox(0, e.currentTarget)}
-          className="group relative rounded-2xl overflow-hidden aspect-[4/3] lg:aspect-auto lg:h-full cursor-zoom-in"
+          className={`group relative rounded-2xl overflow-hidden aspect-[4/3] cursor-zoom-in ${
+            single ? "lg:aspect-[21/9]" : "lg:aspect-auto lg:h-full"
+          }`}
         >
           <Image
             src={photos[0]!.src}
             alt={photos[0]!.alt}
             fill
             priority
-            sizes="(min-width: 1024px) 60vw, 100vw"
+            sizes={single ? "100vw" : "(min-width: 1024px) 60vw, 100vw"}
             className="object-cover"
           />
           <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
@@ -78,19 +85,21 @@ export function RoomGallery({ room }: { room: ResolvedRoom }) {
           </span>
         </button>
 
-        <div className="hidden lg:grid grid-cols-2 grid-rows-2 gap-3">
-          {photos.slice(1, 5).map((photo, i) => (
-            <button
-              key={photo.src}
-              type="button"
-              onClick={(e) => openLightbox(i + 1, e.currentTarget)}
-              className="group relative rounded-2xl overflow-hidden aspect-square cursor-zoom-in"
-            >
-              <Image src={photo.src} alt={photo.alt} fill sizes="25vw" className="object-cover" />
-              <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
-            </button>
-          ))}
-        </div>
+        {!single && (
+          <div className="hidden lg:grid grid-cols-2 grid-rows-2 gap-3">
+            {photos.slice(1, 5).map((photo, i) => (
+              <button
+                key={photo.src}
+                type="button"
+                onClick={(e) => openLightbox(i + 1, e.currentTarget)}
+                className="group relative rounded-2xl overflow-hidden aspect-square cursor-zoom-in"
+              >
+                <Image src={photo.src} alt={photo.alt} fill sizes="25vw" className="object-cover" />
+                <span className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" aria-hidden />
+              </button>
+            ))}
+          </div>
+        )}
       </motion.div>
 
       <AnimatePresence>
