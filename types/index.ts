@@ -1898,7 +1898,8 @@ export interface ContactsPageSection {
   meta: { title: string; description: string };
   /** Последнее звено хлебных крошек */
   breadcrumbLabel: string;
-  hero: { heading: string; intro: string; image: ImageAsset };
+  /** Надзаголовок первого экрана; нет текста — нет плашки */
+  hero: { eyebrow?: string; heading: string; intro: string; image: ImageAsset };
   /** 0–3 пункта; лишние не показываются */
   howToGet: { heading: string; intro: string; items: ContactsHowToGetItem[] };
   departments: { heading: string; intro: string };

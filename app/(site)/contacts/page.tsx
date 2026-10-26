@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { ContactsHero } from "@/components/contacts/ContactsHero";
+import { ContactsMainCards } from "@/components/contacts/ContactsMainCards";
 import { ContactsMapStateProvider } from "@/components/contacts/ContactsMapState";
 import { ContactsLocationSection } from "@/components/contacts/ContactsLocationSection";
 import { ContactsDepartments, ContactsHowToGet, ContactsSocials } from "@/components/contacts/ContactsSections";
@@ -47,23 +48,25 @@ export default function ContactsPage() {
 
   return (
     <>
-      <main className="px-6 pb-16 pt-8 md:px-12 md:pb-20 md:pt-10">
+      <main className="pb-16 md:pb-20">
         <ContactsMapStateProvider>
-        <div className="mx-auto max-w-[var(--container-width)]">
           <ContactsHero
+            eyebrow={page.hero.eyebrow}
             heading={page.hero.heading}
             intro={page.hero.intro}
             image={page.hero.image}
             crumbLabel={page.breadcrumbLabel}
-            main={view.main}
-            hasMain={view.hasMain}
-            routeLabel={siteConfig.location.routeButtonLabel}
           />
-          <ContactsLocationSection tilesApiKey={tilesApiKey} />
-          {view.howToGet && <ContactsHowToGet view={view.howToGet} />}
-          {view.departments && <ContactsDepartments view={view.departments} />}
-          {view.socials && <ContactsSocials view={view.socials} />}
-        </div>
+          {/* Основные контакты — отдельный блок под плашкой, без наложения на фото; нет ни одного контакта — блока нет */}
+          <div className="px-6 pt-8 md:px-12 md:pt-10">
+            <div className="mx-auto max-w-[var(--container-width)]">
+              {view.hasMain && <ContactsMainCards main={view.main} routeLabel={siteConfig.location.routeButtonLabel} />}
+              <ContactsLocationSection tilesApiKey={tilesApiKey} />
+              {view.howToGet && <ContactsHowToGet view={view.howToGet} />}
+              {view.departments && <ContactsDepartments view={view.departments} />}
+              {view.socials && <ContactsSocials view={view.socials} />}
+            </div>
+          </div>
         </ContactsMapStateProvider>
       </main>
       <Footer />

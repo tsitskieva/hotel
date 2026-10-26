@@ -237,12 +237,15 @@ export const siteConfig: SiteConfig = {
     },
     breadcrumbLabel: "Контакты",
     hero: {
+      eyebrow: "СВЯЗЬ С ОТЕЛЕМ",
       heading: "Контакты",
       intro: "По вопросам проживания, бронирования и услуг свяжитесь с командой отеля удобным способом.",
+      // Стойка ресепшена (WebP 2172×724 из присланного файла). Прежний about_hotel/window.png остаётся в других блоках, файл не удалён.
+      // Кадр широкий: на desktop центр, на телефоне вправо — стойка, лампа и телефон
       image: {
-        src: "/images/about_hotel/window.png",
-        alt: "Вид на городские крыши и высотки из окна отеля",
-        focal: "50% 50%",
+        src: "/images/contacts/hero-reception.webp",
+        alt: "Стойка ресепшена с телефоном и настольной лампой",
+        focal: "68% 50%",
       },
     },
     howToGet: {
