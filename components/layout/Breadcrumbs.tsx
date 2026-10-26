@@ -10,23 +10,35 @@ export interface BreadcrumbItem {
  * Хлебные крошки всех внутренних страниц. Ссылки считает вызывающая сторона: каталог и страница
  * номера несут в них даты/гостей (withStay), страница услуг — нет, компоненту это знать не нужно.
  */
-export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
+export function Breadcrumbs({
+  items,
+  tone = "default",
+  separator = "arrow",
+}: {
+  items: BreadcrumbItem[];
+  tone?: "default" | "onPhoto";
+  /** Разделитель: стрелка у всех страниц, слэш — у плашки PageHero */
+  separator?: "arrow" | "slash";
+}) {
+  // onPhoto — белые крошки на затемнённом фото плашки (PageHero)
+  const onPhoto = tone === "onPhoto";
   return (
-    <nav aria-label="Хлебные крошки" className="text-sm text-foreground/60">
+    <nav aria-label="Хлебные крошки" className={`text-sm ${onPhoto ? "text-white/90" : "text-foreground/60"}`}>
       <ol className="flex flex-wrap items-center gap-2">
         {items.map((item, index) => (
           <li key={`${item.label}-${index}`} className="flex items-center gap-2">
-            {index > 0 && <span aria-hidden>→</span>}
+            {index > 0 && <span aria-hidden>{separator === "slash" ? "/" : "→"}</span>}
             {item.href ? (
               <Link
                 href={item.href}
-                className="hover:text-accent transition rounded-sm
-                  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className={`transition rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  onPhoto ? "hover:text-white focus-visible:outline-white" : "hover:text-accent focus-visible:outline-accent"
+                }`}
               >
                 {item.label}
               </Link>
             ) : (
-              <span aria-current="page" className="text-foreground">
+              <span aria-current="page" className={onPhoto ? "text-white" : "text-foreground"}>
                 {item.label}
               </span>
             )}

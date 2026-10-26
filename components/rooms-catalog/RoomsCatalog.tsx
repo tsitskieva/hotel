@@ -101,14 +101,12 @@ export function RoomsCatalog() {
 
   return (
     <>
-      <div className="px-6 md:px-12 pt-10 md:pt-14 pb-16 md:pb-24">
-        <div className="max-w-[var(--container-width)] mx-auto">
-          <RoomsIntro />
+      <RoomsIntro />
 
-          <div className="mt-8 md:mt-10">
-            {/* Форма ведёт в /booking с датами — вместе с подборкой, если она есть */}
-            <RoomsSearch onSubmitSuccess={() => router.push(bookingHref)} />
-          </div>
+      <div className="px-6 md:px-12 pt-[var(--page-hero-gap)] pb-16 md:pb-24">
+        <div className="max-w-[var(--container-width)] mx-auto">
+          {/* Форма — отдельным блоком под фото плашки, без наложения, в оформлении формы Hero главной; ведёт в /booking с датами — вместе с подборкой, если она есть */}
+          <RoomsSearch onSubmitSuccess={() => router.push(bookingHref)} />
 
           <div className="mt-12 md:mt-16">
             <RoomsToolbar

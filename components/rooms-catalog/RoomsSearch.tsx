@@ -40,6 +40,7 @@ export function RoomsSearch({ onSubmitSuccess }: { onSubmitSuccess: () => void }
     <div id="booking" className="scroll-mt-[calc(var(--header-height)+16px)]">
       <DateCheckPanel
         variant="card"
+        appearance="hero"
         target="rooms"
         submitLabel={siteConfig.directBooking.submitLabel}
         onSubmitSuccess={onSubmitSuccess}
