@@ -603,6 +603,8 @@ export interface ServicesPageSection {
     heading: string;
     text?: string;
     image?: ImageAsset;
+    /** Короткие факты справа в плашке (иконка из семейства категорий услуг и название, без описания) */
+    badges?: { icon: ServiceCategoryIcon; title: string }[];
   };
   featured?: {
     heading: string;

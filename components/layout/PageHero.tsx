@@ -16,6 +16,8 @@ interface Props {
    * после текста. Ниже lg — под текстом внутри плашки.
    */
   aside?: ReactNode;
+  /** Плотнее затемнение на телефоне — для светлых фото; на планшете и desktop не меняет ничего */
+  dense?: boolean;
   /** id заголовка для aria-labelledby; меняется, только если на странице два таких блока */
   headingId?: string;
 }
@@ -32,12 +34,12 @@ interface Props {
  * Фото — LCP страницы: грузится сразу и без анимации появления. Затемнение `.page-hero-shade` не зависит от снимка, который
  * подставит отель: контраст текста обеспечивает оно.
  */
-export function PageHero({ breadcrumbs, heading, eyebrow, caption, image, aside, headingId = "page-hero-heading" }: Props) {
+export function PageHero({ breadcrumbs, heading, eyebrow, caption, image, aside, dense = false, headingId = "page-hero-heading" }: Props) {
   return (
     <section aria-labelledby={headingId} className="site-frame">
       <div className="page-hero relative isolate flex flex-col overflow-hidden rounded-[var(--photo-radius)] bg-surface-warm text-white">
         {image && <CoverImage image={image} eager sizes="(min-width: 1440px) 1392px, 100vw" className="bg-surface-warm!" />}
-        <div aria-hidden className="page-hero-shade absolute inset-0" />
+        <div aria-hidden className={`page-hero-shade absolute inset-0${dense ? " page-hero-shade-dense" : ""}`} />
         <div className="relative flex flex-1 flex-col gap-6 px-[var(--frame-inner)] py-6 md:py-8 lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:grid-rows-[auto_1fr] lg:gap-x-10 lg:gap-y-5">
           <div className="lg:col-start-2 lg:row-start-1 lg:justify-self-end">{breadcrumbs}</div>
           <div className="max-w-[40rem] lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:self-end">

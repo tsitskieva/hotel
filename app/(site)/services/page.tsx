@@ -7,7 +7,9 @@ import { getExpandedIntro } from "@/lib/db/services";
 import { getExpandedPromos } from "@/lib/expandedServices";
 import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
 import { contentLinkHref } from "@/lib/sitePages";
-import { ServicesHero } from "@/components/services/ServicesHero";
+import { PageHero } from "@/components/layout/PageHero";
+import { PageHeroBadges } from "@/components/layout/PageHeroBadges";
+import { serviceCategoryIcons } from "@/components/services/ServiceIcons";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
 import { ExpandedPromos } from "@/components/services/ExpandedPromos";
@@ -39,21 +41,40 @@ export default function ServicesPage() {
   // Промо расширенных услуг (C8) — из единой модели, те же правила, что у страниц услуг. Фиксированный
   // тизер из конфига (servicesPage.teaser) сайт больше не показывает: он только источник переноса
   const promos = getExpandedPromos();
+  const crumbs = [{ label: "Главная", href: "/" }, { label: page?.meta.title ?? "Услуги отеля" }];
   const hasSupportBlocks = promos.length > 0 || Boolean(page?.help);
 
   return (
     <>
       <main className="pb-20 md:pb-28">
-        <div className="px-6 md:px-12 pt-10 md:pt-14">
-          <div className="max-w-[var(--container-width)] mx-auto">
-            <Breadcrumbs items={[{ label: "Главная", href: "/" }, { label: page?.meta.title ?? "Услуги отеля" }]} />
-            {page?.hero ? (
-              <ServicesHero {...page.hero} />
-            ) : (
+        {page?.hero ? (
+          <PageHero
+            breadcrumbs={<Breadcrumbs tone="onPhoto" separator="slash" items={crumbs} />}
+            eyebrow={page.hero.eyebrow}
+            heading={page.hero.heading}
+            caption={page.hero.text}
+            image={page.hero.image}
+            aside={
+              page.hero.badges?.length ? (
+                <PageHeroBadges
+                  items={page.hero.badges.map((badge) => {
+                    const Icon = serviceCategoryIcons[badge.icon];
+                    return { key: badge.title, icon: <Icon aria-hidden />, title: badge.title };
+                  })}
+                />
+              ) : undefined
+            }
+            dense
+            headingId="services-hero-heading"
+          />
+        ) : (
+          <div className="px-6 md:px-12 pt-10 md:pt-14">
+            <div className="max-w-[var(--container-width)] mx-auto">
+              <Breadcrumbs items={crumbs} />
               <h1 className="sr-only">{page?.meta.title ?? "Услуги отеля"}</h1>
-            )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Окно подробностей — одно на оба блока: ключевые карточки и строки списка (шаг C6) */}
         {page && (

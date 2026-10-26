@@ -6,6 +6,7 @@ import { withStay } from "@/components/booking/stayParams";
 import { trustIcons } from "@/components/rooms-catalog/CatalogIcons";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { PageHero } from "@/components/layout/PageHero";
+import { PageHeroBadges } from "@/components/layout/PageHeroBadges";
 
 /**
  * Первый экран каталога — компактная плашка PageHero: ниже идут форма дат и крупные фотографии номеров, и высокий блок
@@ -32,24 +33,16 @@ export function RoomsIntro() {
   );
 }
 
-/**
- * Пункты доверия — компактные стеклянные бейджи (поверхность плашек Hero главной), каждый шириной по своему содержимому. До md —
- * вертикальный список слева, с md до lg — ряд с переносом под текстом, с lg — вертикальный список справа под крошками, по правому краю.
- */
+/** Пункты доверия — стеклянные бейджи внутри фото (общий PageHeroBadges), каждый факт выводится один раз */
 function RoomsHeroFacts() {
   const { roomsPage } = siteConfig;
 
   return (
-    <ul className="flex flex-col items-start gap-2 md:flex-row md:flex-wrap md:gap-3 lg:flex-col lg:items-end lg:gap-2.5">
-      {roomsPage.trustItems.map((item) => {
+    <PageHeroBadges
+      items={roomsPage.trustItems.map((item) => {
         const Icon = trustIcons[item.icon];
-        return (
-          <li key={item.title} className="page-hero-glass flex w-fit max-w-full items-center gap-3 rounded-2xl px-3.5 py-2.5">
-            <Icon className="h-5 w-5 shrink-0 text-white" />
-            <span className="min-w-0 text-[0.9375rem] font-semibold leading-snug">{item.title}</span>
-          </li>
-        );
+        return { key: item.title, icon: <Icon aria-hidden />, title: item.title };
       })}
-    </ul>
+    />
   );
 }
