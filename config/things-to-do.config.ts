@@ -1,4 +1,4 @@
-import { LICENSES, credit, own, photo, pexels } from "@/config/things-to-do.helpers";
+import { own } from "@/config/things-to-do.helpers";
 import type { LeisureConfig } from "@/types/leisure";
 
 /**
@@ -20,8 +20,9 @@ export const leisureConfig: LeisureConfig = {
       eyebrow: "ДОСУГ И ОКРЕСТНОСТИ",
       heading: "Чем заняться",
       intro: "Горы, каньоны, древние города и впечатления в отеле — собрали идеи для поездки по Дагестану и отдыха рядом.",
-      // Региональный кадр, не повторяющий фото карточек: заброшенный горный аул Гамсутль
-      image: photo("hero-dagestan.jpg", "Заброшенный аул Гамсутль на горном гребне в Дагестане", credit("Nadezhda Moryak", LICENSES.pexels, pexels("aerial-view-of-abandoned-ancient-village-of-gamsutl-in-the-mountains-of-dagestan-9674377")), "50% 55%"),
+      // Сгенерированный горный пейзаж с каменным поселением на скале (WebP 2172×724 из присланного файла), собственный файл сайта, не
+      // документальная фотография — поэтому подпись не называет конкретного места. Прежний leisure/hero-dagestan.jpg на странице не используется, файл не удалён
+      image: own("things-to-do/hero-mountains.webp", "Горный пейзаж с каменным поселением на скале", "78% 30%"),
     },
     filters: { ariaLabel: "Категории", allLabel: "Все", showMore: "Показать ещё", showLess: "Скрыть" },
     map: {
