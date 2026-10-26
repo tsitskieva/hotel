@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { RoomPageProvider } from "@/components/booking/RoomPageProvider";
-import { RoomBreadcrumb } from "@/components/rooms/RoomBreadcrumb";
 import { RoomIntro } from "@/components/rooms/RoomIntro";
 import { RoomGallery } from "@/components/rooms/RoomGallery";
 import { RoomStory } from "@/components/rooms/RoomStory";
@@ -53,17 +52,20 @@ export default async function RoomPage({ params }: { params: Promise<{ slug: str
   return (
     <>
       {/* Провайдер оборачивает только intro/галерею/story: этим блокам нужен useBooking()
-          (кнопка "Проверить даты", breadcrumb "Главная", sticky-виджет). Amenities/Feature/
+          (кнопка "Проверить даты", крошки внутри intro, sticky-виджет). Amenities/Feature/
           Conditions/OtherRooms статичны и в контексте бронирования не нуждаются. */}
       <CatalogProvider rooms={rooms} services={listActiveServices()}>
       <RoomPageProvider roomId={room.id} bookingMode={getBookingMode()}>
-        <div className="px-6 md:px-12 pt-10 md:pt-14">
-          <div className="max-w-[var(--container-width)] mx-auto">
-            <div className="mb-6 md:mb-8">
-              <RoomBreadcrumb roomName={room.name} />
-            </div>
-            <RoomIntro room={room} />
+        {/* Плашка и галерея стоят в общей внешней колонке .site-frame (как шапка и первые экраны вторичных страниц); история номера
+            ниже остаётся в прежнем контейнере страницы */}
+        <div className="site-frame">
+          <RoomIntro room={room} />
+          <div className="mt-3 md:mt-4">
             <RoomGallery room={room} />
+          </div>
+        </div>
+        <div className="px-6 md:px-12">
+          <div className="max-w-[var(--container-width)] mx-auto">
             <RoomStory room={room} />
           </div>
         </div>
