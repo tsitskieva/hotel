@@ -52,6 +52,7 @@ export function RoomCatalogCard({
       room={room}
       href={href}
       priority={priority}
+      specsLayout="compact"
       className={shortlisted ? "border-accent/60" : "border-black/8"}
     >
       {/* Три раскладки по ширине самой нижней части, а не по длине цены — выбор дат раскладку не

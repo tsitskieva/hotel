@@ -5,6 +5,7 @@ import { RoomCardAmenities } from "@/components/room-card/RoomCardAmenities";
 import { RoomCardGallery } from "@/components/room-card/RoomCardGallery";
 import { roomCardSpecIcons } from "@/components/room-card/RoomCardIcons";
 import { RoomCardLink } from "@/components/room-card/RoomCardLink";
+import { RoomCardSpecsColumns } from "@/components/room-card/RoomCardSpecsColumns";
 import type { RoomCardCapsule } from "@/lib/roomCardSpecs";
 import type { ResolvedRoom } from "@/types";
 
@@ -43,6 +44,12 @@ interface Props {
    */
   variant?: "default" | "booking";
   side?: ReactNode;
+  /**
+   * Раскладка характеристик первого уровня в варианте default: `grid` — прежняя (равные колонки
+   * по ширине карточки), `compact` — колонки по содержимому с фиксированным промежутком
+   * (RoomCardSpecsColumns). Сейчас `compact` передаёт только каталог /rooms.
+   */
+  specsLayout?: "grid" | "compact";
 }
 
 /** Какие характеристики показывает вариант booking: площадь, вместимость, спальные места, число комнат */
@@ -85,6 +92,7 @@ export function RoomCard({
   children,
   variant = "default",
   side,
+  specsLayout = "grid",
 }: Props) {
   const titleId = useId();
   // Нет своих фото — одна заглушка (`photo`); есть — список владельца, первое главное
@@ -173,7 +181,9 @@ export function RoomCard({
             {room.description && <p className="text-sm leading-snug text-foreground/70">{room.description}</p>}
           </div>
 
-          {room.cardSpecs.length > 0 && (
+          {room.cardSpecs.length > 0 && specsLayout === "compact" && <RoomCardSpecsColumns specs={room.cardSpecs} />}
+
+          {room.cardSpecs.length > 0 && specsLayout === "grid" && (
             /* Совсем узкая карточка (телефон 320 px) — в столбик: в две колонки слова рвались бы.
                Колонок не больше, чем характеристик: пустых мест под отсутствующие не резервируем */
             <ul className={`grid grid-cols-1 gap-x-4 gap-y-3 ${specColumns[room.cardSpecs.length] ?? specColumns[4]}`}>

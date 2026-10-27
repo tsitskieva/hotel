@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useId } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { formatPrice } from "@/components/booking/formatting";
-import { roomCardSpecIcons } from "@/components/room-card/RoomCardIcons";
 import { imageMaskVariants } from "@/components/landing/motionVariants";
 import { RoomCardGallery } from "@/components/room-card/RoomCardGallery";
+import { RoomCardSpecsColumns } from "@/components/room-card/RoomCardSpecsColumns";
 import type { ResolvedRoom } from "@/types";
 
 /** Сколько характеристик на главной: первые в порядке владельца, остальные — на странице номера */
@@ -112,23 +112,7 @@ export function RoomCollectionCard({ room, variant }: { room: ResolvedRoom; vari
           </Link>
         </h3>
 
-        {specs.length > 0 && (
-          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-foreground/75">
-            {specs.map((spec) => {
-              const Icon = roomCardSpecIcons[spec.key];
-              return (
-                <li key={spec.key} className="flex min-w-0 items-start gap-1.5">
-                  <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  {/* Подпись типа на карточке не пишем — иконки достаточно глазу; голосом — с подписью */}
-                  <span className="min-w-0 break-words leading-snug">
-                    <span className="sr-only">{spec.label}: </span>
-                    {spec.value}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        {specs.length > 0 && <RoomCardSpecsColumns specs={specs} variant="home" />}
 
         <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-4">
           <p className={`font-semibold whitespace-nowrap ${priceClass[variant]}`}>
