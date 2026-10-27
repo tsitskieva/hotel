@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { leisureConfig } from "@/config/things-to-do.config";
+import { CompactBooking } from "@/components/booking/CompactBooking";
 import { Footer } from "@/components/landing/Footer";
 import { LeisureCatalog } from "@/components/leisure/LeisureCatalog";
 import { LeisureGuideBlock } from "@/components/leisure/LeisureGuideBlock";
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
  * «Чем заняться»: подборка идей для отдыха — места Дагестана, экскурсии, активный отдых, места недалеко от отеля и активности
  * самого отеля. Объекты ведёт владелец в админке (каталог в базе), тексты страницы — студия (config/things-to-do.config.ts).
  * Порядок: Hero → фильтр и каталог (первые шесть, «Показать ещё») → карта впечатлений (если есть ключ тайлов и внешние объекты с
- * координатами) → «Экскурсии с гидом» → подвал. Раздел недоступен
+ * координатами) → «Экскурсии с гидом» → компактный выбор дат → подвал. Раздел недоступен
  * (выключен или без опубликованных объектов) — 404, как и в навигации.
  */
 export default function ThingsToDoPage() {
@@ -38,7 +39,7 @@ export default function ThingsToDoPage() {
 
   return (
     <>
-      <main className="pb-16 md:pb-24">
+      <main className="pb-12 md:pb-16">
         <LeisureHero hero={page.hero} crumbLabel={page.crumbLabel} />
         <LeisurePopupProvider labels={page.popup}>
           <div className="px-6 pt-8 md:px-12 md:pt-10">
@@ -50,6 +51,7 @@ export default function ThingsToDoPage() {
             <LeisureGuideBlock guide={leisureConfig.guide} contacts={getGuideContacts()} />
           </div>
         </LeisurePopupProvider>
+        <CompactBooking className="mt-8 md:mt-10" />
       </main>
       <Footer />
     </>

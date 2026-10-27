@@ -354,7 +354,7 @@ function PagePanel() {
       </>
     ),
     cta: (
-      <Field id="field-expanded-cta" label="Кнопка в конце страницы" hint="«Связаться с отелем» ведёт на общую страницу контактов отеля.">
+      <Field id="field-expanded-cta" label="Кнопка в конце страницы" hint="Показывает блок «Хотите узнать больше?» с кнопками «Позвонить», Telegram и WhatsApp — контакты отеля.">
         <select
           id="field-expanded-cta"
           value={values.expanded.cta}

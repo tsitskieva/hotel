@@ -2,13 +2,15 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { restaurantConfig } from "@/config/restaurant.config";
 import { siteConfig } from "@/config/site.config";
+import { CompactBooking } from "@/components/booking/CompactBooking";
 import { Footer } from "@/components/landing/Footer";
+import { ContactBlock } from "@/components/layout/ContactBlock";
 import { RestaurantAbout } from "@/components/restaurant/RestaurantAbout";
 import { RestaurantBreakfast } from "@/components/restaurant/RestaurantBreakfast";
-import { RestaurantCta } from "@/components/restaurant/RestaurantCta";
 import { RestaurantGallery } from "@/components/restaurant/RestaurantGallery";
 import { RestaurantHero } from "@/components/restaurant/RestaurantHero";
 import { RestaurantMenu } from "@/components/restaurant/RestaurantMenu";
+import { SECTION_GAP_WIDE } from "@/components/restaurant/spacing";
 import { getRestaurantPage, isRestaurantAvailable } from "@/lib/restaurant";
 
 // Расписания, меню и контакты меняются без сборки: страница собирается на каждый запрос
@@ -24,7 +26,7 @@ export const metadata: Metadata = {
  * на сайте нет. Содержимое студийное (config/restaurant.config.ts); владелец ведёт только PDF-меню и расписания (админка
  * «Ресторан»). Порядок блоков фиксирован, блок без данных не оставляет ни заголовка, ни отступа (lib/restaurantPage.ts):
  * нет PDF — нет меню и кнопки «Посмотреть меню», но ресторан остаётся; нет канала связи — нет кнопки «Забронировать стол» и
- * финального блока. Раздел можно отключить в siteConfig.sections — тогда страницы нет (404).
+ * блока связи. Раздел можно отключить в siteConfig.sections — тогда страницы нет (404).
  */
 export default function RestaurantPage() {
   if (!isRestaurantAvailable()) notFound();
@@ -40,7 +42,11 @@ export default function RestaurantPage() {
         {view.breakfast && <RestaurantBreakfast breakfast={view.breakfast} />}
         {view.menu && <RestaurantMenu menu={view.menu} />}
         {view.gallery && <RestaurantGallery heading={gallery.heading} allLabel={gallery.allLabel} view={view.gallery} />}
-        {view.cta && <RestaurantCta cta={view.cta} />}
+        {/* Общий блок связи: телефон подразделения, иначе основной телефон отеля, и мессенджеры отеля. Бронирования столика нет */}
+        {view.contact && (
+          <ContactBlock {...siteConfig.contactBlocks.restaurant} channels={view.contact} headingId="restaurant-contact-heading" className={SECTION_GAP_WIDE} />
+        )}
+        <CompactBooking className="mt-8 md:mt-10" />
       </main>
       <Footer />
     </>

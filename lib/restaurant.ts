@@ -122,7 +122,7 @@ export function getRestaurantAdminState(): RestaurantAdminState {
     hours: readHours(db),
     breakfastEnabled: isBreakfastEnabled(),
     menu: restaurantConfig.menu.items.map((item) => ({ ...states.find((state) => state.slot === item.slot)!, label: item.label })),
-    ctaHidden: resolveCtaButton(restaurantConfig.contact.action, getChannels(), restaurantConfig.contact.cta.label) === null,
+    ctaHidden: resolveCtaButton(restaurantConfig.contact.action, getChannels(), restaurantConfig.hero.bookButtonLabel) === null,
   };
 }
 

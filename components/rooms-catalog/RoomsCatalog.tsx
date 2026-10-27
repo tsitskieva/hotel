@@ -13,7 +13,7 @@ import { RoomsToolbar } from "@/components/rooms-catalog/RoomsToolbar";
 import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
 import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
 import { useRoomsShortlist } from "@/components/rooms-catalog/useRoomsShortlist";
-import { ContactCta } from "@/components/layout/ContactCta";
+import { HotelContactBlock } from "@/components/layout/ContactBlock";
 import { Button } from "@/components/ui/Button";
 import { recommendedOrder } from "@/lib/roomOrder";
 import {
@@ -172,9 +172,8 @@ export function RoomsCatalog() {
             )}
           </div>
 
-          <div className="mt-12 md:mt-16">
-            <ContactCta block={siteConfig.roomsPage.help} />
-          </div>
+          {/* Общий блок связи: страница уже держит поля и контейнер (bare), положение и тексты прежние */}
+          <HotelContactBlock {...siteConfig.contactBlocks.rooms} headingId="rooms-contact-heading" bare className="mt-12 md:mt-16" />
         </div>
       </div>
 

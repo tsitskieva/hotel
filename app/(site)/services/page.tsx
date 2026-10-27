@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
-import { ContactCta } from "@/components/layout/ContactCta";
+import { HotelContactBlock } from "@/components/layout/ContactBlock";
+import { CompactBooking } from "@/components/booking/CompactBooking";
 import { getExpandedIntro } from "@/lib/db/services";
 import { getExpandedPromos } from "@/lib/expandedServices";
 import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
@@ -13,7 +14,6 @@ import { serviceCategoryIcons } from "@/components/services/ServiceIcons";
 import { FeaturedServices } from "@/components/services/FeaturedServices";
 import { ServiceCatalog } from "@/components/services/ServiceCatalog";
 import { ExpandedPromos } from "@/components/services/ExpandedPromos";
-import { BookingCta } from "@/components/services/BookingCta";
 import { ServicePopupProvider } from "@/components/services/ServicePopup";
 
 const page = siteConfig.servicesPage;
@@ -45,7 +45,7 @@ export default function ServicesPage() {
 
   return (
     <>
-      <main className="pb-20 md:pb-28">
+      <main className="pb-12 md:pb-16">
         {page?.hero ? (
           <PageHero
             breadcrumbs={<Breadcrumbs tone="onPhoto" separator="slash" items={crumbs} />}
@@ -75,7 +75,7 @@ export default function ServicesPage() {
           </div>
         )}
 
-        {/* Порядок блоков: расширенные → ключевые → «Ещё для вашего комфорта» → «Не нашли нужную услугу?».
+        {/* Порядок блоков: расширенные → ключевые → «Ещё для вашего комфорта» → блок связи → компактный выбор дат.
             Пустой блок не оставляет ни заголовка, ни отступа */}
         <ExpandedPromos promos={promos} intro={promos.length > 1 ? getExpandedIntro() : undefined} />
 
@@ -95,16 +95,10 @@ export default function ServicesPage() {
           </ServicePopupProvider>
         )}
 
-        {page?.help && (
-          <div className="px-6 md:px-12 pt-20 md:pt-28">
-            <div className="max-w-[var(--container-width)] mx-auto">
-              <ContactCta block={page.help} />
-            </div>
-          </div>
-        )}
+        <HotelContactBlock {...siteConfig.contactBlocks.services} headingId="services-contact-heading" className="pt-20 md:pt-28" />
+        <CompactBooking className="mt-8 md:mt-10" />
       </main>
 
-      {page?.bookingCta && <BookingCta {...page.bookingCta} />}
       <Footer />
     </>
   );

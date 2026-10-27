@@ -654,23 +654,25 @@ async function main(): Promise<void> {
       const pageG = await request(port, "GET", `/services/${slugG}`);
       const html = pageG.body;
       const at = (text: string) => html.indexOf(text);
-      // Ссылка на /contacts есть и в шапке (раздел «Контакты», siteConfig.sections) — кнопку страницы
-      // ищем только внутри <main>
+      // Переключатель «page_cta»: включён — общий блок связи (components/layout/ContactBlock.tsx); ссылка на /contacts есть
+      // и в шапке (раздел «Контакты»), поэтому блок ищем по его заголовку внутри <main>
       const inMain = (page: string) => page.slice(page.indexOf("<main"), page.indexOf("</main>"));
-      const ctaAt = html.indexOf('href="/contacts"', at("<main"));
+      const ctaAt = html.indexOf('id="service-contact-heading"', at("<main"));
       check("страница открывается", pageG.status === 200, String(pageG.status));
       check("H1 — свой заголовок страницы; заголовок вкладки и описание", /<h1[^>]*>Банкеты и праздники<\/h1>/.test(html) && html.includes("<title>Банкеты и праздники —") && html.includes('content="Зал на 60 гостей с собственной кухней."'));
       check("крошки: Главная → Услуги отеля → страница", at('aria-label="Хлебные крошки"') > 0 && at('href="/services"') > 0);
       check(
-        "порядок разделов: первый экран → «О зале» → «Что входит» → галерея → «Полезно знать» → кнопка",
+        "порядок разделов: первый экран → «О зале» → «Что входит» → галерея → «Полезно знать» → блок связи",
         at("Банкеты и праздники") < at("О зале") && at("О зале") < at("Что входит") && at("Что входит") < at("Фотографии: Банкеты") && at("Фотографии: Банкеты") < at("service-info-heading") && at("service-info-heading") < ctaAt && ctaAt < at("</main>")
       );
+      const contactSection = /<section aria-labelledby="service-contact-heading"[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
+      check("блок связи: «Хотите узнать больше?» и точное описание; «Позвонить» (tel:), Telegram и WhatsApp — контакты отеля; старой плашки «Связаться с отелем» нет", contactSection.includes("Хотите узнать больше?") && contactSection.includes("Уточним условия, доступность и поможем организовать посещение.") && contactSection.includes("Позвонить") && /href="tel:\+?\d+"/.test(contactSection) && /href="https:\/\/t\.me\//.test(contactSection) && /href="https:\/\/wa\.me\//.test(contactSection) && !inMain(html).includes("Хотите воспользоваться услугой?") && !inMain(html).includes('href="/contacts"') && (inMain(html).match(/id="service-contact-heading"/g) ?? []).length === 1);
       check("в первом экране фото идёт раньше крошек (телефонный порядок)", at(encodeURIComponent(P(9).path)) > 0 && at(encodeURIComponent(P(9).path)) < at('aria-label="Хлебные крошки"'));
       check("факты первого экрана и «Полезно знать» на странице", html.includes("до 60 гостей") && html.includes("12:00–23:00"));
       check("в странице нет идентификаторов фото и состояния", !/mediaId|orphaned_at|trashed_at|expanded_published_at/.test(html));
       svc.updateService(g, { expanded: { cta: "none" }, pageMedia: { gallery: { items: [], expected: slotExpected(g, "gallery") }, about: { items: [], expected: slotExpected(g, "about") } }, infoFacts: [] });
       const bare = (await request(port, "GET", `/services/${slugG}`)).body;
-      check("без необязательных разделов: нет галереи, «Полезно знать», кнопки и пустых заголовков", !bare.includes("Фотографии: Банкеты") && !bare.includes("service-info-heading") && !inMain(bare).includes('href="/contacts"') && bare.includes("О зале"));
+      check("без необязательных разделов: нет галереи, «Полезно знать», блока связи и пустых заголовков", !bare.includes("Фотографии: Банкеты") && !bare.includes("service-info-heading") && !bare.includes("service-contact-heading") && !bare.includes("Хотите узнать больше?") && bare.includes("О зале"));
       svc.updateService(g, { name: "Банкетный зал (переименован)" });
       check("после переименования адрес тот же", (await request(port, "GET", `/services/${slugG}`)).status === 200);
       check("в журнале сервера нет необработанных ошибок", !/unhandled|TypeError|ReferenceError|UnhandledPromiseRejection/i.test(serverLog), serverLog.split("\n").filter((l) => /unhandled|Error/i.test(l)).slice(0, 3).join(" | "));

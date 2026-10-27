@@ -1,15 +1,16 @@
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { CoverImage } from "@/components/layout/CoverImage";
+import { siteConfig } from "@/config/site.config";
 import { ExpandedGallery } from "@/components/services/ExpandedGallery";
-import { ArrowRightIcon, serviceFactIcons } from "@/components/services/ServiceIcons";
-import { Button } from "@/components/ui/Button";
+import { serviceFactIcons } from "@/components/services/ServiceIcons";
+import { HotelContactBlock } from "@/components/layout/ContactBlock";
 import type { ExpandedServicePage } from "@/lib/expandedServices";
 import type { KeyServiceFact } from "@/lib/showcase";
 
 /**
  * Страница расширенной услуги (C8) — один фиксированный шаблон для SPA, конференц-зала и любой
  * крупной услуги: хлебные крошки → первый экран → «Об услуге» → пункты → галерея → «Полезно знать» →
- * «Связаться с отелем». Последние три необязательны: нет данных — нет секции целиком, без пустого
+ * общий блок связи. Последние три необязательны: нет данных — нет секции целиком, без пустого
  * заголовка и отступа (вертикальный отступ у каждой секции только сверху, нижний держит страница).
  * Своих секций, их порядка и шаблонов нет. Данные — lib/expandedServices.ts.
  *
@@ -22,25 +23,18 @@ import type { KeyServiceFact } from "@/lib/showcase";
 const CONTAINER = "max-w-[var(--container-width)] mx-auto";
 /** Отступ сверху секции: нижний держит страница (<main>) */
 const SECTION_TOP = "px-6 md:px-12 pt-10 md:pt-14";
+/** Тот же отступ сверху для блока, который сам держит боковые поля (общий блок связи) */
+const SECTION_TOP_ONLY = "pt-10 md:pt-14";
 const H2 = "text-2xl md:text-[1.9rem] font-semibold leading-tight text-balance break-words";
 const FACT_LIST = "grid grid-cols-1 gap-x-6 gap-y-3.5 sm:grid-cols-2";
-
-/** Системный текст финальной плашки (не настраивается владельцем) */
-const CTA_TEXT = {
-  heading: "Хотите воспользоваться услугой?",
-  text: "Свяжитесь с отелем — подскажем доступное время и условия посещения.",
-};
 
 export function ExpandedServiceView({
   page,
   servicesTitle,
-  contact,
 }: {
   page: ExpandedServicePage;
   /** Подпись «Услуги» в хлебных крошках — заголовок страницы услуг */
   servicesTitle: string;
-  /** Глобальная кнопка связи — та же, что в окне подробностей услуг; null — страницы, куда она ведёт, нет, кнопки нет */
-  contact: { label: string; href: string } | null;
 }) {
   return (
     <>
@@ -55,7 +49,10 @@ export function ExpandedServiceView({
         </section>
       )}
       {page.info && <UsefulInfo info={page.info} />}
-      {page.cta === "contact" && contact && <ContactPlate contact={contact} />}
+      {/* Переключатель «page_cta» владельца: включён — общий блок связи (контакты отеля, своего подразделения у услуги нет), выключен — блока нет */}
+      {page.cta === "contact" && (
+        <HotelContactBlock {...siteConfig.contactBlocks.expandedService} headingId="service-contact-heading" className={SECTION_TOP_ONLY} />
+      )}
     </>
   );
 }
@@ -174,32 +171,6 @@ function UsefulInfo({ info }: { info: NonNullable<ExpandedServicePage["info"]> }
           {info.heading}
         </h2>
         <FactList facts={info.facts} className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3" />
-      </div>
-    </section>
-  );
-}
-
-/**
- * Финальная плашка вместо одинокой кнопки — системная подача действия «Связаться с отелем» (тексты и
- * адрес — общие, у услуги своих нет). Светлая, без фото; высоту задают отступы и текст, не жёсткое
- * значение. Нет действия — плашки нет вовсе
- */
-function ContactPlate({ contact }: { contact: { label: string; href: string } }) {
-  return (
-    <section aria-labelledby="service-cta-heading" className={SECTION_TOP}>
-      <div
-        className={`${CONTAINER} flex flex-col gap-5 rounded-3xl bg-accent-soft px-6 py-7 md:flex-row md:items-center md:justify-between md:gap-10 md:px-12 md:py-14`}
-      >
-        <div className="min-w-0 max-w-xl">
-          <h2 id="service-cta-heading" className="text-xl font-semibold leading-tight text-balance md:text-[1.75rem]">
-            {CTA_TEXT.heading}
-          </h2>
-          <p className="mt-3 text-base leading-relaxed opacity-80 md:text-[1.0625rem]">{CTA_TEXT.text}</p>
-        </div>
-        <Button href={contact.href} className="w-full shrink-0 md:w-auto">
-          {contact.label}
-          <ArrowRightIcon className="h-[18px] w-[18px]" />
-        </Button>
       </div>
     </section>
   );

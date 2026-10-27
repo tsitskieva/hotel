@@ -7,9 +7,10 @@ import { AboutGallery } from "@/components/about/AboutGallery";
 import { AboutHero } from "@/components/about/AboutHero";
 import { AboutIntro } from "@/components/about/AboutIntro";
 import { Location } from "@/components/landing/Location";
-import { SECTION_GAP_WIDE } from "@/components/about/spacing";
+import { SECTION_GAP, SECTION_GAP_WIDE } from "@/components/about/spacing";
 import { AboutRooms } from "@/components/about/AboutRooms";
-import { AboutRoomsCta } from "@/components/about/AboutRoomsCta";
+import { CompactBooking } from "@/components/booking/CompactBooking";
+import { HotelContactBlock } from "@/components/layout/ContactBlock";
 import { AboutSocialProof } from "@/components/about/AboutSocialProof";
 import { LOCATION_ANCHOR, buildAboutView } from "@/lib/aboutPage";
 import { getRestaurantSummary } from "@/lib/restaurant";
@@ -29,8 +30,8 @@ export const metadata: Metadata = {
 
 /**
  * «Об отеле» — фиксированная имиджевая страница со студийным содержимым (siteConfig.aboutPage),
- * без админки и настроек раскладки: характер отеля, атмосфера, расположение, затем переход к
- * номерам. Порядок секций фиксирован; что показывать внутри них, решает lib/aboutPage.ts —
+ * без админки и настроек раскладки: характер отеля, атмосфера, расположение, рейтинг, затем
+ * блок связи и компактный выбор дат (он же ведёт к номерам). Порядок секций фиксирован; что показывать внутри них, решает lib/aboutPage.ts —
  * пустая секция не оставляет ни заголовка, ни отступа. Вертикальный отступ у каждой секции только
  * сверху (плотнее, чем на других страницах), нижний держит обёртка, поэтому пропуск секции соседей не раздвигает.
  */
@@ -73,7 +74,8 @@ export default function AboutPage() {
             highlightsLabel={reviewsShowcase.highlightsLabel}
           />
         )}
-        <AboutRoomsCta {...page.roomsCta} />
+        <HotelContactBlock {...siteConfig.contactBlocks.about} headingId="about-contact-heading" className={SECTION_GAP} />
+        <CompactBooking className="mt-8 md:mt-10" />
       </main>
       <Footer />
     </>

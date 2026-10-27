@@ -271,7 +271,6 @@ export interface AboutPageSection {
    */
   /** `ctaLabel` — кнопка на секцию отзывов главной; секции отзывов на главной нет — кнопки нет */
   socialProof: { heading: string; ctaLabel: string };
-  roomsCta: { heading: string; text: string; button: { label: string; href: string } };
 }
 
 export interface CareSection {
@@ -410,6 +409,11 @@ export interface DirectBookingSection {
     selectedLabel: string;
   };
   highlights: DirectBookingHighlight[];
+  /**
+   * Компактный вариант блока на внутренних страницах (DirectBookingCompact): тексты свои, фото, форма дат и подпись
+   * кнопки (`submitLabel`) — те же, что у полного блока главной. Трёх карточек преимуществ у компактного варианта нет.
+   */
+  compact: { eyebrow: string; heading: string; subheading: string };
 }
 
 export interface RoomsPageTrustItem {
@@ -497,30 +501,12 @@ export interface RoomsPageSection {
     regionLabel: string;
   };
   /** Сервисный блок перед футером — для нестандартных запросов (группы, семьи, несколько номеров) */
-  help: HelpBlock;
 }
 
-/**
- * Канал связи в панели контактов. Набор и порядок задаёт отель; сами значения (номер, ник)
- * берутся из контактов отеля (HotelContacts), чтобы телефон не дублировался. Канал, для которого
- * у отеля нет значения, не показывается. "link" — любой другой канал клиента (MAX, VK, форма).
- */
-export type ContactChannel =
-  | { type: "phone" }
-  | { type: "telegram" }
-  | { type: "email" }
-  | { type: "whatsapp" }
-  | { type: "link"; label: string; href: string };
-
-/** Что делает кнопка блока помощи: сразу звонит или раскрывает список каналов связи. */
-export type HelpAction = { type: "call" } | { type: "contacts"; channels: ContactChannel[] };
-
-/** Горизонтальный блок «не нашли нужное — свяжитесь с нами» (ContactCta) */
-export interface HelpBlock {
+/** Тексты общего блока связи (ContactBlock) одной страницы: каналы берутся из контактов, не из конфига */
+export interface ContactBlockTexts {
   heading: string;
-  description?: string;
-  buttonLabel: string;
-  action: HelpAction;
+  description: string;
 }
 
 /** Фото шаблонной страницы: alt живёт рядом с путём, focal — точка кадрирования для object-cover */
@@ -629,14 +615,6 @@ export interface ServicesPageSection {
     text?: string;
     /** Без href и без stub ссылка не выводится вовсе — вести некуда */
     link?: { label: string; href?: string; stub?: string };
-    image?: ImageAsset;
-  };
-  help?: HelpBlock;
-  bookingCta?: {
-    eyebrow?: string;
-    heading: string;
-    text?: string;
-    button: { label: string; href: string };
     image?: ImageAsset;
   };
 }
@@ -935,6 +913,18 @@ export interface SiteConfig {
     nearbyLinkLabel: string;
   };
   directBooking: DirectBookingSection;
+  /**
+   * Тексты общего блока связи по страницам (components/layout/ContactBlock.tsx): один дизайн и поведение везде, меняются только
+   * тексты и источник каналов. На главной, /things-to-do, /rooms, странице номера, /contacts и /booking блока нет.
+   */
+  contactBlocks: {
+    about: ContactBlockTexts;
+    services: ContactBlockTexts;
+    rooms: ContactBlockTexts;
+    restaurant: ContactBlockTexts;
+    expandedService: ContactBlockTexts;
+    guests: ContactBlockTexts;
+  };
   /** Тексты страницы каталога /rooms */
   roomsPage: RoomsPageSection;
   /** Страницы 404 */

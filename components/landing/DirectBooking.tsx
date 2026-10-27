@@ -3,6 +3,7 @@
 import { motion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { DirectBookingForm } from "@/components/booking/DirectBookingForm";
+import { DirectBookingPhoto } from "@/components/booking/DirectBookingPhoto";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { BookingBenefitIcon } from "@/components/landing/HeroIcons";
 import { useBookingAnchor } from "@/components/booking/bookingAnchor";
@@ -27,17 +28,7 @@ export function DirectBooking() {
               содержимым; с lg оно закрывает весь фрейм. Верхняя часть содержимого начинается ниже (pt-44…), поэтому окно с городом
               и лампа остаются открытыми над заголовком. */}
           <div className="absolute inset-x-0 top-0 h-[40rem] [mask-image:linear-gradient(to_bottom,#000_60%,transparent)] lg:inset-0 lg:h-auto lg:[mask-image:none]">
-            <picture>
-              <source media="(min-width: 1024px)" srcSet="/images/booking/direct-booking-desktop.webp" />
-              {/* Обычный <img> внутри <picture>: next/image не выбирает файл по ширине окна */}
-              <img
-                src="/images/booking/direct-booking-mobile.webp"
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="absolute inset-0 h-full w-full object-cover object-[75%_center] lg:object-[70%_center]"
-              />
-            </picture>
+            <DirectBookingPhoto />
             {/* Затемнение только для читаемости: до lg — под заголовок и карточки, с lg — слева (под текст) и снизу (под карточки и форму) */}
             <div className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(14,10,7,0.1)_0%,rgba(14,10,7,0.1)_22%,rgba(14,10,7,0.5)_45%,rgba(14,10,7,0.6)_100%)] lg:bg-[linear-gradient(to_right,rgba(14,10,7,0.5)_0%,rgba(14,10,7,0.3)_38%,rgba(14,10,7,0)_66%),linear-gradient(to_top,rgba(14,10,7,0.5)_0%,rgba(14,10,7,0.2)_40%,rgba(14,10,7,0)_70%)]" />
           </div>

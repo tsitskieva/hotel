@@ -35,7 +35,7 @@ import type { AboutPageExtra, AboutPageFactRef, AboutPageOwnExtra, ImageAsset } 
  *   npm run check:about
  *
  * Структура страницы: Hero → «О Панораме» → факты → номера → галерея → «Больше, чем проживание» →
- * расположение → рейтинг → финальный переход. Проверяет:
+ * расположение → рейтинг → блок связи → компактный выбор дат. Проверяет:
  * 1. демо-страница: блок «О Панораме», четыре утверждённых факта (2019, 42, 24/7, «В центре» — 7 минут до главной площади), блок номеров, галерея
  *    (полный набор шире пяти видимых кадров), карточки со ссылками, расположение, рейтинг с кнопкой отзывов;
  * 2. «О Панораме» — неполные данные, кнопка «Где мы находимся →» к расположению (есть секция — есть кнопка, нет — нет),
@@ -300,8 +300,8 @@ check("галерея About открывает весь набор: «Смотр
 
 console.log("\n11. Исходники и материалы:");
 const pageSource = stripComments(read("app/(site)/about/page.tsx"));
-const order = ["<AboutHero", "<AboutIntro", "<AboutFacts", "<AboutRooms ", "<AboutGallery", "<AboutExtras", "<Location", "<AboutSocialProof", "<AboutRoomsCta"].map((tag) => pageSource.indexOf(tag));
-check("порядок секций: Hero → О Панораме → факты → номера → галерея → карточки → расположение → рейтинг → финал", order.every((pos, i) => pos >= 0 && (i === 0 || pos > order[i - 1]!)), order.join());
+const order = ["<AboutHero", "<AboutIntro", "<AboutFacts", "<AboutRooms ", "<AboutGallery", "<AboutExtras", "<Location", "<AboutSocialProof", "<HotelContactBlock", "<CompactBooking"].map((tag) => pageSource.indexOf(tag));
+check("порядок секций: Hero → О Панораме → факты → номера → галерея → карточки → расположение → рейтинг → блок связи → компактный выбор дат", order.every((pos, i) => pos >= 0 && (i === 0 || pos > order[i - 1]!)), order.join());
 check("прежней истории из трёх блоков нет", !fs.existsSync("components/about/AboutStory.tsx") && !("story" in siteConfig.aboutPage));
 check("адреса разделов страница берёт из системного определения, а не пишет сама", !/["'`]\/(contacts|restaurant|things-to-do|reviews)["'`]/.test(pageSource) && /getAvailableSections\(\)/.test(pageSource));
 const libSource = stripComments(read("lib/aboutPage.ts"));
@@ -326,10 +326,10 @@ const wide = { mobile: gap(/SECTION_GAP_WIDE = "pt-(\d+) /), md: gap(/SECTION_GA
 check("единый шаг отступов: широкий шаг больше обычного, но ненамного (не больше +8 единиц Tailwind = 2rem)", wide.mobile > base.mobile && wide.md > base.md && wide.mobile - base.mobile <= 8 && wide.md - base.md <= 8, `${JSON.stringify(base)} → ${JSON.stringify(wide)}`);
 const usesGap = (file: string, name: string) => new RegExp(`\\$\\{${name}\\}`).test(read(`components/about/${file}`));
 check("широкий шаг — перед «О Панораме», галереей, «Больше, чем проживание» и расположением", [["AboutIntro.tsx", "SECTION_GAP_WIDE"], ["AboutGallery.tsx", "SECTION_GAP_WIDE"], ["AboutExtras.tsx", "SECTION_GAP_WIDE"]].every(([f, n]) => usesGap(f!, n!)) && /<Location\b[^>]*SECTION_GAP_WIDE/.test(pageSource));
-check("остальные секции (факты, номера, рейтинг, финал) держат обычный шаг — их интервалы не менялись", [["AboutFacts.tsx", "SECTION_GAP"], ["AboutRooms.tsx", "SECTION_GAP"], ["AboutSocialProof.tsx", "SECTION_GAP"], ["AboutRoomsCta.tsx", "SECTION_GAP"]].every(([f, n]) => usesGap(f!, n!)) && !/pt-1[2-6] md:pt-/.test(["AboutIntro", "AboutGallery", "AboutExtras", "AboutFacts", "AboutRooms", "AboutSocialProof", "AboutRoomsCta"].map((f) => read(`components/about/${f}.tsx`)).join("\n")));
+check("остальные секции (факты, номера, рейтинг) держат обычный шаг — их интервалы не менялись; блок связи стоит на том же шаге", [["AboutFacts.tsx", "SECTION_GAP"], ["AboutRooms.tsx", "SECTION_GAP"], ["AboutSocialProof.tsx", "SECTION_GAP"]].every(([f, n]) => usesGap(f!, n!)) && /<HotelContactBlock\b[^>]*SECTION_GAP\}/.test(pageSource) && !/pt-1[2-6] md:pt-/.test(["AboutIntro", "AboutGallery", "AboutExtras", "AboutFacts", "AboutRooms", "AboutSocialProof"].map((f) => read(`components/about/${f}.tsx`)).join("\n")));
 check("блок «Номера, в которых удобно остаться» не менялся: фото слева, текст справа, те же тексты", siteConfig.aboutPage.rooms.heading === "Номера, в которых удобно остаться" && siteConfig.aboutPage.rooms.text.startsWith("Светлые пространства, большие окна") && siteConfig.aboutPage.rooms.link.label === "Посмотреть номера" && /lg:order-2/.test(read("components/about/AboutRooms.tsx")));
-check("финальный переход и блок номеров ведут на /rooms", siteConfig.aboutPage.roomsCta.button.href === "/rooms" && siteConfig.aboutPage.rooms.link.href === "/rooms" && pageExists("/rooms"));
-check("тексты блоков — как согласованы", siteConfig.aboutPage.intro.heading === "Отель для города в вашем ритме" && siteConfig.aboutPage.roomsCta.heading === "Найдите номер для вашей поездки" && siteConfig.aboutPage.hero.heading === "Город рядом, спокойствие — внутри");
+check("блок номеров ведёт на /rooms; старого финального перехода (AboutRoomsCta, roomsCta) нет — его роль берёт компактный выбор дат", siteConfig.aboutPage.rooms.link.href === "/rooms" && pageExists("/rooms") && !("roomsCta" in siteConfig.aboutPage) && !fs.existsSync("components/about/AboutRoomsCta.tsx"));
+check("тексты блоков — как согласованы", siteConfig.aboutPage.intro.heading === "Отель для города в вашем ритме" && siteConfig.aboutPage.hero.heading === "Город рядом, спокойствие — внутри");
 
 const shown: ImageAsset[] = [
   siteConfig.aboutPage.hero.image,

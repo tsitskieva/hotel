@@ -73,8 +73,6 @@ export interface RestaurantPageConfig {
     /** Стабильный id контакта подразделения (`number | null`), студийная настройка, не выбор владельца */
     departmentId: number | null;
     action: RestaurantCtaAction;
-    /** Финальный блок: компактный блок связи без фото */
-    cta: { heading: string; text: string; label: string };
   };
 }
 
@@ -143,7 +141,11 @@ export interface RestaurantView {
   } | null;
   menu: { heading: string; intro: string; openLabel: string; downloadLabel: string; items: RestaurantMenuItemView[] } | null;
   gallery: RestaurantGalleryView | null;
-  cta: { heading: string; text: string; label: string; button: RestaurantCtaButton } | null;
+  /**
+   * Каналы общего блока связи (components/layout/ContactBlock.tsx): телефон подразделения, иначе основной телефон отеля;
+   * мессенджеры — глобальные каналы отеля. Нет ни того, ни другого — null, блока нет. Бронирования столика блок не обещает.
+   */
+  contact: Pick<ResolvedDepartmentChannels, "phone" | "messengers"> | null;
 }
 
 export interface RestaurantViewInput {
@@ -235,8 +237,7 @@ export function buildRestaurantView(input: RestaurantViewInput): RestaurantView 
     return [{ slot: item.slot, label: item.label, href, downloadHref: documentDownloadHref(href), bytes, sizeText: formatDocumentSize(bytes) }];
   });
 
-  // Один результат разрешения канала связи — и для Hero, и для финального блока
-  const button = resolveCtaButton(config.contact.action, channels, config.contact.cta.label);
+  // Кнопка Hero — действие, которое выбрала студия; финальный блок связи берёт каналы целиком (звонок и мессенджеры)
   const heroButton = resolveCtaButton(config.contact.action, channels, config.hero.bookButtonLabel);
 
   const paragraphs = config.about.paragraphs.filter(filled);
@@ -267,7 +268,7 @@ export function buildRestaurantView(input: RestaurantViewInput): RestaurantView 
       : null,
     menu: menuItems.length > 0 ? { heading: config.menu.heading, intro: config.menu.intro, openLabel: config.menu.openLabel, downloadLabel: config.menu.downloadLabel, items: menuItems } : null,
     gallery: resolveRestaurantGallery(config.gallery.images),
-    cta: button ? { heading: config.contact.cta.heading, text: config.contact.cta.text, label: config.contact.cta.label, button } : null,
+    contact: channels.phone || channels.messengers.length > 0 ? { phone: channels.phone, messengers: channels.messengers } : null,
   };
 }
 

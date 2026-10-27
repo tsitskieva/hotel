@@ -137,11 +137,6 @@ export const restaurantConfig: RestaurantPageConfig = {
     // lib/db/departmentContactReferences.ts
     departmentId: null,
     action: { type: "call" },
-    cta: {
-      heading: "Планируете ужин?",
-      text: "Свяжитесь с рестораном, чтобы уточнить свободные столики и детали бронирования.",
-      label: "Забронировать стол",
-    },
   },
 };
 

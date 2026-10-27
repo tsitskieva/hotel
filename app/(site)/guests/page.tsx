@@ -6,6 +6,7 @@ import { Footer } from "@/components/landing/Footer";
 import { GuestsAnchors } from "@/components/guests/GuestsAnchors";
 import { GuestsHero } from "@/components/guests/GuestsHero";
 import { GuestsSection } from "@/components/guests/GuestsSections";
+import { HotelContactBlock } from "@/components/layout/ContactBlock";
 import { getPublishedDocuments, getStayRulesDocument } from "@/lib/documents";
 import { getHotelContacts } from "@/lib/hotelContacts";
 import { resolveGuestsPage } from "@/lib/guestsPage";
@@ -55,6 +56,8 @@ export default function GuestsPage() {
             ))}
           </div>
         </div>
+        {/* После справочной информации и реквизитов (последняя секция страницы); выбора дат на странице нет */}
+        <HotelContactBlock {...siteConfig.contactBlocks.guests} headingId="guests-contact-heading" className="pt-8 md:pt-11" />
       </main>
       <Footer />
     </>
