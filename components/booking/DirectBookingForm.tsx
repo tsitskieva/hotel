@@ -50,6 +50,7 @@ export function DirectBookingForm() {
       variant="card"
       appearance="hero"
       target="section"
+      note="photo"
       submitLabel={siteConfig.directBooking.submitLabel}
       onSubmitSuccess={openBooking}
     />

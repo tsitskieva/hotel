@@ -320,6 +320,7 @@ export function BookingWidget({
         <DateCheckPanel
           variant={expanded ? "bar" : "card"}
           target="section"
+          note={false}
           submitLabel={siteConfig.directBooking.submitLabel}
           onSubmitSuccess={() => setStep("rooms")}
           onCollapse={variant === "full" ? () => setStep("search") : undefined}

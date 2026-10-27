@@ -5,6 +5,7 @@ import { siteConfig } from "@/config/site.config";
 import { useBooking, type DateFocusTarget } from "@/components/booking/BookingProvider";
 import { DateRangePicker } from "@/components/booking/DateRangePicker";
 import { StaySummary } from "@/components/booking/StaySummary";
+import { BookingFormNote } from "@/components/booking/BookingFormNote";
 import { Button } from "@/components/ui/Button";
 import { ArrowRightIcon, CalendarInIcon, CalendarOutIcon } from "@/components/landing/HeroIcons";
 import { formatDateShort } from "@/components/booking/formatting";
@@ -83,6 +84,12 @@ interface Props {
    * гость только что редактировал полосу, и она должна остаться раскрытой.
    */
   collapseKey?: number;
+  /**
+   * Пояснение под карточкой (`BookingFormNote`) — единственное место, где оно выводится, чтобы все публичные формы дат
+   * показывали одно и то же. По умолчанию "page" (светлый фон страницы); "photo" — форма лежит на фотографии; false — без
+   * подписи (форма внутри оформления бронирования). В варианте bar подписи нет в любом случае.
+   */
+  note?: "page" | "photo" | false;
 }
 
 /** Высота, занятая шапкой (--header-height — выражение calc(), в число его переводит браузер) */
@@ -106,6 +113,7 @@ export function DateCheckPanel({
   narrow = false,
   collapse,
   collapseKey,
+  note = "page",
 }: Props) {
   // Столбиком — везде, где форма узкая независимо от ширины окна: панель и колонка номера
   const stacked = dense || narrow;
@@ -460,6 +468,7 @@ export function DateCheckPanel({
         </button>
       )}
       </div>
+      {!isBar && note && <BookingFormNote tone={note} />}
     </div>
   );
 }

@@ -290,6 +290,15 @@ nodemailer. Автотестов нет. Next отличается от изве
   `AboutRoomsCta` и `aboutPage.roomsCta`, `ContactPlate` расширенной услуги; файл `public/images/services/cta.png` остаётся (его читает `roomsPage.image`). Не менялись: Hero, шапка, подвал, карточки номеров,
   фильтры, подборка, цены, окно подробностей услуг (его кнопка «Связаться с отелем» → `/contacts`). **Обязательны** при правке `ContactBlock`, `DirectBookingCompact`, `CompactBooking`, `DirectBookingPhoto`
   и `siteConfig.contactBlocks` / `directBooking.compact`: `check:about`, `check:restaurant`, `check:expanded-services`, `check:guests`, а для `components/rooms-catalog/**` — `check:race` и `check:catalog-filters`.
+- **Подпись под публичными формами выбора дат** (**реализовано и принято владельцем 28 октября 2026**; ветка `integration/services-home`, родитель `51fe1fa`; не выложено на сервер, в `main` не влито).
+  Единый текст «Наличие номеров и предварительную стоимость вы увидите после выбора дат. Оплата на сайте не требуется.» — `siteConfig.directBooking.formNote`, разметка (контурный щит слева, 14 px, не ссылка и не кнопка) —
+  `components/booking/BookingFormNote.tsx`. **Выводит её только `DateCheckPanel`** (проп `note`: `"page"` — по умолчанию, светлый фон; `"photo"` — белый текст с мягкой тенью на фото; `false` — без подписи; в варианте `bar` её нет),
+  непосредственно под карточкой формы, отступ 12 px, левый край по карточке: отдельных вызовов на страницах нет, второй копии текста и дубля при вложенности быть не может. `"photo"` задаёт `DirectBookingForm`
+  (полный блок главной и компактный блок на `/about`, `/services`, `/restaurant`, `/things-to-do` — подпись внутри стеклянной рамки, под белой карточкой). Остальные места — по умолчанию: Hero главной, `/rooms`
+  (`RoomsSearch`; прежняя подпись «Доступность номера подтвердим при оформлении…», `ShieldIcon` и поле `roomsPage.searchNote` удалены) и страница номера `/rooms/[slug]` (`RoomStory`, файл не менялся). **Исключения:**
+  `BookingWidget` (оформление бронирования, `note={false}`), контактные формы и формы админки. **Новая публичная форма дат** строится из `DateCheckPanel` и получает подпись сама; второй текст рядом не добавлять.
+  На 1440×900 подпись Hero лежит ниже первого экрана (низ карточки у кромки окна, `--hero-form-below` не менялся) — вид принят владельцем. Календарь на телефоне, как и прежде, перекрывает форму и подпись.
+  **Обязательны** при правке `BookingFormNote`, `DateCheckPanel`, `DirectBookingForm` и `siteConfig.directBooking.formNote`: `check:about`, а для `components/rooms-catalog/**` — `check:race` и `check:catalog-filters`.
 - **Страница «Ресторан» `/restaurant` и раздел админки «Ресторан»** (задача Ресторан, **реализовано и принято владельцем 17 октября 2026**,
   ветка создана 16 октября 2026; ветка `task-restaurant-page` от `task-contacts-page` @ `f4d7a88`; закоммичено в этой ветке, в основную линию не влито): информационная страница, **не система
   бронирования столов** (календаря, выбора стола, оплаты и подтверждения нет; кнопка открывает канал связи). Студия ведёт тексты, фото,
