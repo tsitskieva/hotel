@@ -1,5 +1,5 @@
 import { telHref, hotelMessengerLinks } from "@/lib/hotelContactLinks";
-import { legalRequisiteGroups, legalRequisiteRows, type RequisiteGroup } from "@/lib/legal";
+import { buildRequisitesView, type RequisitesView } from "@/lib/requisitesView";
 import type { HotelContacts, ImageAsset, LegalDetails } from "@/types";
 
 /**
@@ -87,7 +87,7 @@ export type GuestsSectionConfig =
   | (SectionBase & { kind: "facts"; items: GuestFactCard[] })
   | (SectionBase & { kind: "accordion"; items: GuestQuestion[] })
   | (SectionBase & { kind: "rules"; points: GuestRulePoint[]; image?: ImageAsset; fullRulesLabel: string })
-  | (SectionBase & { kind: "requisites"; copyLabel: string; copiedText: string; failedText: string })
+  | (SectionBase & { kind: "requisites" })
   | (SectionBase & { kind: "documents"; downloadLabel: string });
 
 export interface GuestsPageConfig {
@@ -151,13 +151,8 @@ export type ResolvedSection =
       domId: string;
       title: string;
       description?: string;
-      /** Группы «Юридическая информация» и «Банковские реквизиты»; пустая группа не попадает сюда */
-      groups: RequisiteGroup[];
-      /** Текст для буфера: все показанные заполненные строки обеих групп, «Подпись: значение» */
-      copyText: string;
-      copyLabel: string;
-      copiedText: string;
-      failedText: string;
+      /** Содержание общего блока «Реквизиты» (тот же, что на /contacts) */
+      view: RequisitesView;
     }
   | { kind: "documents"; id: string; domId: string; title: string; description?: string; documents: PublicDocumentItem[]; downloadLabel: string };
 
@@ -223,19 +218,8 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
       const fullRules = data.rulesDocument ? { label: section.fullRulesLabel, href: data.rulesDocument.href } : null;
       if (points.length > 0 || fullRules) sections.push({ kind: "rules", ...head, points, image: section.image, fullRules });
     } else if (section.kind === "requisites") {
-      const groups = data.legal ? legalRequisiteGroups(data.legal) : [];
-      if (groups.length > 0) {
-        const rows = data.legal ? legalRequisiteRows(data.legal) : [];
-        sections.push({
-          kind: "requisites",
-          ...head,
-          groups,
-          copyText: rows.map((row) => `${row.label}: ${row.value}`).join("\n"),
-          copyLabel: section.copyLabel,
-          copiedText: section.copiedText,
-          failedText: section.failedText,
-        });
-      }
+      const view = buildRequisitesView(data.legal);
+      if (view) sections.push({ kind: "requisites", ...head, view });
     } else if (data.documents.length > 0) {
       sections.push({ kind: "documents", ...head, documents: data.documents, downloadLabel: section.downloadLabel });
     }

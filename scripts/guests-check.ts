@@ -35,6 +35,7 @@ import { activeDocumentUploads, receiveDocument } from "@/lib/documentUpload";
 import { resolveGuestsPage, type GuestsPageConfig } from "@/lib/guestsPage";
 import { SECTION_HAS_PAGE } from "@/lib/sitePages";
 import { legalFooterLine, legalRequisiteGroups, legalRequisiteRows } from "@/lib/legal";
+import { buildRequisitesView } from "@/lib/requisitesView";
 import { checkLegalDetails, type LegalFormValues } from "@/lib/legalDetailsFields";
 import type { HotelContacts, LegalDetails, SiteSectionKey } from "@/types";
 import { makeDemoPdf } from "./demoPdf";
@@ -730,7 +731,7 @@ function partPage(): void {
 
   const withLegal = resolveGuestsPage(guestsPageConfig, { ...empty, legal: COMPANY });
   const req = withLegal.sections.find((s) => s.kind === "requisites");
-  check("реквизиты есть: секция и якорь; текст для копирования = все показанные строки обеих групп подряд", req?.kind === "requisites" && req.copyText === req.groups.flatMap((g) => g.rows).map((r) => `${r.label}: ${r.value}`).join("\n") && withLegal.anchors.some((a) => a.label === "Реквизиты"));
+  check("реквизиты есть: секция и якорь; общий блок с /contacts — тот же вид, тот же текст копирования, те же заполненные строки", req?.kind === "requisites" && JSON.stringify(req.view) === JSON.stringify(buildRequisitesView(COMPANY)) && req.view.copyText.split("\n").filter(Boolean).sort().join("|") === legalRequisiteRows(COMPANY).map((r) => `${r.label}: ${r.value}`).sort().join("|") && withLegal.anchors.some((a) => a.label === "Реквизиты"));
   const groupsOf = (legal: LegalDetails) => legalRequisiteGroups(legal).map((g) => `${g.heading}: ${g.rows.map((r) => r.label).join(",")}`);
   check("реквизиты — две группы: «Юридическая информация» и «Банковские реквизиты», порядок полей", groupsOf(COMPANY_BANK).join(" ;; ") === "Юридическая информация: Организация,ИНН,КПП,ОГРН,Юридический адрес ;; Банковские реквизиты: Расчётный счёт,Банк,БИК,Корреспондентский счёт", groupsOf(COMPANY_BANK).join(" ;; "));
   check("без банковских полей — только «Юридическая информация», пустой группы нет", groupsOf(COMPANY).length === 1 && groupsOf(COMPANY)[0].startsWith("Юридическая информация") && !groupsOf(COMPANY).join().includes("Банковские"));
@@ -1410,22 +1411,21 @@ async function httpLegal(): Promise<void> {
   check("в базе — строки с ведущими нулями (текст, не число)", stored.account === BANK.account && stored.bik === BANK.bik && stored.corr_account === BANK.corrAccount && stored.bank_name === BANK.bankName && stored.t === "text" && stored.tb === "text", JSON.stringify(stored));
   const bankPage = (await req("GET", "/guests", { noCookie: true })).text;
   check(
-    "/guests: заполненные строки в порядке Организация, ИНН, КПП, ОГРН, Юридический адрес, Расчётный счёт, Банк, БИК, Корреспондентский счёт",
-    requisiteLabels(bankPage).join() === "Организация,ИНН,КПП,ОГРН,Юридический адрес,Расчётный счёт,Банк,БИК,Корреспондентский счёт" && bankPage.includes(BANK.account) && bankPage.includes(BANK.corrAccount) && bankPage.includes("Банк «Тест»"),
+    "/guests: общий блок с /contacts — подписи по колонкам: Юридический адрес; ИНН, ОГРН, КПП; Расчётный счёт, Корреспондентский счёт, БИК (название организации и банка — заголовки колонок)",
+    requisiteLabels(bankPage).join() === "Юридический адрес,ИНН,ОГРН,КПП,Расчётный счёт,Корреспондентский счёт,БИК" && bankPage.includes(BANK.account) && bankPage.includes(BANK.corrAccount) && bankPage.includes("Банк «Тест»"),
     requisiteLabels(bankPage).join()
   );
   const reqHtml = (html: string) => /<section id="guests-requisites"[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
-  const groupHeads = (html: string) => [...reqHtml(html).matchAll(/<h3 id="guests-requisites-group-\d+"[^>]*><span[^>]*>([^<]+)<\/span>/g)].map((m) => m[1]);
   check(
-    "реквизиты на странице — две группы («Юридическая информация», «Банковские реквизиты»), две равные колонки на desktop (md:grid-cols-2), одна под другой на телефоне",
-    groupHeads(bankPage).join() === "Юридическая информация,Банковские реквизиты" && /md:grid-cols-2/.test(reqHtml(bankPage)),
-    groupHeads(bankPage).join()
+    "реквизиты на странице — три колонки в общем блоке (логотип и адрес · организация · банк): container query, три колонки с 48rem, названия организации и банка — заголовки колонок; старых двух карточек и пояснения нет",
+    /@container/.test(reqHtml(bankPage)) && /@\[48rem\]:grid-cols-3/.test(reqHtml(bankPage)) && reqHtml(bankPage).includes("Банк «Тест»") && !reqHtml(bankPage).includes("Юридическая информация") && !reqHtml(bankPage).includes("Банковские реквизиты") && !reqHtml(bankPage).includes("Юридическая информация и банковские реквизиты отеля") && !/<h3/.test(reqHtml(bankPage))
   );
-  check("без банковских полей группа и её заголовок не выводятся, оставшаяся группа не делится на пустую колонку", groupHeads(noBankPage).join() === "Юридическая информация" && !/md:grid-cols-2/.test(reqHtml(noBankPage)) && !reqHtml(noBankPage).includes("Банковские реквизиты"));
-  const copyBtn = /<button[^>]*>(?:(?!<\/button>)[\s\S])*Скопировать реквизиты(?:(?!<\/button>)[\s\S])*<\/button>/.exec(reqHtml(bankPage))?.[0] ?? "";
+  check("без банковских полей банковской колонки нет: две колонки (логотип с адресом, организация), три колонки не задаются", !/@\[48rem\]:grid-cols-3/.test(reqHtml(noBankPage)) && /@\[32rem\]:grid-cols-2/.test(reqHtml(noBankPage)) && !reqHtml(noBankPage).includes("Банк «Тест»") && !requisiteLabels(noBankPage).some((l) => /Расчётный|БИК|Корреспондентский/.test(l)));
+  const copyBtn = /<button[^>]*data-copy[^>]*>(?:(?!<\/button>)[\s\S])*Скопировать реквизиты(?:(?!<\/button>)[\s\S])*<\/button>/.exec(reqHtml(bankPage))?.[0] ?? "";
+  const reqHead = /<div class="mb-4 flex[^"]*"><h2 id="guests-requisites-heading"[^>]*>Реквизиты<\/h2>(?:(?!<\/div>)[\s\S])*<\/div>/.exec(reqHtml(bankPage))?.[0] ?? "";
   check(
-    "«Скопировать реквизиты» — сверху справа (в шапке секции); подпись и «Реквизиты скопированы» лежат в одной ячейке (ширина не скачет), лишней видимой строки результата нет, результат — в aria-live",
-    copyBtn.includes("Реквизиты скопированы") && /invisible/.test(copyBtn) && /col-start-1 row-start-1/.test(copyBtn) && /<p aria-live="polite" class="sr-only"><\/p>/.test(reqHtml(bankPage)) && /md:items-end md:justify-between/.test(reqHtml(bankPage))
+    "«Скопировать реквизиты» — тот же компонент, что на /contacts, в строке заголовка справа (на узком экране ниже); результат — общее уведомление «Реквизиты скопированы», а не подпись на кнопке и не отдельная строка",
+    copyBtn !== "" && reqHead.includes("Скопировать реквизиты") && /sm:flex-row sm:items-center sm:justify-between/.test(reqHead) && !copyBtn.includes("invisible") && !reqHtml(bankPage).includes('aria-live="polite" class="sr-only"') && bankPage.includes("Реквизиты скопированы") && bankPage.includes('role="status"')
   );
   check("«Скопировать реквизиты» получает и банковские строки (в том же порядке, ведущие нули целы)", bankPage.includes(`Расчётный счёт: ${BANK.account}`) && bankPage.includes(`БИК: ${BANK.bik}`) && bankPage.includes(`Корреспондентский счёт: ${BANK.corrAccount}`) && bankPage.indexOf("Расчётный счёт: ") < bankPage.indexOf("БИК: "));
   const bankDetails = await req("GET", "/legal/details", { noCookie: true });
@@ -1438,7 +1438,7 @@ async function httpLegal(): Promise<void> {
   check("банковская запись по устаревшей версии — 409, значения прежние", staleBank.status === 409 && withDb((db) => db.prepare("SELECT account FROM legal_details").pluck().get()) === BANK.account);
   const onlyAccount = await req("PUT", "/api/admin/legal-details", { json: body(legalVersion(), { account: BANK.account }) });
   const partialPage = (await req("GET", "/guests", { noCookie: true })).text;
-  check("заполнен только счёт — выводится только «Расчётный счёт», остальных банковских строк нет", onlyAccount.status === 200 && requisiteLabels(partialPage).join() === "Организация,ИНН,КПП,ОГРН,Юридический адрес,Расчётный счёт");
+  check("заполнен только счёт — выводится только «Расчётный счёт», остальных банковских строк нет", onlyAccount.status === 200 && requisiteLabels(partialPage).join() === "Юридический адрес,ИНН,ОГРН,КПП,Расчётный счёт");
   const refillBank = await req("PUT", "/api/admin/legal-details", { json: body(legalVersion(), BANK_FORM) });
   check("банковские поля возвращены для проверки очистки", refillBank.status === 200);
 
@@ -1644,7 +1644,6 @@ async function standCheck(variant: "full" | "empty" | "no-rules" | "no-bank"): P
     const l = PRESENTATION_LEGAL;
     if (l.form !== "company") throw new Error("ожидается организация");
     const files = PRESENTATION_DOCUMENTS.map((d) => fs.readFileSync(path.join(PRESENTATION_PDF_DIR, d.file)));
-    const groupHeads = [...reqSection.matchAll(/<h3 id="guests-requisites-group-\d+"[^>]*><span[^>]*>([^<]+)<\/span>/g)].map((m) => m[1]);
     const rulesPoints = [...rulesSection.matchAll(/<span class="min-w-0 break-words">([^<]+)<\/span>/g)].map((m) => m[1]);
     check("четыре правила на странице дословно, в любом варианте стенда", rulesPoints.join(" | ") === "Соблюдайте тишину с 23:00 до 08:00. | Курение в номерах и общих зонах запрещено. | Бережно относитесь к имуществу отеля. | Посещение гостей регулируется правилами проживания.", rulesPoints.join(" | "));
 
@@ -1671,11 +1670,11 @@ async function standCheck(variant: "full" | "empty" | "no-rules" | "no-bank"): P
       } else {
         check("кнопка «Полные правила проживания →» под правилами ведёт на документ «Правила проживания»", rulesButton === hrefs[0] && rulesSection.indexOf("Бережно") < rulesSection.indexOf("Полные правила проживания"), String(rulesButton));
       }
-      check("реквизиты — «Юридическая информация» с вымышленным комплектом без нулей", groupHeads[0] === "Юридическая информация" && [`ООО «Панорама»`, l.inn, l.kpp, l.ogrn, l.legalAddress ?? ""].every((v) => reqSection.includes(v)) && !/(?<!\d)0{9,}(?!\d)/.test(reqSection), groupHeads.join());
+      check("реквизиты — общий блок с вымышленным комплектом без нулей", [`ООО «Панорама»`, l.inn, l.kpp, l.ogrn, l.legalAddress ?? ""].every((v) => reqSection.includes(v)) && !reqSection.includes("Юридическая информация") && !/(?<!\d)0{9,}(?!\d)/.test(reqSection));
       if (variant === "no-bank") {
-        check("без банковских полей: только группа «Юридическая информация» на всю ширину, группы «Банковские реквизиты» нет", groupHeads.join() === "Юридическая информация" && !reqSection.includes("Банковские реквизиты") && !/md:grid-cols-2/.test(reqSection) && !reqSection.includes(l.account ?? "?"));
+        check("без банковских полей: банковской колонки нет, три колонки не задаются", !/@\[48rem\]:grid-cols-3/.test(reqSection) && !reqSection.includes("Расчётный счёт") && !reqSection.includes(l.account ?? "?"));
       } else {
-        check("две группы реквизитов, банковские значения с ведущими нулями", groupHeads.join() === "Юридическая информация,Банковские реквизиты" && [l.account ?? "", l.bankName ?? "", l.bik ?? "", l.corrAccount ?? ""].every((v) => reqSection.includes(v)) && /md:grid-cols-2/.test(reqSection));
+        check("три колонки реквизитов, банковские значения с ведущими нулями", [l.account ?? "", l.bankName ?? "", l.bik ?? "", l.corrAccount ?? ""].every((v) => reqSection.includes(v)) && /@\[48rem\]:grid-cols-3/.test(reqSection));
       }
       check("подвал: строка организации с вымышленным ИНН и ОГРН, без нулей", home.text.includes(`ООО «Панорама» · ИНН ${l.inn} · ОГРН ${l.ogrn}`) && !home.text.includes("ИНН 0000000000"));
       const details = await req("GET", "/legal/details", { noCookie: true });

@@ -1,10 +1,10 @@
 import { CoverImage } from "@/components/layout/CoverImage";
 import { Button } from "@/components/ui/Button";
-import { CopyRequisites } from "@/components/guests/CopyRequisites";
 import { GuestIcon } from "@/components/guests/GuestIcons";
 import { GuestsAccordion } from "@/components/guests/GuestsAccordion";
+import { RequisitesBlock } from "@/components/layout/RequisitesBlock";
+import { ToastProvider } from "@/components/ui/Toast";
 import { documentDownloadHref, formatDocumentSize } from "@/lib/documentFile";
-import type { ReactNode } from "react";
 import type { ResolvedSection } from "@/lib/guestsPage";
 
 /**
@@ -17,16 +17,15 @@ import type { ResolvedSection } from "@/lib/guestsPage";
  * вплотную под шапку, а с запасом заголовок видно целиком, а не прижатым к её краю.
  */
 
-function SectionHeading({ domId, title, description, action }: { domId: string; title: string; description?: string; action?: ReactNode }) {
+function SectionHeading({ domId, title, description }: { domId: string; title: string; description?: string }) {
   return (
-    <div className={`mb-4 md:mb-5 ${action ? "flex flex-col gap-3 md:flex-row md:items-end md:justify-between" : ""}`}>
+    <div className="mb-4 md:mb-5">
       <div className="min-w-0">
         <h2 id={`${domId}-heading`} className="text-2xl font-semibold leading-tight md:text-3xl">
           {title}
         </h2>
         {description && <p className="mt-1.5 text-sm text-foreground/70 md:text-base">{description}</p>}
       </div>
-      {action}
     </div>
   );
 }
@@ -110,35 +109,18 @@ export function GuestsSection({ section }: { section: ResolvedSection }) {
   }
 
   if (section.kind === "requisites") {
+    // Общий блок с /contacts; якорь секции (`guests-requisites`) и заголовок — как у остальных секций страницы.
+    // Уведомление «Реквизиты скопированы» — общий ToastProvider, как на /contacts; здесь он нужен только этому блоку
     return (
-      <section id={section.domId} aria-labelledby={`${section.domId}-heading`} className={wrap}>
-        <SectionHeading
-          domId={section.domId}
-          title={section.title}
-          description={section.description}
-          action={<CopyRequisites text={section.copyText} label={section.copyLabel} copiedText={section.copiedText} failedText={section.failedText} />}
+      <ToastProvider>
+        <RequisitesBlock
+          view={section.view}
+          sectionId={section.domId}
+          headingId={`${section.domId}-heading`}
+          className={wrap}
+          headingClassName="text-2xl font-semibold leading-tight md:text-3xl"
         />
-        {/* Две равные колонки на desktop, одна под другой на телефоне; единственная группа занимает всю ширину (пустой колонки нет) */}
-        <div className={`grid gap-3 md:gap-4 ${section.groups.length > 1 ? "md:grid-cols-2" : ""}`}>
-          {section.groups.map((group, index) => (
-            <div key={group.heading} role="group" aria-labelledby={`${section.domId}-group-${index}`} className="min-w-0 rounded-2xl border border-foreground/10 bg-card p-4">
-              {/* font-sans на дочернем span: глобальное правило h1–h4 (serif) перебивает класс на самом заголовке */}
-              <h3 id={`${section.domId}-group-${index}`} className="mb-2.5">
-                <span className="font-sans text-sm font-semibold text-foreground/70">{group.heading}</span>
-              </h3>
-              <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)] sm:gap-y-1.5">
-                {group.rows.map((row) => (
-                  <div key={row.label} className="contents">
-                    <dt className="text-sm leading-snug text-foreground/60 sm:pt-px">{row.label}</dt>
-                    {/* Длинный адрес и номера счетов переносятся где угодно, но не обрезаются и не растягивают карточку */}
-                    <dd className="mb-1.5 min-w-0 text-[0.95rem] font-medium leading-snug tabular-nums [overflow-wrap:anywhere] sm:mb-0">{row.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ))}
-        </div>
-      </section>
+      </ToastProvider>
     );
   }
 

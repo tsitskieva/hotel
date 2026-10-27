@@ -200,11 +200,7 @@ export const guestsPageConfig: GuestsPageConfig = {
       kind: "requisites",
       id: "requisites",
       title: "Реквизиты",
-      description: "Юридическая информация и банковские реквизиты отеля.",
       anchor: "Реквизиты",
-      copyLabel: "Скопировать реквизиты",
-      copiedText: "Реквизиты скопированы",
-      failedText: "Не удалось скопировать. Выделите текст и скопируйте вручную.",
     },
     {
       kind: "documents",

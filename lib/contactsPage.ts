@@ -1,5 +1,5 @@
 import { hotelMessengerLinks, telHref, type HotelMessengerLink } from "@/lib/hotelContactLinks";
-import { legalRequisiteColumns, legalRequisiteLayout } from "@/lib/legal";
+import { buildRequisitesView, type RequisitesView } from "@/lib/requisitesView";
 import type {
   ContactsHowToGetKind,
   ContactsPageSection,
@@ -73,28 +73,11 @@ export interface ContactsDepartmentView {
   hours: string | null;
 }
 
-/** Колонка блока «Реквизиты»: заголовок (если значение есть) и строки «подпись — значение» под ним */
-export interface ContactsRequisitesColumn {
-  title: string | null;
-  rows: { label: string; value: string }[];
-}
-
-export interface ContactsRequisitesView {
-  /** Левая колонка: юридический адрес с подписью (под логотипом отеля); null — адрес не указан */
-  address: { label: string; value: string } | null;
-  /** Центральная колонка: название юридического лица — заголовок, ниже ИНН, ОГРН/ОГРНИП, КПП; null — нет ни названия, ни номеров */
-  entity: ContactsRequisitesColumn | null;
-  /** Правая колонка: название банка — заголовок, ниже расчётный и корреспондентский счета, БИК; null — банковских полей нет */
-  bank: ContactsRequisitesColumn | null;
-  /** Текст для «Скопировать реквизиты»: «Название: значение» по заполненным полям, группы разделены пустой строкой */
-  copyText: string;
-}
-
 export interface ContactsView {
   connect: ContactsConnectView | null;
   place: ContactsPlaceView | null;
   departments: { heading: string; items: ContactsDepartmentView[] } | null;
-  requisites: ContactsRequisitesView | null;
+  requisites: RequisitesView | null;
 }
 
 export interface ContactsViewInput {
@@ -183,32 +166,10 @@ export function buildContactsView(input: ContactsViewInput): ContactsView {
       hours: filled(contact.hours) ? contact.hours : null,
     }));
 
-  const layout = legal ? legalRequisiteLayout(legal) : null;
-  const bankName = layout?.bank.find((row) => row.label === "Банк") ?? null;
-  const entityColumn: ContactsRequisitesColumn | null =
-    layout && (layout.organization || layout.registration.length > 0)
-      ? { title: layout.organization?.value ?? null, rows: layout.registration }
-      : null;
-  const bankColumn: ContactsRequisitesColumn | null =
-    layout && layout.bank.length > 0 ? { title: bankName?.value ?? null, rows: layout.bank.filter((row) => row !== bankName) } : null;
-  // Колонка из одного заголовка без строк — тоже колонка (название банка без счетов не теряется)
-  const requisites: ContactsRequisitesView | null =
-    legal && layout && (layout.address || entityColumn || bankColumn)
-      ? {
-          address: layout.address,
-          entity: entityColumn,
-          bank: bankColumn,
-          // Состав и порядок текста копирования — прежние: организация и адрес, регистрационные данные, банк
-          copyText: legalRequisiteColumns(legal)
-            .map((block) => block.map((row) => `${row.label}: ${row.value}`).join("\n"))
-            .join("\n\n"),
-        }
-      : null;
-
   return {
     connect,
     place,
     departments: departmentItems.length > 0 ? { heading: page.departments.heading, items: departmentItems } : null,
-    requisites,
+    requisites: buildRequisitesView(legal),
   };
 }

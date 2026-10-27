@@ -6,8 +6,9 @@ import { ContactsHero } from "@/components/contacts/ContactsHero";
 import { ContactsCards } from "@/components/contacts/ContactsCards";
 import { ContactsMapStateProvider } from "@/components/contacts/ContactsMapState";
 import { ContactsLocationSection } from "@/components/contacts/ContactsLocationSection";
-import { ContactsDepartments, ContactsRequisites } from "@/components/contacts/ContactsSections";
+import { ContactsDepartments } from "@/components/contacts/ContactsSections";
 import { QrDialogProvider } from "@/components/contacts/MessengerQr";
+import { RequisitesBlock } from "@/components/layout/RequisitesBlock";
 import { ToastProvider } from "@/components/ui/Toast";
 import { buildContactsView } from "@/lib/contactsPage";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
@@ -69,7 +70,14 @@ export default function ContactsPage() {
                   <ContactsCards connect={view.connect} place={view.place} socialsHeading={page.socials.heading} />
                   <ContactsLocationSection tilesApiKey={tilesApiKey} />
                   {view.departments && <ContactsDepartments view={view.departments} />}
-                  {view.requisites && <ContactsRequisites view={view.requisites} />}
+                  {view.requisites && (
+                    <RequisitesBlock
+                      view={view.requisites}
+                      headingId="contacts-requisites-heading"
+                      className="mt-10 scroll-mt-4 md:mt-14"
+                      headingClassName="text-2xl font-semibold leading-tight lg:text-4xl"
+                    />
+                  )}
                 </div>
               </div>
             </ContactsMapStateProvider>
