@@ -54,11 +54,12 @@ function scenarios() {
     breakfast
   );
   check(
-    "карточка: первые 2 факта по порядку (третий — только в окне подробностей), «Стоимость» из цены заявки",
+    "карточка: до 3 фактов по порядку (все три факта завтрака), «Стоимость» из цены заявки",
     JSON.stringify(breakfast?.facts.map((f) => [f.key, f.value, f.icon])) ===
       JSON.stringify([
         ["hours", "Ежедневно 7:30–11:00", "clock"],
         ["price", "500 ₽ с человека за ночь", "wallet"],
+        ["booking", "Ранний завтрак по запросу", "booking"],
       ]),
     breakfast?.facts
   );
@@ -75,6 +76,32 @@ function scenarios() {
   db.prepare("UPDATE hotel_amenities SET detail_description = 'Прежний текст', card_status = 'paid', schedule = 'Прежнее расписание'").run();
   db.prepare("UPDATE services SET schedule = 'Прежнее расписание', details = '[\"Прежний факт\"]', note = 'Прежнее примечание'").run();
   check("правка прежнего блока (строки, возможности, расписание, факты-строки) не меняет карточки", JSON.stringify(getKeyServiceCards()) === before);
+
+  // ── прежний текст длиннее общего лимита (демо: парковка 133, трансфер 122 знака) ──
+  // Уже показанные остаются в блоке и показываются целиком; порядок блока меняется без отказа
+  check(
+    "карточка с прежним текстом длиннее лимита показывается целиком, не обрезана",
+    getKeyServiceCards().some((c) => c.id === "svc_amenity_parking" && c.description.length === 133)
+  );
+  const reorderLegacy = set([...start].reverse());
+  check("порядок блока с прежними длинными текстами меняется без отказа", reorderLegacy.ok && JSON.stringify(cardIds()) === JSON.stringify([...start].reverse()), reorderLegacy);
+  check("и возвращается", set(start).ok);
+  const factsUntouched = updateService("svc_amenity_parking", { description: "Парковка — правка другого поля" });
+  check("правка другого поля показанной ключевой с прежним длинным текстом проходит", factsUntouched.ok, factsUntouched);
+  // Владелец сокращает длинные демо-тексты (дальше сценарии работают с допустимыми)
+  const shorten = db.prepare("UPDATE services SET detail_description = ? WHERE id = ?");
+  shorten.run("Оставьте автомобиль рядом с отелем. Место можно запросить заранее.", "svc_amenity_parking");
+  shorten.run("Встретим в аэропорту или на вокзале и довезём прямо до отеля.", "transfer");
+
+  // ── подробности (окно) у ключевой не бывают ──
+  const popupOn = updateService("breakfast", { public: { popupEnabled: true, popupDescription: "Текст окна" } });
+  check("включить подробности ключевой — отказ", !popupOn.ok && popupOn.error === "popup_not_for_key", popupOn);
+  db.prepare("UPDATE services SET popup_enabled = 1, popup_description = 'Прежний текст окна', popup_action = 'contact' WHERE id = 'breakfast'").run();
+  const legacyPopupCard = getKeyServiceCards().find((c) => c.id === "breakfast") as Record<string, unknown> | undefined;
+  check("прежние подробности ключевой: карточка без окна, данные в колонках на месте", !!legacyPopupCard && !("popup" in legacyPopupCard) && raw("breakfast").popup_description === "Прежний текст окна");
+  const touchLegacyPopup = updateService("breakfast", { description: "Завтрак — правка другого поля" });
+  check("правка другого поля ключевой с прежними подробностями проходит, подробности не тронуты", touchLegacyPopup.ok && raw("breakfast").popup_enabled === 1 && raw("breakfast").popup_description === "Прежний текст окна", touchLegacyPopup);
+  db.prepare("UPDATE services SET popup_enabled = 0, popup_description = NULL, popup_action = 'none' WHERE id = 'breakfast'").run();
 
   // ── состав: 0 ──
   const facts = Object.fromEntries(start.map((id) => [id, JSON.stringify([factsOf(id), mediaOf(id), raw(id).detail_description])]));
@@ -170,39 +197,50 @@ function scenarios() {
       { key: "hours", value: "Ежедневно 7:30–11:00" },
       { key: "price", value: null },
       { key: "booking", value: "Ранний завтрак по запросу" },
+    ],
+  });
+  check("три факта у ключевой — все на карточке", JSON.stringify(getKeyServiceCards()[0]?.facts.map((f) => f.key)) === JSON.stringify(["hours", "price", "booking"]));
+  const four = updateService("breakfast", {
+    facts: [
+      { key: "hours", value: "Ежедневно 7:30–11:00" },
+      { key: "price", value: null },
+      { key: "booking", value: "Ранний завтрак по запросу" },
       { key: "location", value: "Ресторан на втором этаже" },
     ],
   });
-  // Услуга хранит четыре факта; карточка показывает первые 2 по порядку, окно подробностей — все
-  check(
-    "четыре факта у услуги — на карточке первые 2 по порядку",
-    JSON.stringify(getKeyServiceCards()[0]?.facts.map((f) => f.key)) === JSON.stringify(["hours", "price"]),
-    getKeyServiceCards()[0]?.facts
-  );
+  check("четвёртый факт у показанной ключевой — отказ, набор прежний", !four.ok && four.error === "key_facts_too_many" && factsOf("breakfast").length === 3, four);
+  // Прежние данные (четыре факта): карточка показывает первые три, остальное хранится, правки других полей проходят
+  db.prepare("INSERT INTO service_facts (service_id, fact_key, value, sort_order) VALUES ('breakfast', 'location', 'Ресторан на втором этаже', 3)").run();
+  check("прежние четыре факта: на карточке первые три, четвёртый хранится", getKeyServiceCards()[0]?.facts.length === 3 && factsOf("breakfast").length === 4);
+  const otherEdit = updateService("breakfast", { description: "Завтрак — другая правка" });
+  check("правка другого поля с прежними четырьмя фактами проходит", otherEdit.ok, otherEdit);
+  db.prepare("DELETE FROM service_facts WHERE service_id = 'breakfast' AND fact_key = 'location'").run();
 
-  // ── текст ключевой карточки — до 300 символов (на сайте сейчас: завтрак, парковка, прачечная) ──
-  const t300 = "а".repeat(300);
-  const t301 = "а".repeat(301);
+  // ── текст ключевой карточки — до 120 символов (общий лимит ключевой и расширенной) ──
+  const t120 = "а".repeat(120);
+  const t121 = "а".repeat(121);
   const teaserOf = (id: string) => String(raw(id).detail_description ?? "");
   const was = teaserOf(laundry);
-  const long1 = updateService(laundry, { showcase: { detailDescription: t301 } });
-  check("показанная ключевая: 301 символ — отказ, текст прежний", !long1.ok && long1.error === "key_teaser_too_long" && teaserOf(laundry) === was, long1);
-  const exact = updateService(laundry, { showcase: { detailDescription: t300 } });
-  check("показанная ключевая: ровно 300 — можно", exact.ok && teaserOf(laundry).length === 300, exact);
-  check("на сайте — все 300 символов", getKeyServiceCards().find((c) => c.id === laundry)?.description.length === 300);
+  const long1 = updateService(laundry, { showcase: { detailDescription: t121 } });
+  check("показанная ключевая: 121 символ — отказ, текст прежний", !long1.ok && long1.error === "key_teaser_too_long" && teaserOf(laundry) === was, long1);
+  const exact = updateService(laundry, { showcase: { detailDescription: t120 } });
+  check("показанная ключевая: ровно 120 — можно", exact.ok && teaserOf(laundry).length === 120, exact);
+  check("на сайте — все 120 символов", getKeyServiceCards().find((c) => c.id === laundry)?.description.length === 120);
   updateService(laundry, { public: { visible: false } });
-  const hiddenLong = updateService(laundry, { showcase: { detailDescription: t301 } });
-  check("скрытая ключевая хранит 301 символ, без обрезки", hiddenLong.ok && teaserOf(laundry) === t301, hiddenLong);
+  const hiddenLong = updateService(laundry, { showcase: { detailDescription: t121 } });
+  check("новый текст длиннее лимита отклоняется и у скрытой", !hiddenLong.ok && hiddenLong.error === "key_teaser_too_long", hiddenLong);
+  // Прежний длинный текст (осталось от старого лимита 300) хранится как есть — через базу, как у настоящих данных
+  db.prepare("UPDATE services SET detail_description = ? WHERE id = ?").run("а".repeat(250), laundry);
   const snapLong = snapshot();
   const batchLong = set([...listShownKeyIds(), laundry]);
-  check("состав блока: ключевая с текстом длиннее 300 — отказ, ничего не записано", !batchLong.ok && batchLong.error === "key_teaser_too_long" && snapshot() === snapLong, batchLong);
+  check("состав блока: впервые показываемая с прежним текстом длиннее 120 — отказ, ничего не записано", !batchLong.ok && batchLong.error === "key_teaser_too_long" && snapshot() === snapLong, batchLong);
   const showLong = updateService(laundry, { public: { visible: true } });
-  check("правка одной: показать ключевую с текстом длиннее 300 — отказ", !showLong.ok && showLong.error === "key_teaser_too_long" && raw(laundry).public_visible === 0, showLong);
-  const ordinaryLong = updateService("svc_amenity_wifi", { showcase: { detailDescription: t301 } });
-  check("обычная на сайте хранит 301 символ, без обрезки", ordinaryLong.ok && teaserOf("svc_amenity_wifi") === t301, ordinaryLong);
-  check("ручка не ограничивает поле 300 символами вообще (только показ ключевой)", servicePatchSchema.safeParse({ showcase: { detailDescription: t301 } }).success);
-  updateService(laundry, { showcase: { detailDescription: t300 } });
-  check("сократили до 300 — снова можно в блок", set([...listShownKeyIds(), laundry]).ok && listShownKeyIds().includes(laundry));
+  check("правка одной: показать ключевую с прежним текстом длиннее 120 — отказ", !showLong.ok && showLong.error === "key_teaser_too_long" && raw(laundry).public_visible === 0, showLong);
+  const ordinaryLong = updateService("svc_amenity_wifi", { description: "Обычная услуга не упирается в текст карточки" });
+  check("обычная услуга лимита текста карточки не знает", ordinaryLong.ok, ordinaryLong);
+  check("ручка хранит поле до предела хранения (лимит показа проверяет запись)", servicePatchSchema.safeParse({ showcase: { detailDescription: t121 } }).success);
+  updateService(laundry, { showcase: { detailDescription: t120 } });
+  check("сократили до 120 — снова можно в блок", set([...listShownKeyIds(), laundry]).ok && listShownKeyIds().includes(laundry));
 
   // ── недопустимая одна (ручная правка базы) — блока нет ──
   db.prepare("UPDATE services SET public_visible = 0 WHERE id IN ('svc_amenity_parking', ?)").run(laundry);

@@ -4,9 +4,9 @@ import { MediaListField } from "@/components/admin/media/MediaListField";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { useEditor } from "@/components/admin/services/editor/context";
 import { ExpandedPanel } from "@/components/admin/services/editor/ExpandedPanel";
-import { OptionCards, Panel, selectClass, Toggle } from "@/components/admin/services/editor/FormBits";
+import { cardTeaserHint, OptionCards, Panel, selectClass, Toggle } from "@/components/admin/services/editor/FormBits";
 import { Field } from "@/components/admin/services/serviceAdmin";
-import { ServiceFactsEditor } from "@/components/admin/services/ServiceFactsEditor";
+import { DEFAULT_FACT_SET, ServiceFactsEditor } from "@/components/admin/services/ServiceFactsEditor";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import {
   CARD_STATUSES,
@@ -25,8 +25,8 @@ import type { ServiceStatus } from "@/types";
 
 const REPRESENTATION_TEXT: Record<ServiceRepresentation, string> = {
   ordinary: "Строка в списке «Ещё для вашего комфорта». Подробности — по желанию.",
-  key: "Крупная карточка с фото в блоке «Ключевые услуги».",
-  expanded: "Промо на странице «Услуги» и отдельная страница услуги.",
+  key: "Карточка с фото в блоке «Ключевые услуги». Ничего не открывает.",
+  expanded: "Карточка со ссылкой на отдельную страницу услуги.",
 };
 
 /**
@@ -146,11 +146,12 @@ function ServicePhotos({ hint, problem }: { hint: string; problem?: string }) {
   );
 }
 
-function FactsBlock({ note }: { note?: string }) {
+function FactsBlock({ note, max }: { note?: string; max?: number }) {
   const { values, set, result } = useEditor();
   return (
     <ServiceFactsEditor
       note={note}
+      set={max === undefined ? DEFAULT_FACT_SET : { ...DEFAULT_FACT_SET, max }}
       facts={values.facts}
       onChange={(facts) => set("facts", facts)}
       isActive={values.isActive}
@@ -272,17 +273,27 @@ function OrdinaryPanel() {
   );
 }
 
-/** Ключевая услуга: карточка (текст, статус, фото, факты) и необязательные подробности */
+/**
+ * Ключевая услуга: карточка (фото, статус, заголовок, короткий текст, до трёх фактов) без окна подробностей.
+ * Прежние подробности и фото сверх первого не удаляются — они нужны обычной услуге и вернутся, если её
+ * представление снова станет «Обычная»; здесь их только показываем, чтобы владелец ничего не потерял из виду.
+ */
 function KeyPanel() {
   const { values, set, result } = useEditor();
-  const teaserHint = `Не больше ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов, сейчас ${result.teaserLength}; на карточке видны две строки.`;
+  const spare = Math.max(0, values.photos.length - 1);
+  const hasOldDetails = values.popupEnabled || values.popupDescription.trim() !== "";
   return (
     <Panel>
-      <Field id="field-detailDescription" label="Текст карточки" required hint={teaserHint} problem={result.problems.detailDescription}>
+      <Field
+        id="field-detailDescription"
+        label="Текст карточки"
+        required
+        hint={cardTeaserHint(result.teaserLength, result.teaserLegacy)}
+        problem={result.problems.detailDescription}
+      >
         <textarea
           id="field-detailDescription"
           rows={3}
-          maxLength={SERVICE_LIMITS.detailDescription}
           value={values.detailDescription}
           onChange={(e) => set("detailDescription", e.target.value)}
           aria-invalid={result.problems.detailDescription ? true : undefined}
@@ -291,19 +302,28 @@ function KeyPanel() {
         />
       </Field>
       <StatusSelect />
-      <ServicePhotos hint="Обязательно хотя бы одно. Первое — обложка карточки, остальные — галерея в подробностях. До 10." problem={result.problems.image} />
-      <FactsBlock note="Первые два факта показываются на карточке, все — в подробностях." />
-
-      <fieldset className="flex min-w-0 flex-col gap-4 rounded-xl border border-black/10 p-4">
-        <legend className="px-1 text-sm font-medium">Подробности</legend>
-        <DetailsToggle hint={values.popupEnabled ? "Гость откроет окно по нажатию на карточку." : "Окна нет. Текст и кнопка сохраняются."} />
-        {values.popupEnabled && (
-          <>
-            <PopupDescription />
-            <PopupAction />
-          </>
-        )}
-      </fieldset>
+      <ServicePhotos
+        hint={`Обязательно хотя бы одно. На карточке показывается первое — обложка.${spare > 0 ? ` Ещё ${spare} сохранены и на сайте не видны.` : ""} До 10.`}
+        problem={result.problems.image}
+      />
+      <FactsBlock
+        max={SERVICE_PUBLIC_LIMITS.keyCardFacts}
+        note={`До ${SERVICE_PUBLIC_LIMITS.keyCardFacts} фактов, все показываются на карточке.${
+          result.keyFactsLegacy ? ` Сейчас их больше: на карточке видны первые ${SERVICE_PUBLIC_LIMITS.keyCardFacts}, лишние уберите.` : ""
+        }`}
+      />
+      {result.problems.keyFacts && <p className="text-sm text-red-700">{result.problems.keyFacts}</p>}
+      {hasOldDetails && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          <p>У ключевой карточки нет окна подробностей. Прежний текст подробностей сохранён и на сайте не показывается; он вернётся, если сделать услугу обычной.</p>
+          {values.popupDescription.trim() !== "" && (
+            <details className="mt-2">
+              <summary className="cursor-pointer">Показать сохранённый текст</summary>
+              <p className="mt-2 whitespace-pre-line break-words">{values.popupDescription}</p>
+            </details>
+          )}
+        </div>
+      )}
     </Panel>
   );
 }

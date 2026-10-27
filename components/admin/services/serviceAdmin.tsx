@@ -33,7 +33,9 @@ export function keyCompositionErrorText(data: Record<string, unknown>, title: (i
     case "key_teaser_required":
       return `У ${name} нет текста карточки — заполните его на странице услуги.`;
     case "key_teaser_too_long":
-      return `У ${name} текст карточки длиннее ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов — сократите его на странице услуги.`;
+      return `У ${name} текст карточки длиннее ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов — сократите его на странице услуги.`;
+    case "key_facts_too_many":
+      return `У ${name} фактов больше ${SERVICE_PUBLIC_LIMITS.keyCardFacts} — уберите лишние на странице услуги.`;
     case "key_image_required":
       return `У ${name} нет фото — ключевой услуге оно нужно.`;
     default:
@@ -82,7 +84,13 @@ export function serviceErrorText(data: Record<string, unknown>): string {
     case "key_teaser_required":
       return "Ключевой услуге нужен текст карточки — заполните его или не показывайте услугу на сайте.";
     case "key_teaser_too_long":
-      return `Текст ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов. Сократите его или не показывайте услугу ключевой.`;
+      return `Текст ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов. Сократите его или не показывайте услугу ключевой.`;
+    case "promo_teaser_too_long":
+      return `Текст промо расширенной услуги — не больше ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов. Сократите его.`;
+    case "key_facts_too_many":
+      return `У ключевой услуги — не больше ${SERVICE_PUBLIC_LIMITS.keyCardFacts} фактов. Уберите лишние.`;
+    case "popup_not_for_key":
+      return "У ключевой услуги нет окна подробностей. Чтобы оно было, сделайте услугу обычной.";
     case "key_image_required":
       return "Ключевой услуге нужно фото, а у этой услуги его не будет. Добавьте фото или выберите другое представление, либо не показывайте услугу на сайте.";
     case "media_conflict":

@@ -3,12 +3,16 @@
 import { motion } from "motion/react";
 import { CoverImage } from "@/components/layout/CoverImage";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
+import Link from "next/link";
 import { serviceFactIcons } from "@/components/services/ServiceIcons";
-import { useServicePopup } from "@/components/services/ServicePopup";
 import type { KeyServiceCard } from "@/lib/showcase";
 
-/** Карточка ключевой услуги — из lib/showcase.ts (единая модель услуг) */
-export type ServiceCardData = KeyServiceCard;
+/**
+ * Данные карточки: ключевая услуга из lib/showcase.ts или расширенная из lib/expandedServices.ts.
+ * `href` есть только у расширенной — карточка тогда настоящая ссылка на страницу услуги; `label` — её
+ * надзаголовок (необязательный)
+ */
+export type ServiceCardData = KeyServiceCard & { label?: string; href?: string };
 
 interface Props {
   service: ServiceCardData;
@@ -18,6 +22,8 @@ interface Props {
   /** Реальная ширина слота фото для srcset */
   sizes: string;
   delay?: number;
+  /** Уровень заголовка карточки в иерархии страницы */
+  headingLevel?: "h2" | "h3";
 }
 
 function Badge({ label, onPhoto }: { label: string; onPhoto: boolean }) {
@@ -41,13 +47,15 @@ function Badge({ label, onPhoto }: { label: string; onPhoto: boolean }) {
  * выше самой широкой ячейки пары (≈43rem), поэтому в одной строке не окажутся горизонтальная и
  * вертикальная карточки рядом. Карточки строки одной высоты: факты прижаты к низу.
  *
- * С подробностями (шаг C6) вся карточка открывает окно: заголовок — кнопка, растянутая на всю
- * карточку; круглая стрелка в правом нижнем углу — признак того же действия, не вторая кнопка.
- * Без подробностей — та же карточка без стрелки и без отклика на наведение, фокус и курсор.
+ * Карточка ничего не открывает (окна подробностей у ключевой нет): ни стрелки, ни отклика на наведение,
+ * фокус и курсор. Короткий текст показывается целиком, без обрезки, высота — по содержимому.
+ * У расширенной (`href`) та же карточка — настоящая ссылка на страницу услуги: заголовок — `<a>`,
+ * растянутый на всю карточку (берёт фокус, открывается и в новой вкладке), круглая стрелка в правом
+ * нижнем углу — признак того же действия, не вторая ссылка.
  */
-export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay = 0 }: Props) {
-  const { image, title, description, facts, popup } = service;
-  const { open } = useServicePopup();
+export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay = 0, headingLevel = "h3" }: Props) {
+  const { image, title, description, facts, label, href } = service;
+  const Heading = headingLevel;
 
   return (
     <motion.article
@@ -58,9 +66,9 @@ export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay
       custom={delay}
       className={`@container relative h-full overflow-hidden rounded-2xl border border-foreground/[0.07] bg-card/70
         shadow-[0_1px_2px_rgba(43,33,24,0.04),0_12px_32px_-20px_rgba(43,33,24,0.18)] ${
-          popup
+          href
             ? `group transition-shadow duration-300 hover:shadow-[0_1px_2px_rgba(43,33,24,0.05),0_18px_40px_-20px_rgba(43,33,24,0.28)]
-               has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-offset-4 has-[button:focus-visible]:outline-accent`
+               has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-4 has-[a:focus-visible]:outline-accent`
             : ""
         }`}
     >
@@ -73,7 +81,7 @@ export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay
             <CoverImage
               image={image}
               sizes={sizes}
-              className={popup ? "transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100" : ""}
+              className={href ? "transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100" : ""}
             />
             {statusLabel && (
               <span className="absolute top-4 left-4">
@@ -91,52 +99,55 @@ export function ServiceCard({ service, statusLabel, mediaClassName, sizes, delay
             </div>
           )}
 
-          <h3 className="text-[22px] @min-[28rem]:text-2xl font-semibold leading-snug text-balance break-words">
-            {popup ? (
-              <button
-                type="button"
-                onClick={(event) => open(popup, event.currentTarget)}
-                aria-haspopup="dialog"
-                className="cursor-pointer text-left transition-colors group-hover:text-accent-deep focus-visible:outline-none
-                  after:absolute after:inset-0 after:content-['']"
+          {label && <p className="mb-2 break-words text-xs uppercase tracking-wide text-accent-deep">{label}</p>}
+          <Heading className="text-[22px] @min-[28rem]:text-2xl font-semibold leading-snug text-balance break-words">
+            {href ? (
+              <Link
+                href={href}
+                className="transition-colors group-hover:text-accent-deep focus-visible:outline-none after:absolute after:inset-0 after:content-['']"
               >
                 {title}
-              </button>
+              </Link>
             ) : (
               title
             )}
-          </h3>
-          {/* Не длиннее двух строк — у всех ключевых карточек, с подробностями и без */}
-          <p className="mt-2 line-clamp-2 text-[15px] leading-relaxed opacity-75 @min-[28rem]:text-base">{description}</p>
+          </Heading>
+          {/* Целиком, без обрезки: длину держит лимит текста карточки (SERVICE_PUBLIC_LIMITS.cardTeaserMax) */}
+          <p className="mt-2 whitespace-pre-line break-words text-[15px] leading-relaxed opacity-75 @min-[28rem]:text-base">{description}</p>
 
-          {(facts.length > 0 || popup) && (
+          {(facts.length > 0 || href) && (
             // В колонке факты прижаты к низу — карточки ряда выровнены; в горизонтальной — сразу под текстом
             <div className="mt-auto flex items-end justify-between gap-4 pt-5 @min-[46rem]:mt-0 @min-[46rem]:pt-7">
               {/* Факты — по порядку владельца; иконка и подпись у типа системные. Стоимость выделена */}
               {facts.length > 0 ? (
-                // В узкой карточке факты столбиком, в широкой — в строку с разделителем (при переносе
-                // разделитель оказался бы в начале строки)
-                <ul className="flex min-w-0 flex-col gap-y-2 text-sm @min-[28rem]:flex-row @min-[28rem]:flex-wrap @min-[28rem]:items-center @min-[28rem]:gap-x-4">
-                  {facts.map((fact, index) => {
-                    const Icon = serviceFactIcons[fact.icon];
-                    return (
-                      <li
-                        key={fact.key}
-                        className={`flex min-w-0 items-center gap-2 ${index > 0 ? "@min-[28rem]:border-l @min-[28rem]:border-foreground/15 @min-[28rem]:pl-4" : ""} ${
-                          fact.key === "price" ? "font-semibold" : ""
-                        }`}
-                      >
-                        <Icon className="h-[18px] w-[18px] shrink-0 text-accent" />
-                        <span className="sr-only">{fact.label}: </span>
-                        <span className="break-words">{fact.value}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
+                // В узкой карточке факты столбиком, в широкой — в строку с разделителями. Разделитель — левая
+                // граница каждого факта (вместе с отступом 17px), а список сдвинут влево на те же 17px под
+                // overflow-hidden: у первого факта строки граница уходит за край и не видна, так что при любом
+                // переносе разделитель стоит только между двумя фактами одной строки, не в начале и не в конце.
+                // Граница есть у всех фактов, поэтому при одном факте разделителя нет
+                <div className="min-w-0 overflow-hidden">
+                  <ul className="flex min-w-0 flex-col gap-y-2 text-sm @min-[28rem]:-ml-[17px] @min-[28rem]:flex-row @min-[28rem]:flex-wrap @min-[28rem]:items-center @min-[28rem]:gap-x-4">
+                    {facts.map((fact) => {
+                      const Icon = serviceFactIcons[fact.icon];
+                      return (
+                        <li
+                          key={fact.key}
+                          className={`flex min-w-0 items-center gap-2 @min-[28rem]:border-l @min-[28rem]:border-foreground/15 @min-[28rem]:pl-4 ${
+                            fact.key === "price" ? "font-semibold" : ""
+                          }`}
+                        >
+                          <Icon className="h-[18px] w-[18px] shrink-0 text-accent" />
+                          <span className="sr-only">{fact.label}: </span>
+                          <span className="break-words">{fact.value}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               ) : (
                 <span />
               )}
-              {popup && (
+              {href && (
                 <span
                   aria-hidden
                   className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-deep transition-colors

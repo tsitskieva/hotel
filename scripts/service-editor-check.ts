@@ -385,7 +385,18 @@ async function main(): Promise<void> {
       const keyDraft = { ...base(), visible: true, representation: "key" as const };
       const keyIds = ids(keyDraft, { key: 0, expanded: 0 });
       check("ключевая без текста карточки, без фото и «одна ключевая» (состав блока)", ["detailDescription", "image", "composition"].every((b) => keyIds.includes(b)), keyIds.join());
-      check("длинный текст карточки — блокер (301 символ)", ids({ ...keyDraft, detailDescription: "я".repeat(301) }, { key: 1, expanded: 0 }).includes("detailDescription"));
+      check("текст карточки: 121 символ — блокер, ровно 120 — нет", ids({ ...keyDraft, detailDescription: "я".repeat(121) }, { key: 1, expanded: 0 }).includes("detailDescription") && !ids({ ...keyDraft, detailDescription: "я".repeat(120) }, { key: 1, expanded: 0 }).includes("detailDescription"));
+      check("скрытая ключевая: изменённый текст длиннее 120 тоже блокер (запись отклонит и её)", ids({ ...base(), representation: "key", detailDescription: "я".repeat(121) }).includes("detailDescription"));
+      const fourFacts = [{ key: "hours" as const, value: "24/7" }, { key: "location" as const, value: "1 этаж" }, { key: "capacity" as const, value: "20" }, { key: "age" as const, value: "С 12" }];
+      check("ключевая: четвёртый факт — блокер, три — нет", ids({ ...keyDraft, facts: fourFacts }, { key: 1, expanded: 0 }).includes("keyFacts") && !ids({ ...keyDraft, facts: fourFacts.slice(0, 3) }, { key: 1, expanded: 0 }).includes("keyFacts"));
+      const keyFactsServer = apply(id, { public: { representation: "key", visible: true }, facts: fourFacts });
+      check("сервер отклоняет то же (key_facts_too_many)", !keyFactsServer.ok);
+      const promoOver = evaluate(id, { ...base(), visible: true, representation: "expanded", expanded: { ...base().expanded, texts: { ...base().expanded.texts, promoTeaser: "я".repeat(121) } } }, { key: 0, expanded: 0 });
+      check("расширенная: текст промо 121 символ — блокер", promoOver.blockers.some((b) => b.id === "promoTeaser"));
+      // У ключевой окна нет: форма не отправляет изменения подробностей, даже если их выставили до смены представления
+      const keyWithPopupEdits = evaluate(id, { ...base(), representation: "key", popupEnabled: true, popupDescription: "Новый текст" });
+      check("ключевая: правки подробностей из черновика в патч не попадают и блокера нет", keyWithPopupEdits.patch.public === undefined || !("popupEnabled" in (keyWithPopupEdits.patch.public as object)), JSON.stringify(keyWithPopupEdits.patch));
+      check("ключевая: подробности без текста блокером не бывают (у ключевой их нет)", !keyWithPopupEdits.blockers.some((b) => b.id === "popupDescription"));
       check("обычная без категории при показе", ids({ ...base(), visible: true, representation: "ordinary" }).includes("category"));
       check("показ без представления", ids({ ...base(), visible: true }).includes("representation"));
       check("подробности без текста блокируют и у скрытой услуги", ids({ ...base(), popupEnabled: true }).includes("popupDescription"));
@@ -634,7 +645,8 @@ async function main(): Promise<void> {
       const ord = (await page(hOrdinary)).body;
       check("обычная: категория, подробности, статус, фото и факты внутри подробностей; полей ключевой и расширенной нет", ["Категория", "Показывать подробности", "Текст подробностей", "Статус услуги", "Факты"].every((t) => ord.includes(t)) && !ord.includes("Текст карточки") && !ord.includes("Первый экран"));
       const key = (await page(hKey)).body;
-      check("ключевая: текст карточки, статус, факты с одной подсказкой «Первые два факта показываются на карточке…»; полей расширенной нет", ["Текст карточки", "Статус услуги", "Первые два факта показываются на карточке, все — в подробностях."].every((t) => key.includes(t)) && !key.includes("Первый экран") && !key.includes("Категория"));
+      check("ключевая: текст карточки со счётчиком и подсказкой, статус, до 3 фактов; полей расширенной нет", ["Текст карточки", "Статус услуги", "Кратко опишите услугу одним предложением. Не больше 120 символов", "До 3 фактов, все показываются на карточке."].every((t) => key.includes(t)) && !key.includes("Первый экран") && !key.includes("Категория"));
+      check("ключевая: полей подробностей (окна) нет совсем", !key.includes("Показывать подробности") && !key.includes("Текст подробностей") && !key.includes("Кнопка под подробностями"));
       const exp = (await page(hDraft)).body;
       check("расширенная: «Промо», «Страница услуги», шесть секций", ["Промо", "Страница услуги", "Первый экран", "Об услуге", "Возможности", "Галерея", "Полезно знать", "Финальная кнопка"].every((t) => exp.includes(t)));
       // Только кнопки секций редактора (Collapsible, id="expanded-section-<ключ>"): другие aria-expanded на странице —
@@ -654,7 +666,7 @@ async function main(): Promise<void> {
       );
       check("состояния секций: «Нужно заполнить», «Не добавлено», «Выключена»", ["Нужно заполнить", "Не добавлено", "Выключена"].every((t) => exp.includes(t)));
       check("у расширенной нет полей, которые сайт для неё не читает (статус, текст карточки, подробности, категория)", !exp.includes("Статус услуги") && !exp.includes("Текст карточки") && !exp.includes("Показывать подробности") && !exp.includes("Категория"));
-      check("подсказка про карточку — только у ключевой (не у обычной и не у расширенной)", !ord.includes("Первые два факта") && !exp.includes("Первые два факта"));
+      check("подсказка про 3 факта на карточке — только у ключевой; подсказка про короткий текст — у ключевой и расширенной, не у обычной", !ord.includes("До 3 фактов") && !exp.includes("До 3 фактов") && !ord.includes("Кратко опишите услугу одним предложением") && exp.includes("Кратко опишите услугу одним предложением"));
       const shown = await page(hShown);
       const slug = editable(hShown).expanded.slug;
       check("показанная расширенная: «Посмотреть на сайте» ведёт на её страницу", shown.body.includes("Посмотреть на сайте") && shown.body.includes(`/services/${slug}`));

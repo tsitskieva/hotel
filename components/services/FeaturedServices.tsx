@@ -26,6 +26,43 @@ const mediaSizes: Record<FeaturedSpan, string> = {
   full: "(min-width: 1024px) 50vw, 100vw",
 };
 
+/**
+ * Сетка карточек услуг — общая у «Ключевых» и расширенных: пары с чередованием ширины, нечётная
+ * последняя на всю строку (featuredLayout.ts). Заголовок секции — снаружи; `headingLevel` — уровень
+ * заголовков карточек под ним
+ */
+export function ServiceCardGrid({
+  items,
+  statusLabels,
+  headingLevel,
+  className = "",
+}: {
+  items: ServiceCardData[];
+  statusLabels?: Record<ServiceStatus, string>;
+  headingLevel?: "h2" | "h3";
+  className?: string;
+}) {
+  return (
+    <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-20 gap-6 lg:gap-8 ${className}`}>
+      {items.map((service, index) => {
+        const span = featuredSpan(index, items.length);
+        return (
+          <div key={service.id} className={featuredSpanClass[span]}>
+            <ServiceCard
+              service={service}
+              statusLabel={service.status && statusLabels ? statusLabels[service.status] : undefined}
+              mediaClassName={featuredMediaClass[span]}
+              sizes={mediaSizes[span]}
+              delay={index % 2 === 1 ? 0.08 : 0}
+              headingLevel={headingLevel}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function FeaturedServices({ heading, caption, items, statusLabels }: Props) {
   if (items.length === 0) return null;
 
@@ -47,22 +84,7 @@ export function FeaturedServices({ heading, caption, items, statusLabels }: Prop
           )}
         </motion.div>
 
-        <div className="mt-8 md:mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-20 gap-6 lg:gap-8">
-          {items.map((service, index) => {
-            const span = featuredSpan(index, items.length);
-            return (
-              <div key={service.id} className={featuredSpanClass[span]}>
-                <ServiceCard
-                  service={service}
-                  statusLabel={service.status ? statusLabels[service.status] : undefined}
-                  mediaClassName={featuredMediaClass[span]}
-                  sizes={mediaSizes[span]}
-                  delay={index % 2 === 1 ? 0.08 : 0}
-                />
-              </div>
-            );
-          })}
-        </div>
+        <ServiceCardGrid items={items} statusLabels={statusLabels} headingLevel="h3" className="mt-8 md:mt-12" />
       </div>
     </section>
   );

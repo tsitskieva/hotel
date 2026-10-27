@@ -295,9 +295,9 @@ async function main(): Promise<void> {
     const card = getKeyServiceCards().find((c) => c.id === kid);
     check("первое фото = обложка карточки ключевой услуги, подпись берётся с неё", card?.image?.src === kPhoto.path && card.image.alt === "Карточка ключевой");
     const k2 = await upload();
-    svc.updateService(kid, { public: { popupEnabled: true, popupDescription: "Подробности для проверки" }, media: { items: [{ mediaId: k2.id, alt: "Новая главная" }, { mediaId: kPhoto.id, alt: "Карточка ключевой" }], expected: expectedOf(kid) } });
+    svc.updateService(kid, { media: { items: [{ mediaId: k2.id, alt: "Новая главная" }, { mediaId: kPhoto.id, alt: "Карточка ключевой" }], expected: expectedOf(kid) } });
     const card2 = getKeyServiceCards().find((c) => c.id === kid);
-    check("порядок: главным стало новое первое — на карточке и в окне подробностей (C6)", card2?.image?.src === k2.path && card2.popup?.image?.src === k2.path && card2.popup.image.alt === "Новая главная");
+    check("порядок: главным стало новое первое — на карточке (окна у ключевой нет)", card2?.image?.src === k2.path && card2.image.alt === "Новая главная" && !("popup" in card2));
 
     // ── 3. Две вкладки ──
     console.log("\n3. Две вкладки: конфликты и независимые правки:");

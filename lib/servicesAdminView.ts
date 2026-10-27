@@ -3,7 +3,7 @@ import { listServicesForAdmin, type ServiceAdmin } from "@/lib/db/services";
 import { EXPANDED_PROBLEM_TEXT, expandedProblems, resolveTitle } from "@/lib/serviceExpanded";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { SERVICE_PUBLIC_LIMITS, type ServiceRepresentation } from "@/lib/serviceFields";
-import { keyTeaserTooLong } from "@/lib/servicePublicRules";
+import { cardTeaserTooLong, keyFactsTooMany } from "@/lib/servicePublicRules";
 import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
 import type { ServiceUnit } from "@/types";
 
@@ -71,8 +71,9 @@ function keyBlockers(service: ServiceAdmin): string[] {
   const list: string[] = [];
   const teaser = service.showcase.detailDescription;
   if (!teaser?.trim()) list.push("нет текста карточки");
-  else if (keyTeaserTooLong(teaser)) list.push(`текст карточки длиннее ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов`);
+  else if (cardTeaserTooLong(teaser)) list.push(`текст карточки длиннее ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов`);
   if (service.images.length === 0) list.push("нет фото");
+  if (keyFactsTooMany(service.facts.length)) list.push(`фактов больше ${SERVICE_PUBLIC_LIMITS.keyCardFacts}`);
   return list;
 }
 

@@ -220,6 +220,10 @@ async function main(): Promise<void> {
       check("«На сайте» совпадает с ответом читателей по всем услугам", onSite.size === readerIds.size && [...onSite].every((id) => readerIds.has(id)), `${onSite.size} против ${readerIds.size}`);
       check("перенесённых ключевых 4, все видны гостю", svc.listShownKeyIds().length === 4 && getKeyServiceCards().length === 4);
 
+      // Демо-тексты парковки (133) и трансфера (122 знака) длиннее общего лимита карточки (120): уже показанные
+      // остаются, но скрытую и снова показываемую запись с таким текстом отклоняют, поэтому владелец сокращает их заранее
+      db.prepare("UPDATE services SET detail_description = ? WHERE id = ?").run("Оставьте автомобиль рядом с отелем. Место можно запросить заранее.", "svc_amenity_parking");
+      db.prepare("UPDATE services SET detail_description = ? WHERE id = ?").run("Встретим в аэропорту или на вокзале и довезём прямо до отеля.", "transfer");
       // Отмечена к показу единственная ключевая (состояние после ручной правки базы): блок не показан
       const keys = svc.listShownKeyIds();
       db.prepare(`UPDATE services SET public_visible = 0 WHERE id IN (${keys.slice(1).map(() => "?").join(",")})`).run(...keys.slice(1));

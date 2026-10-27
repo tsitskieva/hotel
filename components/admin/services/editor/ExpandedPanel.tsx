@@ -8,7 +8,7 @@ import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin"
 import { Collapsible } from "@/components/admin/services/editor/Collapsible";
 import { useEditor } from "@/components/admin/services/editor/context";
 import { FeatureRows } from "@/components/admin/services/editor/FeatureRows";
-import { SectionChip, selectClass } from "@/components/admin/services/editor/FormBits";
+import { cardTeaserHint, SectionChip, selectClass } from "@/components/admin/services/editor/FormBits";
 import { TabList, TabPanel } from "@/components/admin/services/editor/Tabs";
 import { Field } from "@/components/admin/services/serviceAdmin";
 import { ServiceFactsEditor, type FactSet } from "@/components/admin/services/ServiceFactsEditor";
@@ -21,7 +21,7 @@ import {
   type ExpandedSubtab,
 } from "@/lib/serviceEditorDraft";
 import { EXPANDED_LIMITS, PAGE_MEDIA_MAX, resolveTitle, type ExpandedCta, type ExpandedProblem, type ExpandedTexts, type PageMediaSlot } from "@/lib/serviceExpanded";
-import { SERVICE_POPUP_ACTION_LABELS, SERVICE_POPUP_ACTIONS } from "@/lib/serviceFields";
+import { SERVICE_POPUP_ACTION_LABELS, SERVICE_POPUP_ACTIONS, SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
 import type { PhotoForm } from "@/lib/serviceMedia";
 import { SLUG_MAX_LENGTH } from "@/lib/slug";
 
@@ -113,6 +113,7 @@ function TextField({
   required,
   problem,
   advice,
+  cardTeaser,
 }: {
   field: TextKey;
   label: string;
@@ -123,6 +124,8 @@ function TextField({
   /** Проблема готовности, которую красим, когда услуга будет показана */
   problem?: ExpandedProblem;
   advice?: number;
+  /** Короткое описание карточки: счётчик общего лимита и ошибка, когда текст меняют сверх него */
+  cardTeaser?: boolean;
 }) {
   const { values, update, result, validation } = useEditor();
   const id = `field-expanded-${field}`;
@@ -131,10 +134,11 @@ function TextField({
   // Нужно для показа на сайте: поле красное после ухода из него (текст ошибки — только для скринридера)
   const missing = problem !== undefined && result.shownExpanded && result.expandedGaps.includes(problem) && validation.checked(id);
   const over = advice !== undefined && length > advice;
-  const note: ReactNode = over ? `Длиннее ${advice} символов — вёрстка может быть неаккуратной (сейчас ${length}); текст покажется целиком.` : hint;
+  const overLimit = cardTeaser ? result.problems.promoTeaser : undefined;
+  const note: ReactNode = cardTeaser ? cardTeaserHint(length, result.promoTeaserLegacy) : over ? `Длиннее ${advice} символов — вёрстка может быть неаккуратной (сейчас ${length}); текст покажется целиком.` : hint;
   const onChange = (next: string) => update((draft) => ({ ...draft, expanded: { ...draft.expanded, texts: { ...draft.expanded.texts, [field]: next } } }));
   return (
-    <Field id={id} label={label} required={required} hint={note} problem={missing ? "Нужно для показа на сайте" : undefined}>
+    <Field id={id} label={label} required={required} hint={note} problem={overLimit ?? (missing ? "Нужно для показа на сайте" : undefined)}>
       {rows ? (
         <textarea
           id={id}
@@ -213,21 +217,21 @@ function PromoPanel() {
   return (
     <div className="flex flex-col gap-4 rounded-2xl bg-card p-4 shadow-sm md:p-5">
       <p className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-medium">Промо на странице «Услуги»</span>
+        <span className="font-medium">Карточка на странице «Услуги»</span>
         <SectionChip state={result.promo} strict={result.shownExpanded} />
-        <span className="text-xs opacity-60">Блок со ссылкой «Подробнее» на страницу. Порядок промо — на странице «Услуги» в админке.</span>
+        <span className="text-xs opacity-60">Карточка ведёт на страницу услуги. Порядок карточек — на странице «Услуги» в админке.</span>
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField field="promoLabel" label="Надзаголовок" max={EXPANDED_LIMITS.promoLabel} />
         <TextField field="promoTitle" label="Заголовок" hint={`Пусто — «${resolveTitle(null, textValue(values.displayName), values.name.trim() || service.name)}».`} max={EXPANDED_LIMITS.promoTitle} advice={ADVICE.promoTitle} />
       </div>
-      <TextField field="promoTeaser" label="Текст промо" required rows={3} max={EXPANDED_LIMITS.promoTeaser} problem="promo_teaser_required" advice={ADVICE.promoTeaser} />
+      <TextField field="promoTeaser" label="Текст промо" required rows={3} max={EXPANDED_LIMITS.promoTeaser} problem="promo_teaser_required" cardTeaser />
       <SlotPhotos slot="promo" label="Фото промо" hint="Необязательно. Пусто — берётся фото первого экрана." fallbackAlt={promoTitle} texts={singlePhotoTexts("промо")} single />
 
       <div>
-        <p className="mb-1.5 text-xs font-medium opacity-70">Как будет выглядеть промо</p>
-        <div aria-label="Предпросмотр промо" className="flex flex-col overflow-hidden rounded-2xl bg-accent-soft/45 sm:flex-row">
-          <div className="relative aspect-[4/3] w-full bg-black/5 sm:w-2/5 sm:shrink-0">
+        <p className="mb-1.5 text-xs font-medium opacity-70">Как будет выглядеть карточка</p>
+        <div aria-label="Предпросмотр карточки" className="flex max-w-sm flex-col overflow-hidden rounded-2xl border border-black/10 bg-card/70">
+          <div className="relative aspect-[2/1] w-full bg-black/5">
             {photo ? (
               <Image src={photo.path} alt="" fill sizes="(min-width: 640px) 240px, 100vw" unoptimized={photo.path.endsWith(".svg")} className="object-cover" />
             ) : (
@@ -238,7 +242,7 @@ function PromoPanel() {
             {label && <p className="mb-1 break-words text-xs uppercase tracking-wide text-accent-deep">{label}</p>}
             <p className="break-words font-serif text-xl leading-tight">{promoTitle}</p>
             <p className="mt-2 whitespace-pre-line break-words text-sm leading-relaxed opacity-80">{teaser ?? "Текст промо не заполнен"}</p>
-            <span className="mt-3 inline-block self-start rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white">Подробнее</span>
+            <span aria-hidden className="mt-3 inline-flex h-8 w-8 items-center justify-center self-end rounded-full bg-accent-soft text-accent-deep">→</span>
           </div>
         </div>
         {photo && !ownPhoto && <p className="mt-1.5 text-xs opacity-60">Показано фото первого экрана: своего фото у промо нет.</p>}
@@ -291,7 +295,7 @@ function PagePanel() {
           problem={gap("hero_image_required", "Нужно фото первого экрана")}
         />
         <ServiceFactsEditor
-          note="Факты услуги: все показываются на первом экране страницы по порядку."
+          note={`Факты услуги: все показываются на первом экране страницы по порядку; первые ${SERVICE_PUBLIC_LIMITS.keyCardFacts} — ещё и на карточке в списке услуг.`}
           facts={values.facts}
           onChange={(facts) => set("facts", facts)}
           isActive={values.isActive}

@@ -21,7 +21,7 @@ function update(id: string, patch: ServicePatch) {
 }
 const keyCard = (id: string) => getKeyServiceCards().find((c) => c.id === id);
 const row = (id: string) => getOrdinaryServiceCatalog().flatMap((c) => c.items).find((i) => i.id === id);
-const anywhere = (id: string): ServicePopup | undefined => keyCard(id)?.popup ?? row(id)?.popup;
+const anywhere = (id: string): ServicePopup | undefined => row(id)?.popup;
 
 function scenarios() {
   // ── 1. исходно подробности выключены ──
@@ -31,42 +31,32 @@ function scenarios() {
     getOrdinaryServiceCatalog().every((c) => c.items.every((i) => JSON.stringify(Object.keys(i)) === '["id","title"]'))
   );
 
-  // ── 2. ключевая с подробностями ──
+  // ── 2. у ключевой окна нет ──
   const before = keyCard("breakfast")!;
-  update("breakfast", { public: { popupEnabled: true, popupDescription: "  Полный рассказ о завтраке.\nВторой абзац.  ", popupAction: "contact" } });
-  const card = keyCard("breakfast")!;
-  const popup = card.popup!;
+  const popupRefused = updateService("breakfast", { public: { popupEnabled: true, popupDescription: "Полный рассказ о завтраке.", popupAction: "contact" } });
+  check("включить подробности у ключевой — отказ, ничего не записано", !popupRefused.ok && popupRefused.error === "popup_not_for_key" && !("popup" in keyCard("breakfast")!), popupRefused);
   check(
-    "ключевая: окно — заголовок карточки, свой текст (не тизер), фото, статус, действие «связаться»",
-    popup !== undefined &&
-      popup.title === card.title &&
-      popup.description === "Полный рассказ о завтраке.\nВторой абзац." &&
-      popup.description !== card.description &&
-      JSON.stringify(popup.image) === JSON.stringify(card.image) &&
-      popup.status === "paid" &&
-      popup.action === "contact",
-    popup
+    "настроить текст или кнопку подробностей у ключевой — тоже отказ",
+    [{ popupDescription: "Текст" }, { popupAction: "contact" as const }].every((public_) => {
+      const r = updateService("breakfast", { public: public_ });
+      return !r.ok && r.error === "popup_not_for_key";
+    })
   );
+  // Прежние подробности ключевой (колонки остались от времени, когда окно у ключевой было)
+  db.prepare("UPDATE services SET popup_enabled = 1, popup_description = 'Прежний рассказ о завтраке.', popup_action = 'contact' WHERE id = 'breakfast'").run();
+  const legacy = keyCard("breakfast")!;
+  check("прежние подробности ключевой: карточка прежняя, окна нет", !("popup" in legacy) && JSON.stringify(legacy) === JSON.stringify(before), legacy);
+  update("breakfast", { description: "Правка другого поля" });
   check(
-    "ключевая: в окне все факты услуги, на карточке — первые 2 из них в том же порядке",
-    popup.facts.length === 3 && card.facts.length === 2 && JSON.stringify(popup.facts.slice(0, 2)) === JSON.stringify(card.facts),
-    { popup: popup.facts, card: card.facts }
+    "правка другого поля не трогает прежние подробности",
+    JSON.stringify(db.prepare("SELECT popup_enabled AS e, popup_description AS d, popup_action AS a FROM services WHERE id = 'breakfast'").get()) ===
+      JSON.stringify({ e: 1, d: "Прежний рассказ о завтраке.", a: "contact" })
   );
-  check(
-    "ключевая: «Стоимость» из цены заявки, как на карточке",
-    popup.facts.find((f) => f.key === "price")?.value === "500 ₽ с человека за ночь",
-    popup.facts
-  );
-  const { popup: _drop, ...cardWithoutPopup } = card;
-  void _drop;
-  check("карточка сама не изменилась (тизер, фото, статус, факты)", JSON.stringify(cardWithoutPopup) === JSON.stringify(before));
-
+  // Сделали обычной — подробности на месте и работают (ничего не потеряно)
+  update("breakfast", { public: { representation: "ordinary", category: "food" } });
+  check("сделали обычной — прежние подробности возвращаются в окне", row("breakfast")?.popup?.description === "Прежний рассказ о завтраке.", row("breakfast"));
+  update("breakfast", { public: { representation: "key" } });
   update("breakfast", { public: { popupEnabled: false } });
-  check("выключили — у карточки нет окна", !("popup" in keyCard("breakfast")!));
-  check(
-    "выключение не стирает текст и действие",
-    (db.prepare("SELECT popup_description AS d, popup_action AS a FROM services WHERE id = 'breakfast'").get() as { d: string; a: string }).a === "contact"
-  );
 
   // ── 3. обычная: без фото, без статуса, без фактов, без действия ──
   const laundry = "svc_amenity_laundry";

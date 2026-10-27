@@ -46,6 +46,11 @@ function scenarios() {
   const start = publishedCounts();
   check("исходно после переноса: ключевых 4, расширенных 0", start.key === 4 && start.expanded === 0, start);
 
+  // Демо-тексты парковки (133) и трансфера (122 знака) длиннее общего лимита карточки (120): скрытую услугу с таким
+  // текстом снова показать нельзя, пока владелец его не сократит, — сценарии «скрыть и вернуть» начинаются с сокращённых
+  db.prepare("UPDATE services SET detail_description = ? WHERE id = ?").run("Оставьте автомобиль рядом с отелем. Место можно запросить заранее.", "svc_amenity_parking");
+  db.prepare("UPDATE services SET detail_description = ? WHERE id = ?").run("Встретим в аэропорту или на вокзале и довезём прямо до отеля.", "transfer");
+
   // ── показ на сайте: скрыть и вернуть ──
   const wifi = "svc_amenity_wifi";
   const prepared = update(wifi, {

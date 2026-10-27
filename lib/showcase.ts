@@ -13,6 +13,7 @@ import type { ImageAsset, ServiceCategoryIcon, ServiceStatus, ServiceUnit } from
  * в service_media, статус — card_status, факты — service_facts по порядку. Прежний блок
  * (showcase_placements, hotel_amenities, колонки schedule / details / note) сайт не читает.
  * Состав и порядок пишет lib/db/services.ts (setKeyComposition и правка услуги).
+ * Подробности (окно) читает только список обычных услуг.
  */
 
 /** Факт на карточке: подпись для чтения с экрана, значение, системная иконка */
@@ -24,7 +25,7 @@ export interface KeyServiceFact {
 }
 
 /**
- * Подробности услуги в окне на странице «Услуги» (шаг C6) — у ключевой и у обычной одинаковые.
+ * Подробности услуги в окне на странице «Услуги» (шаг C6) — только у обычной (у ключевой окна нет).
  * Есть, только если владелец включил подробности (popup_enabled) и задал их текст (его требует
  * запись). Заголовок, фото, статус и факты — те же, что у услуги на сайте; текст — свой
  * (popup_description), не текст карточки: тизер ключевой в окне не повторяется.
@@ -44,16 +45,19 @@ export interface ServicePopup {
   action: ServicePopupAction;
 }
 
+/**
+ * Карточка ключевой услуги: фото, статус, заголовок, короткий текст целиком и до keyCardFacts фактов.
+ * Окна подробностей у ключевой нет — карточка ничего не открывает, что бы ни хранила услуга в колонках
+ * подробностей (они нужны только обычной; вернув услуге «Обычную», владелец найдёт их на месте)
+ */
 export interface KeyServiceCard {
   id: string;
   title: string;
   description: string;
   image?: ImageAsset;
   status?: ServiceStatus;
-  /** Первые SERVICE_PUBLIC_LIMITS.keyCardFacts фактов услуги; все — в окне подробностей */
+  /** Первые SERVICE_PUBLIC_LIMITS.keyCardFacts фактов услуги (у прежних карточек с большим набором — остальные не показываются, но хранятся) */
   facts: KeyServiceFact[];
-  /** Подробности; нет — карточка не открывает окно */
-  popup?: ServicePopup;
 }
 
 /** Колонки подробностей — общие у читателей ключевых и обычных */
@@ -65,7 +69,7 @@ interface PopupRow {
   popup_action: string;
 }
 
-interface Row extends PopupRow {
+interface Row {
   id: string;
   name: string;
   price: number;
@@ -116,7 +120,7 @@ function photosOf(id: string, title: string): ImageAsset[] {
  * весь список услуги (главное — обложка), статус — card_status. Действие — из справочника
  * (none / contact), неизвестное — none
  */
-function popupOf(row: Row, title: string, photos: ImageAsset[], facts: KeyServiceFact[]): ServicePopup | undefined {
+function popupOf(row: Row & PopupRow, title: string, photos: ImageAsset[], facts: KeyServiceFact[]): ServicePopup | undefined {
   if (!row.popup_enabled || !row.popup_description?.trim()) return undefined;
   return {
     title,
@@ -137,7 +141,7 @@ function popupOf(row: Row, title: string, photos: ImageAsset[], facts: KeyServic
 export function getKeyServiceCards(): KeyServiceCard[] {
   const rows = db
     .prepare(
-      `SELECT id, name, price, unit, is_active, display_name, detail_description, card_status, ${POPUP_COLUMNS} FROM services
+      `SELECT id, name, price, unit, is_active, display_name, detail_description, card_status FROM services
        WHERE public_visible = 1 AND representation = 'key' ORDER BY key_sort_order, id`
     )
     .all() as Row[];
@@ -147,7 +151,6 @@ export function getKeyServiceCards(): KeyServiceCard[] {
     const photos = photosOf(row.id, title);
     const image = photos[0];
     const facts = factsOf(row);
-    const popup = popupOf(row, title, photos, facts);
     return [
       {
         id: row.id,
@@ -155,9 +158,7 @@ export function getKeyServiceCards(): KeyServiceCard[] {
         description: row.detail_description,
         image,
         status: (row.card_status as ServiceStatus | null) ?? undefined,
-        // Карточка — первые факты по порядку владельца; окно подробностей — все
         facts: facts.slice(0, SERVICE_PUBLIC_LIMITS.keyCardFacts),
-        ...(popup ? { popup } : {}),
       },
     ];
   });
@@ -199,7 +200,7 @@ export function getOrdinaryServiceCatalog(): OrdinaryServiceCategory[] {
        FROM services WHERE public_visible = 1 AND representation = 'ordinary' AND category_key IS NOT NULL
        ORDER BY category_sort_order, id`
     )
-    .all() as (Row & { category_key: string })[];
+    .all() as (Row & PopupRow & { category_key: string })[];
   return listServiceCategories()
     .filter((category) => category.enabled)
     .map((category) => ({

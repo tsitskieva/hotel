@@ -27,8 +27,8 @@ export const metadata: Metadata = {
 };
 
 /**
- * Продающая страница услуг: сначала сервисы, влияющие на выбор отеля, затем справочник
- * мелочей. Каждая секция опциональна — нет данных, нет секции, соседние смыкаются: вертикальный
+ * Продающая страница услуг: сначала расширенные (со своей страницей) и ключевые — сервисы, влияющие на
+ * выбор отеля, затем справочник мелочей. Каждая секция опциональна — нет данных, нет секции, соседние смыкаются: вертикальный
  * отступ у каждой секции только сверху, нижний держит обёртка.
  */
 export default function ServicesPage() {
@@ -42,7 +42,6 @@ export default function ServicesPage() {
   // тизер из конфига (servicesPage.teaser) сайт больше не показывает: он только источник переноса
   const promos = getExpandedPromos();
   const crumbs = [{ label: "Главная", href: "/" }, { label: page?.meta.title ?? "Услуги отеля" }];
-  const hasSupportBlocks = promos.length > 0 || Boolean(page?.help);
 
   return (
     <>
@@ -76,35 +75,30 @@ export default function ServicesPage() {
           </div>
         )}
 
-        {/* Окно подробностей — одно на оба блока: ключевые карточки и строки списка (шаг C6) */}
-        {page && (
-          <ServicePopupProvider labels={{ ...page.popup, contactHref: contentLinkHref(page.popup.contactHref) ?? "" }} statusLabels={page.statusLabels}>
-            {page.featured && (
-              <FeaturedServices
-                heading={page.featured.heading}
-                caption={page.featured.caption}
-                items={items}
-                statusLabels={page.statusLabels}
-              />
-            )}
+        {/* Порядок блоков: расширенные → ключевые → «Ещё для вашего комфорта» → «Не нашли нужную услугу?».
+            Пустой блок не оставляет ни заголовка, ни отступа */}
+        <ExpandedPromos promos={promos} intro={promos.length > 1 ? getExpandedIntro() : undefined} />
 
-            {page.catalog && (
-              <ServiceCatalog
-                eyebrow={page.catalog.eyebrow}
-                heading={page.catalog.heading}
-                subheading={page.catalog.subheading}
-                categories={catalog}
-              />
-            )}
+        {page?.featured && (
+          <FeaturedServices heading={page.featured.heading} caption={page.featured.caption} items={items} statusLabels={page.statusLabels} />
+        )}
+
+        {/* Окно подробностей — только у строк обычных услуг */}
+        {page?.catalog && (
+          <ServicePopupProvider labels={{ ...page.popup, contactHref: contentLinkHref(page.popup.contactHref) ?? "" }} statusLabels={page.statusLabels}>
+            <ServiceCatalog
+              eyebrow={page.catalog.eyebrow}
+              heading={page.catalog.heading}
+              subheading={page.catalog.subheading}
+              categories={catalog}
+            />
           </ServicePopupProvider>
         )}
 
-        {hasSupportBlocks && (
+        {page?.help && (
           <div className="px-6 md:px-12 pt-20 md:pt-28">
-            <div className="max-w-[var(--container-width)] mx-auto flex flex-col gap-6 md:gap-8">
-              {/* Общий заголовок нужен только двум-трём промо — одному его не передаём вовсе */}
-              {promos.length > 0 && <ExpandedPromos promos={promos} intro={promos.length > 1 ? getExpandedIntro() : undefined} />}
-              {page?.help && <ContactCta block={page.help} />}
+            <div className="max-w-[var(--container-width)] mx-auto">
+              <ContactCta block={page.help} />
             </div>
           </div>
         )}

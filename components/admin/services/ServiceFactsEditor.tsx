@@ -32,7 +32,7 @@ export interface FactSet {
   addSuffix?: string;
 }
 
-const DEFAULT_SET: FactSet = {
+export const DEFAULT_FACT_SET: FactSet = {
   id: "field-facts",
   idPrefix: "service-fact",
   title: "Факты",
@@ -72,7 +72,7 @@ export function ServiceFactsEditor({
   price,
   unit,
   problems,
-  set = DEFAULT_SET,
+  set = DEFAULT_FACT_SET,
 }: {
   /** Где эти факты видны на сайте при нынешних настройках услуги */
   note?: string;

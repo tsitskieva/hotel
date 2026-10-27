@@ -25,7 +25,8 @@ import {
 import { buildMediaPatch, normalizeAlt, sameMediaState, toPhotoForms, type PhotoForm, type ServiceMediaImage } from "@/lib/serviceMedia";
 import {
   keyCountAllowed,
-  keyTeaserTooLong,
+  cardTeaserTooLong,
+  keyFactsTooMany,
   serviceCostMode,
   serviceFactsProblem,
   servicePublicProblems,
@@ -151,7 +152,7 @@ export const EXPANDED_SECTION_TITLES: Record<ExpandedSection, string> = {
 };
 
 /** Рекомендуемая длина текстов, определяющих высоту первого экрана и промо (символы). Не правило записи */
-export const ADVICE = { title: 50, intro: 180, aboutText: 700, promoTitle: 50, promoTeaser: 160 } as const;
+export const ADVICE = { title: 50, intro: 180, aboutText: 700, promoTitle: 50 } as const;
 
 // ── Перенос между сервером и формой ──────────────────────────────────────────────────────────
 
@@ -285,6 +286,8 @@ export type ProblemKey =
   | "detailDescription"
   | "image"
   | "popupDescription"
+  | "promoTeaser"
+  | "keyFacts"
   | "composition"
   | "expanded"
   | "slug";
@@ -362,6 +365,15 @@ export interface DraftResult {
   photosChanged: boolean;
   pageMediaChanged: boolean;
   teaserLength: number;
+  promoTeaserLength: number;
+  /**
+   * Прежний текст длиннее общего лимита карточки, а владелец его не менял: сохранить можно, но его пора
+   * сократить. Менял бы — это уже блокер (problems.detailDescription / problems.promoTeaser)
+   */
+  teaserLegacy: boolean;
+  promoTeaserLegacy: boolean;
+  /** У ключевой больше фактов, чем помещается на карточке; набор не менялся — сохранить можно, лишние пора убрать */
+  keyFactsLegacy: boolean;
   /** Название или способ расчёта меняются у услуги, которая уже есть в заявках */
   historyNote: boolean;
 }
@@ -439,9 +451,10 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
     visible: values.visible,
     representation: values.representation === "" ? null : values.representation,
     category: values.category === "" ? null : values.category,
-    popupEnabled: values.popupEnabled,
-    popupDescription: textValue(values.popupDescription),
-    popupAction: values.popupAction,
+    // У ключевой окна подробностей нет: что бы ни лежало в этих полях, форма их не меняет и не отправляет
+    popupEnabled: values.representation === "key" ? service.public.popupEnabled : values.popupEnabled,
+    popupDescription: values.representation === "key" ? service.public.popupDescription : textValue(values.popupDescription),
+    popupAction: values.representation === "key" ? service.public.popupAction : values.popupAction,
   };
   for (const key of Object.keys(next) as (keyof ServicePublicState)[]) {
     if (next[key] !== service.public[key]) (publicPatch as Record<string, unknown>)[key] = next[key];
@@ -465,15 +478,29 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
   const wasKey = service.public.visible && service.public.representation === "key";
   const wasExpanded = service.public.visible && service.public.representation === "expanded";
   const teaserLength = showcaseText.detailDescription?.length ?? 0;
+  const promoTeaser = textValue(values.expanded.texts.promoTeaser);
+  const promoTeaserLength = promoTeaser?.length ?? 0;
+  const teaserChanged = showcaseText.detailDescription !== service.showcase.detailDescription;
+  const promoTeaserChanged = patch.expanded !== undefined && "promoTeaser" in (patch.expanded as Record<string, unknown>);
+  const teaserOver = cardTeaserTooLong(showcaseText.detailDescription);
+  const promoOver = cardTeaserTooLong(promoTeaser);
+  // Прежний длинный текст запись не трогает; блокирует текст, который меняют, и услугу, которую показывают впервые
+  const teaserBlocks = teaserOver && (teaserChanged || (shownKey && !wasKey));
+  const promoBlocks = promoOver && (promoTeaserChanged || (shownExpanded && !wasExpanded));
+  const factsChangedByForm = patch.facts !== undefined;
+  const keyFactsOver = keyFactsTooMany(facts.length);
+  const keyFactsBlock = shownKey && keyFactsOver && (factsChangedByForm || !wasKey);
 
   if (next.visible && next.representation === null) problems.representation = "Выберите представление, чтобы показывать услугу на сайте";
   if (next.visible && next.representation === "ordinary" && next.category === null) problems.category = "Выберите категорию для обычной услуги";
   if (shownKey && showcaseText.detailDescription === null) problems.detailDescription = "Нужен ключевой услуге на сайте";
-  else if (shownKey && keyTeaserTooLong(showcaseText.detailDescription)) {
-    problems.detailDescription = `Для ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов, сейчас ${teaserLength}. Сократите текст.`;
+  else if (teaserBlocks) {
+    problems.detailDescription = `Для карточки — не больше ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов, сейчас ${teaserLength}. Сократите текст.`;
   }
+  if (promoBlocks) problems.promoTeaser = `Для карточки — не больше ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов, сейчас ${promoTeaserLength}. Сократите текст.`;
+  if (keyFactsBlock) problems.keyFacts = `У ключевой карточки — не больше ${SERVICE_PUBLIC_LIMITS.keyCardFacts} фактов, сейчас ${facts.length}. Уберите лишние.`;
   if (shownKey && values.photos.length === 0) problems.image = "Ключевой услуге нужно фото. Добавьте его или не показывайте услугу ключевой.";
-  if (next.popupEnabled && next.popupDescription === null) problems.popupDescription = "Нужен, пока подробности включены";
+  if (next.representation !== "key" && next.popupEnabled && next.popupDescription === null) problems.popupDescription = "Нужен, пока подробности включены";
   if (wasKey !== shownKey && !keyCountAllowed(counts.key + (shownKey ? 1 : -1))) {
     const count = counts.key + (shownKey ? 1 : -1);
     problems.composition = `В блоке «Ключевые услуги» может быть 0 или от ${SERVICE_PUBLIC_LIMITS.keyMin} до ${SERVICE_PUBLIC_LIMITS.keyMax} услуг. После сохранения их стало бы ${count}. Состав блока целиком меняется на странице «Услуги» → «Страница „Услуги“».`;
@@ -504,6 +531,8 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
   if (problems.composition) push({ id: "composition", tab: "site", text: problems.composition, anchor: "field-visible", general: true });
   if (problems.category) push({ id: "category", tab: "site", text: problems.category, anchor: "field-category" });
   if (problems.detailDescription) push({ id: "detailDescription", tab: "site", text: `Текст карточки: ${problems.detailDescription.charAt(0).toLowerCase()}${problems.detailDescription.slice(1)}`, anchor: "field-detailDescription" });
+  if (problems.promoTeaser) push({ id: "promoTeaser", tab: "site", text: `Текст промо: ${problems.promoTeaser.charAt(0).toLowerCase()}${problems.promoTeaser.slice(1)}`, anchor: "field-expanded-promoTeaser", reveal: { subtab: "promo" } });
+  if (problems.keyFacts) push({ id: "keyFacts", tab: "site", text: problems.keyFacts, anchor: "field-facts", general: true });
   if (problems.image) push({ id: "image", tab: "site", text: problems.image, anchor: "field-photos", general: true });
   if (problems.popupDescription) {
     // У «Расширенной» поля подробностей на экране нет: блокер ведёт к кнопке «Выключить подробности» (ExpandedPanel)
@@ -554,8 +583,9 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
   if (next.representation === "ordinary" && publicProblems.includes("public_category_required")) gaps.push("категория");
   if (next.representation === "key") {
     if (publicProblems.includes("key_teaser_required")) gaps.push("текст карточки");
-    if (publicProblems.includes("key_teaser_too_long")) gaps.push(`текст карточки не длиннее ${SERVICE_PUBLIC_LIMITS.keyTeaserMax} символов`);
+    if (publicProblems.includes("key_teaser_too_long")) gaps.push(`текст карточки не длиннее ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов`);
     if (publicProblems.includes("key_image_required")) gaps.push("фото");
+    if (keyFactsOver) gaps.push(`не больше ${SERVICE_PUBLIC_LIMITS.keyCardFacts} фактов`);
   }
   if (next.representation === "expanded") {
     for (const section of EXPANDED_SECTIONS) {
@@ -563,6 +593,7 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
       if (list.length > 0) gaps.push(`«${EXPANDED_SECTION_TITLES[section]}»`);
     }
     if (expandedResult.readiness.includes("promo_teaser_required")) gaps.push("текст промо");
+    if (promoOver) gaps.push(`текст промо не длиннее ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов`);
   }
 
   // ── Состояние секций страницы расширенной ──
@@ -595,6 +626,10 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
     photosChanged: mediaPatch !== undefined,
     pageMediaChanged: expandedResult.mediaChanged,
     teaserLength,
+    promoTeaserLength,
+    teaserLegacy: teaserOver && !teaserBlocks,
+    promoTeaserLegacy: promoOver && !promoBlocks,
+    keyFactsLegacy: keyFactsOver && !keyFactsBlock,
     historyNote: service.usedInBookings && (patch.name !== undefined || patch.unit !== undefined),
   };
 }
@@ -728,6 +763,10 @@ export function whereServerError(data: Record<string, unknown>): { tab: EditorTa
     case "key_teaser_required":
     case "key_teaser_too_long":
       return { tab: "site", anchor: "field-detailDescription" };
+    case "promo_teaser_too_long":
+      return { tab: "site", anchor: "field-expanded-promoTeaser", reveal: { subtab: "promo" } };
+    case "key_facts_too_many":
+      return { tab: "site", anchor: "field-facts" };
     case "key_image_required":
     case "media_missing":
     case "media_trashed":

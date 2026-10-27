@@ -296,6 +296,30 @@ async function main(): Promise<void> {
       const result = svc.updateService(a, patch);
       check(`у показанной нельзя убрать: ${what} — отказ без записи`, !result.ok && result.error === "expanded_incomplete" && stateOf(a) === shownState, JSON.stringify(result));
     }
+    // ── Короткое описание карточки: общий лимит 120 с ключевой ──
+    const promoTextOf = () => (db.prepare("SELECT promo_teaser FROM services WHERE id = ?").get(a) as { promo_teaser: string | null }).promo_teaser;
+    const wasPromoText = promoTextOf();
+    const over = svc.updateService(a, { expanded: { promoTeaser: "а".repeat(121) } });
+    check("текст промо 121 символ — отказ, прежний текст на месте", !over.ok && over.error === "promo_teaser_too_long" && promoTextOf() === wasPromoText, JSON.stringify(over));
+    const edge = svc.updateService(a, { expanded: { promoTeaser: "а".repeat(120) } });
+    check("текст промо ровно 120 символов — можно, на сайте целиком", edge.ok && getExpandedPromos().find((p) => p.slug === exp(a).slug)?.teaser.length === 120, JSON.stringify(edge));
+    // Прежний длинный текст (хранение до 400): уже показанная остаётся и правится по другим полям, скрытая впервые не публикуется
+    db.prepare("UPDATE services SET promo_teaser = ? WHERE id = ?").run("б".repeat(300), a);
+    check("прежний длинный текст промо показывается целиком, без обрезки", getExpandedPromos().find((p) => p.slug === exp(a).slug)?.teaser.length === 300);
+    const otherField = svc.updateService(a, { expanded: { promoTitle: "Заголовок промо" } });
+    check("правка другого поля показанной расширенной с прежним длинным текстом проходит", otherField.ok, JSON.stringify(otherField));
+    svc.updateService(a, { public: { visible: false } });
+    const republish = svc.updateService(a, { public: { visible: true } });
+    check("скрытую с прежним длинным текстом показать нельзя, пока текст не сократят", !republish.ok && republish.error === "promo_teaser_too_long", JSON.stringify(republish));
+    svc.updateService(a, { expanded: { promoTeaser: "Короткий текст промо." } });
+    check("сократили — показ возвращается", svc.updateService(a, { public: { visible: true } }).ok);
+    // Теги карточки — первые три факта услуги из её же набора
+    svc.updateService(a, { facts: [{ key: "hours", value: "10:00–22:00" }, { key: "location", value: "2 этаж" }, { key: "capacity", value: "До 20 гостей" }, { key: "age", value: "С 12 лет" }] });
+    const cardFacts = getExpandedPromos().find((p) => p.slug === exp(a).slug)?.facts.map((f) => f.key).join();
+    check("на карточке расширенной — первые три факта услуги (на странице — все)", cardFacts === "hours,location,capacity" && getExpandedServicePage(exp(a).slug!)?.facts.length === 4, cardFacts);
+    svc.updateService(a, { facts: [] });
+    check("фактов нет — на карточке их нет, ничего не выдумывается", getExpandedPromos().find((p) => p.slug === exp(a).slug)?.facts.length === 0);
+
     const hide = svc.updateService(a, { public: { visible: false }, expanded: { intro: null } });
     check("скрыть и одновременно убрать обязательное можно (черновик)", hide.ok && exp(a).texts.intro === null && getExpandedServicePage("konferents-zal") === null);
     svc.updateService(a, { public: { visible: true }, expanded: { intro: "Вводный текст первого экрана" } });
@@ -559,8 +583,13 @@ async function main(): Promise<void> {
       const anonIntro = await request(port, "PUT", "/api/admin/services/expanded-intro", { label: null, heading: "x" });
       check("ручки порядка и общего заголовка без входа — 401", anonOrder.status === 401 && anonIntro.status === 401);
       const services1 = await request(port, "GET", "/services");
-      check("одно промо: ссылка «Подробнее» на страницу, без общего заголовка", services1.status === 200 && services1.body.includes(`href="/services/${exp(d).slug}"`) && !services1.body.includes("Больше возможностей"));
-      check("промо стоит после «Ещё для вашего комфорта» и перед «Не нашли нужную услугу?»", services1.body.indexOf("services-catalog-heading") < services1.body.indexOf("Особый SPA") && services1.body.indexOf("Особый SPA") < services1.body.indexOf("Не нашли нужную услугу?"));
+      check("одна расширенная: карточка — настоящая ссылка на страницу, без общего заголовка", services1.status === 200 && services1.body.includes(`href="/services/${exp(d).slug}"`) && !services1.body.includes("Больше возможностей"));
+      check(
+        "расширенные идут первыми: до «Ключевых услуг», затем «Ещё для вашего комфорта», затем «Не нашли нужную услугу?»",
+        services1.body.indexOf("Особый SPA") < services1.body.indexOf("services-featured-heading") &&
+          services1.body.indexOf("services-featured-heading") < services1.body.indexOf("services-catalog-heading") &&
+          services1.body.indexOf("services-catalog-heading") < services1.body.indexOf("Не нашли нужную услугу?")
+      );
       check("прежнего фиксированного тизера SPA нет", !services1.body.includes("Подробнее о SPA") && !services1.body.includes("/info/spa"));
       check("черновик не виден на /services", !services1.body.includes(SECRET));
       const draftPage = await request(port, "GET", `/services/${exp(g).slug}`);

@@ -5,8 +5,9 @@ import { HOME_CARE_BLOCK } from "@/lib/homeCareFields";
 import type { ServicePopupAction, ServiceRepresentation, ServiceShowcaseFields } from "@/lib/serviceFields";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import {
+  cardTeaserTooLong,
   keyCountAllowed,
-  keyTeaserTooLong,
+  keyFactsTooMany,
   normalizeServiceFacts,
   serviceFactsProblem,
   servicePublicProblems,
@@ -186,6 +187,10 @@ function publicOf(row: ServiceRow): ServicePublicAdmin {
 }
 
 /** Факты услуги по порядку */
+function factCountOf(id: string): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM service_facts WHERE service_id = ?").get(id) as { n: number }).n;
+}
+
 function factsOf(id: string): ServiceFactChoice[] {
   return db.prepare("SELECT fact_key AS key, value FROM service_facts WHERE service_id = ? ORDER BY sort_order").all(id) as ServiceFactChoice[];
 }
@@ -451,7 +456,13 @@ export type ServicePatchError =
   /** Адрес уже закреплён публикацией; такой адрес у другой услуги */
   | { ok: false; error: "slug_locked" | "slug_taken" }
   | { ok: false; error: "features_too_many" }
-  | { ok: false; error: "info_facts_invalid"; problem: ServiceFactsProblem };
+  | { ok: false; error: "info_facts_invalid"; problem: ServiceFactsProblem }
+  /** Текст промо расширенной длиннее общего лимита карточки: изменённый, или у услуги, которую показывают впервые */
+  | { ok: false; error: "promo_teaser_too_long" }
+  /** У ключевой больше SERVICE_PUBLIC_LIMITS.keyCardFacts фактов: набор изменён, или услугу показывают ключевой впервые */
+  | { ok: false; error: "key_facts_too_many" }
+  /** Подробности (окно) у ключевой не бывают: включить или настроить их нельзя */
+  | { ok: false; error: "popup_not_for_key" };
 
 export type ServicePatchResult = { ok: true } | ServicePatchError;
 
@@ -583,6 +594,7 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       const wasActive = Boolean(row.is_active);
       const isActive = patch.isActive ?? wasActive;
       const was = publicOf(row);
+      const wasShownKey = was.visible && was.representation === "key";
       const next: ServicePublicState = {
         visible: patch.public?.visible ?? was.visible,
         representation: patch.public?.representation !== undefined ? patch.public.representation : was.representation,
@@ -591,9 +603,27 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
         popupDescription: patch.public?.popupDescription !== undefined ? patch.public.popupDescription : was.popupDescription,
         popupAction: patch.public?.popupAction ?? was.popupAction,
       };
+      // Подробности (окно) у ключевой не бывают: ни включить, ни настроить. Прежние значения колонок
+      // остаются как есть (вернув услуге «Обычную», владелец найдёт их), сайт их у ключевой не читает
+      if (
+        next.representation === "key" &&
+        (patch.public?.popupEnabled === true || patch.public?.popupDescription !== undefined || patch.public?.popupAction !== undefined)
+      ) {
+        return { ok: false, error: "popup_not_for_key" };
+      }
+      // Короткое описание карточки: новый или изменённый текст — не длиннее общего лимита, как бы услуга
+      // ни была показана; прежний длинный текст запись не трогает, пока его не меняют
+      const newTeaser = patch.showcase?.detailDescription;
+      if (newTeaser !== undefined && (newTeaser ?? "").trim() !== (row.detail_description ?? "").trim() && cardTeaserTooLong(newTeaser)) {
+        return { ok: false, error: "key_teaser_too_long" };
+      }
+      const newPromoTeaser = patch.expanded?.promoTeaser;
+      if (newPromoTeaser !== undefined && (newPromoTeaser ?? "").trim() !== (row.promo_teaser ?? "").trim() && cardTeaserTooLong(newPromoTeaser)) {
+        return { ok: false, error: "promo_teaser_too_long" };
+      }
       // Есть ли фото — по итоговому состоянию: присланное в этой же правке или прежнее
       const hasImage = patch.media ? patch.media.items.length > 0 : db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id) !== undefined;
-      const [problem] = servicePublicProblems(next, { teaser, hasImage });
+      const [problem] = servicePublicProblems(next, { teaser, hasImage, checkTeaserLength: !wasShownKey });
       if (problem) return { ok: false, error: problem };
 
       // Состав блоков — только если правка меняет, показана ли услуга ключевой / расширенной
@@ -617,6 +647,10 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       // Факты: присланный набор или прежний, если меняется «предлагать» (от него зависит «Стоимость»)
       const factsChanged = patch.facts !== undefined || isActive !== wasActive;
       const facts = patch.facts ?? factsOf(id);
+      // Ключевая: до keyCardFacts фактов. Больше у уже показанной не трогаем, пока набор не меняют
+      if (next.visible && next.representation === "key" && keyFactsTooMany(facts.length) && (patch.facts !== undefined || !wasShownKey)) {
+        return { ok: false, error: "key_facts_too_many" };
+      }
       if (factsChanged) {
         // Включили «предлагать»: ручная «Стоимость» больше не источник — значение из цены
         const checked = patch.facts === undefined && isActive && !wasActive ? normalizeServiceFacts(facts, true) : facts;
@@ -637,6 +671,8 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       const wasExpanded = was.visible && was.representation === "expanded";
       const shownExpanded = next.visible && next.representation === "expanded";
       const texts = { ...expandedTextsOf(row), ...stripSlug(patch.expanded) };
+      // Показываемую впервые расширенную с прежним длинным текстом промо не публикуем; уже показанная остаётся
+      if (shownExpanded && !wasExpanded && cardTeaserTooLong(texts.promoTeaser)) return { ok: false, error: "promo_teaser_too_long" };
       // Правка только ядра заявки, витрины, фактов или фото услуги (цена, название, «предлагать»…) на
       // уже показанной расширенной не упирается в её содержимое: так услугу, ставшую неготовой после
       // ужесточения правил (фото пункта), можно править и снять с показа. Сайт неготовую всё равно не
@@ -890,7 +926,7 @@ export type KeyCompositionResult =
   | { ok: false; error: "key_count_invalid"; count: number }
   | { ok: false; error: "duplicate"; id: string }
   | { ok: false; error: "not_found"; id: string }
-  | { ok: false; error: "key_teaser_required" | "key_teaser_too_long" | "key_image_required"; id: string };
+  | { ok: false; error: "key_teaser_required" | "key_teaser_too_long" | "key_image_required" | "key_facts_too_many"; id: string };
 
 /**
  * Состав и порядок блока «Ключевые услуги» целиком — канонический способ его менять (шаг C4).
@@ -918,7 +954,12 @@ export function setKeyComposition(ids: string[], expected: string[]): KeyComposi
         const row = db.prepare("SELECT detail_description FROM services WHERE id = ?").get(id) as { detail_description: string | null } | undefined;
         if (!row) return { ok: false, error: "not_found", id };
         if (!row.detail_description?.trim()) return { ok: false, error: "key_teaser_required", id };
-        if (keyTeaserTooLong(row.detail_description)) return { ok: false, error: "key_teaser_too_long", id };
+        // Длину текста и число фактов проверяем у впервые показываемых: уже показанная ключевая с прежним
+        // длинным текстом остаётся в блоке, пока владелец сам не поправит
+        if (!current.includes(id)) {
+          if (cardTeaserTooLong(row.detail_description)) return { ok: false, error: "key_teaser_too_long", id };
+          if (keyFactsTooMany(factCountOf(id))) return { ok: false, error: "key_facts_too_many", id };
+        }
         if (!db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id)) return { ok: false, error: "key_image_required", id };
       }
 
@@ -985,7 +1026,10 @@ export function setKeyBlock(order: string[], shown: string[], expectedShown: str
       for (const id of shown) {
         const row = db.prepare("SELECT detail_description FROM services WHERE id = ?").get(id) as { detail_description: string | null };
         if (!row.detail_description?.trim()) return { ok: false, error: "key_teaser_required", id };
-        if (keyTeaserTooLong(row.detail_description)) return { ok: false, error: "key_teaser_too_long", id };
+        if (!expectedShown.includes(id)) {
+          if (cardTeaserTooLong(row.detail_description)) return { ok: false, error: "key_teaser_too_long", id };
+          if (keyFactsTooMany(factCountOf(id))) return { ok: false, error: "key_facts_too_many", id };
+        }
         if (!db.prepare("SELECT 1 FROM service_media WHERE service_id = ?").get(id)) return { ok: false, error: "key_image_required", id };
       }
       const place = db.prepare("UPDATE services SET key_sort_order = ? WHERE id = ? AND key_sort_order IS NOT ?");

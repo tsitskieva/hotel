@@ -178,15 +178,13 @@ async function main(): Promise<void> {
     // Ключевая: обложка карточки остаётся первым фото, окно — весь список
     const kid = getKeyServiceCards()[0]!.id;
     svc.updateService(kid, {
-      public: { popupEnabled: true, popupDescription: "Подробности ключевой" },
       media: { items: [{ mediaId: u2.id, alt: "Обложка" }, { mediaId: u1.id, alt: "Второе" }, { mediaId: u3.id, alt: null }], expected: expectedOf(kid) },
     });
     const card = keyCard(kid)!;
     check("ключевая: обложка карточки — первое фото, с подписью связи", card.image?.src === u2.path && card.image.alt === "Обложка");
-    check("ключевая: окно получает весь список, главное — то же, что обложка", card.popup?.images.map((i) => i.src).join() === [u2.path, u1.path, u3.path].join() && JSON.stringify(card.popup.image) === JSON.stringify(card.image));
-    check("ключевая: карточка не получила лишнего (поля прежние)", Object.keys(card).every((k) => ["id", "title", "description", "image", "status", "facts", "popup"].includes(k)));
-    check("ключевая: в данных нет административных полей", !ADMIN_FIELDS.test(JSON.stringify(card.popup)));
-    check("alt последнего фото без подписи — заголовок ключевой карточки", card.popup?.images[2]?.alt === card.title);
+    check("ключевая: окна нет, остальные фото сохранены в списке услуги в порядке владельца", !("popup" in card) && svc.getServiceForAdmin(kid)!.images.map((i) => i.path).join() === [u2.path, u1.path, u3.path].join());
+    check("ключевая: карточка не получила лишнего (поля прежние, без окна)", Object.keys(card).every((k) => ["id", "title", "description", "image", "status", "facts"].includes(k)));
+    check("ключевая: в данных нет административных полей фото", !ADMIN_FIELDS.test(JSON.stringify(card.image)));
 
     // ── 2. HTTP ──
     http: {
@@ -223,18 +221,8 @@ async function main(): Promise<void> {
       const rendered = (p: string) => imgTags.some((tag) => tag.includes(enc(p)));
       check("карточка ключевой услуги показывает первое фото (обложка)", rendered(u2.path));
       check("остальные фото окна на странице не отрисованы картинками (окно закрыто)", !rendered(u1.path) && !rendered(u3.path));
-      // Данные окна — свойства клиентского компонента, лежат в разметке страницы экранированной строкой.
-      // Сериализатор страницы заменяет первое фото в images ссылкой на тот же объект, что обложка
-      // карточки (image и images[0] — один объект), поэтому первый элемент — ссылка или адрес первого фото,
-      // а второе и третье идут следом по порядку владельца
-      const description = html.indexOf('description\\":\\"Подробности ключевой');
-      const listOpen = 'images\\":[';
-      const list = html.indexOf(listOpen, description);
-      const afterOpen = list + listOpen.length;
-      const firstIsCover = html.startsWith('\\"$', afterOpen) || html.startsWith(`{\\"src\\":\\"${u2.path}`, afterOpen);
-      const second = html.indexOf(u1.path, afterOpen);
-      const third = html.indexOf(u3.path, afterOpen);
-      check("в данных страницы весь список окна: первое фото (то же, что обложка), второе, третье — по порядку владельца", description > 0 && list > description && firstIsCover && second > afterOpen && third > second && third - second < 400, JSON.stringify({ description, list, firstIsCover, second, third }));
+      // Окна у ключевой нет: остальные её фото не отрисованы и в данные страницы не попадают совсем
+      check("в данных страницы у ключевой только обложка: подписи её остальных фото нет", html.includes(u2.path) && html.includes("Обложка") && !html.includes("Второе"));
       check("данные страницы не содержат идентификаторов фото и размеров", !/"mediaId"|"orphaned_at"|"trashed_at"|"bytes"/.test(html));
       check("в журнале сервера нет необработанных ошибок", !/unhandled|TypeError|ReferenceError|UnhandledPromiseRejection/i.test(serverLog), serverLog.split("\n").filter((l) => /unhandled|Error/i.test(l)).slice(0, 3).join(" | "));
     }

@@ -5,6 +5,7 @@ import { FieldProblem } from "@/components/ui/FieldProblem";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { Chip } from "@/components/admin/services/ui";
 import type { SectionState } from "@/lib/serviceEditorDraft";
+import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
 
 /** Нативный select редактора: поле как у остальных + стрелка с отступом справа (globals.css, .admin-select) */
 export const selectClass = `${fieldClass} admin-select`;
@@ -122,4 +123,10 @@ export function SectionChip({ state, strict }: { state: Pick<SectionState, "stat
     return <span className="inline-block whitespace-nowrap rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">{state.label}</span>;
   }
   return <Chip tone={tone}>{state.label}</Chip>;
+}
+
+/** Подсказка-счётчик короткого описания карточки — общая для ключевой и расширенной */
+export function cardTeaserHint(length: number, legacy: boolean): string {
+  const base = `Кратко опишите услугу одним предложением. Не больше ${SERVICE_PUBLIC_LIMITS.cardTeaserMax} символов, сейчас ${length}.`;
+  return legacy ? `${base} Прежний текст длиннее: он сохранён и показывается целиком, но его стоит сократить.` : base;
 }

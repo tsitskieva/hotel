@@ -43,18 +43,12 @@ export default async function AdminServicesSitePage() {
       <div>
         <h1 className="text-2xl font-semibold">Страница «Услуги»</h1>
         <p className="mt-1 text-sm opacity-60 max-w-3xl">
-          Что и в каком порядке видит гость на странице «Услуги». Сами услуги — на экране «Все услуги»; предлагать ли их в заявке —
+          Что и в каком порядке видит гость на странице «Услуги»: расширенные, ключевые, затем остальные. Сами услуги — на экране «Все услуги»; предлагать ли их в заявке —
           на экране «Форма заявки».
         </p>
       </div>
 
       <div className="flex flex-col gap-4">
-        <div className="rounded-2xl bg-card border border-black/5 shadow-sm p-4 md:p-5">
-          <KeyServicesSection services={services} order={listKeyEntityIds()} shownIds={shownKeyIds} onSiteCount={getKeyServiceCards().length} />
-        </div>
-        <div className="rounded-2xl bg-card border border-black/5 shadow-sm p-4 md:p-5">
-          <OrdinaryCatalogSection categories={categories} services={services} displayedCount={getOrdinaryServiceCatalog().length} />
-        </div>
         <div className="rounded-2xl bg-card border border-black/5 shadow-sm p-4 md:p-5">
           <ExpandedServicesSection
             services={services}
@@ -62,6 +56,12 @@ export default async function AdminServicesSitePage() {
             publishedCount={getExpandedPromos().length}
             intro={getExpandedIntro()}
           />
+        </div>
+        <div className="rounded-2xl bg-card border border-black/5 shadow-sm p-4 md:p-5">
+          <KeyServicesSection services={services} order={listKeyEntityIds()} shownIds={shownKeyIds} onSiteCount={getKeyServiceCards().length} />
+        </div>
+        <div className="rounded-2xl bg-card border border-black/5 shadow-sm p-4 md:p-5">
+          <OrdinaryCatalogSection categories={categories} services={services} displayedCount={getOrdinaryServiceCatalog().length} />
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { expandedProblems, resolveTitle, type ExpandedCta, type PageMediaSlot } from "@/lib/serviceExpanded";
 import { factsOf, type KeyServiceFact } from "@/lib/showcase";
+import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
 import type { ImageAsset, ServiceUnit } from "@/types";
 
 /**
@@ -48,9 +49,12 @@ export interface ExpandedPromo {
   href: string;
   label?: string;
   title: string;
+  /** Короткое описание карточки — показывается целиком */
   teaser: string;
   /** Своё фото промо, иначе фото первого экрана */
   image: ImageAsset;
+  /** Первые SERVICE_PUBLIC_LIMITS.keyCardFacts фактов услуги — те же, что на первом экране страницы */
+  facts: KeyServiceFact[];
 }
 
 interface Row {
@@ -141,13 +145,14 @@ function loadExpanded(row: Row): Loaded | null {
   const aboutHeading = row.about_heading!.trim();
   const infoHeading = text(row.info_heading);
 
+  const facts = factsOf(row);
   const page: ExpandedServicePage = {
     slug: row.slug,
     title,
     ...(text(row.page_label) ? { label: text(row.page_label) } : {}),
     intro: row.page_intro!.trim(),
     heroImage,
-    facts: factsOf(row),
+    facts,
     about: { heading: aboutHeading, text: row.about_text!.trim(), ...(about ? { image: asset(about, aboutHeading) } : {}) },
     features: {
       heading: row.features_heading!.trim(),
@@ -173,6 +178,7 @@ function loadExpanded(row: Row): Loaded | null {
     title: promoTitle,
     teaser: row.promo_teaser!.trim(),
     image: promoPhoto ? asset(promoPhoto, promoTitle) : heroImage,
+    facts: facts.slice(0, SERVICE_PUBLIC_LIMITS.keyCardFacts),
   };
   return { page, promo };
 }

@@ -110,7 +110,7 @@ export function ExpandedServicesSection({
           </CounterChip>
         }
       >
-        Промо расширенных услуг со своей страницей. Настроить можно больше, чем показать: на странице не больше {max}.
+        Карточки расширенных услуг со своей страницей — на сайте первыми после верхнего блока. Настроить можно больше, чем показать: на странице не больше {max}.
       </SectionHeader>
 
       {shown.length === 0 && rest.length === 0 ? (
@@ -260,7 +260,7 @@ function IntroEditor({ intro, onDirty }: { intro: ExpandedIntro; onDirty: (dirty
           </button>
         )}
       </div>
-      <p className="text-xs opacity-60">Показывается над промо, пока на странице две или три расширенные услуги.</p>
+      <p className="text-xs opacity-60">Показывается над карточками, пока на странице две или три расширенные услуги.</p>
       {panel.open && (
         <form
           className="flex flex-col gap-3 border-t border-black/5 pt-3"
