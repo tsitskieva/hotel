@@ -1,9 +1,7 @@
 import type { SVGProps } from "react";
-import type { ContactsHowToGetKind } from "@/types";
-import { distanceIcons } from "@/components/landing/LocationIcons";
 
-/* Контурные иконки того же семейства, что LocationIcons и ContactIcons (сетка 16, штрих 1.7, скруглённые
-   концы): телефон, почта и метка берутся оттуда, здесь только недостающие чат и автомобиль. */
+/* Контурный значок того же семейства, что LocationIcons и ContactIcons (сетка 16, штрих 1.7, скруглённые концы):
+   QR — три «глазка» и модули кода; маршрут — две точки и путь. Телефон, почта и метка берутся из ContactIcons / LocationIcons. */
 
 type IconProps = SVGProps<SVGSVGElement>;
 
@@ -17,28 +15,24 @@ const base: IconProps = {
   "aria-hidden": true,
 };
 
-export function ChatIcon(props: IconProps) {
+export function QrIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
-      <path d="M13.5 7.6c0 2.6-2.5 4.6-5.5 4.6-.7 0-1.4-.1-2-.3L3 13l.8-2.4A4.3 4.3 0 0 1 2.5 7.6c0-2.6 2.5-4.6 5.5-4.6s5.5 2 5.5 4.6Z" />
+      <rect x="2" y="2" width="4.2" height="4.2" rx=".8" />
+      <rect x="9.8" y="2" width="4.2" height="4.2" rx=".8" />
+      <rect x="2" y="9.8" width="4.2" height="4.2" rx=".8" />
+      <path d="M9.8 9.8h1.6M13.4 9.8H14M9.8 12h.01M12.2 12H14M9.8 14h2M14 14h.01" />
     </svg>
   );
 }
 
-export function CarIcon(props: IconProps) {
+/** Маршрут: начальная точка, путь с поворотом и конечная точка */
+export function RouteIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
-      <path d="M2.6 9.4V8.2c0-.5.2-1 .6-1.3L4.4 5c.3-.6.8-.9 1.5-.9h4.2c.7 0 1.2.3 1.5.9l1.2 1.9c.4.3.6.8.6 1.3v1.2" />
-      <path d="M2.6 9.4h10.8v2.2a.7.7 0 0 1-.7.7h-.9a.7.7 0 0 1-.7-.7v-.5H4.9v.5a.7.7 0 0 1-.7.7h-.9a.7.7 0 0 1-.7-.7V9.4Z" />
-      <circle cx="5" cy="7.7" r=".5" />
-      <circle cx="11" cy="7.7" r=".5" />
+      <circle cx="3.6" cy="12.4" r="1.4" />
+      <circle cx="12.4" cy="3.6" r="1.4" />
+      <path d="M5 12.4h4.6a2.4 2.4 0 0 0 0-4.8H6.4a2.4 2.4 0 0 1 0-4H11" />
     </svg>
   );
 }
-
-/** Иконка пункта «Как добраться»: самолёт и поезд — те же, что у ориентиров расположения */
-export const howToGetIcons: Record<ContactsHowToGetKind, (props: IconProps) => React.JSX.Element> = {
-  car: CarIcon,
-  airport: distanceIcons.plane,
-  train: distanceIcons.train,
-};

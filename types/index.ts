@@ -1902,6 +1902,8 @@ export interface ContactsPageSection {
   hero: { eyebrow?: string; heading: string; intro: string; image: ImageAsset };
   /** 0–3 пункта; лишние не показываются */
   howToGet: { heading: string; intro: string; items: ContactsHowToGetItem[] };
-  departments: { heading: string; intro: string };
-  socials: { heading: string; intro: string };
+  /** Заголовок секции контактов подразделений (без подзаголовка) */
+  departments: { heading: string };
+  /** Название группы страниц отеля в соцсетях внутри карточки адреса */
+  socials: { heading: string };
 }

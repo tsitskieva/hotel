@@ -1,91 +1,60 @@
-import { CoverImage } from "@/components/layout/CoverImage";
 import { GuestIcon } from "@/components/guests/GuestIcons";
+import { CopyButton } from "@/components/contacts/CopyButton";
+import { BrandMark } from "@/components/layout/BrandMark";
 import { MailIcon, PhoneIcon } from "@/components/layout/ContactIcons";
-import { socialPlatformIcons } from "@/components/landing/SocialIcons";
-import { howToGetIcons } from "@/components/contacts/ContactsIcons";
+import { CONTACT_LABELS, COPY_MESSAGES } from "@/lib/contactsLabels";
 import type { ContactsView } from "@/lib/contactsPage";
 
-function SectionHeading({ id, title, description }: { id: string; title: string; description?: string }) {
-  return (
-    <div className="mb-4 md:mb-5">
-      <h2 id={id} className="text-2xl font-semibold leading-tight md:text-3xl">
-        {title}
-      </h2>
-      {description && <p className="mt-1.5 text-sm text-foreground/70 md:text-base">{description}</p>}
-    </div>
-  );
-}
-
 const wrap = "mt-10 scroll-mt-4 md:mt-14";
+const sectionHeading = "text-2xl font-semibold leading-tight lg:text-4xl";
 
 /**
- * «Как добраться»: до трёх пунктов — способ, короткий текст, необязательное фото. Полный текст виден сразу;
- * пункты не кликабельны (ни стрелок, ни ссылок, ни окон): это справка, а не навигация.
- */
-export function ContactsHowToGet({ view }: { view: NonNullable<ContactsView["howToGet"]> }) {
-  return (
-    <section aria-labelledby="contacts-how-heading" className={wrap}>
-      <SectionHeading id="contacts-how-heading" title={view.heading} description={view.intro} />
-      <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3 lg:gap-4">
-        {view.items.map((item) => {
-          const Icon = howToGetIcons[item.kind];
-          return (
-            <li key={item.kind} className="flex min-w-0 items-start gap-4 rounded-2xl border border-foreground/10 bg-card p-4 lg:p-5">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-deep">
-                <Icon className="h-5 w-5" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold leading-snug">{item.title}</h3>
-                <p className="mt-1 text-sm leading-relaxed text-foreground/75">{item.text}</p>
-              </div>
-              {item.image && (
-                <div className="relative hidden h-24 w-32 shrink-0 overflow-hidden rounded-xl sm:block">
-                  <CoverImage image={item.image} sizes="128px" />
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-const subtleLink =
-  "inline-flex min-h-8 items-center gap-2 rounded-md text-sm [overflow-wrap:anywhere] outline-none hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
-
-/**
- * Дополнительные контакты подразделений: визуально второстепенны (без тени, плотнее и тише основных). Каждая
- * строка — свой канал: телефон `tel:`, почта `mailto:`; часы — подпись без ссылки. Нет контактов — секции нет.
+ * «Связаться с отделом»: одна общая светлая карточка со строками и тонкими разделителями. Название отдела слева, часы работы
+ * вторичным текстом в середине, телефон справа заметной ссылкой `tel:` с большой областью нажатия; на телефоне каждая запись —
+ * название, часы, телефон друг под другом. Все капсулы телефона одинаковы (высота, отступы, шрифт и его насыщенность, значок,
+ * табличные цифры — номера с единицами и нулями занимают одну ширину), на desktop стоят в колонке одной ширины. Часов нет —
+ * середины нет (расписания не придумываем); почта, если есть, — компактная ссылка внутри той же записи. Без QR, копирования
+ * и стрелок. Подзаголовка нет. Нет подходящих контактов — секции нет.
  */
 export function ContactsDepartments({ view }: { view: NonNullable<ContactsView["departments"]> }) {
   return (
     <section aria-labelledby="contacts-departments-heading" className={wrap}>
-      <SectionHeading id="contacts-departments-heading" title={view.heading} description={view.intro} />
-      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
+      <h2 id="contacts-departments-heading" className={`mb-4 md:mb-5 ${sectionHeading}`}>
+        {view.heading}
+      </h2>
+      <ul className="divide-y divide-foreground/10 rounded-2xl border border-foreground/10 bg-card px-5 shadow-sm md:px-6">
         {view.items.map((item) => (
-          <li key={item.id} className="min-w-0 rounded-2xl border border-foreground/10 bg-card/60 p-4">
-            <h3 className="font-semibold leading-snug [overflow-wrap:anywhere]">{item.name}</h3>
-            <div className="mt-2 flex flex-col text-foreground/80">
+          <li key={item.id} className="grid min-w-0 gap-2 py-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_13.5rem] md:items-center md:gap-6 md:py-4">
+            <h3 className="text-lg font-semibold leading-snug [overflow-wrap:anywhere] md:text-xl">{item.name}</h3>
+            {item.hours ? (
+              <p className="flex items-center gap-2 text-sm text-foreground/70 md:text-base">
+                <GuestIcon name="clock" className="h-5 w-5 shrink-0 text-accent-deep" />
+                <span className="[overflow-wrap:anywhere]">{item.hours}</span>
+              </p>
+            ) : (
+              <span aria-hidden className="hidden md:block" />
+            )}
+            <div className="flex min-w-0 flex-col items-stretch gap-0.5">
               {item.phone && (
-                <a href={item.phone.href} className={subtleLink}>
-                  <PhoneIcon className="h-4 w-4 shrink-0 text-accent-deep" />
-                  <span className="sr-only">Позвонить: </span>
-                  {item.phone.value}
+                <a
+                  href={item.phone.href}
+                  data-department-phone
+                  className="inline-flex min-h-11 w-full items-center gap-2.5 rounded-xl bg-accent-soft/60 px-4 text-base font-medium tabular-nums underline underline-offset-4 outline-none transition hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  <PhoneIcon className="h-5 w-5 shrink-0 text-accent-deep" />
+                  <span className="sr-only">{CONTACT_LABELS.call}: </span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{item.phone.value}</span>
                 </a>
               )}
               {item.email && (
-                <a href={item.email.href} className={subtleLink}>
+                <a
+                  href={item.email.href}
+                  className="inline-flex min-h-9 items-center gap-2 rounded-md text-sm underline underline-offset-4 outline-none hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
                   <MailIcon className="h-4 w-4 shrink-0 text-accent-deep" />
-                  <span className="sr-only">Написать: </span>
-                  {item.email.value}
+                  <span className="sr-only">{CONTACT_LABELS.write}: </span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{item.email.value}</span>
                 </a>
-              )}
-              {item.hours && (
-                <p className="mt-1 flex items-start gap-2 text-sm text-foreground/70">
-                  <GuestIcon name="clock" className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span className="[overflow-wrap:anywhere]">{item.hours}</span>
-                </p>
               )}
             </div>
           </li>
@@ -96,43 +65,66 @@ export function ContactsDepartments({ view }: { view: NonNullable<ContactsView["
 }
 
 /**
- * «Мы в соцсетях»: страницы отеля из общего списка в порядке владельца — компактные полноценные ссылки «[значок] Название →»
- * (название платформы, без повтора вроде «VK + VK»). Заголовок и подзаголовок — в одной карточке со ссылками: с md в строку
- * (карточка по ширине содержимого, одна сеть выглядит законченно, без огромного контейнера и пустой колонки; сети
- * переносятся при нехватке места), на мобильном — вертикально, ссылки на всю ширину. Пустой список — секции нет.
+ * «Реквизиты»: последняя содержательная секция перед подвалом. Заголовок над карточкой, справа в его строке компактная
+ * кнопка «Скопировать реквизиты» (на узком экране переносится ниже). В карточке три колонки по верхнему краю: слева логотип
+ * отеля (BrandMark) и юридический адрес с подписью; в центре название юридического лица — заголовок, ниже ИНН, ОГРН/ОГРНИП, КПП;
+ * справа название банка — заголовок, ниже расчётный и корреспондентский счета, БИК. Раскладка зависит от места в самой карточке
+ * (container query), а не от окна: три колонки, когда они не тесны; иначе логотип с адресом сверху, а центр и банк рядом под ним;
+ * на узкой — одна колонка по порядку. Только реально заполненные поля того же источника, что у /guests (lib/legal.ts):
+ * нет названия — колонка начинается со строк, нет колонки — её места нет; ничего не придумывается. Числа — табличными цифрами,
+ * длинные значения переносятся, всё остаётся обычным выделяемым текстом. Логотип без реквизитов блока не создаёт. Текст копирования —
+ * «Название: значение» по тем же полям, прежний.
  */
-export function ContactsSocials({ view }: { view: NonNullable<ContactsView["socials"]> }) {
+const REQUISITE_COLUMNS: Record<number, string> = {
+  1: "",
+  2: "@[32rem]:grid-cols-2",
+  3: "@[32rem]:grid-cols-2 @[48rem]:grid-cols-3",
+};
+
+function RequisiteColumn({ column }: { column: NonNullable<ContactsView["requisites"]>["entity"] }) {
+  if (!column) return null;
   return (
-    <section aria-labelledby="contacts-socials-heading" className={wrap}>
-      <div className="flex w-full flex-col gap-4 rounded-2xl border border-foreground/10 bg-card p-5 md:w-fit md:max-w-full md:flex-row md:items-center md:gap-8 md:p-6">
-        <div className="min-w-0 md:max-w-[17rem]">
-          <h2 id="contacts-socials-heading" className="text-2xl font-semibold leading-tight">
-            {view.heading}
-          </h2>
-          {view.intro && <p className="mt-1.5 text-sm text-foreground/70">{view.intro}</p>}
+    <div className="min-w-0">
+      {column.title && <p className="text-lg font-semibold leading-snug [overflow-wrap:anywhere] md:text-xl">{column.title}</p>}
+      {column.rows.length > 0 && (
+        <dl className={`space-y-3 ${column.title ? "mt-3" : ""}`}>
+          {column.rows.map((row) => (
+            <div key={row.label}>
+              <dt className="text-sm text-foreground/60">{row.label}</dt>
+              <dd className="mt-0.5 text-[0.95rem] font-medium leading-snug tabular-nums [overflow-wrap:anywhere] md:text-base">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+export function ContactsRequisites({ view }: { view: NonNullable<ContactsView["requisites"]> }) {
+  const { address, entity, bank } = view;
+  const columns = 1 + (entity ? 1 : 0) + (bank ? 1 : 0);
+  return (
+    <section aria-labelledby="contacts-requisites-heading" className={wrap}>
+      <div className="mb-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between md:mb-5">
+        <h2 id="contacts-requisites-heading" className={sectionHeading}>
+          {CONTACT_LABELS.requisitesHeading}
+        </h2>
+        <CopyButton kind="text" text={view.copyText} successMessage={COPY_MESSAGES.requisites} label={CONTACT_LABELS.copyRequisites} />
+      </div>
+      <div className="@container rounded-2xl border border-foreground/10 bg-card p-5 shadow-sm md:p-6">
+        <div className={`grid grid-cols-1 items-start gap-x-8 gap-y-6 ${REQUISITE_COLUMNS[columns]}`}>
+          <div className={`min-w-0 ${columns === 3 ? "@[32rem]:col-span-2 @[48rem]:col-span-1" : ""}`}>
+            <BrandMark />
+            {address && (
+              <dl className="mt-4">
+                <dt className="text-sm text-foreground/60">{address.label}</dt>
+                <dd className="mt-0.5 text-[0.95rem] font-medium leading-snug tabular-nums [overflow-wrap:anywhere] md:text-base">{address.value}</dd>
+              </dl>
+            )}
+          </div>
+          <RequisiteColumn column={entity} />
+          <RequisiteColumn column={bank} />
         </div>
-        <ul className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap">
-          {view.links.map((link) => {
-            const Icon = socialPlatformIcons[link.platform];
-            return (
-              <li key={link.platform} className="min-w-0 sm:w-auto">
-                <a
-                  href={link.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group flex min-h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-accent/40 px-4 text-sm font-medium text-accent-deep outline-none transition hover:bg-accent-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:justify-start"
-                >
-                  <Icon className="h-5 w-5 shrink-0" />
-                  <span className="[overflow-wrap:anywhere]">{link.label}</span>
-                  <span aria-hidden className="transition-transform duration-200 group-hover:translate-x-0.5">
-                    →
-                  </span>
-                  <span className="sr-only"> (откроется в новой вкладке)</span>
-                </a>
-              </li>
-            );
-          })}
-        </ul>
       </div>
     </section>
   );

@@ -96,6 +96,48 @@ export function legalRequisiteRows(legal: LegalDetails): { label: string; value:
   return legalRequisiteGroups(legal).flatMap((group) => group.rows);
 }
 
+/**
+ * Те же заполненные строки, что `legalRequisiteRows`, но по смыслу — для блока «Реквизиты» на /contacts: организация и
+ * юридический адрес отдельно, затем регистрационные данные (ИНН, ОГРН/ОГРНИП, КПП) и банковские (банк, расчётный и
+ * корреспондентский счета, БИК). Значения и правило «пустое не показываем» — те же (строки берутся из `legalRequisiteRows`,
+ * а не собираются заново); чего нет — null или пустой список, пустого места и лишних разделителей у вызывающего не будет.
+ */
+export interface RequisiteLayout {
+  organization: { label: string; value: string } | null;
+  address: { label: string; value: string } | null;
+  registration: { label: string; value: string }[];
+  bank: { label: string; value: string }[];
+}
+
+const REGISTRATION_LABELS = ["ИНН", "ОГРН", "ОГРНИП", "КПП"] as const;
+const BANK_LABELS = ["Банк", "Расчётный счёт", "Корреспондентский счёт", "БИК"] as const;
+
+export function legalRequisiteLayout(legal: LegalDetails): RequisiteLayout {
+  const rows = legalRequisiteRows(legal);
+  const placed = new Set<string>();
+  const one = (label: string) => {
+    const row = rows.find((candidate) => candidate.label === label);
+    if (row) placed.add(label);
+    return row ?? null;
+  };
+  const many = (labels: readonly string[]) => labels.flatMap((label) => one(label) ?? []);
+  const layout: RequisiteLayout = {
+    organization: one("Организация"),
+    address: one("Юридический адрес"),
+    registration: many(REGISTRATION_LABELS),
+    bank: many(BANK_LABELS),
+  };
+  // Строка, которой нет в раскладке (появится новое поле реквизитов), не пропадает, а встаёт в последнюю группу
+  layout.bank.push(...rows.filter((row) => !placed.has(row.label)));
+  return layout;
+}
+
+/** Строки раскладки по порядку блоков, пустые блоки выпадают: для текста копирования («Название: значение», блоки через пустую строку) */
+export function legalRequisiteColumns(legal: LegalDetails): { label: string; value: string }[][] {
+  const { organization, address, registration, bank } = legalRequisiteLayout(legal);
+  return [[...(organization ? [organization] : []), ...(address ? [address] : [])], registration, bank].filter((block) => block.length > 0);
+}
+
 const digits = (value: string) => value.replace(/[^+\d]/g, "");
 
 /**

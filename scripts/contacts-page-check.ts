@@ -25,7 +25,11 @@ import {
   reorderDepartmentContacts,
   updateDepartmentContact,
 } from "@/lib/db/hotelDepartmentContacts";
-import { buildContactsView, fillHowToText, type ContactsViewInput } from "@/lib/contactsPage";
+import { COPY_MESSAGES } from "@/lib/contactsLabels";
+import { buildContactsView, fillHowToText, resolveHowToGetItems, type ContactsViewInput } from "@/lib/contactsPage";
+import { legalRequisiteColumns, legalRequisiteRows } from "@/lib/legal";
+import { qrModules, qrPath, QR_QUIET_ZONE } from "@/lib/qr";
+import { hotelMessengerLinks } from "@/lib/hotelContactLinks";
 import { parseHotelPhone } from "@/lib/hotelContactFields";
 import { hotelMapUrl } from "@/lib/hotelContactLinks";
 import { createTileStatusTracker, type TileStatus } from "@/lib/mapTileStatus";
@@ -34,7 +38,7 @@ import { readSocialLinks, replaceSocialLinks } from "@/lib/db/hotelSocialLinks";
 import { checkSocialLinks, parseSocialUrl } from "@/lib/socialLinkFields";
 import { SOCIAL_LINKS_MAX, SOCIAL_PLATFORMS, type SocialPlatform } from "@/lib/socialPlatforms";
 import type { SocialNetworkLink } from "@/lib/socialPlatforms";
-import type { DepartmentContact, HotelContacts } from "@/types";
+import type { DepartmentContact, HotelContacts, LegalDetails } from "@/types";
 
 /**
  * Страница /contacts и контакты подразделений (дополнительные контакты, 0–5).
@@ -50,8 +54,9 @@ import type { DepartmentContact, HotelContacts } from "@/types";
  *  1. поля контакта подразделения: только почта допустима, ни одного канала — отказ, пределы 80, часы схлопываются;
  *  2. каналы для раздела-потребителя (ресторан): не назначен, нет контакта, только телефон, только почта, нет канала ни
  *     у подразделения, ни у отеля; почтой звонок не подменяется; часов в результате нет;
- *  3. сборка страницы: нет значения — нет карточки и секции, мессенджеры и VK не дублируются, «Как добраться» без
- *     выдуманных цифр, карта только при точке и ключе;
+ *  3. сборка страницы: две карточки (связь; адрес и соцсети), нет значения — нет строки и секции, мессенджеры и VK не
+ *     дублируются, карта только при точке и ключе, реквизиты тремя колонками и текст копирования, QR (рисунок равен
+ *     матрице модулей, поисковые квадраты), «Как добраться» убрано со страницы, данные сохранены;
  *  4. итог загрузки тайлов: частичный сбой не убирает карту, полный отказ и тайм-аут — убирают;
  *  5. запись: 0…5 контактов, 6-й — отказ, устаревшая версия во всех операциях, порядок, правка отдельных полей, id не
  *     переиспользуется, защита удаления в той же транзакции без зависимости от чужих таблиц;
@@ -235,6 +240,22 @@ const SOCIALS: SocialNetworkLink[] = [
   { platform: "telegram", label: "Telegram", href: "https://t.me/hotel_news" },
 ];
 
+/** Реквизиты: организация, три номера, юридический адрес и полный банковский набор */
+const LEGAL: LegalDetails = {
+  form: "company",
+  formShort: "ООО",
+  formLabel: "Общество с ограниченной ответственностью",
+  name: "«Тест»",
+  inn: "1111111111",
+  kpp: "222222222",
+  ogrn: "3333333333333",
+  legalAddress: "000000, Город, ул. Деловая, 5, офис 12",
+  account: "40000000000000000001",
+  bankName: "Тестовый банк",
+  bik: "044000001",
+  corrAccount: "30000000000000000002",
+};
+
 function viewInput(over: Omit<Partial<ContactsViewInput>, "contacts"> & { contacts?: Partial<HotelContacts> } = {}): ContactsViewInput {
   const { contacts, ...rest } = over;
   const merged = { ...CONTACTS, ...contacts };
@@ -243,45 +264,94 @@ function viewInput(over: Omit<Partial<ContactsViewInput>, "contacts"> & { contac
     contacts: merged,
     departments: [],
     socialLinks: SOCIALS,
-    distances: siteConfig.location.distances,
+    legal: LEGAL,
     mapUrl: hotelMapUrl(merged),
     tilesApiKey: "key",
     ...rest,
   };
 }
 
+/** Читает `<path d>` из qrPath обратно в матрицу: проверка, что рисунок в точности равен модулям */
+function matrixFromPath(path: string, size: number, quiet: number): boolean[][] {
+  const rows = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+  for (const m of path.matchAll(/M(\d+) (\d+)h(\d+)v1h-(\d+)z/g)) {
+    const x = Number(m[1]) - quiet;
+    const y = Number(m[2]) - quiet;
+    for (let i = 0; i < Number(m[3]); i += 1) rows[y]![x + i] = true;
+  }
+  return rows;
+}
+
 function checkView(): void {
   console.log("\n3. Сборка страницы (lib/contactsPage.ts):");
   const full = buildContactsView(viewInput());
-  check("полный набор: четыре основные карточки, расположение, «Как добраться», соцсети; подразделений нет — секции нет", !!full.main.phone && !!full.main.email && full.main.messengers.length === 2 && !!full.main.address && !!full.howToGet && !!full.socials && full.departments === null);
-  check("адрес: «город, улица», район отдельно", full.main.address?.line === "Махачкала, ул. Ирчи Казака, 41" && full.main.address.district === "Центр");
-  check("соцсети — из общего списка в порядке владельца: ВКонтакте, Telegram (канал); название без повторов, личные Telegram и WhatsApp остаются мессенджерами", same(full.socials?.links.map((l) => l.platform), ["vk", "telegram"]) && same(full.socials?.links.map((l) => l.label), ["ВКонтакте", "Telegram"]) && same(full.main.messengers.map((m) => m.key), ["telegram", "whatsapp"]));
-  check("нет мессенджеров — карточки нет (соцсети от этого не зависят); пустой список соцсетей — секции нет", buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null } })).main.messengers.length === 0 && buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null } })).socials !== null && buildContactsView(viewInput({ socialLinks: [] })).socials === null);
-  check("одна соцсеть — секция есть, одна ссылка; без мессенджеров карточки нет", (() => { const v = buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null }, socialLinks: [SOCIALS[0]!] })); return v.main.messengers.length === 0 && v.socials?.links.length === 1; })());
+  check("полный набор: карточка связи, карточка адреса и соцсетей, реквизиты; подразделений нет — секции нет", !!full.connect?.phone && !!full.connect.email && full.connect.messengers.length === 2 && !!full.place?.address && full.place.socials.length === 2 && !!full.requisites && full.departments === null);
+  check("«Как добраться» в вид страницы не входит", !("howToGet" in full) && !("main" in full));
+  check("адрес: «город, улица», район отдельно", full.place?.address?.line === "Махачкала, ул. Ирчи Казака, 41" && full.place.address.district === "Центр");
+  check("соцсети — из общего списка в порядке владельца (в карточке адреса); личные Telegram и WhatsApp остаются мессенджерами карточки связи и в соцсети не попадают", same(full.place?.socials.map((l) => l.platform), ["vk", "telegram"]) && same(full.place?.socials.map((l) => l.href), ["https://vk.com/hotel", "https://t.me/hotel_news"]) && same(full.connect?.messengers.map((m) => m.key), ["telegram", "whatsapp"]) && same(full.connect?.messengers.map((m) => m.href), ["https://t.me/hotel_tg", "https://wa.me/79000000000"]));
+  check("телефон и почта — ссылки tel: и mailto: с полным значением", full.connect?.phone?.href === "tel:+79000000000" && full.connect.phone.value === "+7 900 000 00 00" && full.connect.email?.href === "mailto:info@hotel.example" && full.connect.email.value === "info@hotel.example");
+  const noMessengers = buildContactsView(viewInput({ contacts: { telegram: null, whatsapp: null } }));
+  check("нет мессенджеров — карточка связи остаётся с телефоном и почтой; соцсети от этого не зависят", noMessengers.connect?.messengers.length === 0 && !!noMessengers.connect.phone && noMessengers.place?.socials.length === 2);
+  const noSocials = buildContactsView(viewInput({ socialLinks: [] }));
+  check("нет соцсетей — карточка адреса остаётся без соцсетей", !!noSocials.place?.address && noSocials.place.socials.length === 0);
   const noStreet = buildContactsView(viewInput({ contacts: { address: { ...CONTACTS.address, street: " " } } }));
-  check("нет улицы — карточки и строки адреса нет", noStreet.main.address === null);
-  check("нет телефона и почты — карточек нет, hasMain зависит от остального", (() => { const v = buildContactsView(viewInput({ contacts: { phone: " ", email: "" } })); return v.main.phone === null && v.main.email === null && v.hasMain; })());
-  check("нет ни одного основного контакта — hasMain=false", !buildContactsView(viewInput({ contacts: { phone: "", email: "", telegram: null, whatsapp: null, address: { ...CONTACTS.address, street: "" } } })).hasMain);
+  check("нет улицы — адреса нет, а соцсети в карточке остаются", noStreet.place?.address === null && noStreet.place.socials.length === 2);
+  check("нет улицы и соцсетей — карточки адреса нет", buildContactsView(viewInput({ socialLinks: [], contacts: { address: { ...CONTACTS.address, street: "" } } })).place === null);
+  check("нет телефона, почты и мессенджеров — карточки связи нет; остальное на месте", (() => { const v = buildContactsView(viewInput({ contacts: { phone: " ", email: "", telegram: null, whatsapp: null } })); return v.connect === null && !!v.place && !!v.requisites; })());
+  check("нет ни одного контакта, адреса, соцсетей и реквизитов — страница без основных блоков", (() => { const v = buildContactsView(viewInput({ contacts: { phone: "", email: "", telegram: null, whatsapp: null, address: { ...CONTACTS.address, street: "" } }, socialLinks: [], legal: null })); return v.connect === null && v.place === null && v.requisites === null; })());
 
-  check("карточка адреса: карта есть при точке и ключе (hasMap); нет ключа или точки — нет; ссылка на маршрут — как у общего блока", full.main.hasMap && !buildContactsView(viewInput({ tilesApiKey: "  " })).main.hasMap && !buildContactsView(viewInput({ contacts: { coordinates: null } })).main.hasMap && (buildContactsView(viewInput({ tilesApiKey: "", contacts: { coordinates: null, yandexPlaceUrl: "https://yandex.ru/maps/-/abc" } })).main.routeUrl ?? "").includes("yandex.ru"));
+  check("карта есть при точке и ключе (hasMap); нет ключа или точки — нет; ссылка на маршрут — карточка в Яндекс Картах или точка", !!full.place?.hasMap && !buildContactsView(viewInput({ tilesApiKey: "  " })).place?.hasMap && !buildContactsView(viewInput({ contacts: { coordinates: null } })).place?.hasMap && (buildContactsView(viewInput({ tilesApiKey: "", contacts: { coordinates: null, yandexPlaceUrl: "https://yandex.ru/maps/-/abc" } })).place?.routeUrl ?? "").includes("yandex.ru") && (full.place?.routeUrl ?? "").includes("ll=47.5,42.98") && buildContactsView(viewInput({ contacts: { coordinates: null } })).place?.routeUrl === null);
 
-  const items = full.howToGet?.items ?? [];
-  check("«Как добраться»: три пункта в порядке конфига, время из ориентиров (одна копия цифр)", same(items.map((i) => i.kind), ["car", "airport", "train"]) && items[1]?.text.includes("25 мин") && items[2]?.text.includes("15 мин"), JSON.stringify(items));
+  const items = resolveHowToGetItems(siteConfig.contactsPage, siteConfig.location.distances);
+  check("«Как добраться»: данные и правило сохранены — три пункта в порядке конфига, время из ориентиров (одна копия цифр)", same(items.map((i) => i.kind), ["car", "airport", "train"]) && items[1]?.text.includes("25 мин") && items[2]?.text.includes("15 мин"), JSON.stringify(items));
   check("ориентиры расположения — ВСЕ из общего источника (location.distances) показывает общий блок, без ограничения числа", /location\.distances\.map/.test(fs.readFileSync("components/landing/Location.tsx", "utf8")) && siteConfig.location.distances.length >= 4);
-  const noDistances = buildContactsView(viewInput({ distances: [] }));
-  check("нет ориентира — пункт с подстановкой пропадает, цифра не выдумывается; пункт без подстановки остаётся", same(noDistances.howToGet?.items.map((i) => i.kind), ["car"]));
-  check("пунктов нет совсем — секции нет", buildContactsView(viewInput({ page: { ...siteConfig.contactsPage, howToGet: { ...siteConfig.contactsPage.howToGet, items: [] } } })).howToGet === null);
-  const many = buildContactsView(viewInput({ page: { ...siteConfig.contactsPage, howToGet: { ...siteConfig.contactsPage.howToGet, items: [0, 1, 2, 3].map((i) => ({ kind: "car" as const, title: `П${i}`, text: `Текст ${i}` })) } } }));
-  check("больше трёх пунктов — показываются три", many.howToGet?.items.length === 3);
+  check("нет ориентира — пункт с подстановкой пропадает, цифра не выдумывается; пункт без подстановки остаётся", same(resolveHowToGetItems(siteConfig.contactsPage, []).map((i) => i.kind), ["car"]));
+  check("пунктов нет совсем — пусто; больше трёх — три", resolveHowToGetItems({ ...siteConfig.contactsPage, howToGet: { ...siteConfig.contactsPage.howToGet, items: [] } }, []).length === 0 && resolveHowToGetItems({ ...siteConfig.contactsPage, howToGet: { ...siteConfig.contactsPage.howToGet, items: [0, 1, 2, 3].map((i) => ({ kind: "car" as const, title: `П${i}`, text: `Текст ${i}` })) } }, []).length === 3);
   check("fillHowToText: подстановка и пустой результат", fillHowToText("Около {time} {mode}", { label: "x", time: "5 мин", mode: "пешком", icon: "walk" }) === "Около 5 мин пешком" && fillHowToText("Около {time}", undefined) === null && fillHowToText("Просто текст", undefined) === "Просто текст");
 
   const dept: DepartmentContact[] = [
     { id: 1, name: "Ресторан", phone: "+7 900 111 22 33", email: null, hours: "ежедневно 12:00–23:00" },
     { id: 2, name: "Брони", phone: null, email: "b@hotel.example", hours: null },
+    { id: 3, name: "Спа", phone: "+7 900 111 22 44", email: "spa@hotel.example", hours: "  " },
   ];
   const withDept = buildContactsView(viewInput({ departments: dept }));
-  check("подразделения: в порядке списка; только почта — без телефона; часы только если заданы", withDept.departments?.items.length === 2 && withDept.departments.items[1]!.phone === null && withDept.departments.items[1]!.email?.href === "mailto:b@hotel.example" && withDept.departments.items[0]!.hours === "ежедневно 12:00–23:00" && withDept.departments.items[1]!.hours === null);
+  const items3 = withDept.departments?.items ?? [];
+  check("подразделения: в порядке списка; только почта — без телефона; часы только если заданы (пустые — нет, расписание не выдумывается); почта — дополнительный канал", items3.length === 3 && items3[1]!.phone === null && items3[1]!.email?.href === "mailto:b@hotel.example" && items3[0]!.hours === "ежедневно 12:00–23:00" && items3[1]!.hours === null && items3[2]!.hours === null && items3[2]!.phone?.href === "tel:+79001112244" && items3[2]!.email?.href === "mailto:spa@hotel.example");
+  check("заголовок секции подразделений — «Связаться с отделом», подзаголовка нет", withDept.departments?.heading === "Связаться с отделом" && !("intro" in siteConfig.contactsPage.departments) && !("intro" in (withDept.departments ?? {})));
   check("пустой список подразделений — секции нет", buildContactsView(viewInput({ departments: [] })).departments === null);
+
+  // Реквизиты: три логические колонки, только заполненные поля того же источника, что у /guests
+  const req = full.requisites;
+  check("реквизиты: слева юридический адрес с подписью; в центре название лица — заголовок, ниже ИНН, ОГРН, КПП; справа название банка — заголовок, ниже расчётный и корреспондентский счета, БИК", req?.address?.label === "Юридический адрес" && req.address.value === "000000, Город, ул. Деловая, 5, офис 12" && req.entity?.title === "ООО «Тест»" && same(req.entity.rows.map((r) => r.label), ["ИНН", "ОГРН", "КПП"]) && req.bank?.title === "Тестовый банк" && same(req.bank.rows.map((r) => r.label), ["Расчётный счёт", "Корреспондентский счёт", "БИК"]) && req.bank.rows[0]!.value === "40000000000000000001");
+  const guestsRows = legalRequisiteRows(LEGAL).map((r) => `${r.label}=${r.value}`).sort();
+  const shown = [{ label: "Организация", value: req?.entity?.title ?? "" }, ...(req?.address ? [req.address] : []), ...(req?.entity?.rows ?? []), { label: "Банк", value: req?.bank?.title ?? "" }, ...(req?.bank?.rows ?? [])];
+  check("реквизиты — те же значения, что в общем источнике /guests (ни одной лишней и потерянной строки)", same(shown.map((r) => `${r.label}=${r.value}`).sort(), guestsRows));
+  check("текст копирования прежний: «Название: значение» по заполненным полям, блоки (организация и адрес · регистрационные · банк) через пустую строку", req?.copyText === ["Организация: ООО «Тест»\nЮридический адрес: 000000, Город, ул. Деловая, 5, офис 12", "ИНН: 1111111111\nОГРН: 3333333333333\nКПП: 222222222", "Банк: Тестовый банк\nРасчётный счёт: 40000000000000000001\nКорреспондентский счёт: 30000000000000000002\nБИК: 044000001"].join("\n\n"), req?.copyText);
+  const noBank = buildContactsView(viewInput({ legal: { ...LEGAL, account: undefined, bankName: undefined, bik: undefined, corrAccount: undefined } }));
+  check("нет банковских реквизитов — правой колонки и банковских подписей в копировании нет, остальное на месте", noBank.requisites?.bank === null && !!noBank.requisites.entity && !!noBank.requisites.address && !noBank.requisites.copyText.includes("БИК") && !noBank.requisites.copyText.includes("Банк"));
+  const partialBank = buildContactsView(viewInput({ legal: { ...LEGAL, account: "  ", corrAccount: undefined, bankName: undefined } }));
+  check("нет названия банка — колонка без заголовка, заполненные строки остаются (название не придумывается)", partialBank.requisites?.bank?.title === null && same(partialBank.requisites?.bank?.rows.map((r) => r.label), ["БИК"]));
+  const bankNameOnly = buildContactsView(viewInput({ legal: { ...LEGAL, account: undefined, corrAccount: undefined, bik: undefined } }));
+  check("только название банка — колонка с заголовком и без строк", bankNameOnly.requisites?.bank?.title === "Тестовый банк" && bankNameOnly.requisites.bank.rows.length === 0);
+  const sole = buildContactsView(viewInput({ legal: { form: "entrepreneur", formShort: "ИП", formLabel: "Индивидуальный предприниматель", name: "Иванов Иван Иванович", inn: "123456789012", ogrnip: "304000000000001" } as LegalDetails }));
+  check("ИП без КПП, юридического адреса и банка: ОГРНИП вместо ОГРН, КПП и адреса нет, правой колонки нет", sole.requisites?.address === null && sole.requisites.bank === null && sole.requisites.entity?.title === "ИП Иванов Иван Иванович" && same(sole.requisites.entity.rows.map((r) => r.label), ["ИНН", "ОГРНИП"]) && !sole.requisites.copyText.includes("КПП"));
+  const noOrg = buildContactsView(viewInput({ legal: { ...LEGAL, name: "", formShort: "" } as LegalDetails }));
+  check("нет названия организации — центральная колонка начинается со строк, адрес и банк остаются; нет адреса — остаются остальные колонки", noOrg.requisites?.entity?.title === null && noOrg.requisites.entity.rows.length === 3 && !!noOrg.requisites.address && !!noOrg.requisites.bank && buildContactsView(viewInput({ legal: { ...LEGAL, legalAddress: undefined } })).requisites?.address === null);
+  check("реквизитов нет (null) — блока и текста копирования нет; значения не придумываются из контактов отеля", buildContactsView(viewInput({ legal: null })).requisites === null && legalRequisiteColumns({ ...LEGAL, inn: " ", legalAddress: undefined, account: undefined, bankName: undefined, bik: undefined, corrAccount: undefined, ogrn: "", kpp: "", name: "", formShort: "" } as LegalDetails).length === 0);
+  check("публичный Telegram-канал в карточке адреса подписан «Telegram-канал», остальные платформы — своим названием; личный Telegram для связи остаётся «Telegram»", same(full.place?.socials.map((l) => l.label), ["ВКонтакте", "Telegram-канал"]) && same(full.connect?.messengers.map((m) => m.label), ["Telegram", "WhatsApp"]));
+  check("уведомления о копировании: точные тексты", COPY_MESSAGES.phone === "Телефон скопирован" && COPY_MESSAGES.email === "Почта скопирована" && COPY_MESSAGES.requisites === "Реквизиты скопированы" && COPY_MESSAGES.failed === "Не удалось скопировать");
+
+  // QR: тот же href, что у «Написать»; рисунок равен матрице модулей; тихая зона. Читаемость готового кода проверяет независимый декодер (см. отчёт)
+  const messengers = hotelMessengerLinks(CONTACTS);
+  const qrOk = messengers.every((m) => {
+    const modules = qrModules(m.href);
+    const path = qrPath(modules);
+    const drawn = matrixFromPath(path, modules.size, QR_QUIET_ZONE);
+    const finder = (x0: number, y0: number) => Array.from({ length: 7 }, (_, i) => Array.from({ length: 7 }, (_, j) => modules.rows[y0 + i]![x0 + j]!)).every((row, i) => row.every((dark, j) => dark === (i === 0 || i === 6 || j === 0 || j === 6 || (i >= 2 && i <= 4 && j >= 2 && j <= 4))));
+    return modules.size >= 21 && (modules.size - 17) % 4 === 0 && same(drawn.map((r) => r.join("")), modules.rows.map((r) => r.join(""))) && finder(0, 0) && finder(modules.size - 7, 0) && finder(0, modules.size - 7);
+  });
+  check("QR: для ссылок Telegram и WhatsApp строится локально (21+ модулей), рисунок равен матрице, три поисковых квадрата на месте", messengers.length === 2 && qrOk);
+  check("QR кодирует разные ссылки по-разному и одинаковую — одинаково", JSON.stringify(qrModules(messengers[0]!.href).rows) !== JSON.stringify(qrModules(messengers[1]!.href).rows) && JSON.stringify(qrModules(messengers[0]!.href).rows) === JSON.stringify(qrModules(messengers[0]!.href).rows));
 }
 
 // ── 4. Итог загрузки тайлов ─────────────────────────────────────────────────────────────────────────────────────
@@ -725,6 +795,13 @@ const sectionOf = (body: string, labelledBy: string) => {
   return body.slice(from, body.indexOf("</section>", start) + 10);
 };
 const count = (text: string, needle: string) => text.split(needle).length - 1;
+/** Две раскладки основных карточек (desktop — адрес, затем связь; mobile — связь, затем адрес): показывается одна, но обе в разметке */
+const layoutOf = (body: string, layout: "desktop" | "mobile") => {
+  const start = body.indexOf(`data-contacts-layout="${layout}"`);
+  if (start < 0) return "";
+  const other = layout === "desktop" ? body.indexOf('data-contacts-layout="mobile"') : body.indexOf('id="contacts-location"', start);
+  return body.slice(start, other > start ? other : undefined);
+};
 
 async function checkHttp(dbPath: string): Promise<void> {
   console.log("\n7. Страница и ручки по настоящему HTTP:");
@@ -739,25 +816,44 @@ async function checkHttp(dbPath: string): Promise<void> {
     const main0 = mainOf(warm.body);
     check("H1 «Контакты» и точный текст вступления", /<h1[^>]*>\s*Контакты\s*<\/h1>/.test(warm.body) && warm.body.includes("По вопросам проживания, бронирования и услуг свяжитесь с командой отеля удобным способом."));
     check("крошки «Главная → Контакты», последнее звено — текущая страница", /aria-label="Хлебные крошки"[\s\S]*Главная[\s\S]*aria-current="page"[^>]*>Контакты/.test(warm.body));
-    check("основные карточки: телефон (tel), почта (mailto), мессенджеры, адрес", main0.includes(`href="tel:${hotel.phone.replace(/[^+\d]/g, "")}"`) && main0.includes(`href="mailto:${hotel.email}"`) && main0.includes("Мессенджеры") && main0.includes("Адрес"));
-    check("Telegram, WhatsApp и VK в странице по одному разу (канал не дублируется между секциями)", count(main0, "t.me/") === 1 && count(main0, "wa.me/") === 1 && count(main0, "vk.com/") === 1, `${count(main0, "t.me/")}/${count(main0, "wa.me/")}/${count(main0, "vk.com/")}`);
-    check("нет секции дополнительных контактов, пока их нет", !main0.includes("contacts-departments-heading") && !main0.includes("Дополнительные контакты"));
+    check("«Реквизиты»: заголовок и кнопка «Скопировать реквизиты» над карточкой в одной строке (на узком экране кнопка ниже); в карточке три колонки по верхнему краю — логотип отеля и юридический адрес, название лица с ИНН/ОГРН/КПП, (банк, если есть); без общей строки организации, горизонтального разделителя, заголовков групп и вертикальных разделителей", (() => { const sec = sectionOf(main0, "contacts-requisites-heading"); const card = sec.indexOf("@container"); const text = sec.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "); return sec.indexOf("contacts-requisites-heading") < card && sec.indexOf("Скопировать реквизиты") < card && sec.includes("sm:flex-row sm:items-center sm:justify-between") && sec.includes("items-start") && text.indexOf(siteConfig.business.shortName) > 0 && text.indexOf("Юридический адрес") > text.indexOf(siteConfig.business.shortName) && text.indexOf("ООО «Панорама»") > text.indexOf("Юридический адрес") && text.indexOf("ИНН") > text.indexOf("ООО «Панорама»") && !text.includes("Регистрационные данные") && !text.includes("Банковские реквизиты") && !/border-t|border-b|border-l|divide-/.test(sec.slice(card)); })());
+    const desktop0 = layoutOf(main0, "desktop");
+    const mobile0 = layoutOf(main0, "mobile");
+    check("две основные карточки: «Адрес и соцсети» и «Связаться с отелем»; телефон (tel), почта (mailto), Telegram, WhatsApp; прежних четырёх карточек («Мессенджеры» и т. п.) нет", main0.includes(`href="tel:${hotel.phone.replace(/[^+\d]/g, "")}"`) && main0.includes(`href="mailto:${hotel.email}"`) && main0.includes("Связаться с отелем") && main0.includes("Адрес и соцсети") && !main0.includes("Мессенджеры") && count(desktop0, "<section aria-labelledby") === 2 && count(mobile0, "<section aria-labelledby") === 2);
+    check("порядок: на desktop адрес слева (раньше в разметке), связь справа; на телефоне и планшете — сначала связь, затем адрес; порядок чтения совпадает с видимым (две раскладки, одна скрыта display:none)", desktop0.indexOf("contacts-place-heading-desktop") < desktop0.indexOf("contacts-connect-heading-desktop") && mobile0.indexOf("contacts-connect-heading-mobile") < mobile0.indexOf("contacts-place-heading-mobile") && desktop0.includes("hidden gap-4 lg:grid") && mobile0.includes("lg:hidden"));
+    check("Telegram, WhatsApp и VK в каждой раскладке по одному разу (канал не дублируется между секциями)", [desktop0, mobile0].every((layout) => count(layout, "t.me/") === 1 && count(layout, "wa.me/") === 1 && count(layout, "vk.com/") === 1), `${count(desktop0, "t.me/")}/${count(desktop0, "wa.me/")}/${count(desktop0, "vk.com/")}`);
+    check("QR-кнопки: на desktop по одной у Telegram и WhatsApp (кнопка с aria-haspopup, не внутри ссылки); в мобильной раскладке их нет вовсе (ни в порядке чтения, ни в Tab)", count(desktop0, "data-qr-button") === 2 && count(mobile0, "data-qr-button") === 0 && count(desktop0, 'aria-haspopup="dialog"') === 2 && !/<a\b(?:(?!<\/a>)[\s\S])*<button/.test(desktop0));
+    check("копирование: у телефона и почты отдельная кнопка рядом со ссылкой в обеих раскладках, вне ссылки; ссылка — tel:/mailto: с полным значением", [desktop0, mobile0].every((layout) => layout.includes('aria-label="Скопировать телефон"') && layout.includes('aria-label="Скопировать почту"') && layout.includes(hotel.email) && !/<a\b(?:(?!<\/a>)[\s\S])*data-copy/.test(layout)));
+    check("нет секции контактов подразделений, пока их нет", !main0.includes("contacts-departments-heading") && !main0.includes("Связаться с отделом"));
     check("нет лишнего: часов и обещаний ответа из референса, формы, FAQ, отзывов, каталога, «Остались вопросы»", !/Ежедневно 08|Ответим в течение|Остались вопросы|<form|Частые вопросы|FAQ|Отзывы гостей/.test(main0));
     check("расположение: заголовок, адрес, «Построить маршрут» — один раз, внешняя ссылка", main0.includes(siteConfig.location.heading.split("\n")[0]!) && count(main0, "Построить маршрут") >= 1 && /href="https:\/\/yandex\.ru\/maps[^"]*"[^>]*target="_blank"/.test(main0));
-    check("«Как добраться»: три пункта, цифры из ориентиров, без ссылок и стрелок внутри пунктов", (() => { const how = sectionOf(main0, "contacts-how-heading"); return how.includes("На автомобиле") && how.includes("Из аэропорта") && how.includes("С ж/д вокзала") && how.includes("25 мин") && !/<a[\s>]/.test(how) && !how.includes("→"); })());
+    check("«Как добраться» со страницы убрано (ни секции, ни карточек способов); сохранённые данные конфига на месте", !main0.includes("contacts-how-heading") && !main0.includes("Как добраться") && !main0.includes("На автомобиле") && !main0.includes("С ж/д вокзала") && siteConfig.contactsPage.howToGet.items.length === 3);
+    const requisites0 = sectionOf(main0, "contacts-requisites-heading");
+    check("«Реквизиты»: последний содержательный блок перед подвалом; поля из общего источника; кнопка «Скопировать реквизиты»; банковских полей нет, пока не заданы", requisites0.includes("Реквизиты") && requisites0.includes("Скопировать реквизиты") && requisites0.includes("ИНН") && requisites0.includes("Юридический адрес") && !requisites0.includes("БИК") && !requisites0.includes("Расчётный счёт") && !requisites0.includes("Банковские реквизиты") && !requisites0.includes("Регистрационные данные") && main0.lastIndexOf("<section") === main0.indexOf(requisites0) && main0.indexOf(requisites0) > main0.indexOf('id="contacts-location"'));
     check("колонка карты на месте (есть точка и ключ), карта грузится на клиенте", main0.includes("aspect-[4/3]"));
+    // Реквизиты: банковская колонка появляется только с заполненными полями; нет реквизитов — нет блока и кнопки
+    db.prepare("UPDATE legal_details SET account = ?, bank_name = ?, bik = ?, corr_account = ?").run("40000000000000000001", "Тестовый банк", "044000001", "30000000000000000002");
+    const withBank = sectionOf(mainOf((await request("GET", "/contacts", undefined, false)).body), "contacts-requisites-heading");
+    check("реквизиты с банком: третья колонка — название банка заголовком, ниже расчётный и корреспондентский счета, БИК; три колонки по месту в карточке (container query), на узкой одна; значения — обычный переносимый текст с табличными цифрами", ["Тестовый банк", "Расчётный счёт", "Корреспондентский счёт", "БИК", "40000000000000000001", "044000001"].every((t) => withBank.includes(t)) && withBank.includes("@[48rem]:grid-cols-3") && !withBank.includes("select-none") && withBank.includes("[overflow-wrap:anywhere]") && withBank.includes("tabular-nums") && withBank.indexOf("Тестовый банк") < withBank.indexOf("Расчётный счёт"));
+    db.prepare("UPDATE legal_details SET account = NULL, bank_name = NULL, bik = NULL, corr_account = NULL").run();
+    const legalRow = db.prepare("SELECT * FROM legal_details").get() as Record<string, unknown>;
+    db.prepare("DELETE FROM legal_details").run();
+    const noLegal = mainOf((await request("GET", "/contacts", undefined, false)).body);
+    check("реквизитов нет — нет блока «Реквизиты» и кнопки «Скопировать реквизиты»; контакты отеля вместо них не подставляются", !noLegal.includes("contacts-requisites-heading") && !noLegal.includes("Скопировать реквизиты") && !noLegal.includes("ИНН"));
+    const columns = Object.keys(legalRow);
+    db.prepare(`INSERT INTO legal_details (${columns.join(", ")}) VALUES (${columns.map((c) => `@${c}`).join(", ")})`).run(legalRow);
+    check("реквизиты возвращены (общий источник со страницей «Гостям», она не менялась)", sectionOf(mainOf((await request("GET", "/contacts", undefined, false)).body), "contacts-requisites-heading").includes("Скопировать реквизиты") && !fs.readFileSync("components/guests/CopyRequisites.tsx", "utf8").includes("useToast"));
     const landmarkLabels = siteConfig.location.distances.map((d) => d.label);
     const locationHtml = main0.slice(main0.indexOf('<section id="contacts-location"'), main0.indexOf("</section>", main0.indexOf('<section id="contacts-location"')) + 10);
     check(`расположение: все ${landmarkLabels.length} ориентира из общего источника (${landmarkLabels.join(", ")}) с временем, а не первые два`, landmarkLabels.length >= 4 && landmarkLabels.every((l) => locationHtml.includes(l)) && siteConfig.location.distances.every((d) => locationHtml.includes(d.time)));
     check("карточка адреса: «Показать на карте ↓» — якорь на блок карты, пока карта есть; блок карты имеет этот id", main0.includes("Показать на карте") && main0.includes('href="#contacts-map"') && main0.includes('id="contacts-map"'));
-    const cardsHtml = main0.slice(0, main0.indexOf('<section id="contacts-location"'));
-    const messengerCard = cardsHtml.slice(cardsHtml.indexOf("Мессенджеры"), cardsHtml.indexOf("Адрес"));
-    check("мессенджеры — «Telegram →», «WhatsApp →»: ссылка на всю строку, hover и видимый фокус, без вложенных ссылок", /Telegram[\s\S]{0,300}→/.test(messengerCard) && /WhatsApp[\s\S]{0,300}→/.test(messengerCard) && messengerCard.includes("hover:bg-accent-soft") && messengerCard.includes("focus-visible:outline-2") && !/<a\b(?:(?!<\/a>)[\s\S])*<a\b/.test(messengerCard));
+    const connectDesktop = sectionOf(desktop0, "contacts-connect-heading-desktop");
+    check("мессенджеры — «Telegram ↗», «WhatsApp ↗»: ссылка на всю строку (новая вкладка), hover и видимый фокус, без вложенных ссылок; основная ссылка открывает мессенджер сразу", /Telegram[\s\S]{0,300}↗/.test(connectDesktop) && /WhatsApp[\s\S]{0,300}↗/.test(connectDesktop) && connectDesktop.includes("hover:bg-accent-soft") && connectDesktop.includes("focus-visible:outline-2") && !/<a\b(?:(?!<\/a>)[\s\S])*<a\b/.test(connectDesktop) && count(connectDesktop, 'target="_blank"') === 2);
 
     // Каналы и точка: нет значений — нет карточек
     db.prepare("UPDATE hotel_contacts SET telegram = NULL, whatsapp = NULL").run();
     const noChannels = mainOf((await request("GET", "/contacts", undefined, false)).body);
-    check("нет мессенджеров — нет карточки мессенджеров, а страницы отеля в соцсетях (общий список) остаются", !noChannels.includes("Мессенджеры") && noChannels.includes("contacts-socials-heading") && count(noChannels, "t.me/") === 0 && count(noChannels, "vk.com/") === 1);
+    check("нет мессенджеров — нет строк и QR-кнопок мессенджеров (телефон и почта остаются), а страницы отеля в соцсетях (общий список) остаются", count(noChannels, "t.me/") === 0 && count(noChannels, "wa.me/") === 0 && count(noChannels, "data-qr-button") === 0 && noChannels.includes("Связаться с отелем") && noChannels.includes('aria-label="Скопировать телефон"') && count(layoutOf(noChannels, "desktop"), "vk.com/") === 1);
     db.prepare("UPDATE hotel_contacts SET telegram = ?, whatsapp = ?").run(hotel.telegram, hotel.whatsapp);
     const lat = db.prepare("SELECT latitude FROM hotel_contacts").pluck().get();
     const lng = db.prepare("SELECT longitude FROM hotel_contacts").pluck().get();
@@ -829,7 +925,8 @@ async function checkHttp(dbPath: string): Promise<void> {
     const pageFull = await request("GET", "/contacts", undefined, false);
     const sectionFull = sectionOf(pageFull.body, "contacts-departments-heading");
     check("ссылки: телефон — tel:, почта — mailto:; часы — текстом; у контакта только с почтой нет tel:", sectionFull.includes('href="tel:+79001112233"') && sectionFull.includes('href="mailto:booking@hotel.example"') && sectionFull.includes("ежедневно 08:00–22:00") && (() => { const card = sectionFull.slice(sectionFull.indexOf("Ресторан") - 10, sectionFull.indexOf("SPA и wellness")); return card.includes("mailto:restaurant@hotel.example") && !card.includes("tel:"); })());
-    check("дополнительные контакты стоят после основных и до соцсетей", (() => { const m = mainOf(pageFull.body); return m.indexOf("Мессенджеры") < m.indexOf("contacts-departments-heading") && m.indexOf("contacts-departments-heading") < m.indexOf("contacts-socials-heading"); })());
+    check("порядок страницы: основные карточки → карта и расположение → «Связаться с отделом» → «Реквизиты» (последний блок); блока «Мы в соцсетях» отдельной секцией нет", (() => { const m = mainOf(pageFull.body); return m.indexOf("contacts-place-heading-mobile") < m.indexOf('id="contacts-location"') && m.indexOf('id="contacts-location"') < m.indexOf("contacts-departments-heading") && m.indexOf("contacts-departments-heading") < m.indexOf("contacts-requisites-heading") && !m.includes("contacts-socials-heading"); })());
+    check("«Связаться с отделом»: одна общая карточка со строками и разделителями, заголовок без подзаголовка; номер — ссылка tel: без QR, копирования и стрелок; почта — компактная ссылка внутри записи; часов нет — выдуманных нет", count(sectionFull, "<ul") === 1 && sectionFull.includes("divide-y") && sectionFull.includes("Связаться с отделом") && !sectionFull.includes("Вы можете связаться") && !sectionFull.includes("data-copy") && !sectionFull.includes("data-qr-button") && !/[→↗]/.test(sectionFull) && (() => { const restaurant = sectionFull.slice(sectionFull.indexOf("Ресторан") - 10, sectionFull.indexOf("SPA и wellness")); return !/\d{2}:\d{2}/.test(restaurant) && restaurant.includes("mailto:restaurant@hotel.example"); })());
 
     const sixth = await request("POST", url, { version, name: "Шестой", phone: "+7 900 666-77-88", email: "", hours: "" });
     check("шестой — 409 limit_reached, в ответе актуальный список из пяти и версия", sixth.status === 409 && sixth.json.error === "limit_reached" && (sixth.json.contacts as unknown[]).length === 5 && sixth.json.version === version);
@@ -1157,19 +1254,20 @@ async function checkSocialHttp(db: Database.Database): Promise<void> {
   check("повтор платформы — 400, ничего не записано", dupReply.status === 400 && stored() === before);
 
   const page0 = mainOf((await request("GET", "/contacts", undefined, false)).body);
-  const socials0 = sectionOf(page0, "contacts-socials-heading");
-  check("«Мы в соцсетях»: точный заголовок и подзаголовок; одна ссылка «ВКонтакте →» (не «VK»); карточка по ширине содержимого", socials0.includes("Мы в соцсетях") && socials0.includes("Новости, события и специальные предложения отеля.") && socials0.includes("ВКонтакте") && !/>\s*VK\s*</.test(socials0) && socials0.includes("→") && socials0.includes("md:w-fit"));
+  const socials0 = sectionOf(layoutOf(page0, "desktop"), "contacts-place-heading-desktop");
+  check("карточка «Адрес и соцсети»: группа «Мы в соцсетях»; одна ссылка «ВКонтакте ↗» (не «VK»); подзаголовка «Новости, события…» нет", socials0.includes("Мы в соцсетях") && socials0.includes("ВКонтакте") && !/>\s*VK\s*</.test(socials0) && socials0.includes("↗") && !socials0.includes("Новости, события"));
 
   const saved = await post({ version, items: [{ platform: "telegram", url: "t.me/panorama_news" }, { platform: "vk", url: "vk.com/panorama_hotel" }, { platform: "rutube", url: "rutube.ru/channel/777" }] });
   check("сохранение — 200: список в присланном порядке, версия растёт", saved.status === 200 && same((saved.json.items as { platform: string }[]).map((i) => i.platform), ["telegram", "vk", "rutube"]) && saved.json.version !== version, `${saved.status} ${JSON.stringify(saved.json)}`);
   const staleVersion = version;
   version = saved.json.version as string;
   const page1 = await request("GET", "/contacts", undefined, false);
-  const socials1 = sectionOf(mainOf(page1.body), "contacts-socials-heading");
-  const order = ["Telegram", "ВКонтакте", "Rutube"].map((label) => socials1.indexOf(label));
-  check("страница: ссылки в порядке владельца, с названиями платформ, каждая «[значок] Название →» и открывается в новой вкладке", order.every((n) => n > 0) && order[0]! < order[1]! && order[1]! < order[2]! && count(socials1, 'target="_blank"') === 3 && count(socials1, "→") >= 3 && count(socials1, "<svg") === 3);
-  check("на мобильном ссылки вертикально и на всю ширину, с sm — рядом с переносом", socials1.includes("flex-col") && socials1.includes("sm:flex-row") && socials1.includes("sm:flex-wrap") && socials1.includes("w-full"));
-  check("канал Telegram в соцсетях и личный Telegram для связи — разные записи: личный не изменился", db.prepare("SELECT telegram FROM hotel_contacts").pluck().get() === telegramBefore && count(mainOf(page1.body), "t.me/panorama_news") === 1);
+  const place1 = sectionOf(layoutOf(mainOf(page1.body), "desktop"), "contacts-place-heading-desktop");
+  const list1 = place1.slice(place1.indexOf("contacts-socials-label-desktop"));
+  const order = ["Telegram", "ВКонтакте", "Rutube"].map((label) => list1.indexOf(label, list1.indexOf("<ul")));
+  check("карточка адреса: соцсети в порядке владельца, с названиями платформ, каждая «[значок] Название ↗» и открывается в новой вкладке", order.every((n) => n > 0) && order[0]! < order[1]! && order[1]! < order[2]! && count(list1, 'target="_blank"') === 3 && count(list1, "↗") >= 3 && count(list1, "<svg") === 3);
+  check("соцсети — компактные ссылки по ширине содержимого в ряд с переносом (flex-wrap, inline-flex), не строки на всю ширину; подпись публичного канала — «Telegram-канал»", list1.includes("flex flex-wrap") && list1.includes("inline-flex") && !/(^|[\s"])w-full/.test(list1) && list1.includes("Telegram-канал") && !list1.includes("rounded-full"));
+  check("канал Telegram в соцсетях и личный Telegram для связи — разные записи: личный не изменился; канал — в карточке адреса, личный — в карточке связи", db.prepare("SELECT telegram FROM hotel_contacts").pluck().get() === telegramBefore && count(layoutOf(mainOf(page1.body), "desktop"), "t.me/panorama_news") === 1 && !sectionOf(layoutOf(mainOf(page1.body), "desktop"), "contacts-connect-heading-desktop").includes("t.me/panorama_news"));
   const home = (await request("GET", "/", undefined, false)).body;
   check("подвал: значки соцсетей из общего списка (по одному на сеть, с подписью-назначением), мессенджеры для связи остались", ["https://t.me/panorama_news", "https://vk.com/panorama_hotel", "https://rutube.ru/channel/777"].every((u) => home.includes(u)) && home.includes("страница отеля"));
 
@@ -1188,7 +1286,7 @@ async function checkSocialHttp(db: Database.Database): Promise<void> {
 
   const cleared = await post({ version, items: [] });
   const pageEmpty = await request("GET", "/contacts", undefined, false);
-  check("пустой список — секция «Мы в соцсетях» полностью скрыта, значков соцсетей в подвале нет", cleared.status === 200 && !pageEmpty.body.includes("contacts-socials-heading") && !pageEmpty.body.includes("Мы в соцсетях") && !pageEmpty.body.includes("vk.com/panorama_hotel"));
+  check("пустой список — секция «Мы в соцсетях» полностью скрыта, значков соцсетей в подвале нет", cleared.status === 200 && !pageEmpty.body.includes("contacts-socials-label") && !pageEmpty.body.includes("Мы в соцсетях") && !pageEmpty.body.includes("vk.com/panorama_hotel"));
   const reopenCheck = readSocialLinks(db);
   check("очищенный список не восстанавливается из прежнего поля VK при следующих запросах", reopenCheck.items.length === 0 && ((db.prepare("SELECT vk_url FROM hotel_contacts").pluck().get() as string | null) ?? "") !== "");
   const final = await post({ version: reopenCheck.version, items: [{ platform: "vk", url: "vk.com/panorama_hotel" }] });
@@ -1204,6 +1302,21 @@ function checkSource(): void {
   check("режим страницы не включает никто (общий блок расположения — одна карта на трёх страницах); отчёт о тайлах необязателен и нужен только /contacts; выбор точки в админке не включает ничего", !/pageScroll/.test(src("components/landing/LocationLeafletMap.tsx")) && /onTileStatus\?:/.test(src("components/landing/LocationLeafletMap.tsx")) && !/pageScroll|onTileStatus/.test(src("components/admin/contacts/LocationPickerMap.tsx")) && !fs.existsSync("components/contacts/ContactsLeafletMap.tsx"));
   check("страница: раздел можно выключить (`isSectionAvailable` → notFound), флаг страницы включён, файл страницы есть", /isSectionAvailable\("contacts"\)/.test(src("app/(site)/contacts/page.tsx")) && /notFound\(\)/.test(src("app/(site)/contacts/page.tsx")) && /contacts:\s*true/.test(src("lib/sitePages.ts")) && fs.existsSync("app/(site)/contacts/page.tsx"));
   check("реестра страниц второго нет: ссылки проверяют существующий `isSectionPageAvailable`", /isSectionPageAvailable\("contacts"\)/.test(src("lib/sitePages.ts")) && !/["'`]\/contacts["'`]/.test(src("app/(site)/about/page.tsx")));
+
+  const cards = src("components/contacts/ContactsCards.tsx");
+  const qrDialog = src("components/contacts/MessengerQrDialog.tsx");
+  const qrProvider = src("components/contacts/MessengerQr.tsx");
+  const toast = src("components/ui/Toast.tsx");
+  check("QR: кнопка только в раскладке desktop; окно — нативный модальный <dialog> (Esc, фон, блокировка прокрутки, возврат фокуса), одно на страницу, закрывается при сужении ниже lg", /\{desktop && <QrButton/.test(cards) && /showModal\(\)/.test(qrDialog) && /overflow = "hidden"/.test(qrDialog) && /event\.target === ref\.current/.test(qrDialog) && /element\.focus\(/.test(qrProvider) && /if \(opener\.current/.test(qrProvider) && /addEventListener\("change"/.test(qrProvider) && /min-width: 1024px/.test(qrProvider));
+  check("QR: ссылка «Написать» и код берут один и тот же адрес (`target.href`); код строится локально библиотекой, без внешних сервисов и файлов-картинок", /qrModules\(target\.href\)/.test(qrDialog) && /href=\{target\.href\}/.test(qrDialog) && !/https?:\/\/(?!t\.me|wa\.me)[^"'`\s]*(qr|chart)/i.test(qrDialog + src("lib/qr.ts")) && /from "qrcode-generator"/.test(src("lib/qr.ts")) && !/<img|next\/image/.test(qrDialog));
+  const toastCss = src("components/ui/Toast.module.css");
+  check("уведомление: выезд справа налево и уход вправо (только по горизонтали, ~280 мс, без пружины), новый показ — новый элемент (key) с новой анимацией и полосой, лента обрезает выезд (нет горизонтального скролла)", /translateX\(calc\(100% \+ 1\.5rem\)\)/.test(toastCss) && !/translateY|cubic-bezier\([^)]*-/.test(toastCss) && /280ms/.test(toastCss) && /key=\{current\.serial\}/.test(toast) && /overflow-hidden/.test(toast) && /styles\.enter/.test(toast) && /styles\.leave/.test(toast));
+  check("уведомление: таймер 3 с у каждого показа свой и не скрывает новое (охрана по номеру показа), мышь таймер не останавливает, пауза — только от клавиатурного фокуса (:focus-visible), после выхода отсчёт продолжается", /TOAST_MS = 3000/.test(toast) && /forSerial !== serial\.current/.test(toast) && !/onMouseEnter|onMouseLeave|onPointer|hover/.test(toast.replace(/hover:[^\s"`]+/g, "")) && /:focus-visible/.test(toast) && /onFocus=\{pause\}/.test(toast) && /onBlur=\{resume\}/.test(toast) && /arm\(remaining\.current\)/.test(toast));
+  check("уведомление: крестик (фокус после него возвращается на кнопку копирования, при показе не забирается), живая область заранее и повторное озвучивание, reduced-motion — без выезда и полосы, таймер работает", /aria-label="Закрыть уведомление"/.test(toast) && /role="status"/.test(toast) && /setAnnouncement\(""\)/.test(toast) && count(toast, ".focus(") === 1 && /dismiss\(current\.serial\)/.test(toast) && /opener\.current\?\.focus/.test(toast) && /prefers-reduced-motion: reduce[\s\S]*animation: none/.test(toastCss) && /motion-reduce:hidden/.test(toast));
+  check("копирование: успех показывается только после завершившегося копирования, при отказе — «Не удалось скопировать»; текст — без tel:/mailto:", /const ok = await copyToClipboard\(text\)/.test(src("components/contacts/CopyButton.tsx")) && /COPY_MESSAGES\.failed/.test(src("components/contacts/CopyButton.tsx")) && /text=\{phone\.value\}/.test(cards) && /text=\{email\.value\}/.test(cards));
+  check("карточки: иконки внутри ссылок, больших круглых подложек иконок слева нет; мессенджеры — две равные колонки по ширине карточки (container query) и один столбик, когда тесно; шрифт один и тот же", !/rounded-full bg-accent-soft/.test(cards) && /@container/.test(cards) && /@\[30rem\]:grid-cols-2/.test(cards) && /@\[22rem\]:grid-cols-2/.test(cards) && !/text-\[?(xs|sm)/.test(cards.slice(cards.indexOf("messengers.map"), cards.indexOf("messengers.map") + 900)) && /lg:text-3xl/.test(cards) && /text-xl font-semibold/.test(cards));
+  const sections = src("components/contacts/ContactsSections.tsx");
+  check("«Связаться с отделом»: капсулы телефона одинаковые (одна разметка), табличные цифры, колонка одной ширины на desktop; вертикальные отступы строк сокращены", count(sections, "data-department-phone") === 1 && /min-h-11[^"]*text-base font-medium tabular-nums/.test(sections) && /13\.5rem/.test(sections) && /py-4/.test(sections) && !/md:text-lg/.test(sections.slice(sections.indexOf("data-department-phone") - 200, sections.indexOf("data-department-phone") + 500)));
 
   const adminFiles = ["components/admin/contacts/HotelContactsEditor.tsx", "components/admin/contacts/LocationPicker.tsx", "components/admin/contacts/DepartmentContactDialog.tsx", "components/admin/contacts/DepartmentContactsSection.tsx"];
   const technical = adminFiles.filter((f) => /(^|[\s"'`(«])\/(about|contacts)(?![\w/-])/.test(src(f).replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));

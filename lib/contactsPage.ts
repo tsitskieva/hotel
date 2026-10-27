@@ -1,28 +1,33 @@
 import { hotelMessengerLinks, telHref, type HotelMessengerLink } from "@/lib/hotelContactLinks";
+import { legalRequisiteColumns, legalRequisiteLayout } from "@/lib/legal";
 import type {
   ContactsHowToGetKind,
   ContactsPageSection,
   DepartmentContact,
   HotelContacts,
   ImageAsset,
+  LegalDetails,
   LocationDistance,
 } from "@/types";
 import type { SocialNetworkLink } from "@/lib/socialPlatforms";
 
+export { CONTACT_LABELS, COPY_MESSAGES } from "@/lib/contactsLabels";
+
 /**
  * Что показывает страница /contacts: чистая сборка вида из студийного содержимого (siteConfig.contactsPage),
- * контактов отеля, контактов подразделений и ориентиров `location.distances`. Без базы и без React — правила
- * «нет данных — нет секции» проверяет `npm run check:contacts-page`.
+ * контактов отеля, контактов подразделений, общего списка соцсетей и реквизитов организации. Без базы и без React —
+ * правила «нет данных — нет секции» проверяет `npm run check:contacts-page`.
  *
  * Правила:
- * - основные контакты: телефон, почта, мессенджеры (Telegram и WhatsApp), адрес. Нет значения — нет карточки;
- * - соцсети — страницы отеля из общего списка (hotel_social_links, lib/hotelSocialLinks.ts) в заданном владельцем порядке,
- *   пустой список — секции нет; Telegram и WhatsApp для связи — в карточке мессенджеров, соцсетями не считаются;
- * - «Как добраться»: до трёх пунктов; пункт, у которого в тексте есть подстановка `{time}` / `{mode}`, а
- *   ориентира нет, не показывается — цифру не выдумываем;
- * - ориентиры расположения — все из общего источника (`location.distances`), без ограничения числа и без копий в конфиге;
- * - карточка адреса ведёт к карте («Показать на карте ↓»), только если карта есть;
- * - карта — только при точке отеля и ключе тайлов; иначе остаются адрес и ссылка на маршрут.
+ * - две карточки: «Связаться с отелем» (телефон, почта, мессенджеры для связи) и «Адрес и соцсети» (адрес, ссылки к карте
+ *   и маршруту, страницы отеля в соцсетях). Нет значения — нет строки, нет ни одного значения — нет карточки;
+ * - соцсети — страницы отеля из общего списка (hotel_social_links, lib/hotelSocialLinks.ts) в порядке владельца;
+ *   Telegram и WhatsApp для связи — мессенджеры карточки связи, соцсетями не считаются и в неё не подставляются;
+ * - «Показать на карте ↓» — только если карта есть (точка и ключ тайлов); «Построить маршрут» — если есть куда вести
+ *   (карточка в Яндекс Картах или точка);
+ * - подразделения: название, часы (если заданы) и каналы как есть, без выдуманного расписания;
+ * - реквизиты — те же значения, что на /guests (lib/legal.ts): до трёх логических колонок, только заполненные поля;
+ * - «Как добраться» со страницы убрано: данные (`contactsPage.howToGet`) и `resolveHowToGetItems` сохранены, но в вид не входят.
  */
 
 export const HOW_TO_GET_MAX = 3;
@@ -34,17 +39,22 @@ export interface ContactsLinkValue {
   href: string;
 }
 
-export interface ContactsMainView {
+/** Правая карточка: телефон, почта и мессенджеры для связи (Telegram и WhatsApp из контактов отеля) */
+export interface ContactsConnectView {
   phone: ContactsLinkValue | null;
   email: ContactsLinkValue | null;
-  /** Telegram и WhatsApp из контактов отеля */
   messengers: HotelMessengerLink[];
-  /** Адрес здания: «город, улица и дом» и район строкой ниже */
+}
+
+/** Левая карточка: адрес с действиями и страницы отеля в соцсетях */
+export interface ContactsPlaceView {
+  /** Адрес здания: «город, улица и дом» и район строкой ниже; нет улицы — нет адреса, а с ним и ссылок к карте */
   address: { line: string; district: string } | null;
-  /** Карта на странице есть (точка и ключ тайлов): карточка адреса показывает «Показать на карте ↓» */
+  /** Карта на странице есть (точка и ключ тайлов): у адреса есть «Показать на карте ↓» */
   hasMap: boolean;
-  /** Внешний маршрут: запасное действие карточки адреса, когда карта не загрузилась */
+  /** «Построить маршрут»: карточка в Яндекс Картах или точка; нет ни того, ни другого — действия нет */
   routeUrl: string | null;
+  socials: SocialNetworkLink[];
 }
 
 export interface ContactsHowToGetItemView {
@@ -58,16 +68,33 @@ export interface ContactsDepartmentView {
   id: number;
   name: string;
   phone: ContactsLinkValue | null;
+  /** Дополнительный канал: показывается компактной ссылкой внутри записи */
   email: ContactsLinkValue | null;
   hours: string | null;
 }
 
+/** Колонка блока «Реквизиты»: заголовок (если значение есть) и строки «подпись — значение» под ним */
+export interface ContactsRequisitesColumn {
+  title: string | null;
+  rows: { label: string; value: string }[];
+}
+
+export interface ContactsRequisitesView {
+  /** Левая колонка: юридический адрес с подписью (под логотипом отеля); null — адрес не указан */
+  address: { label: string; value: string } | null;
+  /** Центральная колонка: название юридического лица — заголовок, ниже ИНН, ОГРН/ОГРНИП, КПП; null — нет ни названия, ни номеров */
+  entity: ContactsRequisitesColumn | null;
+  /** Правая колонка: название банка — заголовок, ниже расчётный и корреспондентский счета, БИК; null — банковских полей нет */
+  bank: ContactsRequisitesColumn | null;
+  /** Текст для «Скопировать реквизиты»: «Название: значение» по заполненным полям, группы разделены пустой строкой */
+  copyText: string;
+}
+
 export interface ContactsView {
-  main: ContactsMainView;
-  hasMain: boolean;
-  howToGet: { heading: string; intro: string; items: ContactsHowToGetItemView[] } | null;
-  departments: { heading: string; intro: string; items: ContactsDepartmentView[] } | null;
-  socials: { heading: string; intro: string; links: SocialNetworkLink[] } | null;
+  connect: ContactsConnectView | null;
+  place: ContactsPlaceView | null;
+  departments: { heading: string; items: ContactsDepartmentView[] } | null;
+  requisites: ContactsRequisitesView | null;
 }
 
 export interface ContactsViewInput {
@@ -76,7 +103,8 @@ export interface ContactsViewInput {
   departments: DepartmentContact[];
   /** Страницы отеля в соцсетях из общего списка, в порядке владельца */
   socialLinks: SocialNetworkLink[];
-  distances: LocationDistance[];
+  /** Реквизиты организации из общего источника (`getLegalDetails()`); null — реквизитов нет */
+  legal: LegalDetails | null;
   /** `hotelMapUrl(contacts)` */
   mapUrl: string | null;
   tilesApiKey: string;
@@ -98,8 +126,11 @@ export function fillHowToText(template: string, distance: LocationDistance | und
   return text.replace(/\s+/g, " ").trim() || null;
 }
 
-function resolveHowToGet(input: ContactsViewInput): { view: ContactsView["howToGet"] } {
-  const { page, distances } = input;
+/**
+ * Пункты «Как добраться» из студийного содержимого и ориентиров расположения. Страница /contacts их больше не показывает,
+ * правило сохранено вместе с данными, чтобы секцию можно было вернуть без переписывания.
+ */
+export function resolveHowToGetItems(page: ContactsPageSection, distances: LocationDistance[]): ContactsHowToGetItemView[] {
   const items: ContactsHowToGetItemView[] = [];
   for (const item of page.howToGet.items) {
     if (!filled(item.title) || !filled(item.text)) continue;
@@ -111,29 +142,36 @@ function resolveHowToGet(input: ContactsViewInput): { view: ContactsView["howToG
     items.push(resolved);
     if (items.length === HOW_TO_GET_MAX) break;
   }
-  if (items.length === 0) return { view: null };
-  return { view: { heading: page.howToGet.heading, intro: page.howToGet.intro, items } };
+  return items;
 }
 
 const linkValue = (value: string | null, href: (v: string) => string): ContactsLinkValue | null =>
   filled(value) ? { value, href: href(value) } : null;
 
+const mailHref = (value: string) => `mailto:${value}`;
+
+/** Подпись страницы отеля в соцсети: публичный канал Telegram отличается от личного Telegram для связи именем (как в подвале) */
+const socialPageLink = (link: SocialNetworkLink): SocialNetworkLink =>
+  link.platform === "telegram" ? { ...link, label: "Telegram-канал" } : link;
+
 export function buildContactsView(input: ContactsViewInput): ContactsView {
-  const { page, contacts, departments, socialLinks, mapUrl, tilesApiKey } = input;
+  const { page, contacts, departments, socialLinks, legal, mapUrl, tilesApiKey } = input;
 
-  const apiKey = tilesApiKey.trim();
-  const hasMap = Boolean(contacts.coordinates && apiKey);
-  const main: ContactsMainView = {
-    phone: linkValue(contacts.phone, telHref),
-    email: linkValue(contacts.email, (value) => `mailto:${value}`),
-    messengers: hotelMessengerLinks(contacts),
-    address: addressView(contacts.address),
-    hasMap,
-    routeUrl: mapUrl,
-  };
-  const hasMain = Boolean(main.phone || main.email || main.messengers.length > 0 || main.address);
+  const phone = linkValue(contacts.phone, telHref);
+  const email = linkValue(contacts.email, mailHref);
+  const messengers = hotelMessengerLinks(contacts);
+  const connect: ContactsConnectView | null = phone || email || messengers.length > 0 ? { phone, email, messengers } : null;
 
-  const { view: howToGet } = resolveHowToGet(input);
+  const address = addressView(contacts.address);
+  const place: ContactsPlaceView | null =
+    address || socialLinks.length > 0
+      ? {
+          address,
+          hasMap: Boolean(contacts.coordinates && tilesApiKey.trim()),
+          routeUrl: mapUrl,
+          socials: socialLinks.map(socialPageLink),
+        }
+      : null;
 
   const departmentItems: ContactsDepartmentView[] = departments
     .filter((contact) => filled(contact.name) && (filled(contact.phone) || filled(contact.email)))
@@ -141,25 +179,36 @@ export function buildContactsView(input: ContactsViewInput): ContactsView {
       id: contact.id,
       name: contact.name,
       phone: linkValue(contact.phone, telHref),
-      email: linkValue(contact.email, (value) => `mailto:${value}`),
+      email: linkValue(contact.email, mailHref),
       hours: filled(contact.hours) ? contact.hours : null,
     }));
 
+  const layout = legal ? legalRequisiteLayout(legal) : null;
+  const bankName = layout?.bank.find((row) => row.label === "Банк") ?? null;
+  const entityColumn: ContactsRequisitesColumn | null =
+    layout && (layout.organization || layout.registration.length > 0)
+      ? { title: layout.organization?.value ?? null, rows: layout.registration }
+      : null;
+  const bankColumn: ContactsRequisitesColumn | null =
+    layout && layout.bank.length > 0 ? { title: bankName?.value ?? null, rows: layout.bank.filter((row) => row !== bankName) } : null;
+  // Колонка из одного заголовка без строк — тоже колонка (название банка без счетов не теряется)
+  const requisites: ContactsRequisitesView | null =
+    legal && layout && (layout.address || entityColumn || bankColumn)
+      ? {
+          address: layout.address,
+          entity: entityColumn,
+          bank: bankColumn,
+          // Состав и порядок текста копирования — прежние: организация и адрес, регистрационные данные, банк
+          copyText: legalRequisiteColumns(legal)
+            .map((block) => block.map((row) => `${row.label}: ${row.value}`).join("\n"))
+            .join("\n\n"),
+        }
+      : null;
+
   return {
-    main,
-    hasMain,
-    howToGet,
-    departments: departmentItems.length > 0 ? { heading: page.departments.heading, intro: page.departments.intro, items: departmentItems } : null,
-    socials: socialLinks.length > 0 ? { heading: page.socials.heading, intro: page.socials.intro, links: socialLinks } : null,
+    connect,
+    place,
+    departments: departmentItems.length > 0 ? { heading: page.departments.heading, items: departmentItems } : null,
+    requisites,
   };
 }
-
-/** Названия карточек основных контактов и действий в них — системные подписи страницы */
-export const CONTACT_LABELS = {
-  phone: "Телефон",
-  email: "Email",
-  messengers: "Мессенджеры",
-  address: "Адрес",
-  call: "Позвонить",
-  write: "Написать",
-} as const;

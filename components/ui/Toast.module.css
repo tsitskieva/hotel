@@ -1,0 +1,62 @@
+/* Уведомление выезжает справа налево с лёгким проявлением и уходит обратно вправо; движение только по горизонтали, без
+   пружины. Каждый показ — новый элемент (key в разметке), поэтому анимация и полоса времени стартуют заново. При
+   «уменьшить движение» выезда нет: содержимое остаётся, таймер работает, полоса скрыта классом разметки. */
+.enter {
+  animation: toast-in 280ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.leave {
+  animation: toast-out 260ms cubic-bezier(0.4, 0, 0.8, 0.4) both;
+  pointer-events: none;
+}
+
+.bar {
+  transform-origin: left center;
+  animation: toast-bar var(--toast-ms, 3000ms) linear forwards;
+}
+
+.bar[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translateX(calc(100% + 1.5rem));
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes toast-out {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: translateX(calc(100% + 1.5rem));
+    opacity: 0;
+  }
+}
+
+@keyframes toast-bar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter {
+    animation: none;
+  }
+
+  .leave {
+    animation: none;
+    opacity: 0;
+  }
+}
