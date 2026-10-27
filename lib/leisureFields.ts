@@ -9,6 +9,7 @@ import type {
   LeisureFactType,
   LeisureKind,
   LeisureSeed,
+  LeisurePlaceRecord,
   LeisureSeedFact,
   LeisureTravelMode,
 } from "@/types/leisure";
@@ -251,6 +252,23 @@ export interface LeisureDraft {
   photoCount: number;
   published: boolean;
 }
+
+/** Черновик из сохранённого объекта: так правило готовности применяется к записи, а не к форме */
+export const leisureDraftOf = (record: LeisurePlaceRecord): LeisureDraft => ({
+  kind: record.kind,
+  title: record.title,
+  summary: record.summary,
+  description: record.description,
+  note: record.note,
+  primaryCategory: record.primaryCategory,
+  extraCategories: record.extraCategories,
+  coordinates: record.coordinates,
+  cardLink: record.cardLink,
+  cta: record.cta,
+  facts: record.facts,
+  photoCount: record.photos.length,
+  published: record.published,
+});
 
 const FACT_TYPE_SET = new Set<string>(LEISURE_FACT_TYPES);
 const PLACEMENT_SET = new Set<string>(LEISURE_FACT_PLACEMENTS.map((p) => p.value));

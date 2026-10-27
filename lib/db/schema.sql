@@ -518,6 +518,9 @@ CREATE TABLE IF NOT EXISTS showcase_placements (
   -- как подпись фото на связи, он относится к месту, а не к услуге. NULL — своего текста нет.
   -- Последней колонкой: на старой базе её добавляет lib/db/migrate.ts
   teaser           TEXT,
+  -- Временно скрыто с главной (block home_care): размещение, свой текст и порядок сохраняются, место в лимите
+  -- занято, сайт карточку не рисует. 0 — показывается. Читает lib/db/homeCare.ts; после teaser, как её ALTER на старой базе
+  hidden           INTEGER NOT NULL DEFAULT 0,
   CHECK ((service_id IS NULL) <> (hotel_amenity_id IS NULL))
 );
 

@@ -478,6 +478,9 @@ export const amenityOrderSchema = z.object({ group: amenityGroup, ids: amenityId
 
 export const roomCategorySaleSchema = z.object({ isActive: z.boolean() });
 
+/** Продажа списком (список «Номера»): одна категория или несколько, всё или ничего (lib/db/rooms.ts, setRoomCategoriesSale) */
+export const roomCategoriesSaleSchema = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(200), isActive: z.boolean() }).strict();
+
 export const roomCategoryOrderSchema = z.object({
   list: z.enum(["admin", "recommended"]),
   ids: z.array(z.string().min(1).max(64)).max(500),
@@ -660,7 +663,7 @@ export const homeCareSchema = z
       .strict()
       .nullable(),
     items: z
-      .array(z.object({ serviceId: z.string().min(1).max(64), teaser: z.string().max(HOME_CARE_LIMITS.teaser * 2).nullable() }).strict())
+      .array(z.object({ serviceId: z.string().min(1).max(64), teaser: z.string().max(HOME_CARE_LIMITS.teaser * 2).nullable(), hidden: z.boolean().optional() }).strict())
       .max(50),
   })
   .strict();

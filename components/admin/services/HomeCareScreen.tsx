@@ -5,7 +5,7 @@ import { useId, useRef, useState } from "react";
 import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { HomeCarePicker } from "@/components/admin/services/HomeCarePicker";
-import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
+import { CheckLabel, DragHandle, useDragReorder } from "@/components/admin/services/reorder";
 import { Chip, CounterChip, EditLink, MoveButtons, NoticeLine, useDiscreteAction, useServerDraft, useUnsavedGuard } from "@/components/admin/services/ui";
 import {
   HOME_CARE_LIMITS,
@@ -31,6 +31,12 @@ import { normalizeAlt, type PhotoForm } from "@/lib/serviceMedia";
  * показа», и возвращаются на сайт вместе с видимостью. Добавить в окне выбора можно только видимую.
  * Заголовок пункта — публичный заголовок услуги (своего для главной нет); описание — свой текст пункта,
  * иначе короткий публичный текст представления, иначе пункт без описания.
+ *
+ * «Показывать на главной» у пункта и общие «Показать все на главной» / «Скрыть все с главной» — тоже часть черновика, а не
+ * отдельные запросы: скрытие (`hidden`) уходит в той же записи вместе с текстами, составом и порядком и вступает в силу после
+ * «Сохранить изменения». Скрытая карточка остаётся в подборке со своим текстом и местом и занимает место в лимите; из доступных
+ * для показа она вычитается. «Убрать с главной» — отдельное действие, оно исключает услугу из подборки. Общие действия
+ * относятся только к текущей подборке (выбранным услугам), не к каталогу услуг.
  */
 
 const PHOTO_TEXTS: MediaListTexts = {
@@ -92,7 +98,7 @@ function errorText(data: Record<string, unknown>, candidates: Map<string, HomeCa
 }
 
 export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
-  const { busy, notice, run } = useDiscreteAction();
+  const { busy, notice, setNotice, run } = useDiscreteAction();
   const byId = new Map(state.candidates.map((candidate) => [candidate.id, candidate]));
   const serverDraft = draftOf(state);
   const form = useServerDraft<Draft>(serverDraft);
@@ -113,7 +119,9 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
   const max = HOME_CARE_LIMITS.itemsMax;
   const items = draft.items;
   const full = items.length >= max;
-  const availableCount = items.filter((item) => byId.get(item.serviceId)?.available).length;
+  // Как читает сайт: доступна по правилам услуги и не скрыта с главной
+  const availableCount = items.filter((item) => byId.get(item.serviceId)?.available && !item.hidden).length;
+  const hiddenCount = items.filter((item) => item.hidden).length;
   const draftReasons = homeCareHiddenReasons({ enabled: draft.enabled, heading: draft.heading, hasPhoto: draft.photos.length > 0, availableCount });
   const locked = busy || photoBusy;
   const warning = homeCareWarning(draftReasons, dirty, state.hiddenReasons.length === 0);
@@ -131,6 +139,29 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
     if (next) reorder(next);
   }
 
+  function setHidden(serviceId: string, hidden: boolean) {
+    patchItems(items.map((item) => (item.serviceId === serviceId ? { ...item, hidden } : item)));
+  }
+
+  function showAllOnHome() {
+    // Вернуть можно только то, что гость увидит: недоступную услугу показом не сделать, поэтому либо все, либо ничего
+    const blockers = items.filter((item) => item.hidden && !byId.get(item.serviceId)?.available);
+    if (blockers.length > 0) {
+      const names = blockers.map((item) => `«${byId.get(item.serviceId)?.title ?? item.serviceId}»`).join(", ");
+      setNotice({ kind: "error", text: `Показать все нельзя: сейчас недоступна гостям ${names}. Ничего не изменено — сначала сделайте услугу доступной или уберите её с главной.` });
+      return;
+    }
+    patchItems(items.map((item) => ({ ...item, hidden: false })));
+    setNotice({ kind: "ok", text: `В черновике показываются все карточки подборки (${items.length}). На сайте это появится после «Сохранить изменения».` });
+  }
+
+  function hideAllFromHome() {
+    const toHide = items.filter((item) => !item.hidden).length;
+    if (!window.confirm(`Скрыть с главной все карточки подборки (${toHide})? Это изменение черновика: на сайте оно появится после «Сохранить изменения». Услуги в каталоге, тексты для главной и порядок не изменятся.`)) return;
+    patchItems(items.map((item) => ({ ...item, hidden: true })));
+    setNotice({ kind: "ok", text: `В черновике скрыты все карточки подборки (${items.length}). На сайте это появится после «Сохранить изменения».` });
+  }
+
   function closePicker() {
     setPickerOpen(false);
     // Фокус возвращается на кнопку, когда окно уже ушло из top layer
@@ -146,7 +177,7 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
       heading: draft.heading,
       intro: draft.intro,
       photo: photo ? { mediaId: photo.mediaId, alt: normalizeAlt(photo.alt) } : null,
-      items: draft.items.map((item) => ({ serviceId: item.serviceId, teaser: item.teaser })),
+      items: draft.items.map((item) => ({ serviceId: item.serviceId, teaser: item.teaser, hidden: item.hidden })),
     };
     void run({
       send: async () => {
@@ -252,6 +283,7 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
             Выбрано {items.length} из {max}
           </CounterChip>
           <CounterChip>Доступно для показа {availableCount}</CounterChip>
+          {hiddenCount > 0 && <CounterChip>Скрыто с главной {hiddenCount}</CounterChip>}
           {dirty && <Chip tone="warn">Не сохранено</Chip>}
         </div>
         {warning ? (
@@ -270,6 +302,24 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
           заголовка для главной нет.
         </p>
 
+        {items.length > 0 && availableCount < HOME_CARE_LIMITS.availableMin && (
+          <p role="status" className="text-sm text-amber-900">
+            Для показа блока нужны минимум две доступные услуги. Сейчас блок не будет отображаться на главной
+          </p>
+        )}
+
+        {items.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={locked || hiddenCount === 0} onClick={showAllOnHome} className={secondaryButton}>
+              Показать все на главной
+            </button>
+            <button type="button" disabled={locked || hiddenCount === items.length} onClick={hideAllFromHome} className={secondaryButton}>
+              Скрыть все с главной
+            </button>
+            <span className="text-xs opacity-60">Действуют на выбранные здесь услуги ({items.length}), не на весь каталог; вступают в силу после сохранения.</span>
+          </div>
+        )}
+
         {items.length === 0 ? (
           <p className="rounded-xl border border-dashed border-black/15 px-4 py-4 text-center text-sm opacity-70">Услуг на главной нет. Добавьте от {HOME_CARE_LIMITS.availableMin} до {max}.</p>
         ) : (
@@ -279,16 +329,35 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
               const title = candidate?.title ?? item.serviceId;
               const available = candidate?.available ?? false;
               const inputId = `${ids}-teaser-${item.serviceId}`;
+              // Скрытую недоступную услугу включить нельзя: гость её всё равно не увидит; снять показ можно всегда
+              const blockedOn = item.hidden && !available;
               return (
                 <li key={item.serviceId} {...drag.rowProps(item.serviceId)} className={`flex flex-col gap-2 px-2 py-2.5 ${drag.rowClass(item.serviceId)}`}>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 xl:flex-nowrap">
                     <DragHandle label={title} props={drag.handleProps(item.serviceId)} />
                     <span className="w-5 shrink-0 text-sm tabular-nums opacity-50">{index + 1}</span>
                     <div className="min-w-0 flex-1 basis-40">
                       <span className="block break-words font-medium">{title}</span>
                       {candidate && candidate.name !== title && <span className="block break-words text-xs opacity-60">{candidate.name}</span>}
                     </div>
-                    {available ? <Chip tone="ok">Доступна для блока</Chip> : <Chip tone="warn">Недоступна для блока</Chip>}
+                    {item.hidden ? <Chip tone="muted">Скрыта на главной</Chip> : available ? <Chip tone="ok">Доступна для блока</Chip> : <Chip tone="warn">Недоступна для блока</Chip>}
+                    <label
+                      htmlFor={`${ids}-show-${item.serviceId}`}
+                      className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-2 ${blockedOn ? "opacity-60" : "cursor-pointer hover:bg-accent-soft/50"}`}
+                      title={blockedOn ? `Сейчас недоступна гостям: ${(candidate?.reason ?? "услуга недоступна").toLocaleLowerCase("ru-RU")}` : undefined}
+                    >
+                      <input
+                        id={`${ids}-show-${item.serviceId}`}
+                        type="checkbox"
+                        checked={!item.hidden}
+                        disabled={locked || blockedOn}
+                        onChange={(event) => setHidden(item.serviceId, !event.target.checked)}
+                        className="h-5 w-5 accent-[var(--accent)]"
+                      />
+                      <CheckLabel>
+                        Показывать на главной<span className="sr-only"> «{title}»</span>
+                      </CheckLabel>
+                    </label>
                     <MoveButtons title={title} index={index} count={items.length} busy={locked} onMove={(delta) => move(index, delta)} />
                     <EditLink id={item.serviceId} title={title} label="Услуга" />
                     <button
@@ -301,6 +370,9 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
                       <span className="sr-only"> «{title}»</span>
                     </button>
                   </div>
+                  {item.hidden && (
+                    <p className="pl-9 text-xs opacity-70 sm:pl-[4.25rem]">Скрыта на главной: текст и место в подборке сохранены, в лимит {max} она входит. Услуга в каталоге остаётся как была.</p>
+                  )}
                   {!available && (
                     <p className="pl-9 text-xs text-amber-900 sm:pl-[4.25rem]">
                       {candidate?.reason ?? "Услуга недоступна"}. Размещение сохранено на своём месте и вернётся на сайт, когда услуга снова будет видна гостям.
@@ -368,7 +440,7 @@ export function HomeCareScreen({ state }: { state: HomeCareAdminState }) {
           candidates={state.candidates}
           selectedIds={serviceIds}
           full={full}
-          onAdd={(id) => patchItems([...items, { serviceId: id, teaser: "" }].slice(0, max))}
+          onAdd={(id) => patchItems([...items, { serviceId: id, teaser: "", hidden: false }].slice(0, max))}
           onClose={closePicker}
         />
       )}

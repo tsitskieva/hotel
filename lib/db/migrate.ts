@@ -128,6 +128,8 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // Свой текст места показа (блок «Сервис и забота» на главной). У существующих строк NULL; порядок
   // и определение — как в schema.sql (npm run check:schema)
   { table: "showcase_placements", column: "teaser", ddl: "ALTER TABLE showcase_placements ADD COLUMN teaser TEXT" },
+  // Временное скрытие размещения на главной; у существующих строк 0 — всё показывается, как прежде
+  { table: "showcase_placements", column: "hidden", ddl: "ALTER TABLE showcase_placements ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0" },
   ...[
     "slug",
     "expanded_sort_order INTEGER",

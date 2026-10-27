@@ -36,6 +36,8 @@ export function getHomeCare(): HomeCareBlock | null {
 
   const visible = getPublicServiceIndex();
   const items = listHomeCarePlacements().flatMap((placement): HomeCareItem[] => {
+    // Скрытая с главной остаётся в подборке и в лимите, но гость её не видит и в минимум блока она не считается
+    if (placement.hidden) return [];
     const entry = visible.get(placement.serviceId);
     if (!entry) return [];
     const text = resolveHomeCareText(placement.teaser, entry.teaser).text;

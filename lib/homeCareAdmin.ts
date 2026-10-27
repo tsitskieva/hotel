@@ -41,9 +41,10 @@ export function getHomeCareAdminState(): HomeCareAdminState {
     };
   });
   const availableIds = new Set(candidates.filter((candidate) => candidate.available).map((candidate) => candidate.id));
-  const items = placements.filter((placement) => byId.has(placement.serviceId)).map((placement) => ({ serviceId: placement.serviceId, teaser: placement.teaser ?? "" }));
+  const items = placements.filter((placement) => byId.has(placement.serviceId)).map((placement) => ({ serviceId: placement.serviceId, teaser: placement.teaser ?? "", hidden: placement.hidden }));
 
-  const availableCount = items.filter((item) => availableIds.has(item.serviceId)).length;
+  // Так же, как читает сайт: скрытая с главной в минимум блока не входит
+  const availableCount = items.filter((item) => availableIds.has(item.serviceId) && !item.hidden).length;
   const heading = row?.heading ?? "";
   return {
     version: row?.version ?? "",

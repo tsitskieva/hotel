@@ -704,6 +704,52 @@ export function setRoomCategorySale(roomId: string, isActive: boolean): "ok" | "
     .immediate();
 }
 
+export type RoomSaleBulkResult =
+  | { ok: true; changed: string[]; unchanged: number }
+  | { ok: false; error: "not_found"; id: string }
+  | { ok: false; error: "invalid" }
+  /** В списке есть черновик: публикация и продажа — не одно и то же, ничего не записано */
+  | { ok: false; error: "draft"; ids: string[] }
+  /** Возврат в продажу, как в редакторе, требует обязательных полей; ничего не записано */
+  | { ok: false; error: "required_missing"; categories: { id: string; name: string | null; fields: RoomCategoryFieldKey[] }[] };
+
+/**
+ * Продажа нескольких категорий одной транзакцией — список «Номера» (и один переключатель в строке: список из одной
+ * категории). Правила общие с `setRoomCategorySale` / `isActive` общей правки: только опубликованные (`saleRefusal`),
+ * запись `writeSale` и зеркало для отката; возврат в продажу, как в редакторе, не проходит у категории без обязательных
+ * полей (`missingForPublish`). Либо все, либо никто: отказ ничего не пишет. Категории, уже находящиеся в нужном
+ * состоянии, не меняются. Публикацию, адрес, цены, фото, номера и брони операция не трогает.
+ */
+export function setRoomCategoriesSale(ids: string[], isActive: boolean): RoomSaleBulkResult {
+  return db
+    .transaction((): RoomSaleBulkResult => {
+      if (ids.length === 0 || new Set(ids).size !== ids.length) return { ok: false, error: "invalid" };
+      const rows: AdminCategoryRow[] = [];
+      for (const id of ids) {
+        const row = readAdminRow(id);
+        if (!row) return { ok: false, error: "not_found", id };
+        rows.push(row);
+      }
+      const drafts = rows.filter((row) => saleRefusal(row) === "draft").map((row) => row.id);
+      if (drafts.length > 0) return { ok: false, error: "draft", ids: drafts };
+
+      const targets = rows.filter((row) => (row.is_active === 1) !== isActive);
+      if (isActive) {
+        const incomplete = targets.flatMap((row) => {
+          const fields = missingForPublish(fieldsFromRow(row));
+          return fields.length > 0 ? [{ id: row.id, name: row.name, fields }] : [];
+        });
+        if (incomplete.length > 0) return { ok: false, error: "required_missing", categories: incomplete };
+      }
+      for (const row of targets) {
+        writeSale(row.id, isActive);
+        mirrorCurrent(row.id);
+      }
+      return { ok: true, changed: targets.map((row) => row.id), unchanged: rows.length - targets.length };
+    })
+    .immediate();
+}
+
 // ── Удаление ────────────────────────────────────────────────────────────────────────────────
 
 /**

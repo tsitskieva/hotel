@@ -31,6 +31,11 @@ export const HOME_CARE_LIMITS = {
 export interface HomeCareItemInput {
   serviceId: string;
   teaser: string | null;
+  /**
+   * Временно скрыто с главной. Не прислано — остаётся как сохранено (у новой услуги — показывается): запись, не знающая о
+   * скрытии, его не сбрасывает
+   */
+  hidden?: boolean;
 }
 
 /** Фото блока в записи: подпись пустая — на сайте заголовок блока */
@@ -125,6 +130,8 @@ export interface HomeCareCandidate {
 export interface HomeCareDraftItem {
   serviceId: string;
   teaser: string;
+  /** Временно скрыто с главной: размещение, текст и порядок сохранены, место в лимите занято */
+  hidden: boolean;
 }
 
 export interface HomeCareAdminState {
@@ -139,7 +146,7 @@ export interface HomeCareAdminState {
   items: HomeCareDraftItem[];
   /** Все услуги — для заголовков, причин и окна выбора */
   candidates: HomeCareCandidate[];
-  /** Сколько выбранных услуг гость видит сейчас */
+  /** Сколько выбранных услуг гость видит сейчас: доступны по правилам сайта и не скрыты с главной */
   availableCount: number;
   /** Пусто — блок на сайте показан */
   hiddenReasons: string[];

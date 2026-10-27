@@ -6,8 +6,8 @@ import { useId, useRef, useState } from "react";
 import { LeisureCreateDialog } from "@/components/admin/leisure/LeisureCreateDialog";
 import { LeisureDeleteDialog } from "@/components/admin/leisure/LeisureDeleteDialog";
 import { LeisureTabs } from "@/components/admin/leisure/LeisureTabs";
-import { primaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
-import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
+import { primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
+import { CheckLabel, DragHandle, useDragReorder } from "@/components/admin/services/reorder";
 import { Chip, CounterChip, MoveButtons, NoticeLine, useDiscreteAction } from "@/components/admin/services/ui";
 import { LEISURE_PLACES_MAX } from "@/lib/leisureFields";
 import type { LeisureCatalogAdminState, LeisureAdminRow } from "@/lib/leisureAdmin";
@@ -19,6 +19,14 @@ import { moveBy } from "@/lib/reorderList";
  * другой вкладке — тогда порядок не записывается). Содержимое объекта правится в редакторе одним черновиком с явным
  * сохранением. Удаление — с подтверждением и объяснением влияния на главную.
  */
+
+/** Объекты, которые массовая публикация отказалась показывать, — названия и недостающее; больше трёх — счётчиком */
+function incompleteText(data: Record<string, unknown>): string {
+  const places = Array.isArray(data.places) ? (data.places as { title: string; missing: string[] }[]) : [];
+  const shown = places.slice(0, 3).map((place) => `«${place.title}» (нужно: ${place.missing.join(", ")})`);
+  const rest = places.length - shown.length;
+  return `Ничего не показано: у ${places.length} объектов не хватает данных — ${shown.join("; ")}${rest > 0 ? ` и ещё ${rest}` : ""}. Дополните их в редакторе.`;
+}
 
 const ORIGIN_NOTE: Record<LeisureAdminRow["origin"], string | null> = {
   studio: null,
@@ -64,6 +72,38 @@ export function LeisureCatalogScreen({ state }: { state: LeisureCatalogAdminStat
   }
 
   const published = state.places.filter((place) => place.published && !place.broken).length;
+  const shownCount = state.places.filter((place) => place.published).length;
+  const hiddenCount = state.places.length - shownCount;
+
+  const publishError = (data: Record<string, unknown>) =>
+    data.error === "stale"
+      ? "Каталог изменили в другой вкладке. Ничего не записано — список обновлён, повторите действие."
+      : data.error === "incomplete_places"
+        ? incompleteText(data)
+        : data.error === "incomplete"
+          ? "Не хватает данных для публикации. Ничего не изменилось."
+          : "Не удалось сохранить. Ничего не изменилось — попробуйте ещё раз.";
+
+  function setPublished(targets: LeisureAdminRow[], value: boolean, ok: string) {
+    return run({
+      send: () => sendJson("/api/admin/leisure/places/publish", "POST", { published: value, places: targets.map((place) => ({ id: place.id, expectedRevision: place.revision })) }),
+      ok,
+      error: publishError,
+    });
+  }
+
+  function toggle(place: LeisureAdminRow, visible: boolean) {
+    void setPublished([place], visible, visible ? `«${place.title}» показывается на сайте.` : `«${place.title}» скрыт. Данные, порядок и место на главной сохранены.`);
+  }
+
+  function showAll() {
+    void setPublished(state.places, true, `Показано объектов: ${hiddenCount}. Все объекты каталога на сайте.`);
+  }
+
+  function hideAll() {
+    if (!window.confirm(`Скрыть с сайта все опубликованные объекты каталога (${shownCount})? Данные, порядок и выбор на главной сохранятся; вернуть показ можно в любой момент.`)) return;
+    void setPublished(state.places, false, `Скрыто объектов: ${shownCount}. Страница «Чем заняться» без опубликованных объектов не показывается.`);
+  }
 
   return (
     <div className="flex flex-col gap-4 pb-12">
@@ -94,6 +134,18 @@ export function LeisureCatalogScreen({ state }: { state: LeisureCatalogAdminStat
           Порядок здесь — порядок на сайте. Скрытые объекты и черновики гостям не показываются. Категории, названия фактов и значки задаёт система.
         </p>
 
+        {ids.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={busy || hiddenCount === 0} onClick={showAll} className={secondaryButton}>
+              Показать все
+            </button>
+            <button type="button" disabled={busy || shownCount === 0} onClick={hideAll} className={secondaryButton}>
+              Скрыть все
+            </button>
+            <span className="text-xs opacity-60">Действуют на все объекты каталога: показ сохраняется сразу, порядок и тексты не меняются.</span>
+          </div>
+        )}
+
         {ids.length === 0 ? (
           <p className="rounded-xl border border-dashed border-black/15 px-4 py-6 text-center text-sm opacity-70">В каталоге пока нет объектов. Создайте первый — страница «Чем заняться» без опубликованных объектов не показывается.</p>
         ) : (
@@ -102,8 +154,10 @@ export function LeisureCatalogScreen({ state }: { state: LeisureCatalogAdminStat
               const place = byId.get(id);
               if (!place) return null;
               const note = ORIGIN_NOTE[place.origin];
+              // Неполный скрытый объект включить нельзя: причина — в строке, переход — «Править»; снять показ можно всегда
+              const blockedOn = !place.published && place.missing.length > 0;
               return (
-                <li key={id} {...drag.rowProps(id)} className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 py-2.5 sm:flex-nowrap ${drag.rowClass(id)}`}>
+                <li key={id} {...drag.rowProps(id)} className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 py-2.5 xl:flex-nowrap ${drag.rowClass(id)}`}>
                   <DragHandle label={place.title} props={drag.handleProps(id)} />
                   <span className="w-6 shrink-0 text-sm tabular-nums opacity-50">{index + 1}</span>
                   {place.photo ? (
@@ -142,6 +196,23 @@ export function LeisureCatalogScreen({ state }: { state: LeisureCatalogAdminStat
                     {!place.published && place.missing.length > 0 && <p className="mt-1 text-xs text-amber-900">Для публикации нужно: {place.missing.join(", ")}.</p>}
                     {place.linkWarning && <p className="mt-1 text-xs text-amber-900">{place.linkWarning}</p>}
                   </div>
+                  <label
+                    htmlFor={`leisure-show-${place.id}`}
+                    className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-2 ${blockedOn ? "opacity-60" : "cursor-pointer hover:bg-accent-soft/50"}`}
+                    title={blockedOn ? `Для публикации нужно: ${place.missing.join(", ")}` : undefined}
+                  >
+                    <input
+                      id={`leisure-show-${place.id}`}
+                      type="checkbox"
+                      checked={place.published}
+                      disabled={busy || blockedOn}
+                      onChange={(event) => toggle(place, event.target.checked)}
+                      className="h-5 w-5 accent-[var(--accent)]"
+                    />
+                    <CheckLabel>
+                      Показывать на сайте<span className="sr-only"> «{place.title}»</span>
+                    </CheckLabel>
+                  </label>
                   <MoveButtons title={place.title} index={index} count={ids.length} busy={busy} onMove={(delta) => move(index, delta)} />
                   <Link href={`/admin/leisure/places/${place.id}`} className="inline-flex min-h-8 items-center justify-center rounded-lg border border-black/10 px-3 text-sm transition hover:bg-accent-soft/60">
                     Править<span className="sr-only"> «{place.title}»</span>

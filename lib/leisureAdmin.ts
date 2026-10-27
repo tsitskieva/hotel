@@ -4,7 +4,7 @@ import { readCatalogVersion, LEISURE_LINK_SECTIONS } from "@/lib/db/leisurePlace
 import { readHomeLeisureRaw } from "@/lib/db/homeLeisure";
 import { getExpandedServicePage } from "@/lib/expandedServices";
 import { getHotelContacts } from "@/lib/hotelContacts";
-import { LEISURE_CATEGORY_LABELS, leisureMissing, type LeisureDraft } from "@/lib/leisureFields";
+import { LEISURE_CATEGORY_LABELS, leisureDraftOf, leisureMissing } from "@/lib/leisureFields";
 import { getLeisureRecords, resolveLeisureCardLink } from "@/lib/leisure";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { isSectionPageAvailable } from "@/lib/sitePages";
@@ -15,21 +15,7 @@ import type { LeisureOrigin, LeisurePlaceRecord } from "@/types/leisure";
  * варианты связанной страницы и данные для карты в редакторе. Читает только сервер; пишет — lib/leisurePlaces.ts.
  */
 
-export const toDraft = (record: LeisurePlaceRecord): LeisureDraft => ({
-  kind: record.kind,
-  title: record.title,
-  summary: record.summary,
-  description: record.description,
-  note: record.note,
-  primaryCategory: record.primaryCategory,
-  extraCategories: record.extraCategories,
-  coordinates: record.coordinates,
-  cardLink: record.cardLink,
-  cta: record.cta,
-  facts: record.facts,
-  photoCount: record.photos.length,
-  published: record.published,
-});
+export const toDraft = leisureDraftOf;
 
 export interface LeisureAdminRow {
   id: string;

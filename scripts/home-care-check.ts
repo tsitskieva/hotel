@@ -302,7 +302,7 @@ async function main(): Promise<void> {
       JSON.stringify(block0)
     );
     const placed0 = hc.listHomeCarePlacements();
-    check("места: те же услуги по порядку, свой текст — дословно описания из конфига", JSON.stringify(placed0) === JSON.stringify(configItems.map((i) => ({ serviceId: i.serviceId, teaser: i.description }))), JSON.stringify(placed0));
+    check("места: те же услуги по порядку, свой текст — дословно описания из конфига, все показываются (hidden = 0)", JSON.stringify(placed0) === JSON.stringify(configItems.map((i) => ({ serviceId: i.serviceId, teaser: i.description, hidden: false }))), JSON.stringify(placed0));
     check("строки размещений — только service_id, группа пустая, места 0..3", q<{ hotel_amenity_id: number | null; group_key: string; sort_order: number }>("SELECT hotel_amenity_id, group_key, sort_order FROM showcase_placements WHERE block = 'home_care' ORDER BY sort_order").every((r, i) => r.hotel_amenity_id === null && r.group_key === "" && r.sort_order === i));
     const site0 = getHomeCare();
     check("сайт: блок показан, четыре пункта", site0 !== null && site0.items.length === 4);

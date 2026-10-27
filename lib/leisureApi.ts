@@ -74,6 +74,13 @@ export const placeCreateSchema = z
 
 export const placeDeleteSchema = z.object({ expectedRevision: z.number().int().min(1) }).strict();
 
+export const placePublishSchema = z
+  .object({
+    published: z.boolean(),
+    places: z.array(z.object({ id: z.string().min(1).max(64), expectedRevision: z.number().int().min(1) }).strict()).min(1).max(200),
+  })
+  .strict();
+
 export const placeOrderSchema = z.object({ expectedCatalogVersion: z.string().max(64), ids: z.array(z.string().min(1).max(64)).max(200) }).strict();
 
 /** Отказ записи → HTTP: устаревшая версия — 409, объекта нет — 404, остальное — 400; тело — причина без служебного `ok` */

@@ -28,6 +28,8 @@ export interface HomeCareRow {
 export interface HomeCarePlacement {
   serviceId: string;
   teaser: string | null;
+  /** Скрыто с главной временно: размещение хранится, сайт карточку не рисует */
+  hidden: boolean;
 }
 
 interface BlockSql {
@@ -68,9 +70,9 @@ export function readHomeCareRow(): HomeCareRow | null {
 export function listHomeCarePlacements(): HomeCarePlacement[] {
   return (
     db
-      .prepare("SELECT service_id, teaser FROM showcase_placements WHERE block = ? AND service_id IS NOT NULL ORDER BY sort_order, id")
-      .all(HOME_CARE_BLOCK) as { service_id: string; teaser: string | null }[]
-  ).map((row) => ({ serviceId: row.service_id, teaser: row.teaser }));
+      .prepare("SELECT service_id, teaser, hidden FROM showcase_placements WHERE block = ? AND service_id IS NOT NULL ORDER BY sort_order, id")
+      .all(HOME_CARE_BLOCK) as { service_id: string; teaser: string | null; hidden: number }[]
+  ).map((row) => ({ serviceId: row.service_id, teaser: row.teaser, hidden: row.hidden === 1 }));
 }
 
 export type HomeCareSaveResult =
@@ -92,7 +94,8 @@ export type HomeCareSaveResult =
  * остаётся и возвращается на сайт, когда её вернут), фото (есть и не в корзине), длины текстов; затем
  * пишутся настройки, места 0..N−1 и свой текст пунктов. Любой отказ не пишет ничего. Показ без
  * заголовка или фото — не отказ: неполный блок хранится, на сайт не попадает (причина — на экране).
- * Услуги (public_visible, места в блоках, is_active) запись не меняет.
+ * Скрытие карточки (`hidden`) — часть той же записи: скрытая остаётся на своём месте со своим текстом и занимает место в
+ * лимите; признак, который не прислали, сохраняется прежним. Услуги (public_visible, места в блоках, is_active) запись не меняет.
  */
 export function saveHomeCare(input: HomeCareInput, expectedVersion: string): HomeCareSaveResult {
   return db
@@ -110,7 +113,9 @@ export function saveHomeCare(input: HomeCareInput, expectedVersion: string): Hom
       if (intro && intro.length > HOME_CARE_LIMITS.intro) return { ok: false, error: "text_too_long", field: "intro" };
 
       if (input.items.length > HOME_CARE_LIMITS.itemsMax) return { ok: false, error: "too_many", count: input.items.length };
-      const placed = new Set(listHomeCarePlacements().map((placement) => placement.serviceId));
+      const stored = listHomeCarePlacements();
+      const placed = new Set(stored.map((placement) => placement.serviceId));
+      const storedHidden = new Map(stored.map((placement) => [placement.serviceId, placement.hidden]));
       const seen = new Set<string>();
       let visible: ReturnType<typeof getPublicServiceIndex> | null = null;
       for (const item of input.items) {
@@ -141,8 +146,11 @@ export function saveHomeCare(input: HomeCareInput, expectedVersion: string): Hom
       ).run(input.enabled ? 1 : 0, eyebrow, heading, intro, photo?.mediaId ?? null, photo ? alt : null);
 
       db.prepare("DELETE FROM showcase_placements WHERE block = ?").run(HOME_CARE_BLOCK);
-      const insert = db.prepare("INSERT INTO showcase_placements (block, group_key, service_id, sort_order, teaser) VALUES (?, '', ?, ?, ?)");
-      input.items.forEach((item, index) => insert.run(HOME_CARE_BLOCK, item.serviceId, index, normalizeText(item.teaser)));
+      const insert = db.prepare("INSERT INTO showcase_placements (block, group_key, service_id, sort_order, teaser, hidden) VALUES (?, '', ?, ?, ?, ?)");
+      input.items.forEach((item, index) => {
+        const hidden = item.hidden ?? storedHidden.get(item.serviceId) ?? false;
+        insert.run(HOME_CARE_BLOCK, item.serviceId, index, normalizeText(item.teaser), hidden ? 1 : 0);
+      });
 
       const version = String((db.prepare("SELECT revision FROM home_care_block WHERE id = 1").get() as { revision: number }).revision);
       return { ok: true, version };

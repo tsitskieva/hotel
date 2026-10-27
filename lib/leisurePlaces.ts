@@ -5,11 +5,13 @@ import {
   deletePlace,
   readCatalogVersion,
   reorderPlaces,
+  setPlacesPublished,
   updatePlace,
   type CreatePlaceResult,
   type DeletePlaceResult,
   type LeisurePlacePatch,
   type ReorderResult,
+  type SetPublishedResult,
   type UpdatePlaceResult,
 } from "@/lib/db/leisurePlaces";
 import type { LeisureCategoryKey, LeisureKind } from "@/types/leisure";
@@ -37,4 +39,8 @@ export function removeLeisurePlace(id: string, expectedRevision: number): Delete
 
 export function saveLeisureOrder(ids: string[], expectedCatalogVersion: string): ReorderResult {
   return reorderPlaces(db, ids, expectedCatalogVersion);
+}
+
+export function saveLeisurePublished(entries: { id: string; expectedRevision: number }[], published: boolean): SetPublishedResult {
+  return setPlacesPublished(db, entries, published);
 }

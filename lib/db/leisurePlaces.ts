@@ -5,6 +5,7 @@ import {
   creditIsEmpty,
   creditProblems,
   isLeisureCategory,
+  leisureDraftOf,
   leisureInvalid,
   leisureMissing,
   seedFactToRecord,
@@ -189,6 +190,8 @@ export type LeisureWriteError =
   | { ok: false; error: "invalid"; problems: string[] }
   /** Публикация неполного объекта: ничего не записано; `missing` — что дописать */
   | { ok: false; error: "incomplete"; missing: string[] }
+  /** Массовая публикация: хотя бы один объект неполон — ничего не записано; `places` — каждый неполный с недостающим */
+  | { ok: false; error: "incomplete_places"; places: { id: string; title: string; missing: string[] }[] }
   | { ok: false; error: "media_missing" | "media_trashed" | "media_duplicate"; mediaId: number }
   | { ok: false; error: "link_invalid" }
   | { ok: false; error: "too_many_places" }
@@ -198,6 +201,7 @@ export type UpdatePlaceResult = { ok: true; revision: number } | LeisureWriteErr
 export type CreatePlaceResult = { ok: true; id: string; catalogVersion: string } | LeisureWriteError;
 export type DeletePlaceResult = { ok: true; catalogVersion: string; removedFromHome: boolean } | LeisureWriteError;
 export type ReorderResult = { ok: true; catalogVersion: string } | LeisureWriteError;
+export type SetPublishedResult = { ok: true; changed: { id: string; revision: number }[]; unchanged: number } | LeisureWriteError;
 
 const toDraft = (patch: LeisurePlacePatch): LeisureDraft => ({
   kind: patch.kind,
@@ -401,6 +405,39 @@ export function reorderPlaces(database: Db, ids: string[], expectedCatalogVersio
       const update = database.prepare("UPDATE leisure_places SET sort_order = ? WHERE id = ?");
       ids.forEach((id, index) => update.run(index, id));
       return { ok: true, catalogVersion: bumpCatalog(database) };
+    })
+    .immediate();
+}
+
+/**
+ * Показ объектов на сайте — только `is_published`, остальное не трогается: тексты, фото, порядок каталога, выбор главной и
+ * настройки размещения остаются как были (скрытый объект из выбора главной не убирается — сайт просто не показывает его,
+ * пока он скрыт). Одна транзакция на весь список: версии всех объектов сверяются (`stale` — ничего не записано);
+ * публикуются только объекты, которые ещё не опубликованы, и каждый проходит ту же проверку готовности, что и редактор
+ * (`leisureMissing`) — если неполон хотя бы один, не записывается никто (`incomplete_places`). Объекты, уже находящиеся в
+ * нужном состоянии, не меняются и версию не растят. Лимитов на число показанных у каталога нет.
+ */
+export function setPlacesPublished(database: Db, entries: { id: string; expectedRevision: number }[], published: boolean): SetPublishedResult {
+  return database
+    .transaction((): SetPublishedResult => {
+      if (new Set(entries.map((entry) => entry.id)).size !== entries.length) return { ok: false, error: "invalid", problems: ["объект указан дважды"] };
+      const records = new Map(readPlaceRecords(database).map((record) => [record.id, record]));
+      for (const entry of entries) {
+        const record = records.get(entry.id);
+        if (!record) return { ok: false, error: "not_found" };
+        if (record.revision !== entry.expectedRevision) return { ok: false, error: "stale" };
+      }
+      const targets = entries.map((entry) => records.get(entry.id)!).filter((record) => record.published !== published);
+      if (published) {
+        const incomplete = targets.flatMap((record) => {
+          const missing = leisureMissing(leisureDraftOf(record));
+          return missing.length > 0 ? [{ id: record.id, title: record.title || "Без названия", missing }] : [];
+        });
+        if (incomplete.length > 0) return { ok: false, error: "incomplete_places", places: incomplete };
+      }
+      const update = database.prepare("UPDATE leisure_places SET is_published = ?, revision = revision + 1, updated_at = datetime('now') WHERE id = ?");
+      for (const record of targets) update.run(published ? 1 : 0, record.id);
+      return { ok: true, changed: targets.map((record) => ({ id: record.id, revision: record.revision + 1 })), unchanged: entries.length - targets.length };
     })
     .immediate();
 }
