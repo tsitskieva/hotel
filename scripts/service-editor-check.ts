@@ -271,6 +271,7 @@ async function main(): Promise<void> {
       noPrice.isActive = true;
       const r1 = evaluate(crafted.undecided!, noPrice);
       check("включение «в заявке» без выбора стоимости — блокер «cost», цены в патче нет", r1.blockers.some((b) => b.id === "cost") && r1.patch.price === undefined);
+      check("блокер «cost» — ошибка поля (видна у поля), а не общее условие", r1.blockers.find((b) => b.id === "cost")?.general !== true);
       noPrice.costMode = "free";
       const r2 = evaluate(crafted.undecided!, noPrice);
       check("«Бесплатно» при включении уходит явной ценой 0 в той же правке", r2.patch.isActive === true && r2.patch.price === 0 && r2.blockers.length === 0, canon(r2.patch));
@@ -350,6 +351,7 @@ async function main(): Promise<void> {
       shown.visible = true;
       const showResult = evaluate(inc, shown);
       check("при показе та же неполнота — блокеры по секциям, а не одна общая фраза", showResult.blockers.filter((b) => b.id.startsWith("expanded-")).length >= 3, canon(showResult.blockers.map((b) => b.id)));
+      check("секционные блокеры расширенной — общие условия (остаются видимым сообщением)", showResult.blockers.filter((b) => b.id.startsWith("expanded-") && b.id !== "expanded-promo").every((b) => b.general === true), canon(showResult.blockers.map((b) => [b.id, b.general])));
       const before = stateOf(inc);
       const refused = apply(inc, { public: { visible: true } });
       check("сервер показ неполной отклоняет без записи", !refused.ok && refused.error === "expanded_incomplete" && stateOf(inc) === before, canon(refused));
@@ -395,6 +397,7 @@ async function main(): Promise<void> {
         check("расширенная + подробности без текста: блокер указывает на «Выключить подробности», а не на скрытое поле", stuck?.anchor === "field-popup-off" && stuck.reveal === undefined, JSON.stringify(stuck));
         const ordinaryStuck = evaluate(id, { ...base(), popupEnabled: true, representation: "ordinary" }).blockers.find((b) => b.id === "popupDescription");
         check("у обычной тот же блокер по-прежнему ведёт к полю текста", ordinaryStuck?.anchor === "field-popupDescription" && ordinaryStuck.reveal?.details === true, JSON.stringify(ordinaryStuck));
+        check("у обычной это ошибка поля, у расширенной — общее условие (кнопка «Выключить подробности»)", ordinaryStuck?.general !== true && stuck?.general === true);
         const fixed = evaluate(id, { ...base(), popupEnabled: false, representation: "expanded" });
         check("после выключения подробностей блокера нет, сервер правило не обходится (выключенные подробности текста не требуют)", !fixed.blockers.some((b) => b.id === "popupDescription"));
         // Скрытые данные не теряются: текст и действие подробностей остаются, пока услуга меняет представление

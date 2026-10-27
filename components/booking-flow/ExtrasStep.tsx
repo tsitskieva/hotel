@@ -1,14 +1,17 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, type FormEvent } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { formatPrice, formatServicePrice, guestsLabel } from "@/components/booking/formatting";
 import type { PricedRoom } from "@/lib/bookingFlowTotals";
 import type { BookingService } from "@/lib/bookingFlowTotals";
 import { contactIssues, type DraftContact } from "@/lib/bookingDraft";
-import { usePhoneParser } from "@/lib/phoneClient";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { PhoneInput } from "@/components/ui/PhoneInput";
+import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import type { FieldErrors } from "@/lib/apiErrors";
 
 type Field = "name" | "phone" | "email";
@@ -33,10 +36,9 @@ const flow = siteConfig.booking.flow;
 const texts = flow.extras;
 const emailSettings = siteConfig.booking.guestEmail;
 
-const inputClass = (invalid: boolean) =>
-  `w-full rounded-xl border bg-card px-4 py-3 text-base transition-colors focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30 ${
-    invalid ? "border-red-600" : "border-black/12"
-  }`;
+// Красную рамку ошибочного поля даёт app/field-validation.css по `aria-invalid`
+const inputClass =
+  "w-full rounded-xl border border-black/12 bg-card px-4 py-3 text-base transition-colors focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30";
 
 /**
  * Шаг «Дополнительно»: услуги по номерам (существующие активные услуги, `upsellIds`) и контакты.
@@ -55,40 +57,53 @@ export function ExtrasStep({
   onContinue,
   onBack,
 }: Props) {
-  const parsePhone = usePhoneParser();
   const idPrefix = useId();
-  const refs = useRef<Record<Field, HTMLInputElement | null>>({ name: null, phone: null, email: null });
-  const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
-  const merged: Partial<Record<Field, string>> = {
-    name: errors.name ?? serverErrors.guestName,
-    phone: errors.phone ?? serverErrors.contact,
-    email: errors.email ?? serverErrors.contactEmail,
+  const validation = useFieldValidation();
+
+  // Ошибки, которые вернул сервер, показываются у своих полей сразу
+  useEffect(() => {
+    const keys: Field[] = [];
+    if (serverErrors.guestName) keys.push("name");
+    if (serverErrors.contact) keys.push("phone");
+    if (serverErrors.contactEmail) keys.push("email");
+    if (keys.length > 0) validation.reveal(...keys);
+    // `validation.reveal` стабилен; следим только за ответом сервера
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverErrors]);
+
+  // Черновик мог сохранить номер в старом виде — поле показывает его в маске
+  useEffect(() => {
+    const masked = toPhoneMask(contact.phone);
+    if (masked !== contact.phone) onContact({ phone: masked });
+    // Один раз при открытии шага: дальше значение ведёт само поле
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Правила прежние: имя и номер обязательны, почта — если отель этого требует; формат номера — полная маска
+  const issues = contactIssues(contact, emailRequired);
+  const phoneIssue = phoneProblem(contact.phone, { required: true });
+  const problems: Partial<Record<Field, string>> = {
+    name: serverErrors.guestName ?? (issues.name ? texts.nameError : undefined),
+    phone: serverErrors.contact ?? (phoneIssue === "empty" ? PHONE_EMPTY_ERROR : phoneIssue ? PHONE_ERROR : undefined),
+    email: serverErrors.contactEmail ?? (issues.email ? (issues.email === "required" ? "Укажите электронную почту" : "Проверьте адрес почты") : undefined),
   };
 
-  const errorId = (field: Field) => `${idPrefix}-${field}-error`;
-
-  function validate(): boolean {
-    const issues = contactIssues(contact, emailRequired);
-    const next: Partial<Record<Field, string>> = {};
-    if (issues.name) next.name = texts.nameError;
-    if (issues.phone) next.phone = PHONE_EMPTY_ERROR;
-    // Формат — если библиотека разбора доехала; не доехала — проверит сервер, форму не запираем
-    else if (parsePhone && !parsePhone(contact.phone.trim())) next.phone = PHONE_ERROR;
-    if (issues.email) next.email = issues.email === "required" ? "Укажите электронную почту" : "Проверьте адрес почты";
-    setErrors(next);
-    const first = ORDER.find((field) => next[field]);
-    if (first) refs.current[first]?.focus();
-    return !first;
-  }
+  const fieldId = (field: Field) => `${idPrefix}-${field}`;
+  const problemId = (field: Field) => `${idPrefix}-${field}-problem`;
+  const bind = (field: Field) => ({
+    id: fieldId(field),
+    onBlur: () => validation.touch(field),
+    "aria-invalid": validation.invalid(field, problems[field]),
+  });
+  const shownProblem = (field: Field) => (validation.checked(field) ? problems[field] : undefined);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (validate()) onContinue();
+    if (validation.submit(problems, ORDER, (key) => fieldId(key as Field))) onContinue();
   }
 
   function change(field: Field, value: string) {
     onContact({ [field]: value });
-    setErrors((current) => ({ ...current, [field]: undefined }));
   }
 
   const hasServices = services.length > 0 && rooms.length > 0;
@@ -166,10 +181,7 @@ export function ExtrasStep({
               {texts.nameLabel} <span aria-hidden className="text-red-600">*</span>
             </label>
             <input
-              id={`${idPrefix}-name`}
-              ref={(node) => {
-                refs.current.name = node;
-              }}
+              {...bind("name")}
               type="text"
               autoComplete="name"
               maxLength={200}
@@ -177,43 +189,25 @@ export function ExtrasStep({
               value={contact.name}
               placeholder={texts.namePlaceholder}
               onChange={(event) => change("name", event.target.value)}
-              aria-invalid={Boolean(merged.name)}
-              aria-describedby={merged.name ? errorId("name") : undefined}
-              className={inputClass(Boolean(merged.name))}
+              aria-describedby={problemId("name")}
+              className={inputClass}
             />
-            {merged.name && (
-              <p id={errorId("name")} className="mt-1.5 text-sm text-red-700">
-                {merged.name}
-              </p>
-            )}
+            <FieldProblem id={problemId("name")} text={shownProblem("name")} />
           </div>
 
           <div>
             <label htmlFor={`${idPrefix}-phone`} className="mb-1.5 block text-sm font-medium">
               {texts.phoneLabel} <span aria-hidden className="text-red-600">*</span>
             </label>
-            <input
-              id={`${idPrefix}-phone`}
-              ref={(node) => {
-                refs.current.phone = node;
-              }}
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              maxLength={200}
+            <PhoneInput
+              {...bind("phone")}
               required
               value={contact.phone}
-              placeholder={siteConfig.business.guestPhone.example}
-              onChange={(event) => change("phone", event.target.value)}
-              aria-invalid={Boolean(merged.phone)}
-              aria-describedby={merged.phone ? errorId("phone") : undefined}
-              className={inputClass(Boolean(merged.phone))}
+              onValueChange={(value) => change("phone", value)}
+              aria-describedby={problemId("phone")}
+              className={inputClass}
             />
-            {merged.phone && (
-              <p id={errorId("phone")} className="mt-1.5 text-sm text-red-700">
-                {merged.phone}
-              </p>
-            )}
+            <FieldProblem id={problemId("phone")} text={shownProblem("phone")} />
           </div>
 
           <div className="sm:col-span-2">
@@ -226,10 +220,7 @@ export function ExtrasStep({
               )}
             </label>
             <input
-              id={`${idPrefix}-email`}
-              ref={(node) => {
-                refs.current.email = node;
-              }}
+              {...bind("email")}
               type="email"
               inputMode="email"
               autoComplete="email"
@@ -238,18 +229,13 @@ export function ExtrasStep({
               value={contact.email}
               placeholder="name@example.com"
               onChange={(event) => change("email", event.target.value)}
-              aria-invalid={Boolean(merged.email)}
-              aria-describedby={merged.email ? `${idPrefix}-email-hint ${errorId("email")}` : `${idPrefix}-email-hint`}
-              className={inputClass(Boolean(merged.email))}
+              aria-describedby={`${idPrefix}-email-hint ${problemId("email")}`}
+              className={inputClass}
             />
             <p id={`${idPrefix}-email-hint`} className="mt-1.5 text-sm text-foreground/65">
               {emailSettings.hint}
             </p>
-            {merged.email && (
-              <p id={errorId("email")} className="mt-1 text-sm text-red-700">
-                {merged.email}
-              </p>
-            )}
+            <FieldProblem id={problemId("email")} text={shownProblem("email")} />
           </div>
         </div>
       </section>

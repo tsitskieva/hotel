@@ -206,21 +206,32 @@ export function creditIsEmpty(credit: Partial<LeisureCredit> | null | undefined)
   return !credit || [credit.author, credit.license, credit.licenseUrl, credit.sourceUrl, credit.changes].every((v) => !(v ?? "").trim());
 }
 
-/** Что не так с авторством (пусто — всё в порядке). Пустое авторство допустимо: его вносят, когда лицензия его требует */
-export function creditProblems(credit: LeisureCredit | null | undefined): string[] {
+export type LeisureCreditField = keyof LeisureCredit;
+
+/**
+ * Что не так с авторством, по полям (для красной рамки у поля и пояснения скринридеру). Пустое авторство допустимо: его вносят,
+ * когда лицензия его требует. Порядок записей = порядок текстов в `creditProblems`.
+ */
+export function creditFieldProblems(credit: LeisureCredit | null | undefined): { field: LeisureCreditField; text: string }[] {
   if (creditIsEmpty(credit)) return [];
   const c = credit as LeisureCredit;
-  const problems: string[] = [];
-  if (!c.author.trim()) problems.push("авторство: не указан автор");
-  if (!c.license.trim()) problems.push("авторство: не указана лицензия");
-  if (c.author.length > LEISURE_LIMITS.author) problems.push("авторство: слишком длинное имя автора");
-  if (c.license.length > LEISURE_LIMITS.license) problems.push("авторство: слишком длинное название лицензии");
-  if (c.changes.length > LEISURE_LIMITS.changes) problems.push("авторство: слишком длинное примечание об изменениях");
-  for (const [name, value] of [["ссылка на лицензию", c.licenseUrl], ["ссылка на источник", c.sourceUrl]] as const) {
-    if (value.trim() && (!safeHttpsUrl(value) || value.length > LEISURE_LIMITS.url)) problems.push(`авторство: ${name} — только https без логина и пароля`);
+  const problems: { field: LeisureCreditField; text: string }[] = [];
+  if (!c.author.trim()) problems.push({ field: "author", text: "авторство: не указан автор" });
+  if (!c.license.trim()) problems.push({ field: "license", text: "авторство: не указана лицензия" });
+  if (c.author.length > LEISURE_LIMITS.author) problems.push({ field: "author", text: "авторство: слишком длинное имя автора" });
+  if (c.license.length > LEISURE_LIMITS.license) problems.push({ field: "license", text: "авторство: слишком длинное название лицензии" });
+  if (c.changes.length > LEISURE_LIMITS.changes) problems.push({ field: "changes", text: "авторство: слишком длинное примечание об изменениях" });
+  for (const [field, name, value] of [
+    ["licenseUrl", "ссылка на лицензию", c.licenseUrl],
+    ["sourceUrl", "ссылка на источник", c.sourceUrl],
+  ] as const) {
+    if (value.trim() && (!safeHttpsUrl(value) || value.length > LEISURE_LIMITS.url)) problems.push({ field, text: `авторство: ${name} — только https без логина и пароля` });
   }
   return problems;
 }
+
+/** Что не так с авторством (пусто — всё в порядке) */
+export const creditProblems = (credit: LeisureCredit | null | undefined): string[] => creditFieldProblems(credit).map((problem) => problem.text);
 
 // ── Черновик объекта: проверки ──────────────────────────────────────────────────────────────
 
@@ -249,6 +260,25 @@ const CTA_SET = new Set<string>(LEISURE_CTA.map((c) => c.kind));
 
 export const onCard = (fact: Pick<LeisureFactRecord, "placement">) => fact.placement !== "popup";
 export const inPopup = (fact: Pick<LeisureFactRecord, "placement">) => fact.placement !== "card";
+
+export type LeisureFactField = "minutes" | "minutesMax" | "text";
+
+/**
+ * Ошибки полей факта, по полям (красная рамка у поля, пояснение скринридеру): время дороги, верхняя граница, текст.
+ * Те же правила использует `leisureInvalid`, поэтому форма и сервер не расходятся.
+ */
+export function factFieldProblems(fact: LeisureFactRecord): { field: LeisureFactField; text: string }[] {
+  const problems: { field: LeisureFactField; text: string }[] = [];
+  if (fact.type === "travel") {
+    if (fact.minutes === null || !Number.isInteger(fact.minutes) || fact.minutes <= 0 || fact.minutes > 1440) problems.push({ field: "minutes", text: "дорога: время — целое число минут от 1 до 1440" });
+    if (fact.minutesMax !== null && (!Number.isInteger(fact.minutesMax) || fact.minutesMax <= (fact.minutes ?? 0) || fact.minutesMax > 1440)) problems.push({ field: "minutesMax", text: "дорога: верхняя граница больше нижней" });
+  } else if (FACT_TYPE_SET.has(fact.type)) {
+    const name = LEISURE_FACT_LABELS[fact.type] || "особенность";
+    if (!fact.text.trim()) problems.push({ field: "text", text: `факт «${name}»: нет текста` });
+    if (fact.text.length > LEISURE_LIMITS.factText) problems.push({ field: "text", text: `факт «${name}»: не больше ${LEISURE_LIMITS.factText} знаков` });
+  }
+  return problems;
+}
 
 /** Ошибки значений: запись с такими отказывает даже для черновика (сохранять нечего) */
 export function leisureInvalid(draft: LeisureDraft): string[] {
@@ -290,14 +320,11 @@ export function leisureInvalid(draft: LeisureDraft): string[] {
     if (fact.type !== "highlight" && seen.has(fact.type)) problems.push(`факт «${LEISURE_FACT_LABELS[fact.type]}» указан дважды`);
     seen.add(fact.type);
     if (fact.type === "highlight" && fact.placement !== "card") problems.push("особенность показывается только на карточке");
+    for (const problem of factFieldProblems(fact)) problems.push(problem.text);
     if (fact.type === "travel") {
-      if (fact.minutes === null || !Number.isInteger(fact.minutes) || fact.minutes <= 0 || fact.minutes > 1440) problems.push("дорога: время — целое число минут от 1 до 1440");
-      if (fact.minutesMax !== null && (!Number.isInteger(fact.minutesMax) || fact.minutesMax <= (fact.minutes ?? 0) || fact.minutesMax > 1440)) problems.push("дорога: верхняя граница больше нижней");
       if (!fact.mode || !MODE_SET.has(fact.mode)) problems.push("дорога: не выбран способ (на машине, пешком, на транспорте)");
       if (fact.text.trim()) problems.push("дорога: текст не нужен — значение собирается из минут и способа");
     } else {
-      if (!fact.text.trim()) problems.push(`факт «${LEISURE_FACT_LABELS[fact.type] || "особенность"}»: нет текста`);
-      if (fact.text.length > LEISURE_LIMITS.factText) problems.push(`факт «${LEISURE_FACT_LABELS[fact.type] || "особенность"}»: не больше ${LEISURE_LIMITS.factText} знаков`);
       if (fact.minutes !== null || fact.minutesMax !== null || fact.mode !== null || fact.approx) problems.push(`факт «${LEISURE_FACT_LABELS[fact.type] || "особенность"}»: поля дороги не нужны`);
     }
   }

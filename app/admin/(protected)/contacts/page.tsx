@@ -50,12 +50,11 @@ export default async function AdminContactsPage() {
         }}
         tilesApiKey={getYandexTilesApiKey()}
         markerLabel={siteConfig.business.shortName}
-        phoneExample={siteConfig.business.guestPhone.example}
       />
 
       <SocialLinksEditor initial={socialLinks} />
 
-      <DepartmentContactsSection initial={departments} phoneExample={siteConfig.business.guestPhone.example} />
+      <DepartmentContactsSection initial={departments} />
     </div>
   );
 }

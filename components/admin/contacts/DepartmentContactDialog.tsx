@@ -3,7 +3,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { NETWORK_ERROR, useUnsavedGuard } from "@/components/admin/services/ui";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { PhoneInput } from "@/components/ui/PhoneInput";
+import { EMAIL_PATTERN } from "@/lib/bookingDraft";
 import { DEPARTMENT_CONTACT_LIMITS } from "@/lib/departmentContactLimits";
+import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
+import { PHONE_ERROR } from "@/lib/phoneMessages";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import type { DepartmentContact } from "@/types";
 
 type FieldKey = "name" | "phone" | "email" | "hours";
@@ -20,9 +26,13 @@ export type DepartmentDialogState = { mode: "create" } | { mode: "edit"; id: num
 
 const FIELDS: FieldKey[] = ["name", "phone", "email", "hours"];
 
+/** Тот же текст, что у сервера (lib/departmentContactFields.ts); в браузер zod и разбор номеров не тянем */
+const NEED_CHANNEL_ERROR_TEXT = "Укажите телефон или почту — хотя бы один способ связи";
+
 const toValues = (contact: DepartmentContact | null): Values => ({
   name: contact?.name ?? "",
-  phone: contact?.phone ?? "",
+  // Телефон показывается в маске +7 (999) 999-99-99; старая запись с чужим кодом страны остаётся как есть
+  phone: toPhoneMask(contact?.phone),
   email: contact?.email ?? "",
   hours: contact?.hours ?? "",
 });
@@ -67,7 +77,6 @@ export function DepartmentContactDialog({
   state,
   contacts,
   version,
-  phoneExample,
   onClose,
   onSaved,
   onSync,
@@ -77,7 +86,6 @@ export function DepartmentContactDialog({
   contacts: DepartmentContact[];
   /** Версия списка, с которой работает экран; после «устарело» родитель обновляет её */
   version: string;
-  phoneExample: string;
   onClose: () => void;
   onSaved: (result: DepartmentContactsState, message: string) => void;
   onSync: (result: DepartmentContactsState) => void;
@@ -100,6 +108,7 @@ export function DepartmentContactDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sending = useRef(false);
+  const validation = useFieldValidation();
 
   // Основа изменилась (после «устарело»): поля, которых пользователь не касался, берут новые значения
   if (!missing && JSON.stringify(prevBase) !== baseKey) {
@@ -149,21 +158,27 @@ export function DepartmentContactDialog({
     setError(null);
   }
 
+  const phoneIssue = phoneProblem(values.phone, { keep: baseValues.phone });
+  const email = values.email.trim();
+  const patchBlocksChannel =
+    state.mode === "edit"
+      ? !(changed.includes("phone") ? values.phone.trim() : baseValues.phone) && !(changed.includes("email") ? values.email.trim() : baseValues.email)
+      : !values.phone.trim() && !values.email.trim();
+  // Пустой телефон при заполненной почте допустим; «нужен канал» относится к обоим полям, пока пусты оба
+  const localProblems: ServerFields = {
+    name: values.name.trim() ? undefined : "Укажите название подразделения",
+    phone: phoneIssue ? PHONE_ERROR : patchBlocksChannel ? NEED_CHANNEL_ERROR_TEXT : undefined,
+    email: email && !EMAIL_PATTERN.test(email) ? "Проверьте адрес почты" : patchBlocksChannel ? NEED_CHANNEL_ERROR_TEXT : undefined,
+  };
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (sending.current || missing) return;
 
-    const local: ServerFields = {};
-    if (!values.name.trim()) local.name = "Укажите название подразделения";
-    const patchBlocksChannel =
-      state.mode === "edit"
-        ? !(changed.includes("phone") ? values.phone.trim() : baseValues.phone) && !(changed.includes("email") ? values.email.trim() : baseValues.email)
-        : !values.phone.trim() && !values.email.trim();
-    if (patchBlocksChannel) local.channel = "Укажите телефон или почту — хотя бы один способ связи";
-    if (Object.keys(local).length > 0) {
-      setFieldErrors(local);
+    // Правила прежние: название обязательно; нужен телефон или почта (при правке — с учётом того, что не менялось);
+    // телефон — полная маска. Поле красное после ухода из него; попытка сохранить проверяет всё и ведёт к первому ошибочному
+    if (!validation.submit(localProblems, ["name", "phone", "email", "hours"], (key) => fieldId(key as FieldKey))) {
       setError(null);
-      (local.name ? nameInput.current : document.getElementById(`${idPrefix}-phone`))?.focus();
       return;
     }
     if (state.mode === "edit" && changed.length === 0) {
@@ -197,7 +212,11 @@ export function DepartmentContactDialog({
         return;
       }
       if (data.contacts && data.version) onSync({ contacts: data.contacts, version: data.version });
-      if (data.fields) setFieldErrors(data.fields);
+      if (data.fields) {
+        setFieldErrors(data.fields);
+        validation.reveal(...(Object.keys(data.fields) as FieldKey[]));
+        if (data.fields.channel) validation.reveal("phone", "email");
+      }
       setError(departmentErrorText(data.error, data.usedBy));
     } catch {
       setError(NETWORK_ERROR);
@@ -208,7 +227,15 @@ export function DepartmentContactDialog({
   }
 
   const fieldId = (key: FieldKey) => `${idPrefix}-${key}`;
-  const problem = (key: FieldKey) => fieldErrors[key] ?? (key === "phone" || key === "email" ? fieldErrors.channel : undefined);
+  // Ответ сервера (по полю или «нужен канал») показывается сразу; своя проверка — после ухода из поля или попытки сохранить
+  const serverProblem = (key: FieldKey) => fieldErrors[key] ?? (key === "phone" || key === "email" ? fieldErrors.channel : undefined);
+  const problem = (key: FieldKey) => serverProblem(key) ?? localProblems[key];
+  const bind = (key: FieldKey) => ({
+    id: fieldId(key),
+    onBlur: () => validation.touch(key),
+    "aria-invalid": validation.invalid(key, problem(key)),
+  });
+  const shown = (key: FieldKey) => (validation.checked(key) ? problem(key) : undefined);
 
   return (
     <dialog
@@ -244,7 +271,7 @@ export function DepartmentContactDialog({
             Название
           </label>
           <input
-            id={fieldId("name")}
+            {...bind("name")}
             ref={nameInput}
             value={values.name}
             maxLength={DEPARTMENT_CONTACT_LIMITS.name}
@@ -252,15 +279,10 @@ export function DepartmentContactDialog({
             placeholder="Например, Отдел бронирования"
             autoComplete="off"
             onChange={(event) => set("name", event.target.value)}
-            aria-invalid={problem("name") ? true : undefined}
-            aria-describedby={problem("name") ? `${fieldId("name")}-error` : undefined}
+            aria-describedby={`${fieldId("name")}-error`}
             className={fieldClass}
           />
-          {problem("name") && (
-            <p id={`${fieldId("name")}-error`} className="text-xs text-red-600">
-              {problem("name")}
-            </p>
-          )}
+          <FieldProblem id={`${fieldId("name")}-error`} text={shown("name")} />
         </div>
 
         <p id={channelHintId} className="text-xs opacity-70">
@@ -271,31 +293,23 @@ export function DepartmentContactDialog({
             <label htmlFor={fieldId("phone")} className="text-sm font-medium">
               Телефон
             </label>
-            <input
-              id={fieldId("phone")}
+            <PhoneInput
+              {...bind("phone")}
               value={values.phone}
-              maxLength={40}
               readOnly={busy}
-              inputMode="tel"
-              placeholder={phoneExample}
               autoComplete="off"
-              onChange={(event) => set("phone", event.target.value)}
-              aria-invalid={problem("phone") ? true : undefined}
-              aria-describedby={`${channelHintId}${problem("phone") ? ` ${fieldId("phone")}-error` : ""}`}
+              onValueChange={(value) => set("phone", value)}
+              aria-describedby={`${channelHintId} ${fieldId("phone")}-error`}
               className={fieldClass}
             />
-            {problem("phone") && (
-              <p id={`${fieldId("phone")}-error`} className="text-xs text-red-600">
-                {problem("phone")}
-              </p>
-            )}
+            <FieldProblem id={`${fieldId("phone")}-error`} text={shown("phone")} />
           </div>
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor={fieldId("email")} className="text-sm font-medium">
               Почта
             </label>
             <input
-              id={fieldId("email")}
+              {...bind("email")}
               value={values.email}
               maxLength={DEPARTMENT_CONTACT_LIMITS.input}
               readOnly={busy}
@@ -304,15 +318,10 @@ export function DepartmentContactDialog({
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => set("email", event.target.value)}
-              aria-invalid={problem("email") ? true : undefined}
-              aria-describedby={`${channelHintId}${problem("email") ? ` ${fieldId("email")}-error` : ""}`}
+              aria-describedby={`${channelHintId} ${fieldId("email")}-error`}
               className={fieldClass}
             />
-            {problem("email") && (
-              <p id={`${fieldId("email")}-error`} className="text-xs text-red-600">
-                {problem("email")}
-              </p>
-            )}
+            <FieldProblem id={`${fieldId("email")}-error`} text={shown("email")} />
           </div>
         </div>
 
@@ -321,19 +330,19 @@ export function DepartmentContactDialog({
             Часы работы <span className="font-normal opacity-60">— необязательно</span>
           </label>
           <input
-            id={fieldId("hours")}
+            {...bind("hours")}
             value={values.hours}
             maxLength={DEPARTMENT_CONTACT_LIMITS.hours}
             readOnly={busy}
             placeholder="Например, ежедневно 09:00–21:00"
             autoComplete="off"
             onChange={(event) => set("hours", event.target.value)}
-            aria-invalid={problem("hours") ? true : undefined}
             aria-describedby={`${fieldId("hours")}-hint`}
             className={fieldClass}
           />
-          <p id={`${fieldId("hours")}-hint`} className={problem("hours") ? "text-xs text-red-600" : "text-xs opacity-60"}>
-            {problem("hours") ?? "Короткий текст до 80 символов, показывается рядом с контактом. Расписание он не заменяет."}
+          <p id={`${fieldId("hours")}-hint`} className="text-xs opacity-60">
+            Короткий текст до 80 символов, показывается рядом с контактом. Расписание он не заменяет.
+            <FieldProblem id={`${fieldId("hours")}-error`} text={shown("hours")} />
           </p>
         </div>
 

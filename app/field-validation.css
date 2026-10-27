@@ -1,0 +1,28 @@
+/*
+ * Ошибочное поле формы — красная рамка без текста ошибки (components/ui/FieldProblem.tsx — пояснение для скринридера).
+ * Один набор правил для всех форм сайта и админки: форма ставит `aria-invalid="true"`, стиль берётся отсюда.
+ * Правила вне слоёв Tailwind и потому сильнее его утилит `border-black/10` и `focus:border-accent`: рамка остаётся
+ * красной и в фокусе, где к ней добавляется тонкое кольцо, чтобы состояние читалось и на светлом, и на тёмном фоне.
+ */
+:root {
+  --field-invalid: #dc2626;
+}
+
+input[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+textarea[aria-invalid="true"],
+select[aria-invalid="true"] {
+  border-color: var(--field-invalid);
+}
+
+input[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+textarea[aria-invalid="true"]:focus,
+select[aria-invalid="true"]:focus {
+  border-color: var(--field-invalid);
+  box-shadow: 0 0 0 1px var(--field-invalid);
+}
+
+input[type="checkbox"][aria-invalid="true"],
+input[type="radio"][aria-invalid="true"] {
+  outline: 2px solid var(--field-invalid);
+  outline-offset: 2px;
+}

@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatDate } from "@/components/booking/formatting";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { hotelDateOf } from "@/lib/dates";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { formatHoldTime } from "@/lib/roomHold";
 
 const fieldClass =
@@ -43,6 +45,14 @@ export function HoldExtensionForm({
   const [date, setDate] = useState(() => hotelDateOf(suggestion));
   const [time, setTime] = useState(() => formatHoldTime(suggestion));
   const dateRef = useRef<HTMLInputElement>(null);
+  const validation = useFieldValidation();
+
+  // Границы те же, что у календаря: не раньше сегодняшнего дня отеля и не позже дня заезда; время обязательно.
+  // Красными поля становятся после ухода из них или попытки продлить; сервер проверяет срок заново
+  const problems = {
+    date: !date ? "Укажите дату" : date < today || date > checkIn ? `Дата — от ${formatDate(today)} до ${formatDate(checkIn)}` : undefined,
+    time: time ? undefined : "Укажите время",
+  };
 
   // Открыли форму — фокус в первое поле, а не в начало страницы. Один раз: ref-колбэк
   // срабатывал бы на каждой перерисовке и уводил фокус из поля времени при вводе.
@@ -52,8 +62,9 @@ export function HoldExtensionForm({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit(date, time);
+        if (validation.submit(problems, ["date", "time"], (key) => `hold-extension-${key}`)) onSubmit(date, time);
       }}
+      noValidate
       className="flex flex-col gap-4"
     >
       <div>
@@ -74,9 +85,12 @@ export function HoldExtensionForm({
             min={today}
             max={checkIn}
             onChange={(e) => setDate(e.target.value)}
-            aria-describedby="hold-extension-hint"
+            onBlur={() => validation.touch("date")}
+            aria-invalid={validation.invalid("date", problems.date)}
+            aria-describedby="hold-extension-hint hold-extension-date-problem"
             className={fieldClass}
           />
+          <FieldProblem id="hold-extension-date-problem" text={validation.checked("date") ? problems.date : undefined} />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="hold-extension-time" className="text-sm font-medium">
@@ -88,9 +102,12 @@ export function HoldExtensionForm({
             required
             value={time}
             onChange={(e) => setTime(e.target.value)}
-            aria-describedby="hold-extension-hint"
+            onBlur={() => validation.touch("time")}
+            aria-invalid={validation.invalid("time", problems.time)}
+            aria-describedby="hold-extension-hint hold-extension-time-problem"
             className={fieldClass}
           />
+          <FieldProblem id="hold-extension-time-problem" text={validation.checked("time") ? problems.time : undefined} />
         </div>
       </div>
       <p id="hold-extension-hint" className="text-xs opacity-60">

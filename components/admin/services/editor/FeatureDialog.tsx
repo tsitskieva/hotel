@@ -1,5 +1,6 @@
 "use client";
 
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
@@ -87,6 +88,12 @@ export function FeatureDialog({
   }
 
   const label = draft.title.trim() || "Возможность";
+  // Название и описание обязательны, пока услуга показывается на сайте: поле красное после ухода из него
+  const validation = useFieldValidation();
+  const problems = {
+    title: shown && !draft.title.trim() ? "Укажите название" : undefined,
+    description: shown && !draft.description.trim() ? "Укажите описание" : undefined,
+  };
   const dialog = (
     <dialog
       ref={ref}
@@ -113,13 +120,16 @@ export function FeatureDialog({
           </button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field id="feature-dialog-title" label="Название" required={shown}>
+          <Field id="feature-dialog-title" label="Название" required={shown} problem={validation.checked("title") ? problems.title : undefined}>
             <input
               id="feature-dialog-title"
               ref={titleInput}
               value={draft.title}
               maxLength={EXPANDED_LIMITS.featureTitle}
               onChange={(e) => set({ title: e.target.value })}
+              onBlur={() => validation.touch("title")}
+              aria-invalid={validation.invalid("title", problems.title)}
+              aria-describedby="feature-dialog-title-hint"
               className={fieldClass}
             />
           </Field>
@@ -133,13 +143,16 @@ export function FeatureDialog({
             />
           </Field>
         </div>
-        <Field id="feature-dialog-description" label="Описание" required={shown}>
+        <Field id="feature-dialog-description" label="Описание" required={shown} problem={validation.checked("description") ? problems.description : undefined}>
           <textarea
             id="feature-dialog-description"
             rows={3}
             value={draft.description}
             maxLength={EXPANDED_LIMITS.featureDescription}
             onChange={(e) => set({ description: e.target.value })}
+            onBlur={() => validation.touch("description")}
+            aria-invalid={validation.invalid("description", problems.description)}
+            aria-describedby="feature-dialog-description-hint"
             className={fieldClass}
           />
         </Field>

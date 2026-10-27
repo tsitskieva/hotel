@@ -1,5 +1,6 @@
 "use client";
 
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { useEffect, useRef, useState } from "react";
 import { formatServiceCost } from "@/components/booking/formatting";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
@@ -182,7 +183,7 @@ export function ServiceFactsEditor({
                         placeholder={type.source === "booking_price" ? "Укажите стоимость для сайта" : FACT_HINTS[fact.key]}
                         onChange={(e) => onChange(facts.map((f, i) => (i === index ? { ...f, value: e.target.value } : f)))}
                         aria-invalid={problems[fact.key] ? true : undefined}
-                        aria-describedby={problems[fact.key] ? `${inputId}-error` : undefined}
+                        aria-describedby={`${inputId}-error`}
                         className={fieldClass}
                       />
                     )}
@@ -199,11 +200,7 @@ export function ServiceFactsEditor({
                     </button>
                   </div>
                 </div>
-                {problems[fact.key] && (
-                  <p id={`${inputId}-error`} className="mt-1.5 text-xs text-red-600">
-                    {problems[fact.key]}
-                  </p>
-                )}
+                <FieldProblem id={`${inputId}-error`} text={problems[fact.key]} />
               </li>
             );
           })}

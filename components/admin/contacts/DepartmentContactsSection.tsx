@@ -36,10 +36,8 @@ function movedId(before: number[], after: number[]): number {
  */
 export function DepartmentContactsSection({
   initial,
-  phoneExample,
 }: {
   initial: DepartmentContactsState;
-  phoneExample: string;
 }) {
   const headingId = useId();
   const [saved, setSaved] = useState<DepartmentContactsState>(initial);
@@ -245,7 +243,6 @@ export function DepartmentContactsSection({
           state={dialog}
           contacts={saved.contacts}
           version={saved.version}
-          phoneExample={phoneExample}
           onClose={closeDialog}
           onSaved={(result, message) => {
             setSaved(result);

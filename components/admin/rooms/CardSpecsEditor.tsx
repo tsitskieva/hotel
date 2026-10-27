@@ -1,5 +1,6 @@
 "use client";
 
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { useEffect, useRef, useState } from "react";
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { roomCardSpecIcons } from "@/components/room-card/RoomCardIcons";
@@ -137,8 +138,9 @@ export function CardSpecsEditor({
                       className={`${fieldClass} py-1.5`}
                     />
                   )}
-                  <p id={`${inputId}-hint`} className={problems[spec.key] ? "text-xs text-red-600" : "text-xs opacity-60"}>
-                    {problems[spec.key] ?? type.hint}
+                  <p id={`${inputId}-hint`} className="text-xs opacity-60">
+                    {type.hint}
+                    <FieldProblem id={`${inputId}-problem`} text={problems[spec.key]} />
                   </p>
                 </div>
                 <div className="flex gap-1 sm:pt-0.5">

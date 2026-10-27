@@ -53,6 +53,7 @@
     "check:contacts": "tsx scripts/contacts-check.ts",
     "check:contacts-admin": "tsx scripts/contacts-admin-check.ts",
     "check:sections": "tsx scripts/sections-check.ts",
+    "check:field-input": "tsx scripts/field-input-check.ts",
     "check:about": "tsx scripts/about-check.ts",
     "check:reviews": "tsx scripts/reviews-check.ts",
     "check:guests": "tsx scripts/guests-check.ts",

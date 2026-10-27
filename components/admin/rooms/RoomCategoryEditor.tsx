@@ -1,5 +1,6 @@
 "use client";
 
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FocusEvent } from "react";
@@ -142,11 +143,24 @@ export function RoomCategoryEditor({
 
   const evaluation = evaluateDraft(category, draft, mediaBase);
   const { patch, changed, blockers } = evaluation;
+  // Поле красное, только когда из него ушли (или перешли к нему из списка «Нужно исправить»): поля показывают отфильтрованные
+  // ошибки, а список блокеров и кнопка «Сохранить» работают по полному результату
+  const validation = useFieldValidation();
+  const shownEvaluation: typeof evaluation = {
+    ...evaluation,
+    problems: Object.fromEntries(Object.entries(evaluation.problems).filter(([key]) => validation.checked(`field-${key}`))),
+    specProblems: Object.fromEntries(Object.entries(evaluation.specProblems).filter(([key]) => validation.checked(`card-spec-${key}`))),
+    featureProblems: Object.fromEntries(Object.entries(evaluation.featureProblems).filter(([key]) => validation.checked(`field-feature-${key}`))),
+  };
   const state = categoryState(category);
   const showBar = changed || staleMedia !== null || confirm === "units";
-  const canSave = !locked && !uploadBusy && changed && blockers.length === 0;
+  // Кнопка доступна, пока есть что сохранять: при ошибках нажатие не пишет ничего, а показывает все ошибочные поля и
+  // переводит фокус на первое из них. Все блокеры категории — ошибки конкретных полей, видимого списка у них нет
+  const canAttempt = !locked && !uploadBusy && changed;
+  const canSave = canAttempt && blockers.length === 0;
   const title = category.fields.name ?? "Без названия";
-  const problemsByTab = blockersByTab(blockers);
+  // Метка у вкладки — когда поле уже проверено (как и красная рамка)
+  const problemsByTab = blockersByTab(blockers.filter((blocker) => validation.checked(blocker.target)));
 
   // Нейтральное предупреждение при уходе по ссылкам и закрытии вкладки; «Назад» браузера не ловится
   useUnsavedGuard(changed);
@@ -166,6 +180,7 @@ export function RoomCategoryEditor({
 
   function goTo(nextTab: RoomEditorTab, id: string) {
     setTab(nextTab);
+    validation.touch(id);
     if (id.startsWith("field-feature-")) setFeatureOpen(true);
     // Вкладка показывается после отрисовки — фокус и прокрутка сразу следом
     setTimeout(() => {
@@ -275,7 +290,7 @@ export function RoomCategoryEditor({
     category,
     state,
     draft,
-    evaluation,
+    evaluation: shownEvaluation,
     locked,
     pending: pending === "save" || pending === "publish" || pending === "delete" ? pending : null,
     uploadBusy,
@@ -310,7 +325,6 @@ export function RoomCategoryEditor({
       {message.records && <ConflictList records={message.records} />}
     </div>
   );
-  const shownBlockers = blockers.slice(0, 4);
 
   return (
     <div className="flex flex-col gap-4 pb-24" onFocus={keepInView}>
@@ -336,7 +350,12 @@ export function RoomCategoryEditor({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!canSave) return;
+          if (!canAttempt) return;
+          if (blockers.length > 0) {
+            validation.attempt();
+            goTo(blockers[0]!.tab, blockers[0]!.target);
+            return;
+          }
           if (evaluation.unitsDecrease) setConfirm("units");
           else void save();
         }}
@@ -344,7 +363,16 @@ export function RoomCategoryEditor({
         noValidate
       >
         <RoomEditorProvider value={api}>
-          <fieldset disabled={locked} aria-busy={locked} className="flex min-w-0 flex-col gap-4">
+          <fieldset
+            disabled={locked}
+            aria-busy={locked}
+            // Уход из любого поля формы: blur всплывает сюда
+            onBlur={(event) => {
+              const id = (event.target as unknown as HTMLElement).id;
+              if (id) validation.touch(id);
+            }}
+            className="flex min-w-0 flex-col gap-4"
+          >
             {/* Вкладки прилипают к верху экрана (над полями, ниже меню и окон): переключаться можно с любого места формы */}
             <div ref={tabsBar} className="sticky top-0 z-20 -mx-1 bg-background px-1 pt-1">
               <TabList
@@ -387,22 +415,6 @@ export function RoomCategoryEditor({
                 </button>
               </div>
             )}
-            {changed && blockers.length > 0 && (
-              <div role="group" aria-label="Нужно исправить перед сохранением" className="text-sm">
-                <p className="font-medium text-red-700">Нужно исправить перед сохранением:</p>
-                <ul className="mt-1 flex flex-col gap-0.5">
-                  {shownBlockers.map((blocker) => (
-                    <li key={blocker.id} className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="text-red-700">{blocker.text}</span>
-                      <button type="button" onClick={() => goTo(blocker.tab, blocker.target)} className="text-xs underline underline-offset-2">
-                        Перейти<span className="sr-only">: {blocker.text}</span>
-                      </button>
-                    </li>
-                  ))}
-                  {blockers.length > shownBlockers.length && <li className="text-xs opacity-70">и ещё {blockers.length - shownBlockers.length}</li>}
-                </ul>
-              </div>
-            )}
             {confirm === "units" ? (
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm font-medium">
@@ -424,7 +436,7 @@ export function RoomCategoryEditor({
                   <button type="button" onClick={cancel} disabled={locked || uploadBusy} className={secondaryButton}>
                     Отменить
                   </button>
-                  <button type="submit" disabled={!canSave} className={primaryButton}>
+                  <button type="submit" disabled={!canAttempt} className={primaryButton}>
                     {pending === "save" ? "Сохраняем…" : uploadBusy ? "Идёт загрузка фото…" : "Сохранить"}
                   </button>
                 </div>

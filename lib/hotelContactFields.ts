@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HOTEL_CONTACT_LIMITS } from "@/lib/hotelContactLimits";
 import { parseGuestPhone } from "@/lib/phone";
+import { parseTelegram, parseWebUrl, parseYandexPlaceUrl } from "@/lib/hotelLinkRules";
 import type { HotelContactsEdit } from "@/lib/db/hotelContacts";
 import type { HotelContacts, PostalAddress } from "@/types";
 
@@ -14,6 +15,8 @@ import type { HotelContacts, PostalAddress } from "@/types";
  * указать, проходит: иностранный номер, адрес без индекса, имя Telegram из четырёх символов.
  * Пустой необязательный канал — null, то есть «канала нет».
  */
+
+export { parseTelegram, parseYandexPlaceUrl };
 
 /** Поле, к которому относится ошибка, — ключи HotelContacts и части адреса */
 export type HotelContactField =
@@ -48,45 +51,6 @@ export function parseHotelEmail(input: string): Parsed<string> {
   return z.email().safeParse(value).success ? ok(value) : fail("Проверьте адрес почты");
 }
 
-/** Адрес вида «host/путь» без схемы — дописать https://. Схему, кроме http(s), не принимаем */
-function parseWebUrl(input: string): URL | null {
-  const value = /^[a-z][a-z\d+.-]*:/i.test(input) ? input : `https://${input}`;
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  return url.protocol === "https:" || url.protocol === "http:" ? url : null;
-}
-
-const TELEGRAM_HOSTS = new Set(["t.me", "www.t.me", "telegram.me", "www.telegram.me"]);
-/** Имя пользователя Telegram: латиница, цифры, подчёркивание; 5–32 символа, коллекционные — от 4 */
-const TELEGRAM_USERNAME = /^[A-Za-z][A-Za-z\d_]{3,31}$/;
-
-/**
- * Telegram: «@имя», «имя» или ссылка t.me/имя → имя без «@». Ссылка-приглашение (t.me/+…,
- * joinchat) и ссылка с путём глубже имени — не имя, их не принимаем, а не обрезаем.
- */
-export function parseTelegram(input: string): Parsed<string | null> {
-  const value = input.trim();
-  if (!value) return ok(null);
-  let username = value;
-  if (value.startsWith("@")) {
-    username = value.slice(1);
-  } else if (/[/.:]/.test(value)) {
-    const url = parseWebUrl(value);
-    if (!url || !TELEGRAM_HOSTS.has(url.hostname.toLowerCase())) return fail("Укажите имя в Telegram (@hotel) или ссылку t.me/hotel");
-    const segments = url.pathname.split("/").filter(Boolean);
-    if (segments[0]?.startsWith("+") || segments[0] === "joinchat") {
-      return fail("Это ссылка-приглашение в группу. Укажите имя аккаунта отеля, например @hotel");
-    }
-    if (segments.length !== 1 || url.search || url.hash) return fail("Нужна ссылка на имя в Telegram вида t.me/hotel");
-    username = segments[0];
-  }
-  return TELEGRAM_USERNAME.test(username) ? ok(username) : fail("Имя в Telegram — латиница, цифры и «_», начинается с буквы, от 5 символов");
-}
-
 const WHATSAPP_HOSTS = new Set(["wa.me", "www.wa.me", "api.whatsapp.com", "whatsapp.com", "www.whatsapp.com"]);
 
 /**
@@ -106,19 +70,6 @@ export function parseWhatsapp(input: string): Parsed<string | null> {
   }
   const phone = parseGuestPhone(raw);
   return phone ? ok(`+${phone.key}`) : fail("Проверьте номер WhatsApp");
-}
-
-/** Домены Яндекса, на которых открываются Яндекс Карты: yandex.ru, yandex.com, yandex.kz, ya.ru… */
-const YANDEX_HOST = /(^|\.)(yandex\.[a-z]{2,3}(\.[a-z]{2})?|ya\.ru)$/i;
-
-/** Ссылка на карточку объекта в Яндекс Картах (необязательная) */
-export function parseYandexPlaceUrl(input: string): Parsed<string | null> {
-  const value = input.trim();
-  if (!value) return ok(null);
-  if (value.length > HOTEL_CONTACT_LIMITS.url) return fail(`Ссылка длиннее ${HOTEL_CONTACT_LIMITS.url} символов`);
-  const url = parseWebUrl(value);
-  if (!url || !YANDEX_HOST.test(url.hostname)) return fail("Нужна ссылка на Яндекс Карты: yandex.ru/maps/…");
-  return ok(url.href);
 }
 
 /** Точка отеля: обе координаты или ни одной; широта −90…90, долгота −180…180 */

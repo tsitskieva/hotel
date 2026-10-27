@@ -5,7 +5,12 @@ import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/componen
 import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
 import { CounterChip, EmptyNote, MoveButtons, NETWORK_ERROR, SectionHeader, smallButton, useUnsavedGuard } from "@/components/admin/services/ui";
 import { socialPlatformIcons } from "@/components/landing/SocialIcons";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { PrefixedLinkInput } from "@/components/ui/PrefixedLinkInput";
+import { LINK_PREFIXES } from "@/lib/linkPrefix";
 import { moveBy } from "@/lib/reorderList";
+import { parseSocialUrl } from "@/lib/socialUrlRules";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import {
   SOCIAL_LINKS_MAX,
   SOCIAL_PLATFORMS,
@@ -40,7 +45,9 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
   const headingId = useId();
   const [saved, setSaved] = useState<Snapshot>(initial);
   const [draft, setDraft] = useState<SocialLinkItem[]>(initial.items);
+  // Ответ сервера по строкам: показывается сразу и снимается правкой ссылки
   const [errors, setErrors] = useState<Partial<Record<SocialPlatform, string>>>({});
+  const validation = useFieldValidation();
   const [listError, setListError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -53,6 +60,19 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
 
   const dirty = normalize(draft) !== normalize(saved.items);
   useUnsavedGuard(dirty && !busy);
+
+  // Правило ссылки — то же, что на сервере (lib/socialUrlRules.ts); пустая ссылка у добавленной сети — тоже ошибка.
+  // Строка красная после ухода из поля или попытки сохранить; исправил — рамка снимается
+  const ownProblems: Partial<Record<SocialPlatform, string>> = {};
+  for (const item of draft) {
+    const url = item.url.trim();
+    if (!url) ownProblems[item.platform] = `Укажите ссылку на страницу в ${socialPlatformLabel(item.platform)} или удалите эту сеть`;
+    else {
+      const parsed = parseSocialUrl(item.platform, url);
+      if (!parsed.ok) ownProblems[item.platform] = parsed.error;
+    }
+  }
+  const problemOf = (platform: SocialPlatform) => errors[platform] ?? ownProblems[platform];
 
   const used = new Set(draft.map((item) => item.platform));
   const available = SOCIAL_PLATFORMS.filter((platform) => !used.has(platform.id));
@@ -111,14 +131,8 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
     // Замена списка другой вкладки: версия — та, что экран получил вместе с актуальным списком. Запись всё равно сверяет её
     // с базой, и если список изменили ещё раз, снова будет `stale` — без записи
     const replacing = version !== saved.version;
-    // Пустая ссылка у добавленной сети — подсказка сразу, без запроса
-    const missing: Partial<Record<SocialPlatform, string>> = {};
-    for (const item of draft) if (!item.url.trim()) missing[item.platform] = `Укажите ссылку на страницу в ${socialPlatformLabel(item.platform)} или удалите эту сеть`;
-    if (Object.keys(missing).length > 0) {
-      setErrors(missing);
-      setNotice({ kind: "error", text: "Проверьте отмеченные строки. Ничего не сохранено." });
-      return;
-    }
+    // Своя проверка: красные строки и фокус на первой из них, запроса нет
+    if (!validation.submit(ownProblems, ids, (platform) => `social-${platform}`)) return;
     setBusy(true);
     setNotice(null);
     setErrors({});
@@ -153,6 +167,7 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
       }
       if (res.status === 400 && data.error === "invalid_fields") {
         setErrors(data.fields ?? {});
+        validation.reveal(...Object.keys(data.fields ?? {}));
         if (data.list) setListError(data.list);
         setNotice({ kind: "error", text: "Проверьте отмеченные строки. Ничего не сохранено." });
         return;
@@ -174,6 +189,7 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
     setDraft(stale.items);
     setStale(null);
     setErrors({});
+    validation.reset();
     setNotice({ kind: "ok", text: "Показан актуальный сохранённый список. Ваш прежний черновик заменён." });
   }
 
@@ -192,7 +208,6 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
           {draft.map((item, index) => {
             const Icon = socialPlatformIcons[item.platform];
             const label = socialPlatformLabel(item.platform);
-            const error = errors[item.platform];
             const meta = SOCIAL_PLATFORMS.find((platform) => platform.id === item.platform)!;
             return (
               <li
@@ -210,29 +225,25 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
                   <label htmlFor={`social-${item.platform}`} className="sr-only">
                     Ссылка: {label}
                   </label>
-                  <input
+                  <PrefixedLinkInput
                     id={`social-${item.platform}`}
                     ref={(node) => {
                       if (node) inputs.current.set(item.platform, node);
                       else inputs.current.delete(item.platform);
                     }}
+                    service={LINK_PREFIXES[item.platform]}
                     value={item.url}
                     maxLength={SOCIAL_URL_MAX}
-                    inputMode="url"
-                    spellCheck={false}
                     autoComplete="off"
-                    placeholder={meta.example}
+                    placeholder={`https://${meta.example}`}
                     readOnly={busy}
-                    onChange={(event) => setUrl(item.platform, event.target.value)}
-                    aria-invalid={error ? true : undefined}
-                    aria-describedby={error ? `social-${item.platform}-error` : undefined}
+                    onValueChange={(url) => setUrl(item.platform, url)}
+                    onBlur={() => validation.touch(item.platform)}
+                    aria-invalid={validation.invalid(item.platform, problemOf(item.platform))}
+                    aria-describedby={`social-${item.platform}-error`}
                     className={fieldClass}
                   />
-                  {error && (
-                    <span id={`social-${item.platform}-error`} className="text-xs text-red-600">
-                      {error}
-                    </span>
-                  )}
+                  <FieldProblem id={`social-${item.platform}-error`} text={validation.checked(item.platform) ? problemOf(item.platform) : undefined} />
                 </span>
                 <span className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">
                   <MoveButtons
@@ -297,6 +308,7 @@ export function SocialLinksEditor({ initial }: { initial: Snapshot }) {
               setErrors({});
               setListError(null);
               setNotice(null);
+              validation.reset();
             }}
             className={secondaryButton}
           >

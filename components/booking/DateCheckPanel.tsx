@@ -8,8 +8,10 @@ import { StaySummary } from "@/components/booking/StaySummary";
 import { Button } from "@/components/ui/Button";
 import { ArrowRightIcon, CalendarInIcon, CalendarOutIcon } from "@/components/landing/HeroIcons";
 import { formatDateShort } from "@/components/booking/formatting";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import {
   firstInvalidField,
+  validateCompletedRange,
   validateSearch,
   type SearchErrors,
   type SearchField,
@@ -32,13 +34,9 @@ function ChevronDownIcon({ className }: { className?: string }) {
   );
 }
 
+/** Ошибка поля даты — без видимого текста (красная линия поля + пояснение для скринридера), высота панели не меняется */
 function FieldError({ id, message }: { id: string; message?: string }) {
-  if (!message) return null;
-  return (
-    <p id={id} className="mt-1.5 text-sm text-red-600">
-      {message}
-    </p>
-  );
+  return <FieldProblem id={id} text={message} />;
 }
 
 interface Props {
@@ -275,10 +273,6 @@ export function DateCheckPanel({
     onSubmitSuccess?.();
   }
 
-  function clearError(field: SearchField) {
-    setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
-  }
-
   // Подпись и значение поля не переносятся: «Выберите дату» в две строки ломает ряд полей.
   // truncate — страховка для экранов уже 375 px, а не способ спрятать текст
   const labelClassName = `block mb-1 truncate ${isBar ? "text-xs" : "text-xs md:text-sm"} ${
@@ -311,7 +305,7 @@ export function DateCheckPanel({
           type="button"
           onClick={() => setDatesOpen((v) => !v)}
           aria-expanded={datesOpen}
-          aria-describedby={invalid ? errorId(field) : undefined}
+          aria-describedby={errorId(field)}
           className={
             isHero
               ? "group flex w-full items-end gap-3 text-left focus:outline-none"
@@ -411,8 +405,8 @@ export function DateCheckPanel({
               checkOut={checkOut}
               onChange={(nextCheckIn, nextCheckOut) => {
                 setDates(nextCheckIn, nextCheckOut);
-                clearError("checkIn");
-                clearError("checkOut");
+                // Промежуточный выбор (одна дата) ошибки не даёт и снимает прежнюю; целиком выбранный диапазон проверяется сразу
+                setErrors(validateCompletedRange({ checkIn: nextCheckIn, checkOut: nextCheckOut }));
                 // Календарь не закрывается сам после выбора диапазона — гость закрывает его
                 // кликом снаружи (см. click-outside эффект выше для datesRef).
               }}
@@ -420,8 +414,7 @@ export function DateCheckPanel({
                 // Предложенные даты — выбор готового диапазона: календарь закрывается, фокус
                 // возвращается в поле, откуда он открывался
                 pickDates(nextCheckIn, nextCheckOut);
-                clearError("checkIn");
-                clearError("checkOut");
+                setErrors(validateCompletedRange({ checkIn: nextCheckIn, checkOut: nextCheckOut }));
                 setDatesOpen(false);
                 fieldRefs.current.checkIn?.focus();
               }}

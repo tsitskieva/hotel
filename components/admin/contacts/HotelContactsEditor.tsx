@@ -5,8 +5,17 @@ import { useRef, useState, useTransition, type FocusEvent, type ReactNode } from
 import { LocationPicker } from "@/components/admin/contacts/LocationPicker";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import type { MapPoint } from "@/components/map/yandexLeaflet";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { PhoneInput } from "@/components/ui/PhoneInput";
+import { PrefixedLinkInput } from "@/components/ui/PrefixedLinkInput";
+import { EMAIL_PATTERN } from "@/lib/bookingDraft";
 import type { HotelContactField } from "@/lib/hotelContactFields";
 import { HOTEL_CONTACT_LIMITS } from "@/lib/hotelContactLimits";
+import { parseTelegram, parseYandexPlaceUrl } from "@/lib/hotelLinkRules";
+import { LINK_PREFIXES, toLinkValue } from "@/lib/linkPrefix";
+import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
+import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import type { PostalAddress } from "@/types";
 
 /**
@@ -55,6 +64,20 @@ function formOf(source: HotelContactsFormValues): HotelContactsFormValues {
   };
 }
 
+/**
+ * Значения для полей: телефон и WhatsApp — в маске +7, Telegram — адресом t.me/имя (хранится имя, а в поле префикс сервиса).
+ * На сервер уходит то же, что показано: он приводит и то и другое к прежнему виду хранения.
+ */
+function displayForm(source: HotelContactsFormValues): HotelContactsFormValues {
+  const form = formOf(source);
+  return {
+    ...form,
+    phone: toPhoneMask(form.phone),
+    whatsapp: toPhoneMask(form.whatsapp),
+    telegram: toLinkValue(form.telegram, LINK_PREFIXES.telegram),
+  };
+}
+
 function sameValues(a: HotelContactsFormValues, b: HotelContactsFormValues): boolean {
   return (
     same(a.phone, b.phone) &&
@@ -93,18 +116,16 @@ export function HotelContactsEditor({
   initial,
   tilesApiKey,
   markerLabel,
-  phoneExample,
 }: {
   initial: HotelContactsFormValues & { updatedAt: string; /** Сохранённая точка отеля; null — точки нет */ coordinates: MapPoint | null };
   /** Ключ API Тайлов Яндекса для карты выбора точки (lib/mapTiles.ts); пустой — карты нет */
   tilesApiKey: string;
   /** Подпись метки отеля — как на карте главной */
   markerLabel: string;
-  phoneExample: string;
 }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initial);
-  const [values, setValues] = useState<HotelContactsFormValues>(() => formOf(initial));
+  const [values, setValues] = useState<HotelContactsFormValues>(() => displayForm(initial));
   // Версия строки, с которой работает экран, и сохранённая точка: меняются записью точки без обновления страницы
   const [version, setVersion] = useState(initial.updatedAt);
   const [point, setPoint] = useState<MapPoint | null>(initial.coordinates);
@@ -115,6 +136,10 @@ export function HotelContactsEditor({
   const [refreshing, startRefresh] = useTransition();
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string; stale?: boolean } | null>(null);
   const locked = busy || refreshing;
+  const validation = useFieldValidation();
+  // Прежняя запись телефона не в маске (чужой код страны) остаётся допустимой, пока её не меняли
+  const initialForm = displayForm(initial);
+  const initialPhones = { phone: toPhoneMask(initial.phone), whatsapp: toPhoneMask(initial.whatsapp) };
 
   const saveBar = useRef<HTMLDivElement>(null);
   function keepAboveSaveBar(event: FocusEvent) {
@@ -130,22 +155,34 @@ export function HotelContactsEditor({
   if (saved.updatedAt !== initial.updatedAt) {
     setSaved(initial);
     if (initial.updatedAt !== version) {
-      setValues(formOf(initial));
+      setValues(displayForm(initial));
       setServerErrors({});
+      validation.reset();
     }
     setVersion(initial.updatedAt);
     setPoint(initial.coordinates);
   }
 
-  const changed = !sameValues(values, initial);
+  const changed = !sameValues(values, initialForm);
   const addressChanged = ADDRESS_KEYS.some((key) => !same(values.address[key], initial.address[key]));
 
-  // Обязательные поля — подсказка сразу; остальное проверяет сервер
-  const problems: Partial<Record<FieldKey, string>> = { ...serverErrors };
-  if (!values.phone.trim()) problems.phone = "Укажите телефон отеля";
-  if (!values.email.trim()) problems.email = "Укажите почту отеля";
-  if (!values.address.street.trim()) problems.street = "Укажите улицу и дом";
-  const hasProblems = Object.keys(problems).length > 0;
+  // Правила: телефон, почта и улица обязательны; номера — полная маска; Telegram и ссылка на карточку — теми же функциями,
+  // что и на сервере (lib/hotelLinkRules.ts). Поле красное после ухода из него или попытки сохранить; ответ сервера — сразу
+  const phoneIssue = phoneProblem(values.phone, { required: true, keep: initialPhones.phone });
+  const whatsappIssue = phoneProblem(values.whatsapp, { keep: initialPhones.whatsapp });
+  const telegram = values.telegram.trim() ? parseTelegram(values.telegram) : null;
+  const yandex = values.yandexPlaceUrl.trim() ? parseYandexPlaceUrl(values.yandexPlaceUrl) : null;
+  const email = values.email.trim();
+  const own: Partial<Record<FieldKey, string>> = {};
+  if (phoneIssue) own.phone = phoneIssue === "empty" ? PHONE_EMPTY_ERROR : PHONE_ERROR;
+  if (!email) own.email = "Укажите почту отеля";
+  else if (!EMAIL_PATTERN.test(email)) own.email = "Проверьте адрес почты";
+  if (whatsappIssue) own.whatsapp = PHONE_ERROR;
+  if (telegram && !telegram.ok) own.telegram = telegram.error;
+  if (yandex && !yandex.ok) own.yandexPlaceUrl = yandex.error;
+  if (!values.address.street.trim()) own.street = "Укажите улицу и дом";
+  const problems: Partial<Record<FieldKey, string>> = { ...own, ...serverErrors };
+  const FIELD_ORDER: FieldKey[] = ["phone", "email", "telegram", "whatsapp", "street", "city", "postalCode", "yandexPlaceUrl"];
 
   function clearProblem(key: FieldKey) {
     setServerErrors((current) => {
@@ -192,6 +229,7 @@ export function HotelContactsEditor({
           if (key && text) mapped[key] = text;
         }
         setServerErrors(mapped);
+        validation.reveal(...Object.keys(mapped));
         setMessage({ kind: "error", text: errorText(res.data), stale: res.data.error === "stale" });
         return;
       }
@@ -242,12 +280,20 @@ export function HotelContactsEditor({
     }
   }
 
+  const bind = (key: FieldKey) => ({
+    id: `field-${key}`,
+    onBlur: () => validation.touch(key),
+    "aria-invalid": validation.invalid(key, problems[key]),
+    "aria-describedby": `field-${key}-hint`,
+  });
+  const shown = (key: FieldKey) => (validation.checked(key) ? problems[key] : undefined);
+
   const input = (
     key: TextKey,
-    props: { max: number; inputMode?: "tel" | "email" | "url"; placeholder?: string; className?: string }
+    props: { max: number; inputMode?: "email" | "url"; placeholder?: string; className?: string }
   ) => (
     <input
-      id={`field-${key}`}
+      {...bind(key)}
       value={values[key]}
       maxLength={props.max}
       inputMode={props.inputMode}
@@ -255,22 +301,18 @@ export function HotelContactsEditor({
       autoComplete="off"
       spellCheck={false}
       onChange={(e) => set(key, e.target.value)}
-      aria-invalid={key in problems ? true : undefined}
-      aria-describedby={`field-${key}-hint`}
       className={props.className ?? fieldClass}
     />
   );
 
   const addressInput = (key: AddressKey, placeholder?: string) => (
     <input
-      id={`field-${key}`}
+      {...bind(key)}
       value={values.address[key]}
       maxLength={HOTEL_CONTACT_LIMITS[key]}
       placeholder={placeholder}
       autoComplete="off"
       onChange={(e) => setAddress(key, e.target.value)}
-      aria-invalid={key in problems ? true : undefined}
-      aria-describedby={`field-${key}-hint`}
       className={fieldClass}
     />
   );
@@ -279,7 +321,8 @@ export function HotelContactsEditor({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (!changed || hasProblems || locked || message?.stale) return;
+        if (!changed || locked || message?.stale) return;
+        if (!validation.submit(problems, FIELD_ORDER, (key) => `field-${key}`)) return;
         void save();
       }}
       onFocus={keepAboveSaveBar}
@@ -292,16 +335,16 @@ export function HotelContactsEditor({
             <Field
               id="field-phone"
               label="Телефон"
-              hint={`В шапке, подвале, письмах и на странице заявки. Можно в любом виде — сохранится как «${phoneExample}».`}
-              problem={problems.phone}
+              hint="В шапке, подвале, письмах и на странице заявки."
+              problem={shown("phone")}
             >
-              {input("phone", { max: 40, inputMode: "tel", placeholder: phoneExample })}
+              <PhoneInput {...bind("phone")} value={values.phone} onValueChange={(value) => set("phone", value)} autoComplete="off" className={fieldClass} />
             </Field>
             <Field
               id="field-email"
               label="Почта"
               hint="В подвале и реквизитах. На неё же приходят ответы гостей на письма о заявке."
-              problem={problems.email}
+              problem={shown("email")}
             >
               {input("email", { max: HOTEL_CONTACT_LIMITS.email, inputMode: "email", placeholder: "info@hotel.ru" })}
             </Field>
@@ -316,23 +359,27 @@ export function HotelContactsEditor({
             <Field
               id="field-telegram"
               label="Telegram"
-              hint="Имя аккаунта отеля в Telegram. Если удобнее, вставьте ссылку t.me/… — сохранится имя."
-              problem={problems.telegram}
+              hint="Имя аккаунта отеля в Telegram. Можно вставить ссылку t.me/… или только имя — сохранится имя."
+              problem={shown("telegram")}
             >
-              <div className="relative">
-                <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm opacity-50">
-                  @
-                </span>
-                {input("telegram", { max: HOTEL_CONTACT_LIMITS.url, placeholder: "panorama_hotel", className: `${fieldClass} pl-7` })}
-              </div>
+              <PrefixedLinkInput
+                {...bind("telegram")}
+                service={LINK_PREFIXES.telegram}
+                value={values.telegram}
+                onValueChange={(value) => set("telegram", value)}
+                maxLength={HOTEL_CONTACT_LIMITS.url}
+                placeholder="https://t.me/panorama_hotel"
+                autoComplete="off"
+                className={fieldClass}
+              />
             </Field>
             <Field
               id="field-whatsapp"
               label="Номер WhatsApp"
-              hint={`Номер, к которому подключён WhatsApp, в любом виде — например, ${phoneExample}.`}
-              problem={problems.whatsapp}
+              hint="Номер, к которому подключён WhatsApp. Ссылка wa.me на этот номер строится сама."
+              problem={shown("whatsapp")}
             >
-              {input("whatsapp", { max: 40, inputMode: "tel", placeholder: phoneExample })}
+              <PhoneInput {...bind("whatsapp")} value={values.whatsapp} onValueChange={(value) => set("whatsapp", value)} autoComplete="off" className={fieldClass} />
             </Field>
           </div>
         </Group>
@@ -341,14 +388,14 @@ export function HotelContactsEditor({
           title="Адрес отеля"
           intro="Адрес здания, куда приезжают гости: блок «Расположение», подвал, страница заявки и «Фактический адрес» в реквизитах. Юридический адрес компании здесь не меняется."
         >
-          <Field id="field-street" label="Улица и дом" hint="Так адрес показывается на сайте, например «ул. Ирчи Казака, 41»." problem={problems.street}>
+          <Field id="field-street" label="Улица и дом" hint="Так адрес показывается на сайте, например «ул. Ирчи Казака, 41»." problem={shown("street")}>
             {addressInput("street")}
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="field-city" label="Город" hint="Необязательно. Нужен для полного адреса в реквизитах и на странице заявки." problem={problems.city}>
+            <Field id="field-city" label="Город" hint="Необязательно. Нужен для полного адреса в реквизитах и на странице заявки." problem={shown("city")}>
               {addressInput("city")}
             </Field>
-            <Field id="field-postalCode" label="Индекс" hint="Необязательно. Только для полного адреса в реквизитах." problem={problems.postalCode}>
+            <Field id="field-postalCode" label="Индекс" hint="Необязательно. Только для полного адреса в реквизитах." problem={shown("postalCode")}>
               {addressInput("postalCode")}
             </Field>
           </div>
@@ -378,7 +425,7 @@ export function HotelContactsEditor({
             id="field-yandexPlaceUrl"
             label="Ссылка на карточку объекта в Яндекс Картах"
             hint="Необязательно. Если не заполнено, ссылка будет построена по точке отеля."
-            problem={problems.yandexPlaceUrl}
+            problem={shown("yandexPlaceUrl")}
           >
             {input("yandexPlaceUrl", { max: HOTEL_CONTACT_LIMITS.url, inputMode: "url", placeholder: "https://yandex.ru/maps/-/…" })}
           </Field>
@@ -394,16 +441,17 @@ export function HotelContactsEditor({
       {/* Сохранение — внизу экрана, чтобы не листать форму */}
       <div ref={saveBar} className="sticky bottom-0 z-10 -mx-1 rounded-2xl bg-card/95 backdrop-blur shadow-md p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={locked || !changed || hasProblems || message?.stale} className={primaryButton}>
+          <button type="submit" disabled={locked || !changed || message?.stale} className={primaryButton}>
             {busy ? "Сохраняем…" : "Сохранить"}
           </button>
           {changed && !message?.stale && (
             <button
               type="button"
               onClick={() => {
-                setValues(formOf(initial));
+                setValues(initialForm);
                 setServerErrors({});
                 setMessage(null);
+                validation.reset();
               }}
               disabled={locked}
               className={secondaryButton}
@@ -416,7 +464,6 @@ export function HotelContactsEditor({
               Обновить страницу
             </button>
           )}
-          {hasProblems && changed && !message && <span className="text-sm text-red-600">Исправьте отмеченные поля</span>}
         </div>
         <div aria-live="polite">
           {message && <p className={message.kind === "error" ? "text-sm text-red-700" : "text-sm opacity-70"}>{message.text}</p>}
@@ -445,9 +492,10 @@ function Field({ id, label, hint, problem, children }: { id: string; label: stri
         {label}
       </label>
       {children}
-      {/* Есть всегда: на него ссылается aria-describedby поля */}
-      <p id={`${id}-hint`} className={problem ? "text-xs text-red-600" : hint ? "text-xs opacity-60" : "sr-only"}>
-        {problem ?? hint}
+      {/* Пояснение остаётся всегда; ошибка поля на экране не пишется (красная рамка), для скринридера — в том же описании */}
+      <p id={`${id}-hint`} className={hint ? "text-xs opacity-60" : "sr-only"}>
+        {hint}
+        <FieldProblem id={`${id}-problem`} text={problem} />
       </p>
     </div>
   );

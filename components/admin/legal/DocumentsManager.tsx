@@ -1,5 +1,7 @@
 "use client";
 
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { DragHandle, useDragReorder } from "@/components/admin/services/reorder";
@@ -136,21 +138,19 @@ export function DocumentsManager({ documents }: { documents: DocumentView[] }) {
     }
   }
 
+  // Название (1–120 знаков) и PDF обязательны: поле красное после ухода из него или попытки добавить, текст — только скринридеру
+  const addValidation = useFieldValidation();
+  const renameValidation = useFieldValidation();
+  const titleProblem = (text: string) => {
+    const trimmed = text.replace(/\s+/g, " ").trim();
+    return !trimmed || [...trimmed].length > MAX_DOCUMENT_TITLE ? FALLBACK.invalid_title : undefined;
+  };
+  const addProblems = { title: titleProblem(title), file: file ? preflight(file) ?? undefined : "Выберите PDF-файл." };
+
   async function add() {
+    if (!addValidation.submit(addProblems, ["title", "file"], (key) => (key === "title" ? "doc-title" : "doc-file"))) return;
+    if (!file) return;
     const trimmed = title.replace(/\s+/g, " ").trim();
-    if (!trimmed || [...trimmed].length > MAX_DOCUMENT_TITLE) {
-      setMessage({ kind: "error", text: FALLBACK.invalid_title });
-      return;
-    }
-    if (!file) {
-      setMessage({ kind: "error", text: "Выберите PDF-файл." });
-      return;
-    }
-    const problem = preflight(file);
-    if (problem) {
-      setMessage({ kind: "error", text: problem });
-      return;
-    }
     const controller = new AbortController();
     upload.current = controller;
     await run(
@@ -161,6 +161,7 @@ export function DocumentsManager({ documents }: { documents: DocumentView[] }) {
         setTitle("");
         setFile(null);
         setFileKey((key) => key + 1);
+        addValidation.reset();
       }
     );
     upload.current = null;
@@ -229,10 +230,14 @@ export function DocumentsManager({ documents }: { documents: DocumentView[] }) {
               value={title}
               maxLength={MAX_DOCUMENT_TITLE + 40}
               onChange={(e) => setTitle(e.target.value)}
+              onBlur={() => addValidation.touch("title")}
+              aria-invalid={addValidation.invalid("title", addProblems.title)}
+              aria-describedby="doc-title-problem"
               placeholder="Например, Условия бронирования"
               autoComplete="off"
               className={fieldClass}
             />
+            <FieldProblem id="doc-title-problem" text={addValidation.checked("title") ? addProblems.title : undefined} />
           </div>
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="doc-file" className="text-sm font-medium">
@@ -244,8 +249,12 @@ export function DocumentsManager({ documents }: { documents: DocumentView[] }) {
               type="file"
               accept="application/pdf,.pdf"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              onBlur={() => addValidation.touch("file")}
+              aria-invalid={addValidation.invalid("file", addProblems.file)}
+              aria-describedby="doc-file-problem"
               className="text-sm file:mr-3 file:rounded-lg file:border file:border-black/10 file:bg-background file:px-3 file:py-2 file:text-sm"
             />
+            <FieldProblem id="doc-file-problem" text={addValidation.checked("file") ? addProblems.file : undefined} />
           </div>
           <button type="submit" className={primaryButton}>
             {busy === "add" ? "Загружаем…" : "Добавить"}
@@ -297,15 +306,25 @@ export function DocumentsManager({ documents }: { documents: DocumentView[] }) {
                             value={editing.text}
                             maxLength={MAX_DOCUMENT_TITLE + 40}
                             onChange={(e) => setRenaming({ id: doc.id, text: e.target.value })}
+                            onBlur={() => renameValidation.touch("title")}
+                            aria-invalid={renameValidation.invalid("title", titleProblem(editing.text))}
+                            aria-describedby={`rename-${doc.id}-problem`}
                             className={fieldClass}
                             autoFocus
                           />
+                          <FieldProblem id={`rename-${doc.id}-problem`} text={renameValidation.checked("title") ? titleProblem(editing.text) : undefined} />
                           <div className="flex gap-2">
                             <button
                               type="button"
                               disabled={frozen}
                               className={primaryButton}
-                              onClick={() => void patch(doc, { title: editing.text }, `Документ переименован.`, () => setRenaming(null))}
+                              onClick={() => {
+                                if (!renameValidation.submit({ title: titleProblem(editing.text) }, ["title"], () => `rename-${doc.id}`)) return;
+                                void patch(doc, { title: editing.text }, `Документ переименован.`, () => {
+                                  setRenaming(null);
+                                  renameValidation.reset();
+                                });
+                              }}
                             >
                               Сохранить
                             </button>

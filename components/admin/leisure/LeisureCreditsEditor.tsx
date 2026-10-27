@@ -2,7 +2,9 @@
 
 import Image from "next/image";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
-import { LEISURE_LIMITS, creditIsEmpty, creditProblems } from "@/lib/leisureFields";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { LEISURE_LIMITS, creditFieldProblems, creditIsEmpty, type LeisureCreditField } from "@/lib/leisureFields";
+import type { FieldValidation } from "@/lib/useFieldValidation";
 import type { PhotoForm } from "@/lib/serviceMedia";
 import type { LeisureCredit } from "@/types/leisure";
 
@@ -19,11 +21,14 @@ export function LeisureCreditsEditor({
   credits,
   disabled,
   onChange,
+  validation,
 }: {
   photos: PhotoForm[];
   credits: Record<number, LeisureCredit>;
   disabled: boolean;
   onChange: (mediaId: number, credit: LeisureCredit) => void;
+  /** Общая проверка полей редактора: красная рамка после ухода из поля или попытки сохранить */
+  validation: FieldValidation;
 }) {
   if (photos.length === 0) return null;
   return (
@@ -35,7 +40,16 @@ export function LeisureCreditsEditor({
       <ul className="flex flex-col gap-2">
         {photos.map((photo, index) => {
           const credit = credits[photo.mediaId] ?? EMPTY_CREDIT;
-          const problems = creditProblems(credit);
+          const problems = creditFieldProblems(credit);
+          const problemOf = (field: LeisureCreditField) => problems.find((problem) => problem.field === field)?.text;
+          const key = (field: LeisureCreditField) => `credit-${photo.mediaId}-${field}`;
+          const bind = (field: LeisureCreditField) => ({
+            id: key(field),
+            onBlur: () => validation.touch(key(field)),
+            "aria-invalid": validation.invalid(key(field), problemOf(field)),
+            "aria-describedby": `${key(field)}-problem`,
+          });
+          const note = (field: LeisureCreditField) => <FieldProblem id={`${key(field)}-problem`} text={validation.checked(key(field)) ? problemOf(field) : undefined} inLabel />;
           const filled = !creditIsEmpty(credit);
           const set = (change: Partial<LeisureCredit>) => onChange(photo.mediaId, { ...credit, ...change });
           return (
@@ -49,32 +63,30 @@ export function LeisureCreditsEditor({
                 <div className="mt-3 grid gap-3 md:grid-cols-2">
                   <label className="flex flex-col gap-1 text-xs font-medium">
                     Автор
-                    <input value={credit.author} maxLength={LEISURE_LIMITS.author} disabled={disabled} onChange={(event) => set({ author: event.target.value })} className={fieldClass} />
+                    <input {...bind("author")} value={credit.author} maxLength={LEISURE_LIMITS.author} disabled={disabled} onChange={(event) => set({ author: event.target.value })} className={fieldClass} />
+                    {note("author")}
                   </label>
                   <label className="flex flex-col gap-1 text-xs font-medium">
                     Лицензия (например, CC BY-SA 4.0)
-                    <input value={credit.license} maxLength={LEISURE_LIMITS.license} disabled={disabled} onChange={(event) => set({ license: event.target.value })} className={fieldClass} />
+                    <input {...bind("license")} value={credit.license} maxLength={LEISURE_LIMITS.license} disabled={disabled} onChange={(event) => set({ license: event.target.value })} className={fieldClass} />
+                    {note("license")}
                   </label>
                   <label className="flex flex-col gap-1 text-xs font-medium">
                     Ссылка на текст лицензии (https)
-                    <input value={credit.licenseUrl} maxLength={LEISURE_LIMITS.url} disabled={disabled} onChange={(event) => set({ licenseUrl: event.target.value })} className={fieldClass} inputMode="url" />
+                    <input {...bind("licenseUrl")} value={credit.licenseUrl} maxLength={LEISURE_LIMITS.url} disabled={disabled} onChange={(event) => set({ licenseUrl: event.target.value })} className={fieldClass} inputMode="url" />
+                    {note("licenseUrl")}
                   </label>
                   <label className="flex flex-col gap-1 text-xs font-medium">
                     Страница источника (https)
-                    <input value={credit.sourceUrl} maxLength={LEISURE_LIMITS.url} disabled={disabled} onChange={(event) => set({ sourceUrl: event.target.value })} className={fieldClass} inputMode="url" />
+                    <input {...bind("sourceUrl")} value={credit.sourceUrl} maxLength={LEISURE_LIMITS.url} disabled={disabled} onChange={(event) => set({ sourceUrl: event.target.value })} className={fieldClass} inputMode="url" />
+                    {note("sourceUrl")}
                   </label>
                   <label className="flex flex-col gap-1 text-xs font-medium md:col-span-2">
                     Что изменено (необязательно)
-                    <input value={credit.changes} maxLength={LEISURE_LIMITS.changes} disabled={disabled} onChange={(event) => set({ changes: event.target.value })} className={fieldClass} placeholder="Например: уменьшено, пережато" />
+                    <input {...bind("changes")} value={credit.changes} maxLength={LEISURE_LIMITS.changes} disabled={disabled} onChange={(event) => set({ changes: event.target.value })} className={fieldClass} placeholder="Например: уменьшено, пережато" />
+                    {note("changes")}
                   </label>
                 </div>
-                {problems.length > 0 && (
-                  <ul role="alert" className="mt-2 list-disc pl-5 text-xs text-red-700">
-                    {problems.map((problem) => (
-                      <li key={problem}>{problem}</li>
-                    ))}
-                  </ul>
-                )}
               </details>
             </li>
           );

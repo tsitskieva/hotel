@@ -488,7 +488,7 @@ export interface ContactIssues {
   email?: "required" | "invalid";
 }
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /**
  * Что не так с контактами по правилам, которые не требуют библиотеки телефона: имя и телефон

@@ -1,8 +1,10 @@
 "use client";
 
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useState, type ReactNode, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { HotelContactText } from "@/components/booking/HotelContactText";
 import { formatDateRange, formatPrice, nightsLabel } from "@/components/booking/formatting";
 import { partsLabel } from "@/components/booking-flow/flowTexts";
@@ -61,28 +63,19 @@ const consentText = (text: string, linkLabel: string): string => text.replace("{
  */
 export function ReviewStep({ stay, totals, contact, submitting, error, unknown, anchorRef, onChange, onSubmit, onBack }: Props) {
   const idPrefix = useId();
-  const termsRef = useRef<HTMLInputElement>(null);
-  const privacyRef = useRef<HTMLInputElement>(null);
   const [terms, setTerms] = useState(false);
   const [privacy, setPrivacy] = useState(false);
-  const [attempted, setAttempted] = useState(false);
+  const validation = useFieldValidation();
 
   const consent = siteConfig.directBooking.consent;
-  const termsError = attempted && !terms ? texts.termsError : null;
-  const privacyError = attempted && !privacy ? texts.privacyError : null;
+  // Согласия не отмечены заранее; красными становятся после ухода из галочки или попытки отправки, текста ошибки на экране нет
+  const problems = { terms: terms ? undefined : texts.termsError, privacy: privacy ? undefined : texts.privacyError };
+  const termsId = `${idPrefix}-terms`;
+  const privacyId = `${idPrefix}-privacy`;
 
   function submit() {
     if (submitting) return;
-    setAttempted(true);
-    if (!terms) {
-      termsRef.current?.focus();
-      return;
-    }
-    if (!privacy) {
-      privacyRef.current?.focus();
-      return;
-    }
-    onSubmit();
+    if (validation.submit(problems, ["terms", "privacy"], (key) => (key === "terms" ? termsId : privacyId))) onSubmit();
   }
 
   const extrasCount = totals.rooms.reduce((sum, room) => sum + room.services.length, 0);
@@ -158,41 +151,35 @@ export function ReviewStep({ stay, totals, contact, submitting, error, unknown, 
           <div>
             <label className="flex cursor-pointer items-start gap-3 text-sm">
               <input
-                ref={termsRef}
+                id={termsId}
                 type="checkbox"
                 checked={terms}
                 onChange={(event) => setTerms(event.target.checked)}
-                aria-invalid={Boolean(termsError)}
-                aria-describedby={termsError ? `${idPrefix}-terms-error` : undefined}
+                onBlur={() => validation.touch("terms")}
+                aria-invalid={validation.invalid("terms", problems.terms)}
+                aria-describedby={`${termsId}-problem`}
                 className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
               />
               <span>{consentText(texts.termsText, texts.termsLinkLabel)}</span>
             </label>
-            {termsError && (
-              <p id={`${idPrefix}-terms-error`} className="mt-1.5 text-sm text-red-700">
-                {termsError}
-              </p>
-            )}
+            <FieldProblem id={`${termsId}-problem`} text={validation.checked("terms") ? problems.terms : undefined} />
           </div>
 
           <div>
             <label className="flex cursor-pointer items-start gap-3 text-sm">
               <input
-                ref={privacyRef}
+                id={privacyId}
                 type="checkbox"
                 checked={privacy}
                 onChange={(event) => setPrivacy(event.target.checked)}
-                aria-invalid={Boolean(privacyError)}
-                aria-describedby={privacyError ? `${idPrefix}-privacy-error` : undefined}
+                onBlur={() => validation.touch("privacy")}
+                aria-invalid={validation.invalid("privacy", problems.privacy)}
+                aria-describedby={`${privacyId}-problem`}
                 className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
               />
               <span>{consentText(consent.text, consent.linkLabel)}</span>
             </label>
-            {privacyError && (
-              <p id={`${idPrefix}-privacy-error`} className="mt-1.5 text-sm text-red-700">
-                {privacyError}
-              </p>
-            )}
+            <FieldProblem id={`${privacyId}-problem`} text={validation.checked("privacy") ? problems.privacy : undefined} />
           </div>
         </div>
 

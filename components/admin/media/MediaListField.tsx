@@ -6,6 +6,7 @@ import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin"
 import { DragHandle, RowMenu, useDragReorder, type MenuItem } from "@/components/admin/services/reorder";
 import { reorderByIds } from "@/lib/reorderList";
 import type { PhotoForm } from "@/lib/serviceMedia";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { preflightProblem, UPLOAD_ACCEPT, uploadImage } from "@/lib/media/uploadClient";
 
 /**
@@ -270,7 +271,7 @@ export function MediaListField({
   const full = items.length + jobs.filter((job) => job.replaceId === undefined).length >= max;
 
   return (
-    <div id={id} tabIndex={-1} className="flex flex-col gap-2 outline-none scroll-mt-6" aria-describedby={hint ? `${id}-hint` : undefined}>
+    <div id={id} tabIndex={-1} className="flex flex-col gap-2 outline-none scroll-mt-6" aria-describedby={`${hint ? `${id}-hint ` : ""}${id}-problem`}>
       <p id={`${id}-label`} className="text-sm font-medium">
         {label}
       </p>
@@ -280,11 +281,9 @@ export function MediaListField({
         </p>
       )}
 
-      {items.length === 0 ? (
-        <p className={problem ? "text-xs text-red-600" : "text-xs opacity-60"}>{problem ?? "Фото нет."}</p>
-      ) : (
-        problem && <p className="text-xs text-red-600">{problem}</p>
-      )}
+      {/* Ошибка списка фото — красная обводка пустого места (без текста и без смены высоты); пояснение — для скринридера */}
+      {items.length === 0 && <p className={`text-xs opacity-60 ${problem ? "rounded outline outline-2 outline-offset-2 outline-[var(--field-invalid)]" : ""}`}>Фото нет.</p>}
+      <FieldProblem id={`${id}-problem`} text={problem} />
 
       {items.length > 0 && (
         <ul aria-labelledby={`${id}-label`} className={`grid gap-3 ${max > 1 ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "grid-cols-1 max-w-[14rem]"}`}>

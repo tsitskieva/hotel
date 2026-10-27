@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { RoomDialog } from "@/components/admin/rooms/RoomDialog";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { fieldClass, primaryButton, roomErrorText, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { NETWORK_ERROR, UNSAVED_TEXT, useUnsavedGuard } from "@/components/admin/services/ui";
 
@@ -40,6 +42,10 @@ function Dialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Отказ, относящийся к самому полю «Название»: красная рамка, текст — только скринридеру
+  const [nameError, setNameError] = useState<string | null>(null);
+  const validation = useFieldValidation();
+  const emptyName = name.trim() ? undefined : "Укажите название.";
   // Повторная отправка отбрасывается ещё до перерисовки: два нажатия в один кадр
   const sending = useRef(false);
 
@@ -54,13 +60,11 @@ function Dialog({ onClose }: { onClose: () => void }) {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (sending.current) return;
-    if (!name.trim()) {
-      setError("Укажите название.");
-      return;
-    }
+    if (!validation.submit({ name: emptyName }, ["name"], () => fieldId)) return;
     sending.current = true;
     setBusy(true);
     setError(null);
+    setNameError(null);
     try {
       const res = await sendJson("/api/admin/rooms", "POST", { name: name.trim() });
       // null — сессия кончилась, браузер уходит на вход
@@ -72,7 +76,8 @@ function Dialog({ onClose }: { onClose: () => void }) {
         // Окно остаётся занятым до перехода: повторного создания не будет
         return;
       }
-      setError(res.status === 400 ? "Проверьте название: от 1 до 80 символов." : roomErrorText(res.data));
+      if (res.status === 400) setNameError("Проверьте название: от 1 до 80 символов.");
+      else setError(roomErrorText(res.data));
     } catch {
       setError(NETWORK_ERROR);
     } finally {
@@ -101,11 +106,14 @@ function Dialog({ onClose }: { onClose: () => void }) {
             onChange={(event) => {
               setName(event.target.value);
               setError(null);
+              setNameError(null);
             }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
+            onBlur={() => validation.touch("name")}
+            aria-invalid={nameError ? true : validation.invalid("name", emptyName)}
+            aria-describedby={`${fieldId}-problem`}
             className={fieldClass}
           />
+          <FieldProblem id={`${fieldId}-problem`} text={nameError ?? (validation.checked("name") ? emptyName : undefined)} />
           {error && (
             <p id={errorId} role="alert" className="text-sm text-red-700">
               {error}

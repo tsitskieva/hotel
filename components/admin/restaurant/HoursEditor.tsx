@@ -3,6 +3,8 @@
 import { useId, useState } from "react";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { NETWORK_ERROR, SectionHeader, useUnsavedGuard } from "@/components/admin/services/ui";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { HOURS_ERROR_TEXT, HOURS_MAX, HOURS_PLACEHOLDERS, checkHoursField, hoursLength, isOverLimit, normalizeHoursText, type HoursKey } from "@/lib/restaurantHours";
 
 interface Snapshot {
@@ -40,6 +42,7 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
   const [stale, setStale] = useState<Snapshot | null>(null);
   const [serverErrors, setServerErrors] = useState<Partial<Record<HoursKey, string>>>({});
 
+  const validation = useFieldValidation();
   const keys: HoursKey[] = breakfastEnabled ? ["restaurant", "breakfast"] : ["restaurant"];
   const dirty = normalizeDraft(draft, keys) !== normalizeDraft(toDraft(saved), keys);
   useUnsavedGuard(dirty && !busy);
@@ -49,7 +52,6 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
   for (const key of keys) {
     if (!checkHoursField(draft[key], saved[key]).ok) errors[key] = HOURS_ERROR_TEXT;
   }
-  const hasErrors = keys.some((key) => errors[key]);
 
   function change(key: HoursKey, value: string) {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -61,10 +63,8 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
     // Замена по версии, полученной вместе с актуальными значениями другой вкладки. Сервер всё равно сверяет её с базой: если поля
     // изменили ещё раз, будет `stale` — без записи
     const replacing = version !== saved.version;
-    if (keys.some((key) => !checkHoursField(draft[key], saved[key]).ok)) {
-      setNotice({ kind: "error", text: `Проверьте отмеченные поля. Ничего не сохранено.` });
-      return;
-    }
+    // Слишком длинное значение: красное поле и фокус на нём, запроса нет
+    if (!validation.submit(errors, keys, (key) => `restaurant-hours-${key}`)) return;
     setBusy(true);
     setNotice(null);
     setServerErrors({});
@@ -99,6 +99,7 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
       }
       if (res.status === 400 && data.error === "invalid_fields") {
         setServerErrors(Object.fromEntries(Object.keys(data.fields ?? {}).map((key) => [key, HOURS_ERROR_TEXT])));
+        validation.reveal(...Object.keys(data.fields ?? {}));
         setNotice({ kind: "error", text: "Проверьте отмеченные поля. Ничего не сохранено." });
         return;
       }
@@ -150,16 +151,18 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
                 autoComplete="off"
                 spellCheck={false}
                 readOnly={busy}
-                aria-invalid={error ? true : undefined}
+                onBlur={() => validation.touch(key)}
+                aria-invalid={validation.invalid(key, error)}
                 aria-describedby={`${id}-help`}
                 onChange={(event) => change(key, event.target.value)}
                 className={fieldClass}
               />
               <p id={`${id}-help`} className="flex flex-wrap justify-between gap-x-3 text-xs">
-                <span className={error ? "text-red-600" : "opacity-60"}>
-                  {error ?? (migrated ? `Значение перенесено из прежнего расписания и длиннее ${HOURS_MAX} символов — оно показано полностью. При изменении действует обычный лимит.` : "")}
+                <span className="opacity-60">
+                  {migrated ? `Значение перенесено из прежнего расписания и длиннее ${HOURS_MAX} символов — оно показано полностью. При изменении действует обычный лимит.` : ""}
+                  <FieldProblem id={`${id}-problem`} text={validation.checked(key) ? error : undefined} />
                 </span>
-                <span className={`tabular-nums ${error ? "text-red-600" : "opacity-60"}`}>
+                <span className="tabular-nums opacity-60">
                   {length} / {HOURS_MAX}
                 </span>
               </p>
@@ -169,7 +172,7 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-black/5 pt-3">
-        <button type="button" disabled={busy || !dirty || hasErrors} onClick={() => void save()} className={primaryButton}>
+        <button type="button" disabled={busy || !dirty} onClick={() => void save()} className={primaryButton}>
           {busy ? "Сохраняем…" : "Сохранить часы"}
         </button>
         {dirty && (
@@ -180,6 +183,7 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
               setDraft(toDraft(saved));
               setServerErrors({});
               setNotice(null);
+              validation.reset();
             }}
             className={secondaryButton}
           >
@@ -213,7 +217,7 @@ export function HoursEditor({ initial, breakfastEnabled }: { initial: Snapshot; 
             <button type="button" disabled={busy} onClick={showSaved} className={secondaryButton}>
               Показать сохранённые часы
             </button>
-            <button type="button" disabled={busy || hasErrors} onClick={() => void save(stale.version)} className={secondaryButton}>
+            <button type="button" disabled={busy} onClick={() => void save(stale.version)} className={secondaryButton}>
               Заменить сохранённые часы моими
             </button>
           </div>

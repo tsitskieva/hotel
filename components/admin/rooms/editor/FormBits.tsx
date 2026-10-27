@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { useRoomEditor } from "@/components/admin/rooms/editor/context";
 import { PUBLISH_REQUIRED_FIELDS, ROOM_FIELD_LABELS } from "@/lib/roomCategoryFields";
@@ -52,9 +53,11 @@ export function Field({
         </label>
       )}
       {children}
-      {/* Есть всегда: на него ссылается aria-describedby поля */}
-      <p id={`${id}-hint`} className={problem ? "text-xs text-red-600" : hint ? "text-xs opacity-60" : "sr-only"}>
-        {problem ?? hint}
+      {/* Есть всегда: на него ссылается aria-describedby поля. Ошибка поля на экране не пишется — красная рамка у поля,
+          для скринридера она добавляется к описанию */}
+      <p id={`${id}-hint`} className={hint ? "text-xs opacity-60" : "sr-only"}>
+        {hint}
+        <FieldProblem id={`${id}-problem`} text={problem} />
       </p>
     </div>
   );

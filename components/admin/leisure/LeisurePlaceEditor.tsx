@@ -9,14 +9,18 @@ import { LeisurePointPicker } from "@/components/admin/leisure/LeisurePointPicke
 import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { Chip, NoticeLine, useDiscreteAction, useServerDraft, useUnsavedGuard } from "@/components/admin/services/ui";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import {
   LEISURE_CATEGORIES,
   LEISURE_CTA,
   LEISURE_KIND_LABELS,
   LEISURE_LIMITS,
   LEISURE_PHOTOS_MAX,
+  creditFieldProblems,
   creditIsEmpty,
   creditProblems,
+  factFieldProblems,
   leisureInvalid,
   leisureMissing,
   type LeisureDraft,
@@ -125,6 +129,36 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
   const invalid = leisureInvalid(leisureDraft);
   const creditErrors = draft.photos.flatMap((photo) => creditProblems(draft.credits[photo.mediaId] ?? null));
   const blocked = draft.published && missing.length > 0;
+
+  // Ошибки у самих полей: название, описания (обязательны у опубликованного), факты и авторство. Поле красное после ухода из него
+  // или попытки сохранить; остальное (число фото, категории, публикация) объясняют блоки «Для публикации не хватает» ниже
+  const validation = useFieldValidation();
+  const required = (value: string, text: string) => (draft.published && !value.trim() ? text : undefined);
+  const lengthOf = (value: string, max: number) => (value.length > max ? `Не больше ${max} знаков` : undefined);
+  const fieldProblems: Record<string, string | undefined> = {
+    title: required(draft.title, "Укажите название") ?? lengthOf(draft.title, LEISURE_LIMITS.title),
+    summary: required(draft.summary, "Укажите короткое описание") ?? lengthOf(draft.summary, LEISURE_LIMITS.summary),
+    description: required(draft.description, "Укажите полное описание") ?? lengthOf(draft.description, LEISURE_LIMITS.description),
+    note: lengthOf(draft.note, LEISURE_LIMITS.note),
+  };
+  const fieldOrder: string[] = ["title", "summary", "description", "note"];
+  draft.photos.forEach((photo) => {
+    for (const problem of creditFieldProblems(draft.credits[photo.mediaId] ?? null)) {
+      const key = `credit-${photo.mediaId}-${problem.field}`;
+      fieldProblems[key] ??= problem.text;
+      if (!fieldOrder.includes(key)) fieldOrder.push(key);
+    }
+  });
+  draft.facts.forEach((fact, index) => {
+    for (const problem of factFieldProblems(fact)) {
+      const suffix = problem.field === "minutes" ? "min" : problem.field === "minutesMax" ? "max" : "text";
+      const key = `${ids}-fact-${index}-${suffix}`;
+      fieldProblems[key] ??= problem.text;
+      if (!fieldOrder.includes(key)) fieldOrder.push(key);
+    }
+  });
+  const hasFieldProblems = Object.values(fieldProblems).some(Boolean);
+  const fieldInvalid = (key: string) => validation.invalid(key, fieldProblems[key]);
   const locked = busy || photoBusy;
   const hotel = draft.kind === "hotel";
 
@@ -142,6 +176,11 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
   }
 
   function save() {
+    // Поля с ошибкой: красные, фокус на первом; запроса нет
+    if (hasFieldProblems) {
+      validation.submit(fieldProblems, fieldOrder, (key) => (["title", "summary", "description", "note"].includes(key) ? `${ids}-${key}` : key));
+      return;
+    }
     const body = {
       expectedRevision: baseRevision,
       kind: draft.kind,
@@ -175,6 +214,7 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
 
   function showCurrent() {
     form.reset();
+    validation.reset();
     setBaseRevision(place.revision);
   }
 
@@ -211,7 +251,18 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
         </h2>
         <label className="flex flex-col gap-1 text-sm font-medium">
           Название
-          <input value={draft.title} maxLength={LEISURE_LIMITS.title} disabled={locked} onChange={(event) => set({ title: event.target.value })} className={fieldClass} />
+          <input
+            id={`${ids}-title`}
+            value={draft.title}
+            maxLength={LEISURE_LIMITS.title}
+            disabled={locked}
+            onChange={(event) => set({ title: event.target.value })}
+            onBlur={() => validation.touch("title")}
+            aria-invalid={fieldInvalid("title")}
+            aria-describedby={`${ids}-title-problem`}
+            className={fieldClass}
+          />
+          <FieldProblem id={`${ids}-title-problem`} text={validation.checked("title") ? fieldProblems.title : undefined} inLabel />
         </label>
         <div className="grid gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm font-medium">
@@ -272,6 +323,7 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
           credits={draft.credits}
           disabled={locked}
           onChange={(mediaId, credit) => setDraft((current) => ({ ...current, credits: { ...current.credits, [mediaId]: credit } }))}
+          validation={validation}
         />
       </section>
 
@@ -281,16 +333,52 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
         </h2>
         <label className="flex flex-col gap-1 text-sm font-medium">
           Короткое описание (карточка и главная)
-          <textarea rows={3} value={draft.summary} maxLength={LEISURE_LIMITS.summary} disabled={locked} onChange={(event) => set({ summary: event.target.value })} className={fieldClass} />
+          <textarea
+            id={`${ids}-summary`}
+            rows={3}
+            value={draft.summary}
+            maxLength={LEISURE_LIMITS.summary}
+            disabled={locked}
+            onChange={(event) => set({ summary: event.target.value })}
+            onBlur={() => validation.touch("summary")}
+            aria-invalid={fieldInvalid("summary")}
+            aria-describedby={`${ids}-summary-problem`}
+            className={fieldClass}
+          />
+          <FieldProblem id={`${ids}-summary-problem`} text={validation.checked("summary") ? fieldProblems.summary : undefined} inLabel />
         </label>
         <label className="flex flex-col gap-1 text-sm font-medium">
           Полное описание (окно подробностей)
-          <textarea rows={8} value={draft.description} maxLength={LEISURE_LIMITS.description} disabled={locked} onChange={(event) => set({ description: event.target.value })} className={fieldClass} />
+          <textarea
+            id={`${ids}-description`}
+            rows={8}
+            value={draft.description}
+            maxLength={LEISURE_LIMITS.description}
+            disabled={locked}
+            onChange={(event) => set({ description: event.target.value })}
+            onBlur={() => validation.touch("description")}
+            aria-invalid={fieldInvalid("description")}
+            aria-describedby={`${ids}-description-problem`}
+            className={fieldClass}
+          />
+          <FieldProblem id={`${ids}-description-problem`} text={validation.checked("description") ? fieldProblems.description : undefined} inLabel />
           <span className="text-xs font-normal opacity-60">Пустая строка между абзацами делит текст на абзацы.</span>
         </label>
         <label className="flex flex-col gap-1 text-sm font-medium">
           Дополнительная строка (необязательно)
-          <input value={draft.note} maxLength={LEISURE_LIMITS.note} disabled={locked} onChange={(event) => set({ note: event.target.value })} className={fieldClass} placeholder="Например: Актуальное расписание уточняйте на ресепшене." />
+          <input
+            id={`${ids}-note`}
+            value={draft.note}
+            maxLength={LEISURE_LIMITS.note}
+            disabled={locked}
+            onChange={(event) => set({ note: event.target.value })}
+            onBlur={() => validation.touch("note")}
+            aria-invalid={fieldInvalid("note")}
+            aria-describedby={`${ids}-note-problem`}
+            className={fieldClass}
+            placeholder="Например: Актуальное расписание уточняйте на ресепшене."
+          />
+          <FieldProblem id={`${ids}-note-problem`} text={validation.checked("note") ? fieldProblems.note : undefined} inLabel />
         </label>
       </section>
 
@@ -298,7 +386,7 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
         <h2 id={`${ids}-facts`} className="text-lg font-semibold">
           Факты
         </h2>
-        <LeisureFactsEditor id={`${ids}-fact`} facts={draft.facts} disabled={locked} onChange={(facts) => set({ facts })} />
+        <LeisureFactsEditor id={`${ids}-fact`} facts={draft.facts} disabled={locked} onChange={(facts) => set({ facts })} validation={validation} />
       </section>
 
       {!hotel && (
@@ -372,8 +460,9 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
             Всё обязательное заполнено — объект можно публиковать.
           </p>
         )}
+        {/* Ошибки значений видны у самих полей (красная рамка); список — для скринридера */}
         {invalid.length > 0 && (
-          <ul role="alert" className="list-disc pl-5 text-sm text-red-700">
+          <ul role="alert" className="sr-only">
             {invalid.map((problem) => (
               <li key={problem}>{problem}</li>
             ))}
@@ -383,7 +472,7 @@ export function LeisurePlaceEditor({ state }: { state: LeisureEditorState }) {
 
       <div className="sticky bottom-0 z-10 -mx-6 flex flex-col gap-1 border-t border-black/10 bg-background/95 px-6 py-3 backdrop-blur md:-mx-12 md:px-12">
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={save} disabled={locked || !dirty || blocked || invalid.length > 0 || creditErrors.length > 0} className={primaryButton}>
+          <button type="button" onClick={save} disabled={locked || !dirty || (!hasFieldProblems && (blocked || invalid.length > 0 || creditErrors.length > 0))} className={primaryButton}>
             {busy ? "Сохраняем…" : "Сохранить изменения"}
           </button>
           <button type="button" onClick={showCurrent} disabled={locked || (!dirty && !outdated)} className={secondaryButton}>

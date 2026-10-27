@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { LEISURE_CATEGORIES, LEISURE_KIND_LABELS, LEISURE_LIMITS } from "@/lib/leisureFields";
 import type { LeisureCategoryKey, LeisureKind } from "@/types/leisure";
 
@@ -20,6 +22,9 @@ export function LeisureCreateDialog({ catalogVersion, onClose }: { catalogVersio
   const [category, setCategory] = useState<LeisureCategoryKey>("excursions");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const validation = useFieldValidation();
+  // Название обязательно (как и на сервере): поле красное после ухода из него или попытки создать
+  const problems = { title: title.trim() ? undefined : "Укажите название объекта" };
 
   useEffect(() => {
     const dialog = ref.current;
@@ -37,6 +42,7 @@ export function LeisureCreateDialog({ catalogVersion, onClose }: { catalogVersio
 
   async function submit() {
     if (busy) return;
+    if (!validation.submit(problems, ["title"], () => "leisure-create-title")) return;
     setBusy(true);
     setError(null);
     try {
@@ -71,6 +77,7 @@ export function LeisureCreateDialog({ catalogVersion, onClose }: { catalogVersio
       className="m-auto w-[min(30rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/50"
     >
       <form
+        noValidate
         className="flex flex-col gap-4 p-5"
         onSubmit={(event) => {
           event.preventDefault();
@@ -82,8 +89,19 @@ export function LeisureCreateDialog({ catalogVersion, onClose }: { catalogVersio
         </h2>
         <label className="flex flex-col gap-1 text-sm font-medium">
           Название
-          <input autoFocus value={title} maxLength={LEISURE_LIMITS.title} onChange={(event) => setTitle(event.target.value)} className={fieldClass} />
+          <input
+            id="leisure-create-title"
+            aria-describedby="leisure-create-title-problem"
+            autoFocus
+            value={title}
+            maxLength={LEISURE_LIMITS.title}
+            onChange={(event) => setTitle(event.target.value)}
+            onBlur={() => validation.touch("title")}
+            aria-invalid={validation.invalid("title", problems.title)}
+            className={fieldClass}
+          />
         </label>
+        <FieldProblem id="leisure-create-title-problem" text={validation.checked("title") ? problems.title : undefined} />
         <fieldset className="flex flex-col gap-1.5 text-sm">
           <legend className="mb-1 font-medium">Что это</legend>
           {(Object.keys(LEISURE_KIND_LABELS) as LeisureKind[]).map((value) => (
@@ -114,7 +132,7 @@ export function LeisureCreateDialog({ catalogVersion, onClose }: { catalogVersio
           <button type="button" onClick={() => ref.current?.close()} className={secondaryButton}>
             Отмена
           </button>
-          <button type="submit" disabled={busy || !title.trim()} className={primaryButton}>
+          <button type="submit" disabled={busy} className={primaryButton}>
             {busy ? "Создаём…" : "Создать"}
           </button>
         </div>

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 
 export function LoginForm() {
   const router = useRouter();
@@ -9,9 +11,13 @@ export function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const validation = useFieldValidation();
+  // Оба поля обязательны; верность пары проверяет сервер, его отказ — общее сообщение ниже
+  const problems = { email: email.trim() ? undefined : "Укажите логин", password: password ? undefined : "Укажите пароль" };
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!validation.submit(problems, ["email", "password"], (key) => key)) return;
     setSubmitting(true);
     setError(null);
 
@@ -43,7 +49,7 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
         <label htmlFor="email" className="text-sm font-medium">
           Логин
@@ -58,8 +64,12 @@ export function LoginForm() {
           autoComplete="username"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          onBlur={() => validation.touch("email")}
+          aria-invalid={validation.invalid("email", problems.email)}
+          aria-describedby="email-problem"
           className="rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent"
         />
+        <FieldProblem id="email-problem" text={validation.checked("email") ? problems.email : undefined} />
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -73,8 +83,12 @@ export function LoginForm() {
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          onBlur={() => validation.touch("password")}
+          aria-invalid={validation.invalid("password", problems.password)}
+          aria-describedby="password-problem"
           className="rounded-xl border border-black/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-accent"
         />
+        <FieldProblem id="password-problem" text={validation.checked("password") ? problems.password : undefined} />
       </div>
 
       {error && (

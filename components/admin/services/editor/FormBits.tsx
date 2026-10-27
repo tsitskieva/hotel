@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { Chip } from "@/components/admin/services/ui";
 import type { SectionState } from "@/lib/serviceEditorDraft";
@@ -49,17 +50,17 @@ export function Toggle({
           checked={checked}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
-          aria-describedby={hint || problem ? `${id}-hint` : undefined}
+          aria-describedby={`${id}-hint`}
           aria-invalid={problem ? true : undefined}
           className="h-[18px] w-[18px] accent-[var(--accent)]"
         />
         {label}
       </label>
-      {(hint || problem) && (
-        <p id={`${id}-hint`} className={problem ? "max-w-3xl text-xs text-red-600" : "text-xs opacity-60"}>
-          {problem ?? hint}
-        </p>
-      )}
+      {/* Ошибка — красная отметка переключателя и текст для скринридера; пояснение остаётся на экране */}
+      <p id={`${id}-hint`} className={hint ? "text-xs opacity-60" : "sr-only"}>
+        {hint}
+        <FieldProblem id={`${id}-problem`} text={problem} />
+      </p>
     </div>
   );
 }
@@ -85,7 +86,7 @@ export function OptionCards<T extends string>({
   problem?: string;
 }) {
   return (
-    <fieldset id={id} tabIndex={-1} disabled={disabled} className="flex min-w-0 flex-col gap-2 outline-none scroll-mt-6" aria-describedby={problem ? `${id}-error` : undefined}>
+    <fieldset id={id} tabIndex={-1} disabled={disabled} className="flex min-w-0 flex-col gap-2 outline-none scroll-mt-6" aria-describedby={`${id}-error`}>
       <legend className="mb-1.5 text-sm font-medium">{legend}</legend>
       <div className="grid gap-2 sm:grid-cols-3">
         {options.map((option) => (
@@ -108,11 +109,7 @@ export function OptionCards<T extends string>({
           </label>
         ))}
       </div>
-      {problem && (
-        <p id={`${id}-error`} className="text-xs text-red-600">
-          {problem}
-        </p>
-      )}
+      <FieldProblem id={`${id}-error`} text={problem} />
     </fieldset>
   );
 }

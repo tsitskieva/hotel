@@ -1,5 +1,7 @@
 "use client";
 
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
@@ -50,6 +52,11 @@ function Dialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<{ text: string; existingId?: string } | null>(null);
+  // Отказ, относящийся к полю «Название» (пусто, повтор, неверная длина): красная рамка, текст — только скринридеру;
+  // ссылка «Открыть существующую» при повторе остаётся действием рядом с полем
+  const [nameError, setNameError] = useState<{ text: string; existingId?: string } | null>(null);
+  const validation = useFieldValidation();
+  const emptyName = name.trim() ? undefined : "Укажите название.";
   // Повторная отправка отбрасывается ещё до перерисовки: два нажатия в один кадр
   const sending = useRef(false);
 
@@ -81,13 +88,11 @@ function Dialog({ onClose }: { onClose: () => void }) {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (sending.current) return;
-    if (!name.trim()) {
-      setError({ text: "Укажите название." });
-      return;
-    }
+    if (!validation.submit({ name: emptyName }, ["name"], () => fieldId)) return;
     sending.current = true;
     setBusy(true);
     setError(null);
+    setNameError(null);
     try {
       const res = await sendJson("/api/admin/services", "POST", { name: name.trim() });
       // null — сессия кончилась, браузер уходит на вход
@@ -100,9 +105,9 @@ function Dialog({ onClose }: { onClose: () => void }) {
         return;
       }
       if (res.status === 409 && res.data.error === "name_taken" && typeof res.data.id === "string") {
-        setError({ text: "Услуга с таким названием уже существует.", existingId: res.data.id });
+        setNameError({ text: "Услуга с таким названием уже существует.", existingId: res.data.id });
       } else if (res.status === 400) {
-        setError({ text: "Проверьте название: от 1 до 120 символов." });
+        setNameError({ text: "Проверьте название: от 1 до 120 символов." });
       } else {
         setError({ text: "Не удалось создать услугу. Ничего не создано — попробуйте ещё раз." });
       }
@@ -157,22 +162,22 @@ function Dialog({ onClose }: { onClose: () => void }) {
             onChange={(event) => {
               setName(event.target.value);
               setError(null);
+              setNameError(null);
             }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
+            onBlur={() => validation.touch("name")}
+            aria-invalid={nameError ? true : validation.invalid("name", emptyName)}
+            aria-describedby={`${errorId} ${fieldId}-problem`}
             className={fieldClass}
           />
+          <FieldProblem id={`${fieldId}-problem`} text={nameError?.text ?? (validation.checked("name") ? emptyName : undefined)} />
+          {nameError?.existingId && (
+            <Link href={`/admin/services/${nameError.existingId}`} className="text-sm underline underline-offset-2 hover:no-underline">
+              Открыть существующую услугу
+            </Link>
+          )}
           {error && (
             <p id={errorId} role="alert" className="text-sm text-red-700">
               {error.text}
-              {error.existingId && (
-                <>
-                  {" "}
-                  <Link href={`/admin/services/${error.existingId}`} className="underline underline-offset-2 hover:no-underline">
-                    Открыть существующую
-                  </Link>
-                </>
-              )}
             </p>
           )}
           {done && (

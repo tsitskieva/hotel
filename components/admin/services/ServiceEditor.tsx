@@ -11,6 +11,7 @@ import { TabList, TabPanel } from "@/components/admin/services/editor/Tabs";
 import { primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { serviceErrorText } from "@/components/admin/services/serviceAdmin";
 import { Chip, useUnsavedGuard } from "@/components/admin/services/ui";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import {
   basesOf,
   evaluateDraft,
@@ -42,6 +43,9 @@ const TABS: { id: EditorTab; label: string }[] = [
   { id: "booking", label: "В заявке" },
   { id: "site", label: "На сайте" },
 ];
+
+/** Поля, у которых id не совпадает с ключом ошибки (lib/serviceEditorDraft.ts → ProblemKey) */
+const PROBLEM_OF_FIELD: Record<string, string> = { "cost-mode": "cost", photos: "image", visible: "composition", "expanded-slug": "slug" };
 
 /** Фокус на поле после переключения вкладки/секции: элемент появляется в следующем кадре */
 function focusAnchor(id: string) {
@@ -123,6 +127,16 @@ export function ServiceEditor({
   }
 
   const result = evaluateDraft({ service, bases, counts }, values);
+  // Поле красное, только когда из него ушли (или перешли к нему из списка «Нужно исправить»): поля показывают уже отфильтрованные
+  // ошибки, а список блокеров и кнопка «Сохранить» работают по полному результату
+  const validation = useFieldValidation();
+  const shownResult: typeof result = {
+    ...result,
+    problems: Object.fromEntries(Object.entries(result.problems).filter(([key]) => validation.checked(key))),
+    factProblems: Object.fromEntries(Object.entries(result.factProblems).filter(([key]) => validation.checked(`service-fact-${key}`))),
+    infoProblems: Object.fromEntries(Object.entries(result.infoProblems).filter(([key]) => validation.checked(`service-info-fact-${key}`))),
+    slugProblem: validation.checked("slug") ? result.slugProblem : undefined,
+  };
   const uploading = uploads.size > 0;
   useUnsavedGuard(result.changed);
 
@@ -156,7 +170,18 @@ export function ServiceEditor({
     if (reveal?.details) setDetailsRevealed(true);
     if (target.anchor) {
       const anchor = target.anchor;
+      touchField(anchor);
       window.setTimeout(() => focusAnchor(anchor), 60);
+    }
+  }
+
+  /** Ушли из поля или перешли к нему из списка: id поля `field-имя` → ключ ошибки `имя` (у нескольких полей ключ другой) */
+  function touchField(id: string) {
+    if (!id) return;
+    validation.touch(id);
+    if (id.startsWith("field-")) {
+      const name = id.slice("field-".length);
+      validation.touch(PROBLEM_OF_FIELD[name] ?? name);
     }
   }
 
@@ -174,10 +199,17 @@ export function ServiceEditor({
     }
   }
 
-  const canSave = result.changed && result.blockers.length === 0 && !locked && !uploading;
+  // Кнопка доступна, пока есть что сохранять: при ошибках нажатие не пишет ничего, а показывает все ошибочные поля
+  // и переводит фокус на первое из них (общие условия — на первое из них, если полей с ошибкой нет)
+  const canAttempt = result.changed && !locked && !uploading;
 
   function save() {
-    if (!canSave) return;
+    if (!canAttempt) return;
+    if (result.blockers.length > 0) {
+      validation.attempt();
+      goTo(result.blockers.find((blocker) => !blocker.general) ?? result.blockers[0]!);
+      return;
+    }
     const patch = result.patch;
     return run("save", async () => {
       const res = await sendJson(`/api/admin/services/${service.id}`, "PATCH", patch);
@@ -258,7 +290,8 @@ export function ServiceEditor({
     values,
     set,
     update,
-    result,
+    result: shownResult,
+    validation,
     locked,
     uploading,
     busyFor: (key) => (isBusy) => markUpload(key, isBusy),
@@ -279,8 +312,12 @@ export function ServiceEditor({
 
   const badge = listBadge(overview);
   const publicLink = overview.representation === "expanded" && overview.onSite && overview.slug ? `/services/${overview.slug}` : null;
-  const problemsOf = (id: EditorTab) => result.blockers.filter((blocker) => blocker.tab === id).length;
-  const shownBlockers = result.blockers.slice(0, 4);
+  // Метка у вкладки: общие условия — всегда, ошибки полей — когда поле уже проверено (как и сама красная рамка)
+  const problemsOf = (id: EditorTab) =>
+    result.blockers.filter((blocker) => blocker.tab === id && (blocker.general || validation.checked(blocker.anchor ?? blocker.id))).length;
+  // Видимым сообщением остаются только общие условия; ошибка конкретного поля видна у самого поля
+  const generalBlockers = result.blockers.filter((blocker) => blocker.general);
+  const shownBlockers = generalBlockers.slice(0, 4);
 
   return (
     <div className="flex flex-col gap-4 pb-24" onFocus={keepAboveSaveBar}>
@@ -307,7 +344,18 @@ export function ServiceEditor({
         noValidate
       >
         <EditorProvider value={api}>
-          <fieldset disabled={locked} aria-busy={locked} className="flex min-w-0 flex-col gap-4">
+          <fieldset
+            disabled={locked}
+            aria-busy={locked}
+            // Уход из любого поля формы: blur всплывает сюда; у переключателей id нет — берём имя группы
+            onBlur={(event) => {
+              const field = event.target as unknown as HTMLInputElement;
+              // Поле само или место, внутри которого оно лежит (список фото): id вида `field-…`
+              const owner = field.id?.startsWith("field-") ? field : field.closest?.<HTMLElement>('[id^="field-"]');
+              touchField(owner?.id || field.name || "");
+            }}
+            className="flex min-w-0 flex-col gap-4"
+          >
             <TabList
               label="Разделы редактора услуги"
               idPrefix="service-editor"
@@ -345,7 +393,7 @@ export function ServiceEditor({
               </button>
             </div>
           )}
-          {result.changed && result.blockers.length > 0 && (
+          {result.changed && generalBlockers.length > 0 && (
             <div role="group" aria-label="Нужно исправить перед сохранением" className="text-sm">
               <p className="font-medium text-red-700">Нужно исправить перед сохранением:</p>
               <ul className="mt-1 flex flex-col gap-0.5">
@@ -357,7 +405,7 @@ export function ServiceEditor({
                     </button>
                   </li>
                 ))}
-                {result.blockers.length > shownBlockers.length && <li className="text-xs opacity-70">и ещё {result.blockers.length - shownBlockers.length}</li>}
+                {generalBlockers.length > shownBlockers.length && <li className="text-xs opacity-70">и ещё {generalBlockers.length - shownBlockers.length}</li>}
               </ul>
             </div>
           )}
@@ -369,7 +417,7 @@ export function ServiceEditor({
                   Отменить
                 </button>
               )}
-              <button type="submit" disabled={!canSave} className={primaryButton}>
+              <button type="submit" disabled={!canAttempt} className={primaryButton}>
                 {pending === "save" ? "Сохраняем…" : uploading ? "Идёт загрузка фото…" : "Сохранить"}
               </button>
             </div>

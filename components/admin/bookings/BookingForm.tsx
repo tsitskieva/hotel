@@ -22,11 +22,14 @@ import {
 import { fieldErrors } from "@/lib/apiErrors";
 import { ADMIN_CREATE_STATUSES, STATUS_LABELS } from "@/lib/bookingLifecycle";
 import { StayDatesField } from "@/components/admin/bookings/StayDatesField";
-import { usePhoneParser } from "@/lib/phoneClient";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { PhoneInput } from "@/components/ui/PhoneInput";
+import { EMAIL_PATTERN } from "@/lib/bookingDraft";
+import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
 import { requestEditVersion } from "@/lib/requestEditVersion";
-import { siteConfig } from "@/config/site.config";
 import type { BookingRecord } from "@/types";
 
 const fieldClass =
@@ -49,7 +52,7 @@ function Field({
   id: string;
   label: string;
   hint?: React.ReactNode;
-  /** Ошибка именно этого поля — своя или пришедшая с сервера */
+  /** Ошибка именно этого поля — своя или пришедшая с сервера. На экране её нет: красная рамка поля и пояснение для скринридера */
   error?: string;
   children: React.ReactNode;
 }) {
@@ -59,11 +62,7 @@ function Field({
         {label}
       </label>
       {children}
-      {error && (
-        <p id={`${id}-error`} className="text-sm text-red-600">
-          {error}
-        </p>
-      )}
+      <FieldProblem id={`${id}-error`} text={error} />
       {hint && <p className="text-xs opacity-60">{hint}</p>}
     </div>
   );
@@ -228,10 +227,12 @@ export function BookingForm(props: Props) {
   const [checkIn, setCheckIn] = useState(initial?.checkIn ?? today);
   const [checkOut, setCheckOut] = useState(initial?.checkOut ?? nextDay(today));
   const [guestName, setGuestName] = useState(initial?.guestName ?? knownGuest?.guestName ?? "");
-  const [contact, setContact] = useState(initial?.contact ?? knownGuest?.contact ?? "");
+  // Сохранённый номер показывается в маске; старая запись с чужим кодом страны остаётся как есть и допустима, пока её не меняли
+  const [initialContact] = useState(() => toPhoneMask(initial?.contact ?? knownGuest?.contact ?? ""));
+  const [contact, setContact] = useState(initialContact);
+  // Ошибка номера, которую вернул сервер, — у поля, показывается сразу
   const [contactError, setContactError] = useState<string | null>(null);
-  // Проверка номера в браузере необязательна: не загрузилась — проверит сервер (lib/phoneClient.ts)
-  const parsePhone = usePhoneParser();
+  const validation = useFieldValidation();
   // Карточка гостя почту не хранит: контакты в ней — из последней брони, и адреса там нет.
   // Поэтому при создании брони для известного гостя поле пустое, а не подставленное.
   const [contactEmail, setContactEmail] = useState(initial?.contactEmail ?? "");
@@ -426,20 +427,31 @@ export function BookingForm(props: Props) {
     return errors;
   }
 
+  // Правила те же, что у сервера: имя и телефон обязательны, почта необязательна, но заполненная — адресом.
+  // Поле красное после ухода из него или попытки сохранить (lib/useFieldValidation.ts)
+  const phoneIssue = phoneProblem(contact, { required: true, keep: initialContact });
+  const fieldProblems = {
+    name: guestName.trim() ? undefined : "Укажите имя",
+    contact: phoneIssue === "empty" ? PHONE_EMPTY_ERROR : phoneIssue ? PHONE_ERROR : undefined,
+    email: contactEmail.trim() && !EMAIL_PATTERN.test(contactEmail.trim()) ? "Проверьте адрес почты" : undefined,
+  };
+  const FIELD_IDS = { name: "booking-name", contact: "booking-contact", email: "booking-email" } as const;
+  const fieldBinding = (key: keyof typeof FIELD_IDS) => ({
+    id: FIELD_IDS[key],
+    onBlur: () => validation.touch(key),
+    "aria-invalid": validation.invalid(key, key === "contact" ? (contactError ?? fieldProblems.contact) : fieldProblems[key]),
+    "aria-describedby": `${FIELD_IDS[key]}-error${key === "email" ? " booking-email-hint" : ""}`,
+  });
+  // Отказ сервера по номеру показывается сразу и снимается правкой поля; повторной отправке он не мешает
+  const displayedProblems = { ...fieldProblems, contact: contactError ?? fieldProblems.contact };
+  const shownProblem = (key: keyof typeof FIELD_IDS) => (validation.checked(key) ? displayedProblems[key] : undefined);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
     // Проверяем здесь же, а не только на сервере: администратор должен увидеть ошибку
     // сразу. Правило то же самое — одна функция на форму и на zod.
-    if (parsePhone) {
-      const trimmed = contact.trim();
-      const phoneError = !trimmed ? PHONE_EMPTY_ERROR : parsePhone(trimmed) ? null : PHONE_ERROR;
-      if (phoneError) {
-        setContactError(phoneError);
-        document.getElementById("booking-contact")?.focus();
-        return;
-      }
-    }
+    if (!validation.submit(fieldProblems, ["name", "contact", "email"], (key) => FIELD_IDS[key as keyof typeof FIELD_IDS])) return;
 
     const local = localRoomErrors();
     const firstBad = Object.keys(local).map(Number)[0];
@@ -499,6 +511,7 @@ export function BookingForm(props: Props) {
         const fields = fieldErrors(data);
         if (fields.contact) {
           setContactError(fields.contact);
+          validation.reveal("contact");
           document.getElementById("booking-contact")?.focus();
           return;
         }
@@ -541,7 +554,7 @@ export function BookingForm(props: Props) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
       {refreshedForm && (
         <p
           ref={refreshedRef}
@@ -687,9 +700,11 @@ export function BookingForm(props: Props) {
                       />
                     </Field>
                   </div>
-                  <p id={`booking-guests-hint-${draft.key}`} className={`-mt-2 text-xs ${overCapacity ? "text-red-600" : "opacity-60"}`}>
-                    {room ? (overCapacity ? `В этот номер — не больше ${room.capacity}` : `До ${room.capacity} в этом номере`) : null}
+                  <p id={`booking-guests-hint-${draft.key}`} className="-mt-2 text-xs opacity-60">
+                    {room ? `До ${room.capacity} в этом номере` : null}
                     {draft.childrenUnknown && " · Сколько из гостей дети, при приёме не записано"}
+                    {/* Превышение вместимости: красная рамка полей, текст — для скринридера */}
+                    {overCapacity && room && <span className="sr-only">{`В этот номер — не больше ${room.capacity}`}</span>}
                   </p>
 
                   {bookableServices.length > 0 && (
@@ -787,9 +802,9 @@ export function BookingForm(props: Props) {
         <h2 className="text-lg font-semibold">Гость</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <Field id="booking-name" label="Имя">
+            <Field id="booking-name" label="Имя" error={shownProblem("name")}>
               <input
-                id="booking-name"
+                {...fieldBinding("name")}
                 required
                 maxLength={200}
                 autoComplete="off"
@@ -800,22 +815,16 @@ export function BookingForm(props: Props) {
             </Field>
           </div>
           <div className="sm:col-span-2">
-            <Field id="booking-contact" label="Телефон" error={contactError ?? undefined}>
-              <input
-                id="booking-contact"
+            <Field id="booking-contact" label="Телефон" error={shownProblem("contact")}>
+              <PhoneInput
+                {...fieldBinding("contact")}
                 required
-                maxLength={200}
                 autoComplete="off"
-                type="tel"
-                inputMode="tel"
-                placeholder={siteConfig.business.guestPhone.example}
                 value={contact}
-                onChange={(e) => {
-                  setContact(e.target.value);
+                onValueChange={(value) => {
+                  setContact(value);
                   setContactError(null);
                 }}
-                aria-invalid={Boolean(contactError)}
-                aria-describedby={contactError ? "booking-contact-error" : undefined}
                 className={fieldClass}
               />
             </Field>
@@ -824,9 +833,9 @@ export function BookingForm(props: Props) {
               администратор записывает то, что гость назвал по телефону, и требовать
               у него адрес нечем. Правило обязательности из конфига сюда не переносится. */}
           <div className="sm:col-span-2">
-            <Field id="booking-email" label="Электронная почта — необязательно">
+            <Field id="booking-email" label="Электронная почта — необязательно" error={shownProblem("email")}>
               <input
-                id="booking-email"
+                {...fieldBinding("email")}
                 type="email"
                 maxLength={200}
                 autoComplete="off"
@@ -834,7 +843,6 @@ export function BookingForm(props: Props) {
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
                 className={fieldClass}
-                aria-describedby="booking-email-hint"
               />
             </Field>
             <p id="booking-email-hint" className="mt-1.5 text-sm opacity-65">

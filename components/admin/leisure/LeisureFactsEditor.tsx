@@ -2,6 +2,8 @@
 
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { MoveButtons } from "@/components/admin/services/ui";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import type { FieldValidation } from "@/lib/useFieldValidation";
 import {
   LEISURE_CARD_FACTS_MAX,
   LEISURE_FACTS_MAX,
@@ -11,6 +13,7 @@ import {
   LEISURE_LIMITS,
   LEISURE_POPUP_FACTS_MAX,
   LEISURE_TRAVEL_MODES,
+  factFieldProblems,
   formatLeisureFact,
   inPopup,
   onCard,
@@ -41,11 +44,14 @@ export function LeisureFactsEditor({
   disabled,
   onChange,
   id,
+  validation,
 }: {
   facts: LeisureFactRecord[];
   disabled: boolean;
   onChange: (facts: LeisureFactRecord[]) => void;
   id: string;
+  /** Общая проверка полей редактора: красная рамка после ухода из поля или попытки сохранить */
+  validation: FieldValidation;
 }) {
   const cardCount = facts.filter(onCard).length;
   const popupCount = facts.filter(inPopup).length;
@@ -74,6 +80,13 @@ export function LeisureFactsEditor({
       <ul className="flex flex-col gap-3">
         {facts.map((fact, index) => {
           const fid = `${id}-${index}`;
+          const problemOf = (field: "minutes" | "minutesMax" | "text") => factFieldProblems(fact).find((problem) => problem.field === field)?.text;
+          const bind = (field: "minutes" | "minutesMax" | "text", suffix: string) => ({
+            onBlur: () => validation.touch(`${fid}-${suffix}`),
+            "aria-invalid": validation.invalid(`${fid}-${suffix}`, problemOf(field)),
+            "aria-describedby": `${fid}-${suffix}-problem`,
+          });
+          const shown = (field: "minutes" | "minutesMax" | "text", suffix: string) => (validation.checked(`${fid}-${suffix}`) ? problemOf(field) : undefined);
           const preview = fact.type === "travel" ? (fact.minutes ? formatLeisureFact(fact) : "") : fact.text.trim();
           return (
             <li key={index} className="flex flex-col gap-2 rounded-xl border border-black/10 p-3">
@@ -108,12 +121,14 @@ export function LeisureFactsEditor({
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="flex w-28 flex-col gap-1 text-xs font-medium" htmlFor={`${fid}-min`}>
                     Минут
-                    <input id={`${fid}-min`} type="number" min={1} max={1440} value={fact.minutes ?? ""} disabled={disabled} onChange={(event) => patch(index, { minutes: event.target.value === "" ? null : Number(event.target.value) })} className={fieldClass} />
+                    <input id={`${fid}-min`} type="number" min={1} max={1440} value={fact.minutes ?? ""} disabled={disabled} onChange={(event) => patch(index, { minutes: event.target.value === "" ? null : Number(event.target.value) })} {...bind("minutes", "min")} className={fieldClass} />
                   </label>
+                  <FieldProblem id={`${fid}-min-problem`} text={shown("minutes", "min")} />
                   <label className="flex w-36 flex-col gap-1 text-xs font-medium" htmlFor={`${fid}-max`}>
                     до (диапазон)
-                    <input id={`${fid}-max`} type="number" min={1} max={1440} value={fact.minutesMax ?? ""} disabled={disabled} onChange={(event) => patch(index, { minutesMax: event.target.value === "" ? null : Number(event.target.value) })} className={fieldClass} placeholder="необязательно" />
+                    <input id={`${fid}-max`} type="number" min={1} max={1440} value={fact.minutesMax ?? ""} disabled={disabled} onChange={(event) => patch(index, { minutesMax: event.target.value === "" ? null : Number(event.target.value) })} className={fieldClass} placeholder="необязательно" {...bind("minutesMax", "max")} />
                   </label>
+                  <FieldProblem id={`${fid}-max-problem`} text={shown("minutesMax", "max")} />
                   <label className="flex min-w-40 flex-col gap-1 text-xs font-medium">
                     Как добираться
                     <select value={fact.mode ?? ""} disabled={disabled} onChange={(event) => patch(index, { mode: (event.target.value || null) as LeisureTravelMode | null })} className={fieldClass}>
@@ -132,7 +147,8 @@ export function LeisureFactsEditor({
               ) : (
                 <label className="flex flex-col gap-1 text-xs font-medium" htmlFor={`${fid}-text`}>
                   Значение
-                  <input id={`${fid}-text`} value={fact.text} maxLength={LEISURE_LIMITS.factText} disabled={disabled} onChange={(event) => patch(index, { text: event.target.value })} className={fieldClass} />
+                  <input id={`${fid}-text`} value={fact.text} maxLength={LEISURE_LIMITS.factText} disabled={disabled} onChange={(event) => patch(index, { text: event.target.value })} {...bind("text", "text")} className={fieldClass} />
+                  <FieldProblem id={`${fid}-text-problem`} text={shown("text", "text")} inLabel />
                 </label>
               )}
               {preview && (

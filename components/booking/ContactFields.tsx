@@ -6,11 +6,16 @@ import { resolveLinkHref } from "@/lib/links";
 import { Button } from "@/components/ui/Button";
 import { BookingSummaryCard } from "@/components/booking/BookingSummaryCard";
 import { useBooking } from "@/components/booking/BookingProvider";
-import { usePhoneParser } from "@/lib/phoneClient";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { PhoneInput } from "@/components/ui/PhoneInput";
+import { useFieldValidation } from "@/lib/useFieldValidation";
+import { EMAIL_PATTERN } from "@/lib/bookingDraft";
+import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 
 type ContactField = "guestName" | "contact" | "contactEmail" | "consent";
 type ContactErrors = Partial<Record<ContactField, string>>;
+
 
 /** Согласие готово к реальной ссылке: появится linkHref в конфиге — подпись поведёт на него.
  *  Пока его нет, ведём на страницу-заглушку отдельного документа о согласии (раздел 12
@@ -82,62 +87,73 @@ export function ContactFields({ onSubmit, submitting, error, wide = false, onBac
   } = useBooking();
   const emailSettings = siteConfig.booking.guestEmail;
 
-  const [errors, setErrors] = useState<ContactErrors>({});
+  // Ошибки, которые вернул сервер, встают у своих полей и показываются сразу; правится поле — ошибка снимается
+  const [serverErrors, setServerErrors] = useState<ContactErrors>({});
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const fieldRefs = useRef<Record<ContactField, HTMLElement | null>>({
-    guestName: null,
-    contact: null,
-    contactEmail: null,
-    consent: null,
-  });
   const idPrefix = useId();
-  // Может вернуть null: см. lib/phoneClient.ts — форма от этого не блокируется
-  const parsePhone = usePhoneParser();
+  const validation = useFieldValidation();
 
   // Шаг сменился — сообщаем об этом скринридеру, переводя фокус на заголовок.
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
   }, []);
 
-  const errorId = (field: ContactField) => `${idPrefix}-${field}`;
+  // Черновик мог сохранить номер в старом виде — поле показывает его в маске
+  useEffect(() => {
+    const masked = toPhoneMask(contact);
+    if (masked !== contact) setContact(masked);
+    // Один раз при открытии шага: дальше значение ведёт само поле
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const fieldId = (field: ContactField) => `${idPrefix}-${field}`;
+  const problemId = (field: ContactField) => `${idPrefix}-${field}-problem`;
   const emailHintId = `${idPrefix}-contactEmail-hint`;
 
-  function showErrors(nextErrors: ContactErrors): boolean {
-    setErrors(nextErrors);
-    const firstInvalid = FIELD_ORDER.find((field) => nextErrors[field]);
-    if (!firstInvalid) return false;
-    fieldRefs.current[firstInvalid]?.focus();
-    return true;
+  // Правила не изменились: имя обязательно; номер обязателен и полон; почта необязательна, пока отель не решил иначе,
+  // но заполненный с ошибкой адрес хуже пустого поля — гость будет ждать письмо, которое никуда не уйдёт
+  const email = contactEmail.trim();
+  const phoneIssue = phoneProblem(contact, { required: true });
+  const problems: ContactErrors = {
+    guestName: serverErrors.guestName ?? (guestName.trim() ? undefined : "Укажите имя"),
+    contact: serverErrors.contact ?? (phoneIssue === "empty" ? PHONE_EMPTY_ERROR : phoneIssue ? PHONE_ERROR : undefined),
+    contactEmail:
+      serverErrors.contactEmail ??
+      (!email
+        ? emailSettings.required
+          ? "Укажите электронную почту"
+          : undefined
+        : EMAIL_PATTERN.test(email)
+          ? undefined
+          : "Проверьте адрес почты"),
+    consent: serverErrors.consent ?? (consent ? undefined : "Подтвердите согласие на обработку персональных данных"),
+  };
+
+  const clearServerError = (field: ContactField) => setServerErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+
+  function bind(field: ContactField) {
+    return {
+      id: fieldId(field),
+      onBlur: () => validation.touch(field),
+      "aria-invalid": validation.invalid(field, problems[field]),
+    };
   }
+  const shownProblem = (field: ContactField) => (validation.checked(field) ? problems[field] : undefined);
 
   async function handleConfirm() {
-    const nextErrors: ContactErrors = {};
-    if (!guestName.trim()) nextErrors.guestName = "Укажите имя";
-    // Номер проверяем, только если библиотека разбора доехала. Не доехала — отправляем как
-    // есть, проверит сервер: ждать загрузку и держать гостя у запертой формы нельзя.
-    const phone = contact.trim();
-    if (!phone) nextErrors.contact = PHONE_EMPTY_ERROR;
-    else if (parsePhone && !parsePhone(phone)) nextErrors.contact = PHONE_ERROR;
-    // Почта необязательна, пока отель не решил иначе. Но заполненный с ошибкой адрес —
-    // это хуже пустого поля: гость будет ждать письмо, которое никуда не уйдёт.
-    const email = contactEmail.trim();
-    if (!email) {
-      if (emailSettings.required) nextErrors.contactEmail = "Укажите электронную почту";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-      nextErrors.contactEmail = "Проверьте адрес почты";
+    if (!validation.submit(problems, FIELD_ORDER, (key) => fieldId(key as ContactField))) return;
+
+    const returned = (await onSubmit()) as ContactErrors | undefined;
+    if (returned) {
+      setServerErrors(returned);
+      validation.reveal(...(Object.keys(returned) as ContactField[]));
+      const first = FIELD_ORDER.find((field) => returned[field]);
+      if (first) document.getElementById(fieldId(first))?.focus();
     }
-    if (!consent) nextErrors.consent = "Подтвердите согласие на обработку персональных данных";
-
-    if (showErrors(nextErrors)) return;
-
-    const serverErrors = await onSubmit();
-    if (serverErrors) showErrors(serverErrors as ContactErrors);
   }
 
-  const inputClassName = (field: ContactField) =>
-    `w-full rounded-xl border bg-card px-4 py-3 text-sm transition-colors
-     focus:outline-none focus:border-accent
-     ${errors[field] ? "border-red-500" : "border-black/10"}`;
+  const inputClassName =
+    "w-full rounded-xl border border-black/10 bg-card px-4 py-3 text-sm transition-colors focus:outline-none focus:border-accent";
 
   return (
     <div className={wide ? "" : "max-w-xl"}>
@@ -173,118 +189,88 @@ export function ContactFields({ onSubmit, submitting, error, wide = false, onBac
           </p>
 
           <div className="mt-5 space-y-4">
-            <label className="block">
-              <span className="block text-sm font-medium mb-1.5">Имя</span>
+            <div>
+              <label htmlFor={fieldId("guestName")} className="block text-sm font-medium mb-1.5">
+                Имя
+              </label>
               <input
-                ref={(node) => {
-                  fieldRefs.current.guestName = node;
-                }}
+                {...bind("guestName")}
                 type="text"
+                autoComplete="name"
                 value={guestName}
                 onChange={(e) => {
                   setGuestName(e.target.value);
-                  setErrors((current) => ({ ...current, guestName: undefined }));
+                  clearServerError("guestName");
                 }}
                 placeholder="Как к вам обращаться"
-                aria-invalid={Boolean(errors.guestName)}
-                aria-describedby={errors.guestName ? errorId("guestName") : undefined}
-                className={inputClassName("guestName")}
+                aria-describedby={problemId("guestName")}
+                className={inputClassName}
               />
-              {errors.guestName && (
-                <p id={errorId("guestName")} className="mt-1.5 text-sm text-red-600">
-                  {errors.guestName}
-                </p>
-              )}
-            </label>
+              <FieldProblem id={problemId("guestName")} text={shownProblem("guestName")} />
+            </div>
 
-            <label className="block">
-              <span className="block text-sm font-medium mb-1.5">Телефон</span>
-              <input
-                ref={(node) => {
-                  fieldRefs.current.contact = node;
-                }}
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                maxLength={200}
+            <div>
+              <label htmlFor={fieldId("contact")} className="block text-sm font-medium mb-1.5">
+                Телефон
+              </label>
+              <PhoneInput
+                {...bind("contact")}
                 value={contact}
-                onChange={(e) => {
-                  setContact(e.target.value);
-                  setErrors((current) => ({ ...current, contact: undefined }));
+                onValueChange={(value) => {
+                  setContact(value);
+                  clearServerError("contact");
                 }}
-                placeholder={siteConfig.business.guestPhone.example}
-                aria-invalid={Boolean(errors.contact)}
-                aria-describedby={errors.contact ? errorId("contact") : undefined}
-                className={inputClassName("contact")}
+                aria-describedby={problemId("contact")}
+                className={inputClassName}
               />
-              {errors.contact && (
-                <p id={errorId("contact")} className="mt-1.5 text-sm text-red-600">
-                  {errors.contact}
-                </p>
-              )}
-            </label>
+              <FieldProblem id={problemId("contact")} text={shownProblem("contact")} />
+            </div>
 
-            <label className="block">
-              <span className="block text-sm font-medium mb-1.5">
+            <div>
+              <label htmlFor={fieldId("contactEmail")} className="block text-sm font-medium mb-1.5">
                 {emailSettings.label}
                 {!emailSettings.required && <span className="opacity-60"> — необязательно</span>}
-              </span>
+              </label>
               <input
-                ref={(node) => {
-                  fieldRefs.current.contactEmail = node;
-                }}
+                {...bind("contactEmail")}
                 type="email"
                 inputMode="email"
                 autoComplete="email"
                 value={contactEmail}
                 onChange={(e) => {
                   setContactEmail(e.target.value);
-                  setErrors((current) => ({ ...current, contactEmail: undefined }));
+                  clearServerError("contactEmail");
                 }}
                 placeholder="name@example.com"
-                aria-invalid={Boolean(errors.contactEmail)}
-                aria-describedby={
-                  // Пояснение читается всегда, ошибка добавляется к нему, а не заменяет его:
-                  // гость должен слышать, зачем поле, даже когда ошибся в адресе
-                  errors.contactEmail ? `${emailHintId} ${errorId("contactEmail")}` : emailHintId
-                }
-                className={inputClassName("contactEmail")}
+                // Пояснение читается всегда, пояснение ошибки добавляется к нему, а не заменяет его:
+                // гость должен слышать, зачем поле, даже когда ошибся в адресе
+                aria-describedby={`${emailHintId} ${problemId("contactEmail")}`}
+                className={inputClassName}
               />
               <p id={emailHintId} className="mt-1.5 text-sm opacity-70">
                 {emailSettings.hint}
               </p>
-              {errors.contactEmail && (
-                <p id={errorId("contactEmail")} className="mt-1.5 text-sm text-red-600">
-                  {errors.contactEmail}
-                </p>
-              )}
-            </label>
+              <FieldProblem id={problemId("contactEmail")} text={shownProblem("contactEmail")} />
+            </div>
 
             <div>
               <label className="flex items-start gap-3 text-sm cursor-pointer">
                 <input
-                  ref={(node) => {
-                    fieldRefs.current.consent = node;
-                  }}
+                  {...bind("consent")}
                   type="checkbox"
                   checked={consent}
                   onChange={(e) => {
                     setConsent(e.target.checked);
-                    setErrors((current) => ({ ...current, consent: undefined }));
+                    clearServerError("consent");
                   }}
-                  aria-invalid={Boolean(errors.consent)}
-                  aria-describedby={errors.consent ? errorId("consent") : undefined}
+                  aria-describedby={problemId("consent")}
                   className="accent-[var(--accent)] w-4 h-4 mt-0.5 shrink-0"
                 />
                 <span className="opacity-80">
                   <ConsentLabel />
                 </span>
               </label>
-              {errors.consent && (
-                <p id={errorId("consent")} className="mt-1.5 text-sm text-red-600">
-                  {errors.consent}
-                </p>
-              )}
+              <FieldProblem id={problemId("consent")} text={shownProblem("consent")} />
             </div>
           </div>
         </div>

@@ -304,6 +304,11 @@ export interface Blocker {
   /** id элемента, на который ставится фокус */
   anchor?: string;
   reveal?: Reveal;
+  /**
+   * Общее условие готовности, которое не выражается ошибкой одного поля (нет обязательного фото, не заполнен раздел, состав блока).
+   * Такие блокеры остаются видимым сообщением; ошибки конкретных полей видны только у самих полей.
+   */
+  general?: boolean;
 }
 
 export type SectionStatus = "filled" | "missing" | "optional-empty" | "off";
@@ -496,14 +501,14 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
   if (problems.cost) push({ id: "cost", tab: "booking", text: problems.cost, anchor: "field-cost-mode" });
   if (problems.price) push({ id: "price", tab: "booking", text: `Цена: ${problems.price.charAt(0).toLowerCase()}${problems.price.slice(1)}`, anchor: "field-price" });
   if (problems.representation) push({ id: "representation", tab: "site", text: problems.representation, anchor: "field-representation" });
-  if (problems.composition) push({ id: "composition", tab: "site", text: problems.composition, anchor: "field-visible" });
+  if (problems.composition) push({ id: "composition", tab: "site", text: problems.composition, anchor: "field-visible", general: true });
   if (problems.category) push({ id: "category", tab: "site", text: problems.category, anchor: "field-category" });
   if (problems.detailDescription) push({ id: "detailDescription", tab: "site", text: `Текст карточки: ${problems.detailDescription.charAt(0).toLowerCase()}${problems.detailDescription.slice(1)}`, anchor: "field-detailDescription" });
-  if (problems.image) push({ id: "image", tab: "site", text: problems.image, anchor: "field-photos" });
+  if (problems.image) push({ id: "image", tab: "site", text: problems.image, anchor: "field-photos", general: true });
   if (problems.popupDescription) {
     // У «Расширенной» поля подробностей на экране нет: блокер ведёт к кнопке «Выключить подробности» (ExpandedPanel)
     if (next.representation === "expanded") {
-      push({ id: "popupDescription", tab: "site", text: "Подробности включены, но текста нет — расширенной они не нужны, выключите их", anchor: "field-popup-off" });
+      push({ id: "popupDescription", tab: "site", text: "Подробности включены, но текста нет — расширенной они не нужны, выключите их", anchor: "field-popup-off", general: true });
     } else {
       push({ id: "popupDescription", tab: "site", text: "Подробности включены, но текст не заполнен", anchor: "field-popupDescription", reveal: { details: true } });
     }
@@ -531,6 +536,7 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
           text: `«${EXPANDED_SECTION_TITLES[section]}»: нужно ${problemsText(list, expandedResult.missingImage)}`,
           anchor: `expanded-section-${section}`,
           reveal: { subtab: "page", section },
+          general: true,
         });
       }
     }

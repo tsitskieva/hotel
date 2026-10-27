@@ -1,5 +1,7 @@
 "use client";
 
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import Link from "next/link";
 import { useCallback, useEffect, useRef } from "react";
 import { fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
@@ -218,6 +220,7 @@ function IntroEditor({ intro, onDirty }: { intro: ExpandedIntro; onDirty: (dirty
   const draft = useServerDraft({ label: intro.label ?? "", heading: intro.heading });
   const { label, heading } = draft.draft;
   const headingMissing = heading.trim() === "";
+  const headingValidation = useFieldValidation();
   const changed = label.trim() !== (intro.label ?? "") || heading.trim() !== intro.heading;
 
   useUnsavedGuard(panel.open && changed);
@@ -266,7 +269,8 @@ function IntroEditor({ intro, onDirty }: { intro: ExpandedIntro; onDirty: (dirty
           }}
           onSubmit={(event) => {
             event.preventDefault();
-            if (!changed || headingMissing) return;
+            if (!changed) return;
+            if (!headingValidation.submit({ heading: headingMissing ? "Укажите заголовок" : undefined }, ["heading"], () => "expanded-intro-heading")) return;
             void run({
               send: () => sendJson("/api/admin/services/expanded-intro", "PUT", { label: label.trim() === "" ? null : label, heading }),
               ok: "Заголовок сохранён.",
@@ -303,18 +307,20 @@ function IntroEditor({ intro, onDirty }: { intro: ExpandedIntro; onDirty: (dirty
                 value={heading}
                 maxLength={EXPANDED_LIMITS.introHeading}
                 onChange={(event) => draft.setDraft({ label, heading: event.target.value })}
-                aria-invalid={headingMissing ? true : undefined}
+                onBlur={() => headingValidation.touch("heading")}
+                aria-invalid={headingValidation.invalid("heading", headingMissing)}
                 aria-describedby="expanded-intro-heading-hint"
                 className={fieldClass}
               />
-              <p id="expanded-intro-heading-hint" className={headingMissing ? "text-xs text-red-600" : "text-xs opacity-60"}>
-                {headingMissing ? "Укажите заголовок" : `Предложенный: «${EXPANDED_INTRO_DEFAULT.heading}».`}
+              <p id="expanded-intro-heading-hint" className="text-xs opacity-60">
+                {`Предложенный: «${EXPANDED_INTRO_DEFAULT.heading}».`}
+                <FieldProblem id="expanded-intro-heading-problem" text={headingValidation.checked("heading") && headingMissing ? "Укажите заголовок" : undefined} />
               </p>
             </div>
           </div>
           {draft.changedRemotely && <p className="text-xs text-amber-900">Заголовок на сервере уже изменился — ваш текст остался в полях.</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={busy || !changed || headingMissing} className={primaryButton}>
+            <button type="submit" disabled={busy || !changed} className={primaryButton}>
               {busy ? "Сохраняем…" : "Сохранить"}
             </button>
             <button type="button" disabled={busy} onClick={close} className={secondaryButton}>

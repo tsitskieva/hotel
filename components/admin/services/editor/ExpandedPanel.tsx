@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import type { ReactNode } from "react";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { Collapsible } from "@/components/admin/services/editor/Collapsible";
@@ -123,13 +124,14 @@ function TextField({
   problem?: ExpandedProblem;
   advice?: number;
 }) {
-  const { values, update, result } = useEditor();
+  const { values, update, result, validation } = useEditor();
   const id = `field-expanded-${field}`;
   const value = values.expanded.texts[field];
   const length = value.trim().length;
-  const missing = problem !== undefined && result.shownExpanded && result.expandedGaps.includes(problem);
+  // Нужно для показа на сайте: поле красное после ухода из него (текст ошибки — только для скринридера)
+  const missing = problem !== undefined && result.shownExpanded && result.expandedGaps.includes(problem) && validation.checked(id);
   const over = advice !== undefined && length > advice;
-  const note: ReactNode = missing ? "Нужно для показа на сайте" : over ? `Длиннее ${advice} символов — вёрстка может быть неаккуратной (сейчас ${length}); текст покажется целиком.` : hint;
+  const note: ReactNode = over ? `Длиннее ${advice} символов — вёрстка может быть неаккуратной (сейчас ${length}); текст покажется целиком.` : hint;
   const onChange = (next: string) => update((draft) => ({ ...draft, expanded: { ...draft.expanded, texts: { ...draft.expanded.texts, [field]: next } } }));
   return (
     <Field id={id} label={label} required={required} hint={note} problem={missing ? "Нужно для показа на сайте" : undefined}>
@@ -246,11 +248,16 @@ function PromoPanel() {
 }
 
 function PagePanel() {
-  const { service, values, update, set, result, openSections, toggleSection } = useEditor();
+  const { service, values, update, set, result, openSections, toggleSection, validation } = useEditor();
   const saved = service.expanded;
   const pageTitle = resolveTitle(textValue(values.expanded.texts.title), textValue(values.displayName), values.name.trim() || service.name);
   const strict = result.shownExpanded;
-  const gap = (problem: ExpandedProblem, text: string) => (strict && result.expandedGaps.includes(problem) ? text : undefined);
+  // Фото красятся после ухода из места; общее число возможностей — свойство списка, у него одного поля нет
+  const GAP_FIELD: Partial<Record<ExpandedProblem, string>> = { hero_image_required: "field-expanded-hero", gallery_count: "field-expanded-gallery" };
+  const gap = (problem: ExpandedProblem, text: string) => {
+    const owner = GAP_FIELD[problem];
+    return strict && result.expandedGaps.includes(problem) && (!owner || validation.checked(owner)) ? text : undefined;
+  };
 
   const section = (key: ExpandedSection, children: ReactNode) => (
     <Collapsible
@@ -312,7 +319,7 @@ function PagePanel() {
       <>
         <TextField field="featuresHeading" label="Заголовок раздела" required hint="Например: «Что вас ждёт»." max={EXPANDED_LIMITS.featuresHeading} problem="features_heading_required" />
         {gap("features_count", `Нужно от ${EXPANDED_LIMITS.featuresMin} до ${EXPANDED_LIMITS.featuresMax} возможностей`) && (
-          <p className="text-xs text-red-600">{`Нужно от ${EXPANDED_LIMITS.featuresMin} до ${EXPANDED_LIMITS.featuresMax} возможностей`}</p>
+          <FieldProblem id="expanded-features-problem" text={`Нужно от ${EXPANDED_LIMITS.featuresMin} до ${EXPANDED_LIMITS.featuresMax} возможностей`} />
         )}
         <FeatureRows features={values.expanded.features} onChange={(apply) => update((draft) => ({ ...draft, expanded: { ...draft.expanded, features: apply(draft.expanded.features) } }))} shown={strict} />
       </>

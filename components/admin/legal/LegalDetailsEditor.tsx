@@ -3,9 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { dangerButton, fieldClass, primaryButton, secondaryButton, sendJson } from "@/components/admin/rooms/roomAdmin";
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import {
   COMPANY_FORM_DEFAULT,
   LEGAL_LIMITS,
+  checkLegalDetails,
   legalToFormValues,
   type LegalField,
   type LegalFormValues,
@@ -47,6 +50,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
   const [confirmClear, setConfirmClear] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string; stale?: boolean } | null>(null);
   const locked = busy || refreshing;
+  const validation = useFieldValidation();
 
   // Сервер прислал новую версию (router.refresh после записи) — форма берёт её
   if (seen.legal !== legal || seen.version !== version) {
@@ -54,16 +58,32 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
     setValues(legalToFormValues(legal));
     setServerErrors({});
     setConfirmClear(false);
+    validation.reset();
   }
 
   const changed = !same(values, initial);
   const company = values.form === "company";
-  const problems: Partial<Record<LegalField, string>> = { ...serverErrors };
-  if (!values.name.trim()) problems.name = company ? "Укажите наименование организации" : "Укажите фамилию, имя и отчество";
-  if (!values.inn.trim()) problems.inn = "Укажите ИНН";
-  if (company && !values.formShort.trim()) problems.formShort = "Укажите форму, например «ООО»";
-  if (company && !values.formLabel.trim()) problems.formLabel = "Укажите форму полностью";
-  const hasProblems = Object.keys(problems).length > 0;
+  // Правила — те же функции, что на сервере (lib/legalDetailsFields.ts): обязательность, длина, цифры нужной длины, ссылка.
+  // Поле красное после ухода из него или попытки сохранить; ответ сервера — сразу
+  const checked = checkLegalDetails(values);
+  const problems: Partial<Record<LegalField, string>> = { ...(checked.ok ? {} : checked.errors), ...serverErrors };
+  const ORDER: LegalField[] = [
+    "formShort",
+    "formLabel",
+    "name",
+    "inn",
+    "kpp",
+    "ogrn",
+    "ogrnip",
+    "legalAddress",
+    "registryNumber",
+    "registryHref",
+    "category",
+    "account",
+    "corrAccount",
+    "bankName",
+    "bik",
+  ];
 
   function set(key: TextKey, value: string) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -90,6 +110,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
       if (res.status !== 200) {
         const fields = (res.data.fields ?? {}) as Partial<Record<LegalField, string>>;
         setServerErrors(fields);
+        validation.reveal(...Object.keys(fields));
         setMessage({ kind: "error", text: errorText(res.data), stale: res.data.error === "stale" });
         return;
       }
@@ -125,6 +146,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
   const input = (key: TextKey, props: { max: number; placeholder?: string; inputMode?: "numeric" | "url" }) => (
     <input
       id={`legal-${key}`}
+      onBlur={() => validation.touch(key)}
       value={values[key]}
       maxLength={props.max}
       inputMode={props.inputMode}
@@ -132,7 +154,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
       autoComplete="off"
       spellCheck={false}
       onChange={(e) => set(key, e.target.value)}
-      aria-invalid={key in problems ? true : undefined}
+      aria-invalid={validation.invalid(key, problems[key])}
       aria-describedby={`legal-${key}-hint`}
       className={fieldClass}
     />
@@ -155,7 +177,8 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!changed || hasProblems || locked || message?.stale) return;
+          if (!changed || locked || message?.stale) return;
+          if (!validation.submit(problems, ORDER, (key) => `legal-${key}`)) return;
           void save();
         }}
         noValidate
@@ -180,10 +203,10 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
 
           {company && (
             <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
-              <Field id="legal-formShort" label="Форма" hint="Коротко — для строки в подвале." problem={problems.formShort}>
+              <Field id="legal-formShort" label="Форма" hint="Коротко — для строки в подвале." problem={validation.checked("formShort") ? problems.formShort : undefined}>
                 {input("formShort", { max: LEGAL_LIMITS.formShort, placeholder: COMPANY_FORM_DEFAULT.short })}
               </Field>
-              <Field id="legal-formLabel" label="Форма полностью" hint="Для страницы «Реквизиты»." problem={problems.formLabel}>
+              <Field id="legal-formLabel" label="Форма полностью" hint="Для страницы «Реквизиты»." problem={validation.checked("formLabel") ? problems.formLabel : undefined}>
                 {input("formLabel", { max: LEGAL_LIMITS.formLabel, placeholder: COMPANY_FORM_DEFAULT.label })}
               </Field>
             </div>
@@ -193,26 +216,26 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
             id="legal-name"
             label={company ? "Наименование (без формы)" : "Фамилия, имя, отчество"}
             hint={company ? "Например, «Панорама» — форма добавится сама." : "Форма «ИП» добавится сама."}
-            problem={problems.name}
+            problem={validation.checked("name") ? problems.name : undefined}
           >
             {input("name", { max: LEGAL_LIMITS.name })}
           </Field>
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field id="legal-inn" label="ИНН" hint={company ? "10 цифр." : "12 цифр."} problem={problems.inn}>
+            <Field id="legal-inn" label="ИНН" hint={company ? "10 цифр." : "12 цифр."} problem={validation.checked("inn") ? problems.inn : undefined}>
               {input("inn", { max: 20, inputMode: "numeric" })}
             </Field>
             {company ? (
               <>
-                <Field id="legal-kpp" label="КПП" hint="Необязательно. 9 цифр." problem={problems.kpp}>
+                <Field id="legal-kpp" label="КПП" hint="Необязательно. 9 цифр." problem={validation.checked("kpp") ? problems.kpp : undefined}>
                   {input("kpp", { max: 20, inputMode: "numeric" })}
                 </Field>
-                <Field id="legal-ogrn" label="ОГРН" hint="Необязательно. 13 цифр." problem={problems.ogrn}>
+                <Field id="legal-ogrn" label="ОГРН" hint="Необязательно. 13 цифр." problem={validation.checked("ogrn") ? problems.ogrn : undefined}>
                   {input("ogrn", { max: 20, inputMode: "numeric" })}
                 </Field>
               </>
             ) : (
-              <Field id="legal-ogrnip" label="ОГРНИП" hint="Необязательно. 15 цифр." problem={problems.ogrnip}>
+              <Field id="legal-ogrnip" label="ОГРНИП" hint="Необязательно. 15 цифр." problem={validation.checked("ogrnip") ? problems.ogrnip : undefined}>
                 {input("ogrnip", { max: 20, inputMode: "numeric" })}
               </Field>
             )}
@@ -222,21 +245,21 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
             id="legal-legalAddress"
             label="Юридический адрес"
             hint="Необязательно. Не связан с адресом отеля: адрес отеля вместо него не подставляется (его меняют в «Контактах и расположении»)."
-            problem={problems.legalAddress}
+            problem={validation.checked("legalAddress") ? problems.legalAddress : undefined}
           >
             {input("legalAddress", { max: LEGAL_LIMITS.address })}
           </Field>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="legal-registryNumber" label="Номер в реестре средств размещения" hint="Необязательно." problem={problems.registryNumber}>
+            <Field id="legal-registryNumber" label="Номер в реестре средств размещения" hint="Необязательно." problem={validation.checked("registryNumber") ? problems.registryNumber : undefined}>
               {input("registryNumber", { max: LEGAL_LIMITS.registryNumber })}
             </Field>
-            <Field id="legal-registryHref" label="Ссылка на запись в реестре" hint="Необязательно, нужен номер записи." problem={problems.registryHref}>
+            <Field id="legal-registryHref" label="Ссылка на запись в реестре" hint="Необязательно, нужен номер записи." problem={validation.checked("registryHref") ? problems.registryHref : undefined}>
               {input("registryHref", { max: LEGAL_LIMITS.url, inputMode: "url", placeholder: "https://…" })}
             </Field>
           </div>
 
-          <Field id="legal-category" label="Категория объекта" hint="Необязательно, например «Три звезды»." problem={problems.category}>
+          <Field id="legal-category" label="Категория объекта" hint="Необязательно, например «Три звезды»." problem={validation.checked("category") ? problems.category : undefined}>
             {input("category", { max: LEGAL_LIMITS.category })}
           </Field>
 
@@ -249,16 +272,16 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
               </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="legal-account" label="Расчётный счёт" hint="20 цифр." problem={problems.account}>
+              <Field id="legal-account" label="Расчётный счёт" hint="20 цифр." problem={validation.checked("account") ? problems.account : undefined}>
                 {input("account", { max: 30, inputMode: "numeric" })}
               </Field>
-              <Field id="legal-corrAccount" label="Корреспондентский счёт" hint="20 цифр." problem={problems.corrAccount}>
+              <Field id="legal-corrAccount" label="Корреспондентский счёт" hint="20 цифр." problem={validation.checked("corrAccount") ? problems.corrAccount : undefined}>
                 {input("corrAccount", { max: 30, inputMode: "numeric" })}
               </Field>
-              <Field id="legal-bankName" label="Банк" hint="Название банка, как в договоре." problem={problems.bankName}>
+              <Field id="legal-bankName" label="Банк" hint="Название банка, как в договоре." problem={validation.checked("bankName") ? problems.bankName : undefined}>
                 {input("bankName", { max: LEGAL_LIMITS.bankName + 20 })}
               </Field>
-              <Field id="legal-bik" label="БИК" hint="9 цифр." problem={problems.bik}>
+              <Field id="legal-bik" label="БИК" hint="9 цифр." problem={validation.checked("bik") ? problems.bik : undefined}>
                 {input("bik", { max: 20, inputMode: "numeric" })}
               </Field>
             </div>
@@ -267,7 +290,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" disabled={locked || !changed || hasProblems || message?.stale} className={primaryButton}>
+            <button type="submit" disabled={locked || !changed || message?.stale} className={primaryButton}>
               {busy ? "Сохраняем…" : "Сохранить реквизиты"}
             </button>
             {changed && !message?.stale && (
@@ -278,6 +301,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
                   setValues(initial);
                   setServerErrors({});
                   setMessage(null);
+                  validation.reset();
                 }}
                 className={secondaryButton}
               >
@@ -294,7 +318,6 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
                 Очистить реквизиты…
               </button>
             )}
-            {hasProblems && changed && !message && <span className="text-sm text-red-600">Исправьте отмеченные поля</span>}
           </div>
 
           {confirmClear && (
@@ -330,8 +353,10 @@ function Field({ id, label, hint, problem, children }: { id: string; label: stri
         {label}
       </label>
       {children}
-      <p id={`${id}-hint`} className={problem ? "text-xs text-red-600" : hint ? "text-xs opacity-60" : "sr-only"}>
-        {problem ?? hint}
+      {/* Пояснение остаётся всегда; ошибка поля на экране не пишется (красная рамка), для скринридера — в том же описании */}
+      <p id={`${id}-hint`} className={hint ? "text-xs opacity-60" : "sr-only"}>
+        {hint}
+        <FieldProblem id={`${id}-problem`} text={problem} />
       </p>
     </div>
   );

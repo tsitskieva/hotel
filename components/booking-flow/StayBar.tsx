@@ -4,6 +4,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { StayCalendar } from "@/components/booking/StayCalendar";
+import { guestsProblem, validateCompletedRange } from "@/components/booking/searchValidation";
+import { FieldProblem } from "@/components/ui/FieldProblem";
 import { formatDateRange, nightsLabel } from "@/components/booking/formatting";
 import { QuantityStepper } from "@/components/booking-flow/QuantityStepper";
 import { partsLabel } from "@/components/booking-flow/flowTexts";
@@ -118,9 +120,19 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
     close("dates");
   }
 
+  /**
+   * Состав набирают шагами (дети раньше взрослого — нормальный промежуточный шаг), поэтому до «Готово» ошибки нет.
+   * После попытки применить ошибка живая: исправленный состав снимает её сразу.
+   */
+  function changeCount(kind: "adults" | "children", value: number) {
+    const next = { ...counts, [kind]: value };
+    setCounts(next);
+    if (guestsError) setGuestsError(guestsProblem(next));
+  }
+
   function applyGuests() {
     // Дети без взрослого состав не образуют; пустой выбор (0 и 0) — состав не выбран, и это нормально
-    if (counts.adults < 1 && counts.children > 0) {
+    if (guestsProblem(counts)) {
       setGuestsError(true);
       return;
     }
@@ -128,9 +140,10 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
     close("guests");
   }
 
-  const fieldClass = (active: boolean) =>
+  // Ошибка выбора — красная рамка поля и панели без видимого текста; пояснение — для скринридера (FieldProblem)
+  const fieldClass = (active: boolean, invalid: boolean) =>
     `flex min-h-[64px] w-full items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-      active ? "border-accent ring-2 ring-accent/20" : "border-black/12 hover:border-accent/50"
+      invalid ? "border-[var(--field-invalid)] ring-1 ring-[var(--field-invalid)]" : active ? "border-accent ring-2 ring-accent/20" : "border-black/12 hover:border-accent/50"
     }`;
 
   const field = (panel: Panel, label: string, value: ReactNode, sub: ReactNode, icon: ReactNode, ref: typeof datesButton) => (
@@ -138,9 +151,10 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
       ref={ref}
       type="button"
       aria-expanded={open === panel}
+      aria-describedby={`${panelId}-${panel}-problem`}
       aria-controls={open === panel ? `${panelId}-${panel}` : undefined}
       onClick={() => openPanel(panel)}
-      className={fieldClass(open === panel)}
+      className={fieldClass(open === panel, panel === "dates" ? datesError : guestsError)}
     >
       {icon}
       <span className="min-w-0">
@@ -163,6 +177,8 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
         }
       }}
     >
+      <FieldProblem id={`${panelId}-dates-problem`} text={datesError ? texts.needBothDates : undefined} />
+      <FieldProblem id={`${panelId}-guests-problem`} text={guestsError ? texts.needGuests : undefined} />
       <div className="grid gap-3 sm:grid-cols-2">
         {field(
           "dates",
@@ -198,16 +214,12 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
               checkOut={dates.checkOut}
               onChange={(checkIn, checkOut) => {
                 setDates({ checkIn, checkOut });
-                if (checkIn && checkOut) setDatesError(false);
+                // Одна дата — промежуточный выбор, ошибки нет; диапазон выбран целиком — проверяется сразу (правила дат те же, что у поиска)
+                setDatesError(Object.keys(validateCompletedRange({ checkIn, checkOut })).length > 0);
               }}
               cardClassName="border border-black/10 bg-background"
             />
           </div>
-          {datesError && (
-            <p role="alert" className="mt-3 text-sm text-red-700">
-              {texts.needBothDates}
-            </p>
-          )}
           <div className="mt-4 flex justify-end">
             <Button size="sm" emphasis="strong" onClick={applyDates}>
               {fields.done}
@@ -236,24 +248,13 @@ export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
                     increaseLabel={`Увеличить: ${label}`}
                     canDecrease={counts[kind] > 0}
                     blocked={counts[kind] >= MAX_GUESTS_OF_KIND}
-                    onDecrease={() => {
-                      setGuestsError(false);
-                      setCounts((current) => ({ ...current, [kind]: Math.max(0, current[kind] - 1) }));
-                    }}
-                    onIncrease={() => {
-                      setGuestsError(false);
-                      setCounts((current) => ({ ...current, [kind]: Math.min(MAX_GUESTS_OF_KIND, current[kind] + 1) }));
-                    }}
+                    onDecrease={() => changeCount(kind, Math.max(0, counts[kind] - 1))}
+                    onIncrease={() => changeCount(kind, Math.min(MAX_GUESTS_OF_KIND, counts[kind] + 1))}
                   />
                 </div>
               );
             })}
           </div>
-          {guestsError && (
-            <p role="alert" className="mt-3 text-sm text-red-700">
-              {texts.needGuests}
-            </p>
-          )}
           <div className="mt-4 flex justify-end">
             <Button size="sm" emphasis="strong" onClick={applyGuests}>
               {fields.done}

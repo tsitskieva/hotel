@@ -1,5 +1,7 @@
 "use client";
 
+import { FieldProblem } from "@/components/ui/FieldProblem";
+import { useFieldValidation } from "@/lib/useFieldValidation";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -100,6 +102,10 @@ export function AmenityDialog({
   const [group, setGroup] = useState<RoomAmenityGroupKey>(initialGroup);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Отказ, относящийся к полю «Название» (пусто, повтор, неверная длина): красная рамка, текст — только скринридеру
+  const [nameError, setNameError] = useState<string | null>(null);
+  const validation = useFieldValidation();
+  const emptyName = name.trim() ? undefined : "Укажите название удобства.";
   const sending = useRef(false);
   const used = edit?.categories.length ?? 0;
   const dirty = name.trim() !== initialName || group !== initialGroup;
@@ -129,15 +135,17 @@ export function AmenityDialog({
     onClose();
   }
 
+  /** Повтор названия и неверная длина относятся к полю; остальное — общий отказ записи */
+  function reportFailure(data: Record<string, unknown>) {
+    if (data.error === "name_taken" || data.error === "invalid_input") setNameError(amenityErrorText(data));
+    else setError(amenityErrorText(data));
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (sending.current) return;
     const trimmed = name.trim();
-    if (!trimmed) {
-      setError("Укажите название удобства.");
-      nameInput.current?.focus();
-      return;
-    }
+    if (!validation.submit({ name: emptyName }, ["name"], () => nameId)) return;
     if (edit && !dirty) {
       onClose();
       return;
@@ -145,6 +153,7 @@ export function AmenityDialog({
     sending.current = true;
     setBusy(true);
     setError(null);
+    setNameError(null);
     try {
       if (!edit) {
         const res = await sendJson("/api/admin/room-amenities", "POST", { name: trimmed, group });
@@ -155,7 +164,7 @@ export function AmenityDialog({
           onDone({ kind: "created", amenity: created });
           return;
         }
-        setError(amenityErrorText(res.data));
+        reportFailure(res.data);
         return;
       }
       const patch: { name?: string; group?: RoomAmenityGroupKey } = {};
@@ -169,7 +178,7 @@ export function AmenityDialog({
         return;
       }
       if (res.data.error === "not_found") onStale();
-      setError(amenityErrorText(res.data));
+      reportFailure(res.data);
     } catch {
       setError(NETWORK_ERROR);
     } finally {
@@ -220,11 +229,14 @@ export function AmenityDialog({
             onChange={(event) => {
               setName(event.target.value);
               setError(null);
+              setNameError(null);
             }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+            onBlur={() => validation.touch("name")}
+            aria-invalid={nameError ? true : validation.invalid("name", emptyName)}
+            aria-describedby={`${hintId} ${nameId}-problem`}
             className={fieldClass}
           />
+          <FieldProblem id={`${nameId}-problem`} text={nameError ?? (validation.checked("name") ? emptyName : undefined)} />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor={groupId} className="text-sm font-medium">

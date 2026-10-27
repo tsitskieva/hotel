@@ -3,6 +3,7 @@ import { Manrope, Playfair_Display } from "next/font/google";
 import { MotionConfig } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import "./globals.css";
+import "./field-validation.css";
 
 const playfairDisplay = Playfair_Display({
   variable: "--font-heading",
