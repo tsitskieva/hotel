@@ -4,7 +4,6 @@ import {
   LEISURE_CATALOG_VISIBLE,
   LEISURE_CATEGORIES,
   LEISURE_CATEGORY_LABELS,
-  LEISURE_CTA_LABELS,
   LEISURE_FACT_LABELS,
   LEISURE_POPUP_FACTS_MAX,
   formatLeisureFact,
@@ -16,8 +15,6 @@ import {
 import type {
   LeisureCardLink,
   LeisureCategoryKey,
-  LeisureFactType,
-  LeisureGuideBlock,
   LeisurePlaceRecord,
   LeisurePlaceView,
 } from "@/types/leisure";
@@ -89,29 +86,6 @@ export function buildLeisureViews(records: LeisurePlaceRecord[], context: Leisur
   return records.filter(isVisibleToGuests).map((record) => buildPlaceView(record, context));
 }
 
-/** Окно блока «Экскурсии с гидом»: то же окно подробностей, одно описание на все представления предложения */
-export function buildGuideView(guide: LeisureGuideBlock, context: Pick<LeisureLinkContext, "hotelContactHref">): LeisurePlaceView {
-  return {
-    id: "guide-offer",
-    kind: "external",
-    title: guide.details.title,
-    categoryKey: "excursions",
-    categoryLabel: LEISURE_CATEGORY_LABELS.excursions,
-    categoryKeys: ["excursions"],
-    summary: guide.text,
-    description: guide.details.description,
-    note: guide.details.note ?? "",
-    photos: [{ ...guide.image }],
-    cardFacts: [],
-    facts: guide.details.facts.map((fact) => ({ type: fact.type as LeisureFactType, label: LEISURE_FACT_LABELS[fact.type], value: fact.text })),
-    coordinates: null,
-    cardHref: null,
-    cta: context.hotelContactHref
-      ? { kind: "hotel", label: LEISURE_CTA_LABELS.guideBlock, href: context.hotelContactHref, external: false }
-      : null,
-  };
-}
-
 // ── Фильтр, раскрытие, карта ───────────────────────────────────────────────────────────────────
 
 /** Категории, в которых есть хотя бы один объект, в фиксированном порядке. Пустые скрыты */
@@ -138,9 +112,17 @@ export function splitCatalog<T>(items: T[], expanded: boolean): { shown: T[]; hi
   return expanded ? { shown: items, hiddenCount: 0, canToggle: true } : { shown: items.slice(0, LEISURE_CATALOG_VISIBLE), hiddenCount: items.length - LEISURE_CATALOG_VISIBLE, canToggle: true };
 }
 
-/** Места фильтра, которые можно поставить на карту: внешние и с координатами. Активности отеля — никогда */
+/** Координаты, которые Leaflet способен поставить на карту: конечные числа в пределах широты и долготы */
+export function isMapPoint(point: { lat: number; lng: number } | null): point is { lat: number; lng: number } {
+  return point !== null && Number.isFinite(point.lat) && Number.isFinite(point.lng) && Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180;
+}
+
+/**
+ * Места фильтра, которые можно поставить на карту: внешние и с пригодными координатами. Активности отеля — никогда. Далёкое
+ * место не скрывается: непригодна только точка, которую карта физически не примет (NaN, за пределами широты и долготы)
+ */
 export function mappablePlaces(views: LeisurePlaceView[]): LeisurePlaceView[] {
-  return views.filter((view) => view.kind === "external" && view.coordinates !== null);
+  return views.filter((view) => view.kind === "external" && isMapPoint(view.coordinates));
 }
 
 /** Нужна ли секция карты: есть ключ тайлов и хотя бы одно место с координатами. Иначе секции нет, каталог работает без неё */

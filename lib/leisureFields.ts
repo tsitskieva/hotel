@@ -123,7 +123,6 @@ export const LEISURE_CTA_LABELS = {
   hotel: "Узнать подробности",
   guide: "Связаться с гидом",
   guideFallback: "Уточнить экскурсию",
-  guideBlock: "Связаться с нами",
 } as const;
 
 // ── Формат фактов ──────────────────────────────────────────────────────────────────────────
@@ -399,7 +398,7 @@ export function validateLeisureStudio(config: Pick<LeisureConfig, "guide" | "pag
 
   photoProblems("Hero", config.page.hero.image);
   photoProblems("блок гида", config.guide.image);
-  for (const fact of config.guide.details.facts) {
+  for (const fact of config.guide.facts) {
     if (!FACT_TYPE_SET.has(fact.type) || !fact.text.trim()) reasons.push("блок гида: факт без типа или текста");
   }
   return reasons;

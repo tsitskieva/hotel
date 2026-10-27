@@ -7,7 +7,7 @@ import { LeisureCatalog } from "@/components/leisure/LeisureCatalog";
 import { LeisureGuideBlock } from "@/components/leisure/LeisureGuideBlock";
 import { LeisureHero } from "@/components/leisure/LeisureHero";
 import { LeisurePopupProvider } from "@/components/leisure/LeisurePopup";
-import { getGuideView, getLeisureContext, getLeisureViews } from "@/lib/leisure";
+import { getGuideContacts, getLeisureContext, getLeisureViews } from "@/lib/leisure";
 import { leisureMapEnabled } from "@/lib/leisureView";
 import { getYandexTilesApiKey } from "@/lib/mapTiles";
 import { isSectionAvailable } from "@/lib/siteSections";
@@ -47,7 +47,7 @@ export default function ThingsToDoPage() {
               texts={page}
               map={{ enabled: leisureMapEnabled(apiKey, views), apiKey, hotelPoint: context.hotelPoint, hotelLabel: siteConfig.business.shortName }}
             />
-            <LeisureGuideBlock guide={leisureConfig.guide} details={getGuideView()} />
+            <LeisureGuideBlock guide={leisureConfig.guide} contacts={getGuideContacts()} />
           </div>
         </LeisurePopupProvider>
       </main>

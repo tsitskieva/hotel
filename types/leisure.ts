@@ -152,15 +152,20 @@ export interface LeisureSeed {
 export interface LeisureGuideBlock {
   eyebrow: string;
   heading: string;
+  /** Короткое описание направлений поездок; единственный текст блока: окна подробностей у блока нет */
   text: string;
-  ctaLabel: string;
+  /** Компактные факты блока (формат, продолжительность, маршрут): подписи типов — системные (LEISURE_FACT_LABELS) */
+  facts: { type: LeisureFactType; text: string }[];
+  /** Необязательное условие под фактами */
+  note?: string;
   image: LeisureStudioPhoto;
-  /** Окно подробностей блока — одно описание для всех представлений предложения */
-  details: {
-    title: string;
-    description: string;
-    facts: { type: LeisureFactType; text: string }[];
-    note?: string;
+  /** Подписи прямых действий; каналы — общие контакты отеля или подразделения (lib/leisureGuide.ts) */
+  contact: {
+    callLabel: string;
+    /** Доступное имя группы «позвонить / написать» */
+    groupLabel: string;
+    /** Дописывается к имени внешней ссылки мессенджера */
+    newTabHint: string;
   };
 }
 
@@ -176,6 +181,10 @@ export interface LeisurePageTexts {
     closeLabel: string;
     backLabel: string;
     detailsLabel: string;
+    /** Кнопка карты: вернуть обзор всех мест и отеля */
+    resetViewLabel: string;
+    /** Крестик карточки выбранного места: снять выбор */
+    clearSelectionLabel: string;
     mapAriaLabel: string;
     unavailable: string;
     previewLabel: string;

@@ -5,9 +5,9 @@ import { readPlaceRecords } from "@/lib/db/leisurePlaces";
 import { getHotelContacts } from "@/lib/hotelContacts";
 import { getResolvedDepartmentChannels } from "@/lib/hotelDepartmentContacts";
 import { getExpandedServicePage } from "@/lib/expandedServices";
-import { ownGuideHref } from "@/lib/leisureGuide";
+import { guideContacts, ownGuideHref, type GuideContacts } from "@/lib/leisureGuide";
 import { phoneHref } from "@/lib/leisureLinks";
-import { buildGuideView, buildLeisureViews, type LeisureViewContext } from "@/lib/leisureView";
+import { buildLeisureViews, type LeisureViewContext } from "@/lib/leisureView";
 import { isSectionPageAvailable } from "@/lib/sitePages";
 import type { LeisureCardLink, LeisurePlaceRecord, LeisurePlaceView } from "@/types/leisure";
 
@@ -52,6 +52,7 @@ export function getLeisureViews(): LeisurePlaceView[] {
   return buildLeisureViews(readPlaceRecords(db), getLeisureContext());
 }
 
-export function getGuideView(): LeisurePlaceView {
-  return buildGuideView(leisureConfig.guide, getLeisureContext());
+/** Прямые действия блока «Экскурсии с гидом»: телефон и мессенджеры подразделения-организатора или отеля (без выдуманных контактов) */
+export function getGuideContacts(): GuideContacts {
+  return guideContacts(getResolvedDepartmentChannels(leisureConfig.guideDepartmentId));
 }

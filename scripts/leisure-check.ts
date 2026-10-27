@@ -326,6 +326,7 @@ async function main(): Promise<void> {
     const range = (n: number) => Array.from({ length: n }, (_, i) => i);
     check("раскрытие: 0/6 — без кнопки; 7 и 20 — первые шесть и кнопка; раскрытый — все", [0, 6].every((n) => !view.splitCatalog(range(n), false).canToggle && view.splitCatalog(range(n), false).shown.length === n) && view.splitCatalog(range(7), false).shown.length === 6 && view.splitCatalog(range(7), false).hiddenCount === 1 && view.splitCatalog(range(20), false).hiddenCount === 14 && view.splitCatalog(range(20), true).shown.length === 20 && view.splitCatalog(range(20), true).canToggle && !view.splitCatalog(range(6), true).canToggle);
     check("карта: объект отеля и объект без координат на карту не попадают", JSON.stringify(view.mappablePlaces(vs).map((v) => v.id)) === JSON.stringify(["a", "b", "c"]) && vs.find((v) => v.id === "h")!.coordinates === null);
+    check("карта: непригодная точка (NaN, за пределами широты/долготы) не доходит до Leaflet, далёкое настоящее место — остаётся", view.mappablePlaces([{ ...vs[0]!, coordinates: { lat: Number.NaN, lng: 40 } }, { ...vs[0]!, id: "far", coordinates: { lat: 91, lng: 10 } }, { ...vs[0]!, id: "ok", coordinates: { lat: 42.05, lng: 48.27 } }]).map((v) => v.id).join() === "ok");
     check("карта: нет ключа (пусто, пробелы) или мест с координатами — секции нет", view.leisureMapEnabled("key", vs) && !view.leisureMapEnabled("", vs) && !view.leisureMapEnabled("  ", vs) && !view.leisureMapEnabled("key", view.buildLeisureViews([fixtures[3]!], ctx)));
     const twoFacts = view.buildLeisureViews([rec({ id: "f", facts: [fact({ minutes: 20, mode: "car" }), fact({ type: "format", placement: "card", text: "поездка на день" }), fact({ type: "season", placement: "card", text: "лето" }), fact({ type: "level", placement: "popup", text: "лёгкий" })] })], ctx)[0]!;
     check("карточка: не больше двух фактов; окно: факты с «окном» и «обоими»", twoFacts.cardFacts.length === 2 && twoFacts.facts.length === 2, `${twoFacts.cardFacts.length}/${twoFacts.facts.length}`);
@@ -343,7 +344,17 @@ async function main(): Promise<void> {
     const guideFallback = links.resolveCta({ ...base, cta: "guide" }, ctx);
     check("гид: свой канал — «Связаться с гидом»; иначе «Уточнить экскурсию» → отель; ничего нет — кнопки нет", guideOwn?.label === "Связаться с гидом" && guideOwn.href === "tel:+78720000000" && guideFallback?.label === "Уточнить экскурсию" && guideFallback.href === "/contacts" && links.resolveCta({ ...base, cta: "guide" }, { ...ctx, hotelContactHref: null }) === null);
     check("«Без кнопки» — кнопки нет", links.resolveCta({ ...base, cta: "none" }, ctx) === null);
-    check("блок гида: кнопка «Связаться с нами» к контактам отеля, без контактов — без кнопки", view.buildGuideView(leisureConfig.guide, ctx).cta?.label === "Связаться с нами" && view.buildGuideView(leisureConfig.guide, { hotelContactHref: null }).cta === null);
+    {
+      // Блок гида — одна карточка без окна: каналы только из общих контактов, отсутствующий канал не выводится, телефон отеля не называется личным
+      const { guideContacts } = await import("@/lib/leisureGuide");
+      type Pick2 = Parameters<typeof guideContacts>[0];
+      const tg = { key: "telegram" as const, label: "Telegram", href: "https://t.me/hotel" };
+      const full = guideContacts({ phone: { value: "+7 900", href: "tel:+7900", source: "hotel" }, messengers: [tg] } as Pick2);
+      const none = guideContacts({ phone: null, messengers: [] } as Pick2);
+      check("блок гида: телефон отеля сохраняет source=hotel (не личный контакт гида), мессенджеры — общие каналы отеля", full.phone?.source === "hotel" && full.phone.href === "tel:+7900" && full.messengers.length === 1);
+      check("блок гида: нет каналов — пустой результат (панели действий не будет)", none.phone === null && none.messengers.length === 0);
+      check("блок гида: без окна подробностей — в конфиге нет details/ctaLabel, три факта, подписи действий заданы", !("details" in leisureConfig.guide) && !("ctaLabel" in leisureConfig.guide) && leisureConfig.guide.facts.length === 3 && leisureConfig.guide.contact.callLabel === "Позвонить");
+    }
     type Channels = Parameters<typeof ownGuideHref>[0];
     const ch = (over: Record<string, unknown>) => over as unknown as Channels;
     check("собственный канал гида: подразделение не назначено или не найдено — null", ownGuideHref(ch({ lookup: "not_assigned", phone: null, email: null })) === null && ownGuideHref(ch({ lookup: "missing", phone: { source: "department", href: "tel:1" }, email: null })) === null);
@@ -762,6 +773,44 @@ async function main(): Promise<void> {
     check("каталог: кнопка раскрытия с aria-expanded и aria-controls; разбиение через splitCatalog", /aria-expanded/.test(catalog) && /aria-controls/.test(catalog) && /splitCatalog/.test(catalog));
     check("Hero без виджета бронирования и формы", !/<form|<input/.test(src("components/leisure/LeisureHero.tsx")));
     check("карта: общий статус тайлов, изоляция слоёв Leaflet, прокрутка страницы не перехватывается", /onTileStatus/.test(src("components/leisure/LeisureLeafletMap.tsx")) && /isolation/.test(src("components/map/yandexLeaflet.ts")) && /pageScroll/.test(src("components/leisure/LeisureLeafletMap.tsx")));
+    {
+      // Камера и выбор (поведение в браузере проверено отдельно, здесь — договорённости исходников, которые его держат)
+      const leaflet = src("components/leisure/LeisureLeafletMap.tsx");
+      const leafletMap = src("components/leisure/LeisureMap.tsx");
+      check("карта: состав мест сравнивается по содержимому (подпись), а не по ссылке на массив — выбор и перерисовка не сбрасывают вид", /const signature = places\.map/.test(leaflet) && !/\[places[,\]]/.test(leaflet));
+      check("карта: обзор — при первом размере, реальной смене состава и по «Вернуть общий вид»; масштаб при выборе не меняется (только panBy, без setView/fitBounds в эффекте выбора)", /fittedSignatureRef\.current !== signature/.test(leaflet) && /showAll:/.test(leaflet) && !/setZoom|flyTo/.test(leaflet) && leaflet.slice(leaflet.indexOf("// Выбранное место:")).split("fitTo(").length === 1);
+      check("карта: шаг масштаба обзора дробный (без целого округления), поля учитывают кнопки и логотип Яндекса", /FIT_ZOOM_SNAP = 0\.25/.test(leaflet) && /paddingBottomRight/.test(leaflet));
+      check("карта: отель — отдельная метка с домиком и постоянной подписью; общая метка других карт не используется", /leisureHotelMarker/.test(leaflet) && !/hotelMarker\b/.test(leaflet.replace(/leisureHotelMarker/g, "")) && /yandexLeaflet/.test(leaflet));
+      check("карта: плашка — крестик «Снять выбор места» и кнопка «Вернуть общий вид» с подписями из конфига, плашка над логотипом Яндекса", /clearSelectionLabel/.test(leafletMap) && /resetViewLabel/.test(leafletMap) && /bottom-14/.test(leafletMap) && leisureConfig.page.map.resetViewLabel === "Вернуть общий вид" && leisureConfig.page.map.clearSelectionLabel.trim() !== "");
+      check("карта: кнопка «Вернуть общий вид» только когда вид отличается от обзора; автосдвиг ради метки обзор не меняет; фильтр пересчитывает обзор", /viewDiffers && \(/.test(leafletMap) && /onViewChange=\{setViewDiffers\}/.test(leafletMap) && /atOverview/.test(leaflet) && /referenceRef\.current = \{ center/.test(leaflet) && /fittedSignatureRef\.current !== signature/.test(leaflet));
+      check("карта: разведение зависит от масштаба и состава, не от выбора и сдвига (applySpread — при смене состава, метки отеля и масштаба; в эффекте выбора его нет)", leaflet.includes('map.on("zoomend", applySpread)') && !leaflet.slice(leaflet.indexOf("// Выбранное место:")).includes("applySpread") && /stroke-foreground\/55/.test(leaflet) && /circleMarker/.test(leaflet));
+      {
+        const spread = await import("@/lib/leisureMapSpread");
+        const hotel = { center: { x: 500, y: 300 }, radius: 22, label: { halfWidth: 50, top: 26, bottom: 50 } };
+        const far = spread.spreadMarkers([{ id: "a", p: { x: 100, y: 100 } }, { id: "b", p: { x: 900, y: 600 } }], hotel);
+        const onHotel = spread.spreadMarkers([{ id: "a", p: { x: 502, y: 298 } }], hotel);
+        const underLabel = spread.spreadMarkers([{ id: "a", p: { x: 500, y: 340 } }], hotel);
+        const place = (id: string, offsets: Map<string, { x: number; y: number }>, p: { x: number; y: number }) => ({ x: p.x + (offsets.get(id)?.x ?? 0), y: p.y + (offsets.get(id)?.y ?? 0) });
+        const need = spread.PIN_RADIUS + spread.PIN_GAP;
+        const clearOfHotel = (at: { x: number; y: number }) => Math.hypot(at.x - 500, at.y - 300) >= 22 + need - 0.01 && Math.hypot(at.x - Math.min(Math.max(at.x, 450), 550), at.y - Math.min(Math.max(at.y, 326), 350)) >= need - 0.01;
+        check("разведение: далёкие метки не трогаются (при достаточном приближении метка возвращается на место)", far.size === 0);
+        check("разведение: метка на домике и метка под подписью отеля отводятся и перестают их задевать", onHotel.size === 1 && clearOfHotel(place("a", onHotel, { x: 502, y: 298 })) && underLabel.size === 1 && clearOfHotel(place("a", underLabel, { x: 500, y: 340 })));
+        const dist = (offsets: Map<string, { x: number; y: number }>, id: string) => Math.hypot(offsets.get(id)?.x ?? 0, offsets.get(id)?.y ?? 0);
+        check("разведение: отвод минимален — на домике около радиус домика + радиус метки + зазор, у соседней метки ровно до зазора между краями", dist(onHotel, "a") <= 22 + need + 4 && dist(onHotel, "a") >= 22 + need - 6 - 2 && (() => { const nb = spread.spreadMarkers([{ id: "p", p: { x: 200, y: 200 } }, { id: "q", p: { x: 220, y: 200 } }], null); const d = Math.hypot(220 + (nb.get("q")?.x ?? 0) - 200, 200 + (nb.get("q")?.y ?? 0) - 200); return d >= spread.PIN_RADIUS * 2 + spread.PIN_GAP - 0.01 && d <= spread.PIN_RADIUS * 2 + spread.PIN_GAP + 1.5; })());
+        check("разведение: направление к центру остальных не удлиняет отвод — ближайшее положение выигрывает у «внутреннего»", (() => { const items = [{ id: "a", p: { x: 500, y: 300 } }, { id: "far", p: { x: 500, y: 900 } }]; const o = spread.spreadMarkers(items, hotel); return dist(o, "a") <= 22 + need + 4; })());
+        const same = [0, 1, 2, 3].map((n) => ({ id: `m${n}`, p: { x: 200, y: 200 } }));
+        const co = spread.spreadMarkers(same, null);
+        const finals = same.map((item) => place(item.id, co, item.p));
+        const apart = finals.every((a, i) => finals.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) >= spread.PIN_RADIUS * 2 + spread.PIN_GAP));
+        check("разведение: совпадающие координаты — первая метка на месте, остальные различимы и не перекрываются", !co.has("m0") && co.size === 3 && apart);
+        const again = spread.spreadMarkers(same, null);
+        check("разведение: детерминировано — тот же состав и масштаб дают те же отводы (выбор и перерисовки метки не двигают)", JSON.stringify([...co]) === JSON.stringify([...again]));
+        const inArea = spread.spreadMarkers([{ id: "a", p: { x: 300, y: 100 } }, { id: "b", p: { x: 300, y: 104 } }], null, { minX: 0, minY: 80, maxX: 600, maxY: 400 });
+        const moved = place("b", inArea, { x: 300, y: 104 });
+        check("разведение: отведённая метка остаётся внутри области обзора, если там есть место", inArea.size === 1 && moved.y >= 80 && moved.y <= 400 && moved.x >= 0 && moved.x <= 600);
+        check("кнопка обзора: допуск и гистерезис (не мигает из-за округления; показывается при сдвиге больше 10 px, скрывается при возврате ближе 6 px)", !spread.viewDiffers(0, 5, false) && spread.viewDiffers(0, 12, false) && spread.viewDiffers(0, 8, true) && !spread.viewDiffers(0, 5, true) && spread.viewDiffers(0.25, 0, false) && !spread.viewDiffers(0.01, 0, false));
+      }
+    }
     check("окно подробностей: примечание и кнопка есть, автор фото не выводится", /note/.test(src("components/leisure/LeisureDetails.tsx")) && /cta/.test(src("components/leisure/LeisureDetails.tsx")) && !/credit/i.test(src("components/leisure/LeisureDetails.tsx")));
     check("публичных подписей авторов нет: нет компонента источников, строки авторства, секции «Планируете поездку?» и вывода credit в окне", !fs.existsSync("components/leisure/LeisureCredits.tsx") && !fs.existsSync("components/leisure/LeisureRoomsCta.tsx") && !/credits:|roomsCta/.test(src("config/things-to-do.config.ts")) && !/credit/i.test(src("components/leisure/LeisureDetails.tsx")) && !/Фото в шапке|credit/i.test(src("app/(site)/things-to-do/page.tsx")));
     const dir = "public/images/leisure";
@@ -840,7 +889,9 @@ async function main(): Promise<void> {
       check("прежние скрытые объекты на странице не показываются", records().filter((r) => !r.published).every((r) => r.title === "" || !pt.includes(r.title)));
       check("фильтр: «Все» и категории — кнопки с aria-pressed", /aria-pressed="true"[^>]*>\s*Все/.test(pageRes.body) && view.visibleLeisureCategories(views).every((c) => pt.includes(c.label)));
       check("на странице нет ни «Источников фотографий», ни строки авторства, ни имён авторов и лицензий", !/<details/.test(pageRes.body) && !/Источники фотографий|Фото в шапке|Об авторе фото|CC BY|Sobolev Alexander|Slavyanochka|Alexey Komarov/.test(pt));
-      check("«Экскурсии с гидом»: блок и кнопка «Уточнить экскурсию» (подразделение не назначено)", pt.includes(leisureConfig.guide.heading) && (/Уточнить экскурсию/.test(pt) || /Связаться с нами/.test(pt)) && !/Связаться с гидом/.test(pt));
+      const guideHtml = pageRes.body.slice(pageRes.body.indexOf('aria-labelledby="leisure-guide-heading"'));
+      check("«Экскурсии с гидом»: одна карточка с фактами и действиями, без «Узнать подробнее», «Связаться с гидом» и перехода на /contacts", pt.includes(leisureConfig.guide.heading) && leisureConfig.guide.facts.every((f) => pt.includes(f.text)) && !/Узнать подробнее|Связаться с гидом|Уточнить экскурсию/.test(guideHtml.slice(0, guideHtml.indexOf("</section>"))) && !/href="\/contacts"/.test(guideHtml.slice(0, guideHtml.indexOf("</section>"))));
+      check("«Экскурсии с гидом»: «Позвонить» — tel:, мессенджеры — внешние ссылки в новой вкладке (общие контакты отеля)", /<a [^>]*href="tel:\+?\d+"[^>]*>[\s\S]*?Позвонить/.test(guideHtml.slice(0, guideHtml.indexOf("</section>"))) && /href="https:\/\/(t\.me|wa\.me)\/[^"]+"[^>]*target="_blank"/.test(guideHtml.slice(0, guideHtml.indexOf("</section>"))));
       check("финальной секции «Планируете поездку?» нет; после блока гида — подвал", !pt.includes("Планируете поездку") && pt.includes(leisureConfig.guide.heading));
       const external = [...pageRes.body.matchAll(/<a [^>]*href="(https?:[^"]+)"[^>]*>/g)];
       check("внешние ссылки страницы — https, в новой вкладке с noopener", external.every((m) => m[1]!.startsWith("https://") && /rel="[^"]*noopener/.test(m[0]) && /target="_blank"/.test(m[0])), external.filter((m) => !/noopener/.test(m[0])).map((m) => m[1]).join());
