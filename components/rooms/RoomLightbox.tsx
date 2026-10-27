@@ -19,6 +19,33 @@ interface Props {
    лежит вся страница, и уход фокуса туда оставляет пользователя клавиатуры в пустоте. */
 const FOCUSABLE = 'button, [href], [tabindex]:not([tabindex="-1"])';
 
+/* Кнопки листания стоят по вертикальному центру области фото. Область фото — контейнер за вычетом нижнего
+   отступа pb-4 (ниже идёт лента миниатюр), поэтому нижняя граница кнопки bottom-4 повторяет его, а `my-auto`
+   при заданных top/bottom и высоте центрирует кнопку внутри них: top-1/2 считал бы середину вместе с отступом
+   и опускал обе кнопки на 8px ниже центра фото. Стрелка — SVG, а не символ ← →: у символа центр линии
+   определяет метрика шрифта (на базовой линии) и значок сидел ниже центра круга. */
+const ARROW_BUTTON =
+  "hidden md:flex absolute top-0 bottom-4 my-auto z-10 h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition";
+
+/* Стрелка влево; вправо — тот же значок, повёрнутый на 180° вокруг центра. Рисунок симметричен относительно
+   центра viewBox, поэтому оба значка занимают один и тот же прямоугольник в центре кнопки. */
+function ArrowIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`h-5 w-5 shrink-0 ${className}`}
+    >
+      <path d="M4 12h16M8.5 7.5 4 12l4.5 4.5" />
+    </svg>
+  );
+}
+
 /* Навигация зациклена (последнее фото → первое и обратно) вместо отключения стрелок на границах —
    при всего 5 фото это меньше тупиков в UX, чем дизейбл-состояние кнопки. */
 export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
@@ -180,10 +207,9 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
             type="button"
             onClick={goPrev}
             aria-label="Предыдущее фото"
-            className="hidden md:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center
-              justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition"
+            className={`${ARROW_BUTTON} left-4`}
           >
-            ←
+            <ArrowIcon />
           </button>
         )}
 
@@ -212,10 +238,9 @@ export function RoomLightbox({ photos, label, initialIndex, onClose }: Props) {
             type="button"
             onClick={goNext}
             aria-label="Следующее фото"
-            className="hidden md:flex absolute right-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center
-              justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition"
+            className={`${ARROW_BUTTON} right-4`}
           >
-            →
+            <ArrowIcon className="rotate-180" />
           </button>
         )}
       </div>
