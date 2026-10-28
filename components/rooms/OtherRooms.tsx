@@ -2,12 +2,19 @@
 
 import { motion } from "motion/react";
 import { StayCarryLink } from "@/components/booking/StayCarryLink";
-import { RoomCard } from "@/components/room-card/RoomCard";
-import { formatPrice } from "@/components/booking/formatting";
+import { RoomCollectionCard } from "@/components/landing/RoomCollectionCard";
 import { fadeUpVariants, sectionRiseVariants } from "@/components/landing/motionVariants";
 import type { ResolvedRoom } from "@/types";
 
+/**
+ * Альтернативы в конце страницы номера: не больше двух (`otherRoomsFor`, lib/otherRooms.ts — порядок
+ * «Рекомендуемые», без текущей). Карточка — компактный вариант карточки главной без бронирования и
+ * подборки; даты и гости этой страницы переходят на соседний номер (`carryStay`). Нет альтернатив —
+ * блока нет совсем. Одна — обычной ширины в первой колонке, на всю ширину её не растягиваем.
+ */
 export function OtherRooms({ rooms }: { rooms: ResolvedRoom[] }) {
+  if (rooms.length === 0) return null;
+
   return (
     <motion.section
       variants={sectionRiseVariants}
@@ -32,25 +39,10 @@ export function OtherRooms({ rooms }: { rooms: ResolvedRoom[] }) {
         </StayCarryLink>
       </div>
 
-      {/* Та же карточка, что в каталоге; без бронирования — смена номера со страницы номера идёт
-          только переходом на его страницу. Даты и гости этой страницы переходят на соседний номер */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         {rooms.map((room, i) => (
           <motion.div key={room.id} variants={fadeUpVariants} custom={i * 0.1} className="flex">
-            <RoomCard room={room} href={`/rooms/${room.slug}`} carryStay className="w-full border-black/8">
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                <p className="whitespace-nowrap text-lg font-semibold">
-                  от {formatPrice(room.pricePerNight)}
-                  <span className="text-sm font-normal text-foreground/60"> /ночь</span>
-                </p>
-                <StayCarryLink
-                  href={`/rooms/${room.slug}`}
-                  className="inline-flex min-h-11 items-center text-sm font-medium text-accent-deep transition hover:brightness-110"
-                >
-                  Смотреть номер →
-                </StayCarryLink>
-              </div>
-            </RoomCard>
+            <RoomCollectionCard room={room} variant="alternative" carryStay />
           </motion.div>
         ))}
       </div>

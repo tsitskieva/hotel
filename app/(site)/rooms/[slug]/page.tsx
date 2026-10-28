@@ -13,6 +13,7 @@ import { OtherRooms } from "@/components/rooms/OtherRooms";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
+import { otherRoomsFor } from "@/lib/otherRooms";
 import { getActiveRoomBySlug, getActiveRooms } from "@/lib/rooms";
 
 
@@ -47,7 +48,7 @@ export default async function RoomPage({ params }: { params: Promise<{ slug: str
     notFound();
   }
 
-  const otherRooms = rooms.filter((r) => r.id !== room.id);
+  const otherRooms = otherRoomsFor(rooms, room.id);
 
   return (
     <>
