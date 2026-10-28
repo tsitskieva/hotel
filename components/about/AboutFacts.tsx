@@ -18,15 +18,15 @@ function FactIcon({ icon, className }: { icon: AboutFactIcon; className: string 
 }
 
 /*
- * Сетка по числу фактов — равные колонки без пустых ячеек, разделители только между ячейками (внешних линий нет).
+ * Раскладка по числу фактов — без пустых ячеек, разделители только между ячейками (внешних линий нет).
  * Четыре: на lg+ ровно четыре в одной строке с вертикальными разделителями; ниже lg — 2×2, разделитель между колонками
- * и между строками. Два: всегда два рядом. Три: список на мобильном, три в строке с sm. Один — одна колонка.
+ * и между строками. Два: всегда два рядом. Три: до md список с короткими горизонтальными линиями; md–lg — три равные колонки без линий (иконка сверху, значение, подпись, всё слева); с lg — строка без разделителей: с xl боковой отступ подложки шире (внешние отступы 64 px вместо 32), группы по ширине содержимого, первая у левого края, последняя у правого, два одинаковых промежутка между ними. Один — одна колонка.
  * Полные строки классов — Tailwind находит их в исходнике только целиком.
  */
 const LAYOUT: Record<number, string> = {
   1: "grid-cols-1",
   2: "grid-cols-2 [&>li:nth-child(2)]:border-l",
-  3: "grid-cols-1 sm:grid-cols-3 [&>li+li]:border-t sm:[&>li+li]:border-t-0 sm:[&>li+li]:border-l",
+  3: "grid-cols-1 md:grid-cols-3 lg:flex lg:justify-between xl:px-10 md:[&>li]:flex-col md:[&>li]:items-start md:[&>li]:gap-3 md:[&>li]:px-5 lg:[&>li]:flex-row lg:[&>li]:items-center lg:[&>li]:gap-3.5 lg:[&>li]:px-6 [&>li+li]:relative [&>li+li]:before:absolute [&>li+li]:before:inset-x-3.5 [&>li+li]:before:top-0 [&>li+li]:before:h-px [&>li+li]:before:bg-foreground/10 md:[&>li+li]:before:hidden",
   4: "grid-cols-2 lg:grid-cols-4 [&>li:nth-child(even)]:border-l [&>li:nth-child(n+3)]:border-t lg:[&>li:nth-child(n+3)]:border-t-0 lg:[&>li+li]:border-l",
 };
 
@@ -47,12 +47,12 @@ export function AboutFacts({ facts }: { facts: AboutFactView[] }) {
           {facts.map((fact) => (
             <li
               key={`${fact.value}-${fact.caption}`}
-              className="flex min-w-0 items-center gap-3 px-3.5 py-3.5 md:gap-3.5 md:px-6 md:py-5"
+              className="flex min-w-0 items-center gap-3 px-3.5 py-3 md:gap-3.5 md:px-6 md:py-4"
             >
-              <FactIcon icon={fact.icon} className="h-6 w-6 shrink-0 text-accent-deep md:h-7 md:w-7" />
+              <FactIcon icon={fact.icon} className="h-7 w-7 shrink-0 text-accent-deep md:h-8 md:w-8" />
               <div className="min-w-0">
-                <p className="font-heading text-xl leading-none md:text-2xl">{bindShortWords(fact.value)}</p>
-                <p className="mt-1.5 text-sm leading-snug text-foreground/70 first-letter:uppercase">
+                <p className="font-heading text-2xl leading-none md:text-3xl [font-variant-numeric:lining-nums]">{bindShortWords(fact.value)}</p>
+                <p className="mt-1.5 text-sm leading-snug text-foreground/75 md:text-[0.9375rem] first-letter:uppercase">
                   {bindShortWords(fact.caption)}
                 </p>
               </div>

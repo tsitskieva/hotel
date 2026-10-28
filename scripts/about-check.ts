@@ -36,12 +36,12 @@ import type { AboutPageExtra, AboutPageFactRef, AboutPageOwnExtra, ImageAsset } 
  *
  * Структура страницы: Hero → «О Панораме» → факты → номера → галерея → «Больше, чем проживание» →
  * расположение → рейтинг → блок связи → компактный выбор дат. Проверяет:
- * 1. демо-страница: блок «О Панораме», четыре утверждённых факта (2019, 42, 24/7, «В центре» — 7 минут до главной площади), блок номеров, галерея
+ * 1. демо-страница: блок «О Панораме», три утверждённых факта (2019, 42, «В центре» — 7 минут до главной площади), блок номеров, галерея
  *    (полный набор шире пяти видимых кадров), карточки со ссылками, расположение, рейтинг с кнопкой отзывов;
  * 2. «О Панораме» — неполные данные, кнопка «Где мы находимся →» к расположению (есть секция — есть кнопка, нет — нет),
  *    плавная прокрутка с учётом шапки и prefers-reduced-motion;
  * 3. факты — единственный источник у общих фактов (год, число номеров — главная; расстояние — ориентир, его же видит
- *    блок расположения и карточка главной), утверждённое значение 24/7, пропуск отсутствующих, предел четырёх, равные
+ *    блок расположения и карточка главной), утверждённое значение без общего источника (поддержка в разборе), пропуск отсутствующих, предел четырёх, равные
  *    позиции без пустых ячеек (4 в строке на desktop, 2×2 на mobile);
  * 4. блок номеров;
  * 5. галерея — границы 3/4/5/6/30/31, видимо не больше пяти, превью — начало полного набора, кнопка
@@ -101,7 +101,7 @@ console.log("\n1. Демо-страница:");
 const demo = buildAboutView(input);
 check("«О Панораме»: два абзаца и кнопка «Где мы находимся»", demo.intro?.paragraphs.length === 2 && demo.intro.locationLinkLabel === "Где мы находимся");
 check("блок номеров ведёт на /rooms", demo.rooms?.link.href === "/rooms");
-check("четыре утверждённых факта по порядку: 2019 / 42 / 24/7 / «В центре» — 7 минут до главной площади", JSON.stringify(demo.facts.map((f) => [f.value, f.caption])) === JSON.stringify([["2019", "год открытия"], ["42", "номера"], ["24/7", "стойка регистрации"], ["В центре", "7 минут до главной площади"]]), JSON.stringify(demo.facts));
+check("три утверждённых факта по порядку: 2019 / 42 / «В центре» — 7 минут до главной площади", JSON.stringify(demo.facts.map((f) => [f.value, f.caption])) === JSON.stringify([["2019", "год открытия"], ["42", "номера в отеле"], ["В центре", "7 минут до главной площади"]]), JSON.stringify(demo.facts));
 check("галерея: полный набор шире пяти видимых кадров", demo.gallery !== null && demo.gallery.all.length > GALLERY_PREVIEW && demo.gallery.preview.length === GALLERY_PREVIEW && demo.gallery.hasMore, `${demo.gallery?.all.length}/${demo.gallery?.preview.length}`);
 check("карточки: «Ресторан» → /restaurant, «Чем заняться» → /things-to-do (адреса из siteConfig.sections)", JSON.stringify(demo.extras.map((e) => [e.title, e.link?.href, e.link?.label])) === JSON.stringify([["Ресторан", siteConfig.sections.find((x) => x.key === "restaurant")!.path, "Подробнее о ресторане"], ["Чем заняться", siteConfig.sections.find((x) => x.key === "thingsToDo")!.path, "Смотреть идеи"]]) && demo.extras[0]!.link!.href === "/restaurant" && demo.extras[1]!.link!.href === "/things-to-do", JSON.stringify(demo.extras.map((e) => e.link)));
 check("расположение — общий блок главной (components/landing/Location.tsx) с якорем LOCATION_ANCHOR, отдельной секции страницы нет", /<Location\b[^>]*id=\{LOCATION_ANCHOR\}/.test(read("app/(site)/about/page.tsx")) && !fs.existsSync("components/about/AboutLocation.tsx"));
@@ -167,21 +167,21 @@ const nearbySquare = leisureSeed.places.find((p) => p.id === "main-square");
 const nearbyFact = nearbySquare?.facts?.[0];
 const nearbyText = nearbyFact ? formatLeisureFact(seedFactToRecord(nearbyFact)) : "";
 check("единый источник числа номеров: главная и полоса фактов читают один объект со значением 42", sharedRooms?.value === "42" && demo.facts[1]!.value === sharedRooms.value);
-check("единый источник расстояния: список ориентиров (и блок расположения), карточка «рядом с отелем» и полоса фактов — 7 минут пешком", sharedSquare?.time === "7 мин" && sharedSquare.mode === "пешком" && demo.facts[3]!.caption === `${spellMinutes(sharedSquare.time)} до главной площади` && nearbyText === "7 мин пешком" && siteConfig.location.distances[0]?.time === sharedSquare.time, `${sharedSquare?.time} / ${nearbyText}`);
+check("единый источник расстояния: список ориентиров (и блок расположения), карточка «рядом с отелем» и полоса фактов — 7 минут пешком", sharedSquare?.time === "7 мин" && sharedSquare.mode === "пешком" && demo.facts[2]!.caption === `${spellMinutes(sharedSquare.time)} до главной площади` && nearbyText === "7 мин пешком" && siteConfig.location.distances[0]?.time === sharedSquare.time, `${sharedSquare?.time} / ${nearbyText}`);
 check("остальные ориентиры не менялись: деловой центр 10 мин, вокзал 15 мин, аэропорт 25 мин", ["Деловой центр:10 мин", "Железнодорожный вокзал:15 мин", "Аэропорт:25 мин"].every((pair) => { const [label, time] = pair.split(":"); return siteConfig.location.distances.find((d) => d.label === label)?.time === time; }));
-check("в конфиге страницы утверждённое значение без общего источника одно — 24/7", siteConfig.aboutPage.facts.filter((ref) => ref.from === "fixed").length === 1 && siteConfig.aboutPage.facts.some((ref) => ref.from === "fixed" && ref.value === "24/7"));
+check("в конфиге страницы фактов без общего источника нет, 24/7 в полосе не выводится", siteConfig.aboutPage.facts.length === 3 && siteConfig.aboutPage.facts.every((ref) => ref.from !== "fixed") && !demo.facts.some((f) => f.value === "24/7"));
 check("общие факты в конфиге страницы — только ссылки: ни цифр расстояния, ни года, ни числа номеров (у расстояния только слово «В центре» и шаблон {time})", siteConfig.aboutPage.facts.filter((ref) => ref.from !== "fixed").every((ref) => !/\d/.test(JSON.stringify(ref).replace(/"icon":"[a-z]+"/, ""))) && siteConfig.aboutPage.facts.filter((ref) => ref.from === "about").every((ref) => !("value" in ref)));
-check("иконки по порядку: календарь → кровать → звонок стойки → метка карты", siteConfig.aboutPage.facts.map((ref) => ref.icon).join() === "calendar,bed,bell,pin" && demo.facts.map((f) => f.icon).join() === "calendar,bed,bell,pin");
+check("иконки по порядку: календарь → кровать → метка карты", siteConfig.aboutPage.facts.map((ref) => ref.icon).join() === "calendar,bed,pin" && demo.facts.map((f) => f.icon).join() === "calendar,bed,pin");
 const factsSource = read("components/about/AboutFacts.tsx");
-check("четыре факта — ровно четыре равные позиции в строке на lg+ и сетка 2×2 ниже", /4: "grid-cols-2 lg:grid-cols-4/.test(factsSource));
+check("компонент по-прежнему поддерживает четыре факта: четыре равные позиции на lg+ и сетка 2×2 ниже", /4: "grid-cols-2 lg:grid-cols-4/.test(factsSource));
 const iconsSource = read("components/about/AboutIcons.tsx");
 check("значки: календарь и звонок добавлены в систему (сетка 24, линия 1.5), кровать и метка — готовые системные; бегущего человека нет", /export function CalendarIcon/.test(iconsSource) && /export function ConciergeBellIcon/.test(iconsSource) && /BedIcon/.test(factsSource) && /PinIcon/.test(factsSource) && !/distanceIcons|ClockIcon|walk/i.test(factsSource.replace(/\/\*[\s\S]*?\*\//g, "")));
 check("одинаковая толщина линий: системные значки на сетке 16 получают линию 1, значки на сетке 24 — 1.5 (1/16 = 1.5/24)", (factsSource.match(/strokeWidth=\{1\}/g) ?? []).length === 2 && /strokeWidth: 1\.5/.test(iconsSource) && /viewBox: "0 0 24 24"/.test(iconsSource) && /strokeWidth: 1\.7/.test(read("components/rooms/RoomIcons.tsx")) && /strokeWidth: 1\.7/.test(read("components/landing/LocationIcons.tsx")));
-check("один размер и один акцентный цвет у всех значков; значок слева от текстовой группы", (factsSource.match(/className="h-6 w-6 shrink-0 text-accent-deep md:h-7 md:w-7"/g) ?? []).length === 1 && /<FactIcon[\s\S]*<div className="min-w-0">/.test(factsSource) && (factsSource.match(/text-accent/g) ?? []).length === 1);
+check("один размер и один акцентный цвет у всех значков; значок слева от текстовой группы", (factsSource.match(/className="h-7 w-7 shrink-0 text-accent-deep md:h-8 md:w-8"/g) ?? []).length === 1 && /<FactIcon[\s\S]*<div className="min-w-0">/.test(factsSource) && (factsSource.match(/text-accent/g) ?? []).length === 1);
 check("полоса на слегка отличающемся тёплом фоне, общий контейнер", /bg-accent-soft\/45/.test(factsSource) && /rounded-2xl/.test(factsSource));
-check("значение крупное, подпись под ним; подпись с заглавной буквы только в показе; «В центре» не ломает колонку (неразрывный пробел)", /font-heading text-xl[^"]*md:text-2xl/.test(factsSource) && /first-letter:uppercase/.test(factsSource) && (factsSource.match(/bindShortWords\(/g) ?? []).length === 2 && bindShortWords("В центре") === "В\u00A0центре");
+check("значение крупное, подпись под ним; подпись с заглавной буквы только в показе; «В центре» не ломает колонку (неразрывный пробел)", /font-heading text-2xl[^"]*md:text-3xl/.test(factsSource) && /first-letter:uppercase/.test(factsSource) && (factsSource.match(/bindShortWords\(/g) ?? []).length === 2 && bindShortWords("В центре") === "В\u00A0центре");
 check("разделители: между колонками на lg+, на mobile 2×2 — между колонками и между строками; внешних линий по краю нет", /\[&>li:nth-child\(even\)\]:border-l/.test(factsSource) && /\[&>li:nth-child\(n\+3\)\]:border-t/.test(factsSource) && /lg:\[&>li:nth-child\(n\+3\)\]:border-t-0/.test(factsSource) && /lg:\[&>li\+li\]:border-l/.test(factsSource) && !/\bborder\b(?!-)|border-y|border-x|ring-|divide-/.test(factsSource.replace(/\/\*[\s\S]*?\*\//g, "")));
-check("одинаковые отступы ячеек: padding задан на ячейке, а не зазорами сетки (разделители ровно между ячейками)", /px-3\.5 py-3\.5 md:gap-3\.5 md:px-6 md:py-5/.test(factsSource) && !/gap-x-|gap-y-/.test(factsSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/md:gap-3\.5|gap-3/g, "")));
+check("одинаковые отступы ячеек: padding задан на ячейке, а не зазорами сетки (разделители ровно между ячейками)", /px-3\.5 py-3 md:gap-3\.5 md:px-6 md:py-4/.test(factsSource) && !/gap-x-|gap-y-/.test(factsSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/md:gap-3\.5|gap-3/g, "")));
 
 console.log("\n4. Блок номеров:");
 const roomsPage = siteConfig.aboutPage.rooms;

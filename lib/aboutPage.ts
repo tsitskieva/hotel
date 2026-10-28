@@ -183,7 +183,8 @@ export function resolveFacts(
     if (ref.from === "about") {
       const fact = aboutFacts?.find((item) => item.label === ref.label);
       if (fact && filled(fact.value) && filled(fact.label)) {
-        facts.push({ icon: ref.icon, value: fact.value, caption: fact.label });
+        // Подпись на странице может быть своей («Номера в отеле»); без неё — подпись главной
+        facts.push({ icon: ref.icon, value: fact.value, caption: filled(ref.caption) ? ref.caption : fact.label });
       }
     } else if (ref.from === "distance") {
       const distance = distances.find((item) => item.label === ref.label);

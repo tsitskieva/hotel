@@ -221,7 +221,7 @@ export type AboutPageExtra = AboutPageOwnExtra | { source: "restaurant" };
  * - `fixed` — значение, у которого общего источника нет (утверждено владельцем для демо), живёт только здесь.
  */
 export type AboutPageFactRef =
-  | { from: "about"; label: string; icon: "calendar" | "bed" }
+  | { from: "about"; label: string; icon: "calendar" | "bed"; caption?: string }
   | { from: "distance"; label: string; icon: "pin"; value?: string; caption?: string }
   | { from: "fixed"; value: string; caption: string; icon: "bell" };
 
