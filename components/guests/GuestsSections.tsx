@@ -93,6 +93,13 @@ export function GuestsSection({ section }: { section: ResolvedSection }) {
                 ))}
               </ul>
             )}
+            {section.pageLink && (
+              <p>
+                <a href={section.pageLink.href} className="font-medium text-accent-deep underline underline-offset-4">
+                  {section.pageLink.label}
+                </a>
+              </p>
+            )}
             {section.fullRules && (
               <div>
                 <Button href={section.fullRules.href} target="_blank" rel="noopener noreferrer">

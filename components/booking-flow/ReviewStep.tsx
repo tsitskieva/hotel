@@ -5,6 +5,8 @@ import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { FieldProblem } from "@/components/ui/FieldProblem";
 import { useFieldValidation } from "@/lib/useFieldValidation";
+import { legalDocumentHref } from "@/lib/legalDocumentPaths";
+import { resolveLinkHref } from "@/lib/links";
 import { HotelContactText } from "@/components/booking/HotelContactText";
 import { formatDateRange, formatPrice, nightsLabel } from "@/components/booking/formatting";
 import { partsLabel } from "@/components/booking-flow/flowTexts";
@@ -50,11 +52,26 @@ function SectionCard({ title, change, onChange, children }: { title: string; cha
 }
 
 /**
- * Текст согласия без ссылки: условия бронирования и согласие на обработку данных в существующем механизме
- * документов (`documents`) назначений не имеют — назначены может быть только «Правила проживания». Ссылку
- * на демо-страницу вместо реального документа не ставим.
+ * Подпись флажка со ссылкой на проект документа в новой вкладке: форма и черновик остаются на месте. `{link}` в тексте
+ * заменяется ссылкой; нет адреса (его нет у документа клиента) — остаётся обычный текст подписи.
  */
-const consentText = (text: string, linkLabel: string): string => text.replace("{link}", linkLabel);
+function ConsentLabel({ text, linkLabel, href }: { text: string; linkLabel: string; href: string | null }) {
+  const [before, after = ""] = text.split("{link}");
+  return (
+    <>
+      {before}
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-deep underline underline-offset-2">
+          {linkLabel}
+          <span className="sr-only"> (откроется в новой вкладке)</span>
+        </a>
+      ) : (
+        linkLabel
+      )}
+      {after}
+    </>
+  );
+}
 
 /**
  * Шаг «Проверка»: компактная сводка без фото и описаний номеров, «Изменить» к нужному шагу,
@@ -160,7 +177,9 @@ export function ReviewStep({ stay, totals, contact, submitting, error, unknown, 
                 aria-describedby={`${termsId}-problem`}
                 className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
               />
-              <span>{consentText(texts.termsText, texts.termsLinkLabel)}</span>
+              <span>
+                <ConsentLabel text={texts.termsText} linkLabel={texts.termsLinkLabel} href={legalDocumentHref("booking")} />
+              </span>
             </label>
             <FieldProblem id={`${termsId}-problem`} text={validation.checked("terms") ? problems.terms : undefined} />
           </div>
@@ -177,7 +196,9 @@ export function ReviewStep({ stay, totals, contact, submitting, error, unknown, 
                 aria-describedby={`${privacyId}-problem`}
                 className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
               />
-              <span>{consentText(consent.text, consent.linkLabel)}</span>
+              <span>
+                <ConsentLabel text={consent.text} linkLabel={consent.linkLabel} href={resolveLinkHref(consent.linkHref, consent.stub)} />
+              </span>
             </label>
             <FieldProblem id={`${privacyId}-problem`} text={validation.checked("privacy") ? problems.privacy : undefined} />
           </div>

@@ -7,6 +7,7 @@ import { getHotelSocialLinks } from "@/lib/hotelSocialLinks";
 import { getLegalDetails } from "@/lib/legalDetails";
 import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
 import { resolveLinkHref } from "@/lib/links";
+import { LEGAL_DOCUMENTS, legalDocumentHref } from "@/lib/legalDocuments";
 import { footerGroups } from "@/lib/siteNavigation";
 import { getAvailableSections } from "@/lib/siteSections";
 import { PinIcon } from "@/components/landing/LocationIcons";
@@ -67,6 +68,8 @@ export function Footer() {
     Icon: socialPlatformIcons[link.platform],
   }));
   const privacyHref = resolveLinkHref(footer.privacyLink.href, footer.privacyLink.stub);
+  // Остальные документы из реестра; политика конфиденциальности — своя ссылка выше, второй раз не выводится
+  const documentLinks = LEGAL_DOCUMENTS.filter((doc) => doc.slug !== "privacy");
   const { studio } = footer;
   const district = contacts.address.district.trim();
   const callHref = contacts.phone ? telHref(contacts.phone) : null;
@@ -199,6 +202,11 @@ export function Footer() {
                 {footer.privacyLink.label}
               </Link>
             )}
+            {documentLinks.map((doc) => (
+              <Link key={doc.slug} href={legalDocumentHref(doc.slug)} className={`${smallLinkClass} w-fit`}>
+                {doc.shortTitle}
+              </Link>
+            ))}
             {studio.enabled && (
               /* Ссылка на студию с сайтов клиентов — «сделано студией», а не рекомендация клиента:
                  nofollow, чтобы одинаковая ссылка с десятков сайтов не читалась поисковиками как

@@ -67,6 +67,8 @@ export interface GuestQuestion {
   contacts?: boolean;
   /** Ссылка под ответом; показывается, только если страница контактов существует и доступна */
   contactsLink?: { label: string; href: string };
+  /** Ссылка на проект документа сайта (`/legal/<slug>`); страница есть всегда, поэтому условий показа нет */
+  docLink?: { label: string; href: string };
 }
 
 export interface GuestRulePoint {
@@ -86,7 +88,14 @@ interface SectionBase {
 export type GuestsSectionConfig =
   | (SectionBase & { kind: "facts"; items: GuestFactCard[] })
   | (SectionBase & { kind: "accordion"; items: GuestQuestion[] })
-  | (SectionBase & { kind: "rules"; points: GuestRulePoint[]; image?: ImageAsset; fullRulesLabel: string })
+  | (SectionBase & {
+      kind: "rules";
+      points: GuestRulePoint[];
+      image?: ImageAsset;
+      fullRulesLabel: string;
+      /** Ссылка на страницу «Правила проживания» сайта; независима от PDF «Полные правила», которых она не заменяет */
+      pageLink?: { label: string; href: string };
+    })
   | (SectionBase & { kind: "requisites" })
   | (SectionBase & { kind: "documents"; downloadLabel: string });
 
@@ -144,6 +153,7 @@ export type ResolvedSection =
       points: { id: string; text: string }[];
       image?: ImageAsset;
       fullRules: { label: string; href: string } | null;
+      pageLink: { label: string; href: string } | null;
     }
   | {
       kind: "requisites";
@@ -207,7 +217,7 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
           title: item.title,
           paragraphs: resolveTexts(item.answer, data.facts),
           contacts: item.contacts ? resolveContacts(data.contacts) : null,
-          link: item.contactsLink && data.contactsPageAvailable ? item.contactsLink : null,
+          link: item.docLink ?? (item.contactsLink && data.contactsPageAvailable ? item.contactsLink : null),
         }))
         .filter((item) => item.paragraphs.length > 0);
       if (items.length > 0) sections.push({ kind: "accordion", ...head, items });
@@ -216,7 +226,8 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
         .map((point) => ({ id: point.id, text: resolveText(point.text, data.facts) }))
         .filter((point) => point.text !== "");
       const fullRules = data.rulesDocument ? { label: section.fullRulesLabel, href: data.rulesDocument.href } : null;
-      if (points.length > 0 || fullRules) sections.push({ kind: "rules", ...head, points, image: section.image, fullRules });
+      const pageLink = section.pageLink ?? null;
+      if (points.length > 0 || fullRules) sections.push({ kind: "rules", ...head, points, image: section.image, fullRules, pageLink });
     } else if (section.kind === "requisites") {
       const view = buildRequisitesView(data.legal);
       if (view) sections.push({ kind: "requisites", ...head, view });
