@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { siteConfig } from "@/config/site.config";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
@@ -12,10 +12,12 @@ import { RoomsSearch } from "@/components/rooms-catalog/RoomsSearch";
 import { RoomsToolbar } from "@/components/rooms-catalog/RoomsToolbar";
 import { RoomCatalogCard } from "@/components/rooms-catalog/RoomCatalogCard";
 import { ShortlistBar } from "@/components/rooms-catalog/ShortlistBar";
+import { useGuestCatalogView } from "@/components/rooms-catalog/useGuestCatalogView";
 import { useRoomsShortlist } from "@/components/rooms-catalog/useRoomsShortlist";
 import { HotelContactBlock } from "@/components/layout/ContactBlock";
 import { Button } from "@/components/ui/Button";
 import { recommendedOrder } from "@/lib/roomOrder";
+import { effectiveCatalogView, type CatalogView } from "@/lib/roomsCatalogView";
 import {
   DEFAULT_CATALOG_SORT,
   NO_CATALOG_FILTERS,
@@ -32,9 +34,17 @@ import {
  * перехода в /booking. Занятость на даты каталог не проверяет (BookingProvider с
  * checkAvailability={false}): состав, порядок и вид карточек от неё не зависят, наличие проверяет
  * /booking. Состав выдачи — категории в продаже на момент загрузки страницы и применённые фильтры.
+ *
+ * Вид — «Список» или «Сетка» (lib/roomsCatalogView.ts): выбор гостя в этой вкладке, иначе начальный
+ * вид (`defaultView`, его страница считает по настройке владельца и числу категорий каталога до
+ * фильтров). Карточки в разметке одни; раскладку меняет `data-view` на списке и CSS от lg — ниже
+ * lg всегда одна колонка, а выбор гостя остаётся в памяти вкладки. Вид не зависит от фильтров,
+ * сортировки, дат и подборки.
  */
-export function RoomsCatalog() {
+export function RoomsCatalog({ defaultView, viewScript }: { defaultView: CatalogView; viewScript?: ReactNode }) {
   const { checkIn, checkOut, nights, party } = useBooking();
+  const guestView = useGuestCatalogView();
+  const view = effectiveCatalogView(guestView.view, defaultView);
 
   // Применённые фильтры (по ним строится список) и сортировка. Черновик фильтров живёт в панели.
   // Ни то ни другое не хранится в адресе и браузере и на подборку не влияет.
@@ -118,13 +128,23 @@ export function RoomsCatalog() {
               sort={sort}
               onSortChange={setSort}
               showSort={rooms.length >= 2}
+              view={view}
+              onViewChange={guestView.choose}
               shownCount={visibleRooms.length}
               headingRef={headingRef}
               filtersButtonRef={filtersButtonRef}
             />
 
             {visibleRooms.length > 0 ? (
-              <div className="mt-6 md:mt-8 flex flex-col gap-5 md:gap-6">
+              /* Список: карточки друг под другом. Сетка (только от lg): две колонки равной ширины, ряды
+                 равны по высоте; единственная карточка занимает одну колонку и на всю ширину не растягивается.
+                 data-view перед гидратацией мог выставить RoomsViewBootstrap — расхождение с сервером ожидаемо */
+              <div
+                data-rooms-list
+                data-view={view}
+                suppressHydrationWarning
+                className="mt-6 md:mt-8 flex flex-col gap-5 md:gap-6 lg:data-[view=grid]:grid lg:data-[view=grid]:grid-cols-2"
+              >
                 {visibleRooms.map((room, index) => (
                   <RoomCatalogCard
                     key={room.id}
@@ -170,6 +190,8 @@ export function RoomsCatalog() {
                 )}
               </div>
             )}
+            {/* Сразу за списком, вне условия: монтируется один раз, а не вместе со списком после сброса фильтров */}
+            {viewScript}
           </div>
 
           {/* Общий блок связи: страница уже держит поля и контейнер (bare), положение и тексты прежние */}

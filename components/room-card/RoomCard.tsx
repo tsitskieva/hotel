@@ -154,7 +154,9 @@ export function RoomCard({
       aria-labelledby={titleId}
       className={`@container relative overflow-hidden rounded-2xl border bg-card transition-colors ${className}`}
     >
-      <div className="grid h-full grid-cols-1 @3xl:min-h-[360px] @3xl:grid-cols-[minmax(0,44fr)_minmax(0,56fr)]">
+      {/* Узкая раскладка (фото сверху): лишнюю высоту, когда карточку растягивает сосед по ряду сетки каталога, забирает текстовая
+          часть, а не поровну два ряда — иначе под фото появляется пустая полоса. Без растяжения ряды по содержимому, как прежде */}
+      <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] @3xl:min-h-[360px] @3xl:grid-cols-[minmax(0,44fr)_minmax(0,56fr)] @3xl:grid-rows-none">
         <div className="relative aspect-[3/2] overflow-hidden bg-accent-soft/30 @3xl:aspect-auto">
           <RoomCardGallery images={images} roomName={room.name} href={href} carryStay={carryStay} dimmed={dimmed} priority={priority} />
         </div>

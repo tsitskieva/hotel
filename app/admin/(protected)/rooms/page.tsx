@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { CatalogViewSettingBlock } from "@/components/admin/rooms/CatalogViewSetting";
 import { RoomsTabs } from "@/components/admin/rooms/RoomsTabs";
 import { RoomCategoryList } from "@/components/admin/rooms/RoomCategoryList";
 import { recommendedOrder } from "@/lib/roomOrder";
 import { requireSession } from "@/lib/auth/requireSession";
 import { listRoomCategoriesForAdmin, type RoomCategoryAdmin } from "@/lib/db/rooms";
+import { getRoomsCatalogViewSetting } from "@/lib/db/roomsCatalogView";
 import { homeRoomIds, type CategoryListItem } from "@/lib/roomsListView";
 import { getActiveRooms, getRooms } from "@/lib/rooms";
 
@@ -48,6 +50,8 @@ export default async function AdminRoomsPage() {
         <h1 className="text-3xl font-semibold">Номера</h1>
         <RoomsTabs current="categories" />
       </div>
+
+      <CatalogViewSettingBlock setting={getRoomsCatalogViewSetting()} roomsCount={getActiveRooms().length} />
 
       <RoomCategoryList categories={categories.map(listItem)} recommended={recommended} homeIds={homeIds} />
     </div>

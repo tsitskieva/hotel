@@ -481,6 +481,9 @@ export const roomCategorySaleSchema = z.object({ isActive: z.boolean() });
 /** Продажа списком (список «Номера»): одна категория или несколько, всё или ничего (lib/db/rooms.ts, setRoomCategoriesSale) */
 export const roomCategoriesSaleSchema = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(200), isActive: z.boolean() }).strict();
 
+/** Настройка «Вид каталога по умолчанию» (`/rooms`, lib/db/roomsCatalogView.ts): только три значения, лишних ключей нет */
+export const roomsCatalogViewSchema = z.object({ view: z.enum(["auto", "list", "grid"]) }).strict();
+
 export const roomCategoryOrderSchema = z.object({
   list: z.enum(["admin", "recommended"]),
   ids: z.array(z.string().min(1).max(64)).max(500),

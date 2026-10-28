@@ -451,6 +451,10 @@ export interface RoomsCatalogTexts {
   editFilters: string;
   sortLabel: string;
   sortOptions: { recommended: string; "price-asc": string; "price-desc": string };
+  /** Переключатель вида каталога (от lg): подпись группы и названия двух видов */
+  viewLabel: string;
+  viewList: string;
+  viewGrid: string;
 }
 
 export interface RoomsPageSection {

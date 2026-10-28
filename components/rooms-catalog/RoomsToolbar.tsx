@@ -6,6 +6,7 @@ import { useBooking } from "@/components/booking/BookingProvider";
 import { categoriesWord, formatDateRange, guestsWord, nightsWord } from "@/components/booking/formatting";
 import { CatalogFiltersControl } from "@/components/rooms-catalog/CatalogFiltersPanel";
 import { CatalogSortMenu } from "@/components/rooms-catalog/CatalogSortMenu";
+import { RoomsViewSwitch } from "@/components/rooms-catalog/RoomsViewSwitch";
 import {
   NO_CATALOG_FILTERS,
   catalogFilterValues,
@@ -17,6 +18,7 @@ import {
   type CatalogRoom,
   type CatalogSort,
 } from "@/lib/roomsCatalog";
+import type { CatalogView } from "@/lib/roomsCatalogView";
 
 interface Props {
   /** Все категории каталога — для «Показать N вариантов» в панели фильтров */
@@ -31,6 +33,9 @@ interface Props {
   onSortChange: (sort: CatalogSort) => void;
   /** Сортировка нужна, если в исходном каталоге больше одной категории; от фильтров не зависит */
   showSort: boolean;
+  /** Вид каталога («Список / Сетка»): переключатель стоит рядом с сортировкой, виден от lg, показывается вместе с ней */
+  view: CatalogView;
+  onViewChange: (view: CatalogView) => void;
   /** Сколько категорий показано после применённых фильтров */
   shownCount: number;
   /** Сюда переводится фокус после применения фильтров */
@@ -47,7 +52,8 @@ function chipLabel(value: CatalogFilterValue): string {
  * Верх каталога: заголовок «Все номера» с числом видимых категорий, строка дат, ниже — управление.
  * Заголовок не зависит от поиска, фильтров и сортировки; строка дат — только даты и число ночей.
  * Управление: «Фильтры · N» и chips применённых значений слева, сортировка справа;
- * на телефоне chips уходят отдельной строкой под кнопку и сортировку.
+ * на телефоне chips уходят отдельной строкой под кнопку и сортировку. Справа от сортировки — переключатель
+ * вида «Список / Сетка» (от lg).
  */
 export function RoomsToolbar({
   rooms,
@@ -58,6 +64,8 @@ export function RoomsToolbar({
   sort,
   onSortChange,
   showSort,
+  view,
+  onViewChange,
   shownCount,
   headingRef,
   filtersButtonRef,
@@ -166,8 +174,10 @@ export function RoomsToolbar({
             </ul>
           )}
           {showSort && (
-            <div className="col-start-2 row-start-1 min-w-0 max-w-full justify-self-end md:col-start-3">
+            <div className="col-start-2 row-start-1 flex min-w-0 max-w-full items-center justify-self-end gap-2 md:col-start-3">
               <CatalogSortMenu value={sort} onChange={onSortChange} />
+              {/* Вне панели фильтров: вид — не фильтр и не сортировка, на выдачу не влияет */}
+              <RoomsViewSwitch value={view} onChange={onViewChange} />
             </div>
           )}
         </div>
