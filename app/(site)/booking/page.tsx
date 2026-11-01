@@ -2,9 +2,15 @@ import type { Metadata } from "next";
 import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { BookingFlow } from "@/components/booking-flow/BookingFlow";
+import { RoomsViewBootstrap } from "@/components/rooms-catalog/RoomsViewBootstrap";
 import type { BookingRoom } from "@/components/booking-flow/RoomParts";
 import { parseBookingQuery } from "@/lib/bookingDraft";
+import { getBookingMode } from "@/lib/bookingMode";
+import { getRoomsCatalogViewSetting } from "@/lib/db/roomsCatalogView";
 import { listActiveServices } from "@/lib/db/services";
+import { resolveCatalogDefaultView } from "@/lib/roomsCatalogView";
+import { contentLinkHref } from "@/lib/sitePages";
+import "@/app/booking-flow.css";
 import { getRooms } from "@/lib/rooms";
 import { orderByShortlist } from "@/lib/roomsShortlist";
 import { recommendedOrder } from "@/lib/roomOrder";
@@ -17,11 +23,11 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 /**
- * Страница заявки: «Размещение» → «Дополнительно» → «Проверка» и «Заявка отправлена» (components/booking-flow).
+ * Страница заявки: «Номера и гости» → «Услуги и контакты» → «Проверка» и «Заявка отправлена» (components/booking-flow).
  * Сервер и правила бронирования — прежние (`POST /api/bookings`). Даты и гости приходят из адреса
- * (`checkIn`, `checkOut`, `adults`, `children`), `room=<id>` — категория, с которой гость пришёл,
- * `shortlist=a,b` — подборка из каталога `/rooms` (`lib/roomsShortlist.ts`): эти категории идут
- * первыми, отдельной группой, но счётчики, как и везде, начинаются с 0.
+ * (`checkIn`, `checkOut`, `adults`, `children`), `room=<id>` — категория, с которой гость пришёл (сразу в заявке, если
+ * она пуста и номер свободен), `shortlist=a,b` — подборка из каталога `/rooms` (`lib/roomsShortlist.ts`): эти категории
+ * идут первыми, отдельной группой, но сами в заявку не попадают.
  */
 export default async function BookingPage({
   searchParams,
@@ -78,6 +84,10 @@ export default async function BookingPage({
         shortlist={shortlist}
         shortlistParam={query.shortlist}
         withdrawnShortlist={withdrawnShortlist}
+        defaultView={resolveCatalogDefaultView(getRoomsCatalogViewSetting(), onSale.length)}
+        viewScript={<RoomsViewBootstrap />}
+        bookingMode={getBookingMode()}
+        contactsHref={contentLinkHref(siteConfig.sections.find((section) => section.key === "contacts")?.path ?? "") || null}
       />
       <Footer />
     </>

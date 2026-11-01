@@ -1,266 +1,417 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { StayCalendar } from "@/components/booking/StayCalendar";
-import { guestsProblem, validateCompletedRange } from "@/components/booking/searchValidation";
-import { FieldProblem } from "@/components/ui/FieldProblem";
-import { formatDateRange, nightsLabel } from "@/components/booking/formatting";
+import { formatDateLong, formatDateRange, guestsLabel, nightsLabel } from "@/components/booking/formatting";
+import { BottomSheet } from "@/components/booking-flow/BottomSheet";
+import { outlineTone, primaryTone } from "@/components/booking-flow/buttonTones";
 import { QuantityStepper } from "@/components/booking-flow/QuantityStepper";
-import { partsLabel } from "@/components/booking-flow/flowTexts";
-import { MAX_STAY_NIGHTS, bookingWindow } from "@/lib/availability";
-import { MAX_GUESTS_OF_KIND, makeParty, type DraftStay } from "@/lib/bookingDraft";
+import { PHONE_QUERY, useMediaQuery } from "@/components/booking-flow/useMediaQuery";
+import { MAX_STAY_NIGHTS, addDay, bookingWindow } from "@/lib/availability";
+import { MAX_GUESTS_OF_KIND, makeParty, type DraftStay, type Party } from "@/lib/bookingDraft";
 import { nightsBetween } from "@/lib/pricing";
 import type { StayCalendarRules } from "@/lib/stayCalendar";
 
-/** Клетка календаря по умолчанию и то, что в панели занимает не клетки: поля и рамка карточки */
-const DEFAULT_CELL = 42;
-const CARD_CHROME = 34;
-
-type Panel = "dates" | "guests";
+export type StayPanelField = "dates" | "guests";
 
 interface Props {
   stay: DraftStay;
+  /** Какая половина строки открыла панель; панель одна на обе. Страница открывает её и сама: «Изменить» в сводке, причина кнопки */
+  panel: StayPanelField | null;
+  onPanelChange: (panel: StayPanelField | null) => void;
   onApply: (stay: DraftStay) => void;
-  /** Раскрыть панель дат при первом показе — страница открыта без дат. Фокус не переносится */
-  initiallyOpen?: boolean;
+  /** Гостей больше, чем вмещает самый большой номер */
+  manyRooms: boolean;
 }
 
-const texts = siteConfig.booking.flow.stay;
-const fields = siteConfig.booking.flow.placement.fields;
+const texts = siteConfig.booking.flow.search;
+const guests = siteConfig.booking.guests;
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Самая мелкая клетка, при которой два месяца ещё читаются рядом на широком экране */
+const MIN_CELL_TWO_MONTHS = 36;
+const MAX_CELL = 44;
+const MONTHS_GAP = 32;
 
 function CalendarIcon() {
   return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3.5" y="5" width="17" height="15" rx="2.5" />
-      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    <svg aria-hidden viewBox="0 0 24 24" className="h-[22px] w-[22px] shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
     </svg>
   );
 }
 
 function GuestsIcon() {
   return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="8" r="3.5" />
-      <path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6" />
+    <svg aria-hidden viewBox="0 0 24 24" className="h-[22px] w-[22px] shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
     </svg>
   );
 }
 
-/**
- * Даты и гости заявки — два отдельных поля, каждое открывает свою небольшую панель. Правка живёт во
- * временной копии и доходит до заявки только по «Готово»; закрытие без «Готово» (Escape, щелчок вне
- * панели, повторный щелчок по полю) параметры не меняет. Открыта одна панель за раз; при закрытии
- * по Escape или «Готово» фокус возвращается на поле. Применённые даты и гости ничего не переписывают
- * в номерах — несоответствия называет страница (lib/bookingDraft.ts).
- */
-export function StayBar({ stay, onApply, initiallyOpen = false }: Props) {
-  const rootRef = useRef<HTMLElement>(null);
-  const datesButton = useRef<HTMLButtonElement>(null);
-  const guestsButton = useRef<HTMLButtonElement>(null);
-  const calendarRef = useRef<HTMLDivElement>(null);
-  const panelId = useId();
-  const [open, setOpen] = useState<Panel | null>(initiallyOpen ? "dates" : null);
-  const [dates, setDates] = useState<{ checkIn: string | null; checkOut: string | null }>({ checkIn: stay.checkIn, checkOut: stay.checkOut });
-  const [counts, setCounts] = useState({ adults: stay.party?.adults ?? 0, children: stay.party?.children ?? 0 });
-  const [datesError, setDatesError] = useState(false);
-  const [guestsError, setGuestsError] = useState(false);
-  const [cell, setCell] = useState(DEFAULT_CELL);
+function CloseIcon() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
 
-  // На узком телефоне 7 клеток по 42 px не помещаются в панель: клетка сужается по ширине места
+/** Сколько месяцев и какой клетки помещается в колонку календаря: панель сужается вместе с окном, число месяцев от окна не зависит */
+function useCalendarFit(box: RefObject<HTMLDivElement | null>, phone: boolean) {
+  const [fit, setFit] = useState({ months: 2 as 1 | 2, cell: 40 });
+
   useLayoutEffect(() => {
-    const box = calendarRef.current;
-    if (open !== "dates" || !box) return;
-    const update = () => setCell(Math.min(DEFAULT_CELL, Math.floor((box.clientWidth - CARD_CHROME) / 7)));
+    const element = box.current;
+    if (!element) return;
+    const update = () => {
+      const width = element.clientWidth;
+      if (phone) {
+        setFit({ months: 2, cell: Math.min(MAX_CELL + 2, Math.floor(width / 7)) });
+        return;
+      }
+      const twoMonths = Math.floor((width - MONTHS_GAP) / 14);
+      setFit(twoMonths >= MIN_CELL_TWO_MONTHS ? { months: 2, cell: Math.min(MAX_CELL, twoMonths) } : { months: 1, cell: Math.min(MAX_CELL, Math.floor(width / 7)) });
+    };
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(box);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [open]);
+  }, [box, phone]);
 
-  // Щелчок вне блока параметров закрывает панель без применения
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(null);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
+  return fit;
+}
 
-  const nights = stay.checkIn && stay.checkOut ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
+/** Правка в панели: копия применённых значений */
+interface PanelDraft {
+  checkIn: string | null;
+  checkOut: string | null;
+  party: Party;
+}
+
+function draftOf(stay: DraftStay): PanelDraft {
+  return { checkIn: stay.checkIn, checkOut: stay.checkOut, party: stay.party ?? guests.defaultParty };
+}
+
+/** Содержимое панели: одно на панель и шторку, отличается порядком колонок и местом кнопки */
+function StayPanel({
+  draft,
+  phone,
+  titleId,
+  onDraft,
+  onFinish,
+}: {
+  draft: PanelDraft;
+  phone: boolean;
+  titleId: string;
+  onDraft: (draft: PanelDraft) => void;
+  onFinish: () => void;
+}) {
+  const { party } = draft;
+  const dates = { checkIn: draft.checkIn, checkOut: draft.checkOut };
+  const setParty = (next: Party) => onDraft({ ...draft, party: next });
+  const calendarBox = useRef<HTMLDivElement>(null);
+  const { months, cell } = useCalendarFit(calendarBox, phone);
+
   const { notBefore, notAfter } = bookingWindow();
   const rules: StayCalendarRules = { notBefore, notAfter, maxNights: MAX_STAY_NIGHTS };
+  const nights = dates.checkIn && dates.checkOut ? nightsBetween(dates.checkIn, dates.checkOut) : 0;
+  const guestsText = guestsLabel(party.adults, party.children);
 
-  function openPanel(panel: Panel) {
-    if (open === panel) {
-      close(panel);
-      return;
+  const hint =
+    dates.checkIn && dates.checkOut ? (
+      <span className="text-foreground/75">
+        {texts.hintDone({ checkInLabel: formatDateLong(dates.checkIn), checkOutLabel: formatDateLong(dates.checkOut), nightsLabel: nightsLabel(nights) })}
+      </span>
+    ) : dates.checkIn ? (
+      <span className="text-accent-deep">{texts.hintCheckOut}</span>
+    ) : (
+      <span className="text-foreground/75">{texts.hintCheckIn}</span>
+    );
+
+  const summary =
+    dates.checkIn && dates.checkOut
+      ? `${formatDateRange(dates.checkIn, dates.checkOut)} · ${nightsLabel(nights)} · ${guestsText}`
+      : dates.checkIn
+        ? texts.onlyCheckInSummary
+        : texts.noDatesSummary;
+
+  const who = (
+    <section aria-labelledby={`${titleId}-who`} className={phone ? "" : "w-[290px] shrink-0"}>
+      <h3 id={`${titleId}-who`} className="booking-plain-heading text-[17px] font-bold">
+        {texts.who}
+      </h3>
+      <div className="flex items-center justify-between gap-4 border-b border-black/8 py-3.5">
+        <span className="text-base font-semibold">{texts.adults}</span>
+        <QuantityStepper
+          value={party.adults}
+          groupLabel={texts.adults}
+          decreaseLabel={`Уменьшить: ${texts.adults}`}
+          increaseLabel={`Увеличить: ${texts.adults}`}
+          canDecrease={party.adults > 1}
+          blocked={party.adults >= MAX_GUESTS_OF_KIND}
+          onDecrease={() => setParty({ ...party, adults: party.adults - 1 })}
+          onIncrease={() => setParty({ ...party, adults: party.adults + 1 })}
+        />
+      </div>
+      {guests.childrenAgeNote !== null && (
+        <div className="flex items-center justify-between gap-4 border-b border-black/8 py-3.5">
+          <span className="min-w-0">
+            <span className="block text-base font-semibold">{texts.children}</span>
+            <span className="block text-sm text-foreground/70">{guests.childrenAgeNote}</span>
+          </span>
+          <QuantityStepper
+            value={party.children}
+            groupLabel={texts.children}
+            decreaseLabel={`Уменьшить: ${texts.children}`}
+            increaseLabel={`Увеличить: ${texts.children}`}
+            canDecrease={party.children > 0}
+            blocked={party.children >= MAX_GUESTS_OF_KIND}
+            onDecrease={() => setParty({ ...party, children: party.children - 1 })}
+            onIncrease={() => setParty({ ...party, children: party.children + 1 })}
+          />
+        </div>
+      )}
+      <p className="mt-3 text-sm leading-snug text-foreground/75">{texts.groupHint}</p>
+    </section>
+  );
+
+  const calendar = (
+    <section aria-label={texts.dates} ref={calendarBox} className="min-w-0 flex-1">
+      <StayCalendar
+        rules={rules}
+        months={months}
+        cellSize={cell}
+        checkIn={dates.checkIn}
+        checkOut={dates.checkOut}
+        onChange={(checkIn, checkOut) => onDraft({ ...draft, checkIn, checkOut })}
+        panel={{ hint, stacked: phone }}
+      />
+    </section>
+  );
+
+  return (
+    <>
+      {phone ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+          <div className="flex flex-col gap-5">
+            {who}
+            {/* Поля сетки в шторке 6 px, а не 16: при 320 px 7 клеток по 44 px помещаются только так */}
+            <div className="-mx-2.5">{calendar}</div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-6 p-5 lg:gap-8 lg:p-7">
+          {calendar}
+          <div aria-hidden className="w-px self-stretch bg-black/8" />
+          {who}
+        </div>
+      )}
+      <div className={`flex shrink-0 items-center justify-between gap-4 border-t border-black/8 max-[374px]:flex-col max-[374px]:items-stretch max-[374px]:gap-2 ${phone ? "px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3" : "px-5 py-4 lg:px-7"}`}>
+        <p className="min-w-0 text-sm leading-snug">{summary}</p>
+        <Button emphasis="strong" className={`shrink-0 ${primaryTone}`} onClick={onFinish}>
+          {nights > 0 ? texts.showRooms : texts.done}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Даты и гости заявки — одна карточка с двумя половинами и одна панель на обе: на компьютере и планшете выпадает под
+ * строкой, на телефоне — шторка снизу. Открытая половина подсвечена рамкой. Правка живёт в локальной копии и уходит в
+ * заявку при любом закрытии: наличие не запрашивается на каждый щелчок, а промежуточное значение счётчика не снимает
+ * размещённых гостей. Применённые даты и гости правила размещения разбирают сами (lib/bookingDraft.ts).
+ */
+export function StayBar({ stay, panel, onPanelChange, onApply, manyRooms }: Props) {
+  const titleId = useId();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const reduced = useReducedMotion();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const datesButton = useRef<HTMLButtonElement>(null);
+  const guestsButton = useRef<HTMLButtonElement>(null);
+  const hasDates = Boolean(stay.checkIn && stay.checkOut);
+  const nights = stay.checkIn && stay.checkOut ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
+  const open = panel !== null;
+
+  // Правка начинается с применённых значений при каждом открытии (панель открывает и страница). Подстройка в рендере:
+  // при закрытии копия остаётся, пока панель доигрывает анимацию
+  const [draft, setDraft] = useState(() => draftOf(stay));
+  const [editing, setEditing] = useState(open);
+  if (open !== editing) {
+    setEditing(open);
+    if (open) setDraft(draftOf(stay));
+  }
+
+  // Панель на компьютере: фокус внутрь, панель в кадр. Шторку ведёт нативный <dialog>
+  useEffect(() => {
+    if (!open || phone) return;
+    panelRef.current?.focus({ preventScroll: true });
+    panelRef.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
+  }, [panel, open, phone, reduced]);
+
+  // Esc и Tab — на документе, а не на панели: фокус мог оказаться снаружи (половина строки, кнопка, ставшая недоступной)
+  useEffect(() => {
+    if (!open || phone) return;
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
+      if (!items || items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!panelRef.current?.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && (active === first || active === panelRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
-    // Правка начинается с применённых значений: недоведённое в другой панели не переносится
-    setDates({ checkIn: stay.checkIn, checkOut: stay.checkOut });
-    setCounts({ adults: stay.party?.adults ?? 0, children: stay.party?.children ?? 0 });
-    setDatesError(false);
-    setGuestsError(false);
-    setOpen(panel);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
+
+  function close() {
+    // Закрыли, выбрав только заезд: выезд — на следующий день
+    const checkOut = draft.checkIn && !draft.checkOut ? addDay(draft.checkIn) : draft.checkOut;
+    const next: DraftStay = { checkIn: draft.checkIn, checkOut, party: makeParty(draft.party.adults, draft.party.children) ?? stay.party };
+    const same =
+      next.checkIn === stay.checkIn &&
+      next.checkOut === stay.checkOut &&
+      next.party?.adults === stay.party?.adults &&
+      next.party?.children === stay.party?.children;
+    if (!same) onApply(next);
+    const field = panel;
+    onPanelChange(null);
+    // Шторка возвращает фокус сама; у панели — на половину, которая её открыла
+    if (!phone) requestAnimationFrame(() => (field === "guests" ? guestsButton : datesButton).current?.focus());
   }
 
-  function close(panel: Panel, restoreFocus = true) {
-    setOpen(null);
-    if (restoreFocus) requestAnimationFrame(() => (panel === "dates" ? datesButton : guestsButton).current?.focus());
-  }
-
-  function applyDates() {
-    if (!dates.checkIn || !dates.checkOut) {
-      setDatesError(true);
-      return;
-    }
-    onApply({ ...stay, checkIn: dates.checkIn, checkOut: dates.checkOut });
-    close("dates");
-  }
-
-  /**
-   * Состав набирают шагами (дети раньше взрослого — нормальный промежуточный шаг), поэтому до «Готово» ошибки нет.
-   * После попытки применить ошибка живая: исправленный состав снимает её сразу.
-   */
-  function changeCount(kind: "adults" | "children", value: number) {
-    const next = { ...counts, [kind]: value };
-    setCounts(next);
-    if (guestsError) setGuestsError(guestsProblem(next));
-  }
-
-  function applyGuests() {
-    // Дети без взрослого состав не образуют; пустой выбор (0 и 0) — состав не выбран, и это нормально
-    if (guestsProblem(counts)) {
-      setGuestsError(true);
-      return;
-    }
-    onApply({ ...stay, party: makeParty(counts.adults, counts.children) });
-    close("guests");
-  }
-
-  // Ошибка выбора — красная рамка поля и панели без видимого текста; пояснение — для скринридера (FieldProblem)
-  const fieldClass = (active: boolean, invalid: boolean) =>
-    `flex min-h-[64px] w-full items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-      invalid ? "border-[var(--field-invalid)] ring-1 ring-[var(--field-invalid)]" : active ? "border-accent ring-2 ring-accent/20" : "border-black/12 hover:border-accent/50"
-    }`;
-
-  const field = (panel: Panel, label: string, value: ReactNode, sub: ReactNode, icon: ReactNode, ref: typeof datesButton) => (
+  const half = (field: StayPanelField, label: string, value: ReactNode, note: string, icon: ReactNode, ref: RefObject<HTMLButtonElement | null>) => (
     <button
       ref={ref}
       type="button"
-      aria-expanded={open === panel}
-      aria-describedby={`${panelId}-${panel}-problem`}
-      aria-controls={open === panel ? `${panelId}-${panel}` : undefined}
-      onClick={() => openPanel(panel)}
-      className={fieldClass(open === panel, panel === "dates" ? datesError : guestsError)}
+      aria-haspopup="dialog"
+      aria-expanded={panel === field}
+      onClick={() => onPanelChange(field)}
+      className={`flex min-h-[64px] min-w-0 flex-1 items-center gap-3.5 rounded-[14px] px-[18px] py-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        panel === field ? "bg-accent-soft/40 shadow-[inset_0_0_0_2px_var(--accent-deep)]" : "hover:bg-accent-soft/25"
+      }`}
     >
       {icon}
-      <span className="min-w-0">
-        <span className="block text-xs text-foreground/65">{label}</span>
-        <span className="block truncate text-base font-semibold leading-snug">{value}</span>
-        {sub && <span className="block text-xs text-foreground/65">{sub}</span>}
+      <span className="flex min-w-0 flex-col items-start">
+        <span className="text-[13px] text-foreground/70">{label}</span>
+        {value}
+        <span className="text-[13px] text-foreground/70">{note}</span>
       </span>
     </button>
   );
 
+  const panelContent = <StayPanel draft={draft} phone={phone} titleId={titleId} onDraft={setDraft} onFinish={close} />;
+
   return (
-    <section
-      ref={rootRef}
-      aria-label="Параметры проживания"
-      className="relative"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && open) {
-          event.stopPropagation();
-          close(open);
-        }
-      }}
-    >
-      <FieldProblem id={`${panelId}-dates-problem`} text={datesError ? texts.needBothDates : undefined} />
-      <FieldProblem id={`${panelId}-guests-problem`} text={guestsError ? texts.needGuests : undefined} />
-      <div className="grid gap-3 sm:grid-cols-2">
-        {field(
+    // Слой снимается после закрытия панели: 180 мс её анимации она не должна уходить под шапку
+    <section aria-label={texts.panelTitle} className={`relative ${open && !phone ? "z-[60]" : "z-0 [transition:z-index_0s_linear_180ms]"}`}>
+      {/* Строка над затемнением: открытая половина не приглушена, а клик по другой половине переключает её, а не закрывает панель */}
+      <div className="relative z-[1] flex flex-col gap-1 rounded-[18px] border border-black/8 bg-card p-1.5 shadow-[0_8px_24px_rgba(42,33,27,0.05)] md:flex-row md:items-center">
+        {half(
           "dates",
-          fields.dates,
-          stay.checkIn && stay.checkOut ? formatDateRange(stay.checkIn, stay.checkOut) : fields.datesPlaceholder,
-          nights > 0 ? nightsLabel(nights) : null,
+          texts.dates,
+          hasDates && stay.checkIn && stay.checkOut ? (
+            <span className="text-[17px] font-bold leading-snug">{formatDateRange(stay.checkIn, stay.checkOut)}</span>
+          ) : (
+            <span className="text-[17px] font-bold leading-snug text-accent-deep">{texts.datesPlaceholder}</span>
+          ),
+          hasDates ? nightsLabel(nights) : texts.datesPlaceholderNote,
           <CalendarIcon />,
           datesButton
         )}
-        {field(
+        <span aria-hidden className="mx-3.5 h-px bg-black/8 md:mx-0 md:my-3 md:h-auto md:w-px md:self-stretch" />
+        {half(
           "guests",
-          fields.guests,
-          stay.party ? partsLabel(stay.party.adults, stay.party.children) : fields.guestsPlaceholder,
-          null,
+          texts.guests,
+          <span className="text-[17px] font-bold leading-snug">{stay.party ? guestsLabel(stay.party.adults, stay.party.children) : ""}</span>,
+          manyRooms ? texts.guestsManyRooms : guests.childrenAgeNote === null ? texts.guestsNoteAdultsOnly : texts.guestsNote,
           <GuestsIcon />,
           guestsButton
         )}
+        <div className="hidden shrink-0 pr-0.5 md:block">
+          {hasDates ? (
+            <Button variant="outline" emphasis="strong" className={outlineTone} onClick={() => onPanelChange("dates")}>
+              {texts.change}
+            </Button>
+          ) : (
+            <Button emphasis="strong" className={primaryTone} onClick={() => onPanelChange("dates")}>
+              {texts.pick}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {open === "dates" && (
-        <div
-          id={`${panelId}-dates`}
-          role="group"
-          aria-label={fields.dates}
-          className="mt-3 max-w-full rounded-2xl border border-black/10 bg-card p-4 shadow-lg sm:absolute sm:left-0 sm:top-full sm:z-30 sm:mt-2 sm:w-fit md:p-5"
-        >
-          <div ref={calendarRef}>
-            <StayCalendar
-              rules={rules}
-              twoMonthsFrom={900}
-              cellSize={cell < DEFAULT_CELL ? cell : undefined}
-              checkIn={dates.checkIn}
-              checkOut={dates.checkOut}
-              onChange={(checkIn, checkOut) => {
-                setDates({ checkIn, checkOut });
-                // Одна дата — промежуточный выбор, ошибки нет; диапазон выбран целиком — проверяется сразу (правила дат те же, что у поиска)
-                setDatesError(Object.keys(validateCompletedRange({ checkIn, checkOut })).length > 0);
-              }}
-              cardClassName="border border-black/10 bg-background"
+      {phone ? (
+        <BottomSheet open={open} onClose={close} labelledBy={titleId} tall fallbackFocus={datesButton}>
+          <div className="flex shrink-0 items-center justify-between px-4 pb-2">
+            <h2 id={titleId} className="booking-plain-heading text-[17px] font-bold">
+              {texts.panelTitle}
+            </h2>
+            <button
+              type="button"
+              aria-label={texts.close}
+              onClick={close}
+              className="-mr-2.5 flex h-11 w-11 items-center justify-center rounded-full hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <CloseIcon />
+            </button>
+          </div>
+          {panelContent}
+        </BottomSheet>
+      ) : (
+        <AnimatePresence>
+          {open && (
+            <motion.button
+              key="backdrop"
+              type="button"
+              tabIndex={-1}
+              aria-label={texts.close}
+              onClick={close}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduced ? 0.1 : 0.18 }}
+              className="fixed inset-0 cursor-default bg-[rgba(42,33,27,0.18)]"
             />
-          </div>
-          <div className="mt-4 flex justify-end">
-            <Button size="sm" emphasis="strong" onClick={applyDates}>
-              {fields.done}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {open === "guests" && (
-        <div
-          id={`${panelId}-guests`}
-          role="group"
-          aria-label={fields.guests}
-          className="mt-3 rounded-2xl border border-black/10 bg-card p-4 shadow-lg sm:absolute sm:right-0 sm:top-full sm:z-30 sm:mt-2 sm:w-[22rem] md:p-5"
-        >
-          <div className="flex flex-col gap-3">
-            {(["adults", "children"] as const).map((kind) => {
-              const label = fields[kind];
-              return (
-                <div key={kind} className="flex items-center justify-between gap-4">
-                  <span className="text-sm font-medium">{label}</span>
-                  <QuantityStepper
-                    value={counts[kind]}
-                    groupLabel={label}
-                    decreaseLabel={`Уменьшить: ${label}`}
-                    increaseLabel={`Увеличить: ${label}`}
-                    canDecrease={counts[kind] > 0}
-                    blocked={counts[kind] >= MAX_GUESTS_OF_KIND}
-                    onDecrease={() => changeCount(kind, Math.max(0, counts[kind] - 1))}
-                    onIncrease={() => changeCount(kind, Math.min(MAX_GUESTS_OF_KIND, counts[kind] + 1))}
-                  />
-                </div>
-              );
-            })}
-          </div>
-          <div className="mt-4 flex justify-end">
-            <Button size="sm" emphasis="strong" onClick={applyGuests}>
-              {fields.done}
-            </Button>
-          </div>
-        </div>
+          )}
+          {open && (
+            <motion.div
+              key="panel"
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={texts.panelTitle}
+              tabIndex={-1}
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              transition={{ duration: reduced ? 0.1 : 0.18, ease: "easeOut" }}
+              className="absolute inset-x-0 top-[calc(100%+10px)] z-[1] scroll-mb-4 rounded-[20px] border border-black/8 bg-card shadow-[0_24px_60px_rgba(42,33,27,0.18)] outline-none"
+            >
+              {panelContent}
+            </motion.div>
+          )}
+        </AnimatePresence>
       )}
     </section>
   );

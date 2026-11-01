@@ -50,7 +50,8 @@ export function draftTotals(
 
   const rooms = state.rooms.flatMap((room, index): PricedRoom[] => {
     const category = categories.find((candidate) => candidate.id === room.roomId);
-    if (!category || nights <= 0) return [];
+    // Без дат номер всё равно в заявке: строка есть, сумм нет (ночей 0)
+    if (!category) return [];
     const chosen = room.services.flatMap((id) => {
       const service = services.find((candidate) => candidate.id === id);
       if (!service) missing.add(id);
@@ -90,6 +91,33 @@ export function draftTotals(
     total: rooms.reduce((sum, room) => sum + room.total, 0),
     missingServiceIds: [...missing],
   };
+}
+
+/** Услуга в сводке заявки: одна строка на услугу, в каких бы номерах она ни была */
+export interface ServiceSummaryLine {
+  service: BookingService;
+  /** Номера заявки с этой услугой, с единицы */
+  roomNumbers: number[];
+  /** Услуга есть во всех номерах заявки */
+  allRooms: boolean;
+  /** Гостей в этих номерах */
+  guests: number;
+  /** Сумма готовых строк расчёта: отдельной арифметики здесь нет, итог с сервером разойтись не может */
+  amount: number;
+}
+
+export function serviceSummaryLines(totals: Pick<DraftTotals, "rooms">): ServiceSummaryLine[] {
+  const lines = new Map<string, ServiceSummaryLine>();
+  for (const room of totals.rooms) {
+    for (const { service, line } of room.services) {
+      const entry = lines.get(service.id) ?? { service, roomNumbers: [], allRooms: false, guests: 0, amount: 0 };
+      entry.roomNumbers.push(room.index + 1);
+      entry.guests += room.guests;
+      entry.amount += line.amount;
+      lines.set(service.id, entry);
+    }
+  }
+  return [...lines.values()].map((entry) => ({ ...entry, allRooms: entry.roomNumbers.length === totals.rooms.length }));
 }
 
 /** Тело `POST /api/bookings` (реальный формат, `parseGuestRequest`): новое тело с `rooms` */

@@ -5,11 +5,9 @@ import { DateCheckPanel } from "@/components/booking/DateCheckPanel";
 import { useOpenBooking } from "@/components/booking/useOpenBooking";
 import { siteConfig } from "@/config/site.config";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
-import { useBookingAnchor } from "@/components/booking/bookingAnchor";
 import type { ResolvedRoom } from "@/types";
 
-/* Правая колонка держит id="booking" — цель кнопки "Проверить даты" в шапке и якорей на других
-   страницах (см. Header.tsx, bookingAnchor.ts, футер, RoomOptionList.tsx). Sticky ограничен этой grid-строкой:
+/* Правая колонка держит id="booking" — цель якорей на других страницах (футер, RoomOptionList.tsx). Sticky ограничен этой grid-строкой:
    родитель выше правой колонки задаёт высоту, sticky "отпускает" на её нижней границе.
 
    Высоту строки задаёт более высокая из колонок — искусственного запаса высоты нет. Он был нужен, пока справа стояла
@@ -21,7 +19,6 @@ import type { ResolvedRoom } from "@/types";
    у «Удобств» из-за анимации появления есть transform, он создаёт свой слой и идёт в разметке позже, поэтому без явного
    слоя секция с формой оказывалась под ним и календарь перекрывался текстом удобств. Выше шапки (z-50) и окон не поднимается. */
 export function RoomStory({ room }: { room: ResolvedRoom }) {
-  useBookingAnchor();
   // Короткая форма дат: страница номера передаёт в /booking его категорию (подсветка, счётчик 0)
   const openBooking = useOpenBooking(room.id);
 

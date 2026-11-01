@@ -3,7 +3,6 @@ import { siteConfig } from "@/config/site.config";
 import { Footer } from "@/components/landing/Footer";
 import { BookingProvider } from "@/components/booking/BookingProvider";
 import { BookingUrlWriter } from "@/components/booking/BookingUrlWriter";
-import { HeaderCtaFocusBridge } from "@/components/booking/HeaderCtaFocusBridge";
 import { RoomsCatalog } from "@/components/rooms-catalog/RoomsCatalog";
 import { RoomsViewBootstrap } from "@/components/rooms-catalog/RoomsViewBootstrap";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
@@ -43,7 +42,6 @@ export default function RoomsPage() {
     <>
       <CatalogProvider rooms={rooms} services={listActiveServices()}>
         <BookingProvider bookingMode={getBookingMode()} checkAvailability={false}>
-          <HeaderCtaFocusBridge target="rooms" />
           <BookingUrlWriter />
           <RoomsCatalog defaultView={defaultView} viewScript={<RoomsViewBootstrap />} />
         </BookingProvider>

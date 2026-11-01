@@ -1,0 +1,215 @@
+/* Страница заявки /booking. Цвета состояний — только здесь: янтарный «нужно действие» и зелёный «всё хорошо»
+   (текст ≥ 4,5:1 на своей заливке); остальное — общие токены сайта. Телефон до 768 px, колонка «Ваша заявка» от 1080 px. */
+:root {
+  --booking-amber-bg: #fbefdc;
+  --booking-amber-border: #ebcb98;
+  --booking-amber-frame: #c9781e;
+  --booking-amber-text: #6e3c00;
+  --booking-amber-strong: #8a4b00;
+  --booking-ok-bg: #e6f0e8;
+  --booking-ok-border: #bcd6c3;
+  --booking-ok-text: #24563a;
+  --booking-ok-strong: #2f6b45;
+}
+
+/* Подзаголовки панелей и блоков — гротеском: правило h1–h4 в globals.css вне слоёв и перебивает утилиту `font-sans` */
+.booking-plain-heading {
+  font-family: var(--font-body), system-ui, sans-serif;
+}
+
+.booking-amber-text {
+  color: var(--booking-amber-strong);
+}
+
+/* Смена шага: только прозрачность и без `fill-mode` — слой исчезает с концом анимации и не держит панель дат под шапкой */
+.booking-step-fade {
+  animation: booking-step-fade 150ms ease-out;
+}
+
+@keyframes booking-step-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ── Плашка расселения ───────────────────────────────────────────────────── */
+.booking-banner {
+  border: 1px solid var(--booking-amber-border);
+  background: var(--booking-amber-bg);
+  color: var(--booking-amber-text);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease;
+}
+
+.booking-banner[data-tone="ok"] {
+  border-color: var(--booking-ok-border);
+  background: var(--booking-ok-bg);
+  color: var(--booking-ok-text);
+}
+
+.booking-banner[data-attention="true"] {
+  border-color: var(--booking-amber-frame);
+  box-shadow: inset 0 0 0 1px var(--booking-amber-frame);
+  animation: booking-banner-pulse 420ms ease-out;
+}
+
+@keyframes booking-banner-pulse {
+  30% {
+    transform: scale(1.012);
+  }
+}
+
+.booking-banner-icon {
+  background: var(--card);
+  color: var(--booking-amber-strong);
+}
+
+.booking-banner[data-tone="ok"] .booking-banner-icon {
+  background: var(--booking-ok-strong);
+  color: #fff;
+}
+
+/* ── Карточка номера: одна разметка, раскладку задаёт `data-view` на обёртке списка ─────── */
+.booking-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.booking-room-photo {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 3 / 2;
+  background: color-mix(in oklab, var(--accent-soft) 30%, transparent);
+}
+
+.booking-room-side {
+  border-top: 1px solid rgb(0 0 0 / 0.08);
+}
+
+/* Ряд с главной кнопкой — низ зоны цены, что бы ни стояло над ним */
+.booking-room-action {
+  margin-top: auto;
+}
+
+.booking-room-footer {
+  border-top: 1px solid rgb(0 0 0 / 0.08);
+  background: color-mix(in oklab, var(--background) 60%, var(--card));
+}
+
+@media (min-width: 768px) {
+  /* Список: фото | описание | цена и кнопка. Колонки в долях: на 1080 px рядом стоит «Ваша заявка», и фиксированным колонкам не хватило бы места под описание */
+  [data-view="list"] .booking-room-card {
+    display: grid;
+    grid-template-columns: minmax(0, 30fr) minmax(0, 36fr) minmax(0, 34fr);
+  }
+
+  [data-view="list"] .booking-room-photo {
+    aspect-ratio: auto;
+    min-height: 13rem;
+  }
+
+  [data-view="list"] .booking-room-side {
+    border-top: 0;
+    border-left: 1px solid rgb(0 0 0 / 0.08);
+    text-align: right;
+  }
+
+  [data-view="list"] .booking-room-footer {
+    grid-column: 1 / -1;
+  }
+
+  /* Плитка: зоны карточек одного ряда выровнены через subgrid (фото / описание / цена / главная кнопка / расселение), поэтому
+     главные кнопки стоят на одной линии и одной высоты при любых текстах и состояниях, а открытый блок расселения не сдвигает их у соседа.
+     Промежуток между рядами — отступ строки, а не `row-gap`: иначе он попадал бы и между зонами внутри карточки. */
+  [data-view="grid"] .booking-rooms {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+    column-gap: 1rem;
+    row-gap: 0;
+  }
+
+  [data-view="grid"] .booking-room-item {
+    display: grid;
+    grid-row: span 5;
+    grid-template-rows: subgrid;
+    padding-bottom: 1rem;
+  }
+
+  [data-view="grid"] .booking-room-card {
+    display: grid;
+    grid-row: 1 / -1;
+    grid-template-rows: subgrid;
+  }
+
+  [data-view="grid"] .booking-room-side {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    row-gap: 0.75rem;
+  }
+
+  [data-view="grid"] .booking-room-action {
+    margin-top: 0;
+  }
+}
+
+/* ── Календарь панели «Даты и гости» ─────────────────────────────────────── */
+.stay-panel-calendar .rdp-root {
+  --rdp-months-gap: 2rem;
+}
+
+.stay-panel-calendar .rdp-root {
+  width: 100%;
+}
+
+.stay-panel-calendar .rdp-months {
+  flex-wrap: nowrap;
+  justify-content: center;
+  max-width: none;
+}
+
+.stay-panel-calendar[data-stacked="true"] .rdp-months {
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.stay-panel-calendar .rdp-month_caption {
+  justify-content: center;
+  height: 2.25rem;
+  font-size: 1rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.stay-panel-calendar .rdp-weekday:nth-child(n + 6) {
+  color: var(--accent-deep);
+  opacity: 1;
+}
+
+/* Концы диапазона — на accent-deep: белая цифра на --accent дала бы 4,16:1 */
+.stay-panel-calendar .rdp-range_start .rdp-day_button,
+.stay-panel-calendar .rdp-range_end .rdp-day_button {
+  background-color: var(--accent-deep);
+  border-color: var(--accent-deep);
+}
+
+/* «Сегодня» — по часам отеля (`today` у DayPicker): тонкая обводка, если день не выбран */
+.stay-panel-calendar .rdp-today:not(.rdp-selected) .rdp-day_button {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent-deep);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .booking-step-fade,
+  .booking-banner[data-attention="true"] {
+    animation: none;
+  }
+
+  .booking-banner {
+    transition: none;
+  }
+}

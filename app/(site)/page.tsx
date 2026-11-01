@@ -10,6 +10,7 @@ import { Restaurant } from "@/components/landing/Restaurant";
 import { Reviews } from "@/components/landing/Reviews";
 import { Rooms } from "@/components/landing/Rooms";
 import { BookingProvider } from "@/components/booking/BookingProvider";
+import { BookingUrlWriter } from "@/components/booking/BookingUrlWriter";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { getBookingMode } from "@/lib/bookingMode";
 import { listActiveServices } from "@/lib/db/services";
@@ -55,6 +56,8 @@ export default function Home() {
       {hasReviews() && <Reviews />}
       <Faq />
       <DirectBooking />
+      {/* Даты в адресе: кнопка «Забронировать» в шапке (она вне провайдера) несёт их на страницу бронирования  Последним: иначе первая запись сотрёт даты из адреса раньше, чем форма выше их прочтёт */}
+      <BookingUrlWriter />
       <Footer />
       </BookingProvider>
     </CatalogProvider>

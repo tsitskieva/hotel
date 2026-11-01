@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type Ref } from "react";
+import { useState, type MouseEvent, type Ref } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
@@ -20,6 +20,7 @@ interface Props {
   entries: HeaderNavEntry[];
   isActive: (path: string) => boolean;
   ctaHref: string;
+  onCtaClick: (event: MouseEvent<HTMLAnchorElement>) => void;
   ctaLabel: string;
   ref: Ref<HTMLDivElement>;
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
@@ -145,7 +146,7 @@ function MenuGroup({
  * и при сдвиге всей панели открылась бы полоска страницы у нижнего края. Сдвинутая вверх
  * часть уходит под шапку (она выше по z) и не видна.
  */
-function MenuPanel({ entries, isActive, ctaHref, ctaLabel, ref, onClick }: PanelProps) {
+function MenuPanel({ entries, isActive, ctaHref, onCtaClick, ctaLabel, ref, onClick }: PanelProps) {
   const reduced = useReducedMotion();
   /* При «уменьшении движения» панель сразу рождается в конечном состоянии, без кадра прозрачности. */
   /* Уходящая панель ещё в разметке: inert убирает её из Tab и из нажатий, пока она гаснет. */
@@ -196,7 +197,7 @@ function MenuPanel({ entries, isActive, ctaHref, ctaLabel, ref, onClick }: Panel
             <MenuContacts />
 
             <div className="mt-8">
-              <Button href={ctaHref} emphasis="strong" className="w-full">
+              <Button href={ctaHref} onClick={onCtaClick} emphasis="strong" className="w-full">
                 {ctaLabel}
               </Button>
             </div>

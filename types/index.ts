@@ -974,6 +974,13 @@ export interface SiteConfig {
      * отелем по телефону. У администратора этого предела нет: его предел — свободные номера.
      */
     maxRoomsPerRequest: number;
+    /** Гости на странице /booking */
+    guests: {
+      /** Состав, пока гость его не указал */
+      defaultParty: { adults: number; children: number };
+      /** Подпись к детям («до 14 лет»); null — отель не принимает детей, строки детей нет */
+      childrenAgeNote: string | null;
+    };
     /**
      * Тексты общего календаря выбора дат (задача 11, этап 3): гостевые формы и форма заявки в
      * админке. Даты и ночи приходят уже просклонёнными (components/booking/formatting.ts).
@@ -1007,34 +1014,26 @@ export interface SiteConfig {
     flow: {
       eyebrow: string;
       steps: { placement: string; extras: string; review: string };
-      stepOf: (parts: { current: number; total: number; name: string }) => string;
-      /** Шаг 1 «Размещение» */
+      stepOf: (parts: { current: number; total: number }) => string;
+      /** Шаг 1 «Номера и гости» */
       placement: {
         heading: string;
-        intro: string;
-        listLabel: string;
-        availableHeading: string;
-        unavailableHeading: string;
-        unavailableNote: string;
+        intro: (parts: { max: number }) => string;
+        roomsHeading: (parts: { datesLabel: string }) => string;
+        /** Заголовок, когда на эти даты заняты все категории */
+        roomsHeadingNone: (parts: { datesLabel: string }) => string;
+        roomsIntro: (parts: { nightsLabel: string }) => string;
+        roomsHeadingNoDates: string;
+        roomsIntroNoDates: string;
+        view: { label: string; list: string; grid: string };
         details: string;
-        distributionHeading: string;
-        /** Всё распределено / сколько осталось — общие тексты distribute.* */
         continue: string;
-        /** Ответ на «Продолжить» без дат: форма параметров раскрыта */
-        pickDatesHint: string;
-        /** Липкая плашка выбора под шапкой (только шаг 1, от lg) */
-        bar: {
-          none: string;
-          selected: (parts: { roomsLabel: string; priceLabel: string }) => string;
-          priceNote: string;
-          toggle: string;
-          line: (parts: { name: string; count: number }) => string;
-        };
-        /** Цены карточки категории */
+        /** Номера снятой с продажи категории убраны из черновика */
+        roomsWithdrawn: string;
+        removedWithServices: string;
         priceNight: (parts: { priceLabel: string }) => string;
         priceStay: (parts: { priceLabel: string; nightsLabel: string }) => string;
-        priceSelected: (parts: { count: number; priceLabel: string }) => string;
-        /** Короткие причины, по которым «Продолжить» недоступно (подробности — рядом с блоком проблемы) */
+        /** Почему пока нельзя продолжить: строка под главной кнопкой шага */
         blocked: {
           noDates: string;
           noGuests: string;
@@ -1042,27 +1041,81 @@ export interface SiteConfig {
           checking: string;
           checkFailed: string;
           datesRejected: string;
-          fewAdults: string;
-          capacityShort: string;
           overFree: string;
           tooManyRooms: string;
-          remaining: (parts: { partsLabel: string }) => string;
-          excess: string;
-          roomNoAdult: string;
-          roomOverCapacity: string;
-        };
-        /** Параметры: два поля и панели */
-        fields: {
-          dates: string;
-          datesPlaceholder: string;
-          guests: string;
-          guestsPlaceholder: string;
-          done: string;
-          adults: string;
-          children: string;
+          capacityShort: (parts: { capacity: number; guestsLabel: string }) => string;
+          /** Мест не хватает, а добавить номер нельзя */
+          capacityStuck: (parts: { capacity: number; guestsLabel: string }) => string;
+          unplaced: (parts: { partsLabel: string }) => string;
         };
       };
-      /** Шаг 2 «Дополнительно» */
+      /** Строка поиска и общая панель «Даты и гости» */
+      search: {
+        dates: string;
+        datesPlaceholder: string;
+        datesPlaceholderNote: string;
+        guests: string;
+        guestsNote: string;
+        /** Подпись строки гостей у отеля без детей (`guests.childrenAgeNote: null`) */
+        guestsNoteAdultsOnly: string;
+        guestsManyRooms: string;
+        pick: string;
+        change: string;
+        panelTitle: string;
+        close: string;
+        who: string;
+        adults: string;
+        children: string;
+        groupHint: string;
+        hintCheckIn: string;
+        hintCheckOut: string;
+        hintDone: (parts: { checkInLabel: string; checkOutLabel: string; nightsLabel: string }) => string;
+        noDatesSummary: string;
+        onlyCheckInSummary: string;
+        showRooms: string;
+        done: string;
+      };
+      /** Подбор варианта над списком */
+      suggestion: {
+        title: (parts: { guestsLabel: string }) => string;
+        text: (parts: { variantLabel: string; priceLabel: string; nightsLabel: string }) => string;
+        apply: string;
+      };
+      /** Плашка расселения */
+      banner: {
+        capacityTitle: string;
+        capacityMany: (parts: { capacity: number; guestsLabel: string }) => string;
+        capacityOne: (parts: { capacity: number; guestsLabel: string }) => string;
+        capacityStuck: (parts: { capacity: number; guestsLabel: string }) => string;
+        unplacedTitle: (parts: { partsLabel: string }) => string;
+        unplacedText: (parts: { totalLabel: string }) => string;
+        checkTitle: string;
+        childrenOnly: (parts: { index: number }) => string;
+        emptyRoom: (parts: { index: number }) => string;
+        overCapacity: (parts: { index: number }) => string;
+        tooManyRooms: (parts: { max: number }) => string;
+        readyTitle: string;
+        readyLine: (parts: { index: number; guestsLabel: string }) => string;
+      };
+      /** Блок «Кто будет жить» под карточкой номера */
+      assign: {
+        titleOne: string;
+        titleMany: string;
+        room: (parts: { index: number }) => string;
+        occupancy: (parts: { taken: number; capacity: number }) => string;
+        empty: string;
+        noAdult: string;
+        adults: string;
+        children: string;
+        remove: string;
+        removeLabel: (parts: { index: number }) => string;
+        increase: (parts: { kindLabel: string; index: number }) => string;
+        decrease: (parts: { kindLabel: string; index: number }) => string;
+        allPlaced: (parts: { kindLabel: string }) => string;
+        roomFull: (parts: { guestsLabel: string }) => string;
+        technicalLimit: string;
+      };
+      /** Шаг 2 «Услуги и контакты» */
       extras: {
         heading: string;
         intro: string;
@@ -1117,17 +1170,20 @@ export interface SiteConfig {
       /** Боковая сводка «Ваше бронирование» и нижняя панель на телефоне */
       aside: {
         title: string;
-        stay: string;
-        placement: string;
-        extras: string;
+        edit: string;
+        noDates: string;
         total: string;
         totalNote: string;
         empty: string;
+        noRoom: string;
         details: string;
         close: string;
-        continue: string;
-        nights: (parts: { nightsLabel: string }) => string;
         roomLine: (parts: { index: number; name: string }) => string;
+        noGuestsInRoom: string;
+        free: string;
+        allRooms: string;
+        someRooms: (parts: { numbersLabel: string }) => string;
+        assurance: { noPayment: string; held: string; direct: string };
       };
       /** «Заявка отправлена» */
       done: {
@@ -1145,23 +1201,6 @@ export interface SiteConfig {
         openRequest: string;
         another: string;
       };
-      stay: {
-        datesLabel: string;
-        guestsLabel: string;
-        noDates: string;
-        /** Состав гостей, пока гость его не указал */
-        noGuests: string;
-        edit: string;
-        apply: string;
-        cancel: string;
-        adults: string;
-        children: string;
-        needBothDates: string;
-        /** Дети без взрослого: состав не образуют */
-        needGuests: string;
-        /** Подпись сводки: «3 ночи» */
-        nights: (parts: { nightsLabel: string }) => string;
-      };
       /** Состояние наличия над списком */
       availability: {
         checking: string;
@@ -1170,17 +1209,17 @@ export interface SiteConfig {
         noDates: string;
       };
       card: {
-        free: (parts: { free: number }) => string;
+        select: string;
+        more: string;
+        noMoreFree: string;
+        maxRooms: (parts: { max: number; roomsLabel: string }) => string;
         noFree: string;
-        checking: string;
-        perNight: string;
-        forStay: (parts: { nightsLabel: string }) => string;
-        capacity: (parts: { guestsLabel: string }) => string;
-        selected: (parts: { count: number }) => string;
-        decrease: (parts: { roomName: string }) => string;
-        increase: (parts: { roomName: string }) => string;
-        quantity: (parts: { roomName: string }) => string;
-        fromRoomPage: string;
+        /** Подсказка над кнопкой: номер не вмещает всю компанию, а ничего ещё не выбрано */
+        fitsFew: (parts: { guestsLabel: string }) => string;
+        remove: string;
+        removeLabel: (parts: { roomName: string }) => string;
+        selectLabel: (parts: { roomName: string }) => string;
+        moreLabel: (parts: { roomName: string }) => string;
         /** Системная капсула карточки: на даты осталось 1–2 номера категории (ответ наличия) */
         fewLeft: (params: { free: number }) => string;
         /** Системная капсула карточки: на даты номеров категории нет */
@@ -1190,47 +1229,25 @@ export interface SiteConfig {
       };
       /** Причина, по которой «+» заблокирован */
       addBlocked: {
-        noDates: string;
         checking: string;
         checkFailed: string;
-        /** Подробный текст про даты стоит над списком, на карточке — короткая причина */
         datesRejected: string;
         unknownCategory: string;
-        /** Даты есть, гостей нет: категории и цены видны, добавить номер нельзя */
         noGuests: string;
         /** Номеров столько же, сколько взрослых */
         adultsLimit: string;
-        noFree: string;
-        freeLimit: (parts: { free: number; freeLabel: string }) => string;
-        maxRooms: (parts: { max: number }) => string;
       };
       /** Итог по вместимости и проблемы шага 1 */
       summary: {
-        need: (parts: { guestsLabel: string }) => string;
-        pickRooms: string;
-        /** Сводка, пока состав гостей не указан */
-        noGuests: string;
-        /** Причина, по которой нельзя перейти дальше без состава гостей */
-        noGuestsReason: string;
-        fits: (parts: { capacityLabel: string }) => string;
-        short: (parts: { missingLabel: string }) => string;
-        fewAdults: (parts: { adults: number; adultsLabel: string; roomsLabel: string }) => string;
-        tooManyRooms: (parts: { max: number }) => string;
         groupTooBig: (parts: { guestsLabel: string; max: number }) => string;
+        /** Свободных номеров на даты не хватает на весь состав */
         cannotAddMore: string;
         /** Ни в одной категории нет свободных номеров на эти даты */
+        /** В продаже нет ни одной категории */
+        noCategories: string;
         allBusy: string;
-        selectedRooms: (parts: { roomsLabel: string }) => string;
-        capacityLine: (parts: { capacityLabel: string }) => string;
-        total: (parts: { priceLabel: string; nightsLabel: string }) => string;
-        totalNote: string;
-        changeParams: string;
-        toDates: string;
-      };
-      removed: {
-        notice: (parts: { roomName: string; guestsLabel: string }) => string;
-        restore: string;
-        dismiss: string;
+        changeDates: string;
+        contactHotel: string;
       };
       /** Подборка из каталога `/rooms`: идёт первой отдельной группой, счётчики не трогает */
       shortlist: {
@@ -1240,28 +1257,6 @@ export interface SiteConfig {
         othersHeading: string;
         /** Категории подборки сняты с продажи: `namesLabel` — «„Люкс“» или «„Люкс“, „Стандарт“» */
         withdrawn: (parts: { namesLabel: string; count: number }) => string;
-      };
-      distribute: {
-        roomTitle: (parts: { index: number }) => string;
-        adults: string;
-        children: string;
-        maxGuests: (parts: { guestsLabel: string }) => string;
-        remaining: (parts: { partsLabel: string }) => string;
-        excess: (parts: { partsLabel: string }) => string;
-        allDone: string;
-        roomNoAdult: string;
-        roomOverCapacity: (parts: { guestsLabel: string }) => string;
-        allAdults: string;
-        allChildren: string;
-        roomFull: (parts: { guestsLabel: string }) => string;
-        technicalLimit: string;
-        increase: (parts: { kindLabel: string; roomIndex: number }) => string;
-        decrease: (parts: { kindLabel: string; roomIndex: number }) => string;
-        /** Параметры или наличие изменились, выбор номеров больше не подходит */
-        roomsInvalid: string;
-        /** Подсказка над списком позиций */
-        intro: string;
-        position: (parts: { index: number; name: string }) => string;
       };
     };
     /**

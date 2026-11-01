@@ -1,4 +1,5 @@
 import { BookingProvider } from "@/components/booking/BookingProvider";
+import { BookingUrlWriter } from "@/components/booking/BookingUrlWriter";
 import { DirectBookingCompact } from "@/components/booking/DirectBookingCompact";
 import { CatalogProvider } from "@/components/catalog/CatalogProvider";
 import { getBookingMode } from "@/lib/bookingMode";
@@ -16,6 +17,7 @@ export function CompactBooking({ className }: { className?: string }) {
     <CatalogProvider rooms={getActiveRooms()} services={listActiveServices()}>
       <BookingProvider bookingMode={getBookingMode()}>
         <DirectBookingCompact className={className} />
+        <BookingUrlWriter />
       </BookingProvider>
     </CatalogProvider>
   );

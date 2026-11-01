@@ -1,139 +1,185 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
-import { formatDateRange, formatPrice, nightsLabel, roomsWord } from "@/components/booking/formatting";
-import { partsLabel } from "@/components/booking-flow/flowTexts";
+import { formatDateRange, formatPrice, guestsLabel, nightsLabel, roomsWord } from "@/components/booking/formatting";
+import { BottomSheet } from "@/components/booking-flow/BottomSheet";
+import { primaryTone } from "@/components/booking-flow/buttonTones";
+import { guestsShort, serviceLineDetail } from "@/components/booking-flow/flowTexts";
+import { CheckIcon } from "@/components/rooms-catalog/CatalogIcons";
 import type { DraftStay } from "@/lib/bookingDraft";
-import type { DraftTotals } from "@/lib/bookingFlowTotals";
+import { serviceSummaryLines, type DraftTotals } from "@/lib/bookingFlowTotals";
+import type { BookingMode } from "@/lib/bookingMode";
 
 const texts = siteConfig.booking.flow.aside;
 
-/** Что делает главная кнопка шага; `reason` — почему она сейчас недоступна */
+/** Главная кнопка шага; `reason` — почему продолжить пока нельзя. Недоступная приглушена, но нажимается и ведёт к причине */
 export interface FlowAction {
   label: string;
   enabled: boolean;
   reason: ReactNode;
-  /** Причина — реальный конфликт параметров: красным; иначе шаг просто не завершён */
-  conflict?: boolean;
+  /** Гость уже нажимал: причина выделена */
+  stressed?: boolean;
   onClick: () => void;
+  onBlocked?: () => void;
 }
 
-/** Сводка «Ваше бронирование»: даты, гости, проживание, услуги, итог. Общая для боковой колонки и листа */
-export function SummaryBody({ stay, totals, titleId }: { stay: DraftStay; totals: DraftTotals; titleId?: string }) {
+function runAction(action: FlowAction) {
+  if (action.enabled) action.onClick();
+  else action.onBlocked?.();
+}
+
+interface BodyProps {
+  stay: DraftStay;
+  totals: DraftTotals;
+  titleId?: string;
+  /** Заголовок проблемы шага 1 — тот же, что в плашке расселения */
+  problem?: string | null;
+  bookingMode: BookingMode;
+  /** Открыть панель дат и гостей на шаге 1 */
+  onEdit: () => void;
+  action?: FlowAction | null;
+  reasonId: string;
+}
+
+/** «Ваша заявка»: даты, номера с тем, кто в них живёт, услуги, итог, кнопка и гарантии. Одна для боковой колонки и шторки */
+function SummaryBody({ stay, totals, titleId, problem, bookingMode, onEdit, action, reasonId }: BodyProps) {
   const hasStay = Boolean(stay.checkIn && stay.checkOut);
-  const extras = totals.rooms.flatMap((room) => room.services.map((entry) => ({ room, ...entry })));
-  const multi = totals.rooms.length > 1;
+  const services = serviceSummaryLines(totals);
+  const assurance = [texts.assurance.noPayment, ...(bookingMode === "pending" ? [texts.assurance.held] : []), texts.assurance.direct];
 
   return (
     <div>
-      <h2 id={titleId} className="text-xl font-semibold">
+      <h2 id={titleId} className="text-[22px] font-semibold leading-tight">
         {texts.title}
       </h2>
 
-      {hasStay && stay.checkIn && stay.checkOut && (
-        <div className="mt-3 text-sm">
-          <p className="font-medium">{formatDateRange(stay.checkIn, stay.checkOut)}</p>
-          <p className="text-foreground/65">
-            {totals.nights > 0 && nightsLabel(totals.nights)}
-            {stay.party && ` · ${partsLabel(stay.party.adults, stay.party.children)}`}
-          </p>
+      <div className="mt-4 flex items-start justify-between gap-3 border-b border-black/8 pb-4">
+        <div className="min-w-0 text-[15px]">
+          <p className="font-semibold">{stay.checkIn && stay.checkOut ? formatDateRange(stay.checkIn, stay.checkOut) : texts.noDates}</p>
+          <p className="text-sm text-foreground/75">{[hasStay ? nightsLabel(totals.nights) : null, stay.party ? guestsLabel(stay.party.adults, stay.party.children) : null].filter(Boolean).join(" · ")}</p>
         </div>
-      )}
+        <button
+          type="button"
+          onClick={onEdit}
+          className="min-h-11 shrink-0 rounded-lg text-[15px] font-semibold text-accent-deep underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          {texts.edit}
+        </button>
+      </div>
 
       {totals.rooms.length === 0 ? (
-        <p className="mt-4 text-sm text-foreground/65">{texts.empty}</p>
+        <p className="mt-4 text-[15px] text-foreground/75">{texts.empty}</p>
       ) : (
         <>
-          <h3 className="mt-5 text-sm font-semibold text-foreground/70">{texts.placement}</h3>
-          <ul className="mt-2 flex flex-col gap-1.5">
+          <ul className="flex flex-col divide-y divide-black/8">
             {totals.rooms.map((room) => (
-              <li key={room.key} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0">{texts.roomLine({ index: room.index + 1, name: room.name })}</span>
-                <span className="shrink-0 tabular-nums">{formatPrice(room.stayAmount)}</span>
+              <li key={room.key} className="py-3">
+                <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                  <span className="min-w-0 break-words font-medium">{texts.roomLine({ index: room.index + 1, name: room.name })}</span>
+                  {hasStay && <span className="shrink-0 tabular-nums">{formatPrice(room.stayAmount)}</span>}
+                </div>
+                <p className={`mt-0.5 text-sm ${room.adults < 1 ? "booking-amber-text font-semibold" : "text-foreground/75"}`}>
+                  {room.guests > 0 ? guestsShort(room.adults, room.children) : texts.noGuestsInRoom}
+                </p>
               </li>
             ))}
           </ul>
 
-          {extras.length > 0 && (
-            <>
-              <h3 className="mt-5 text-sm font-semibold text-foreground/70">{texts.extras}</h3>
-              <ul className="mt-2 flex flex-col gap-1.5">
-                {extras.map(({ room, service, line }) => (
-                  <li key={`${room.key}-${service.id}`} className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="min-w-0">
-                      {service.name}
-                      {multi && <span className="text-foreground/60"> · №{room.index + 1}</span>}
-                    </span>
-                    <span className="shrink-0 tabular-nums">{formatPrice(line.amount)}</span>
+          {problem && <p className="booking-banner mt-1 rounded-xl px-3.5 py-2.5 text-sm font-semibold leading-snug">{problem}</p>}
+
+          {services.length > 0 && (
+            <ul className="mt-1 flex flex-col divide-y divide-black/8 border-t border-black/8">
+              {services.map((line) => {
+                const detail = serviceLineDetail(line, totals.nights, totals.rooms.length);
+                return (
+                  <li key={line.service.id} className="py-3">
+                    <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                      <span className="min-w-0 break-words">{line.service.name}</span>
+                      <span className="shrink-0 tabular-nums">{line.amount > 0 ? formatPrice(line.amount) : texts.free}</span>
+                    </div>
+                    {detail && <p className="mt-0.5 text-[13px] leading-snug text-foreground/75">{detail}</p>}
                   </li>
-                ))}
-              </ul>
-            </>
+                );
+              })}
+            </ul>
           )}
 
-          <div className="mt-5 flex items-baseline justify-between gap-3 border-t border-black/10 pt-4">
+          <div className="mt-2 flex items-baseline justify-between gap-3 border-t border-black/10 pt-4">
             <div>
               <p className="text-base font-semibold">{texts.total}</p>
-              <p className="text-xs text-foreground/60">{texts.totalNote}</p>
+              <p className="text-[13px] text-foreground/75">{texts.totalNote}</p>
             </div>
-            <p className="text-2xl font-semibold tabular-nums">{formatPrice(totals.total)}</p>
+            <p className="text-[28px] font-bold leading-none tabular-nums">{hasStay ? formatPrice(totals.total) : "—"}</p>
           </div>
         </>
       )}
-    </div>
-  );
-}
 
-/** Главная кнопка шага с причиной недоступности текстом рядом: недоступная — aria-disabled, фокус остаётся */
-export function ActionButton({ action, reasonId, className = "" }: { action: FlowAction; reasonId: string; className?: string }) {
-  return (
-    <div className={className}>
-      <Button
-        emphasis="strong"
-        aria-disabled={!action.enabled}
-        aria-describedby={!action.enabled && action.reason ? reasonId : undefined}
-        className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-        onClick={() => action.enabled && action.onClick()}
-      >
-        {action.label} <span aria-hidden>→</span>
-      </Button>
-      {!action.enabled && action.reason && (
-        <p id={reasonId} className={`mt-2 text-sm ${action.conflict ? "text-red-700" : "text-foreground/70"}`}>
-          {action.reason}
-        </p>
+      {action && (
+        <div className="mt-4">
+          <Button
+            emphasis="strong"
+            aria-disabled={!action.enabled}
+            aria-describedby={!action.enabled && action.reason ? reasonId : undefined}
+            className={`w-full aria-disabled:opacity-45 ${primaryTone}`}
+            onClick={() => runAction(action)}
+          >
+            {action.label} <span aria-hidden>→</span>
+          </Button>
+          {!action.enabled && action.reason && (
+            <p id={reasonId} className={`mt-2.5 text-center text-sm leading-snug ${action.stressed ? "booking-amber-text font-semibold" : "text-foreground/75"}`}>
+              {action.reason}
+            </p>
+          )}
+        </div>
       )}
+
+      <ul className="mt-4 flex flex-col gap-1.5 border-t border-black/8 pt-4 text-sm text-foreground/80">
+        {assurance.map((item) => (
+          <li key={item} className="flex items-start gap-2">
+            <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-accent-deep" />
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
 
-/** Боковая колонка на широком экране: прилипает под шапкой, пока основная колонка прокручивается */
-export function DesktopSummary({ stay, totals, action }: { stay: DraftStay; totals: DraftTotals; action: FlowAction | null }) {
+/** Боковая колонка от 1080 px: прилипает под шапкой, пока основная колонка прокручивается */
+export function DesktopSummary(props: Omit<BodyProps, "titleId" | "reasonId">) {
   return (
-    <aside aria-labelledby="booking-summary-title" className="hidden lg:block">
-      <div className="sticky top-[calc(var(--header-height)+16px)] rounded-2xl border border-black/8 bg-card p-6 shadow-sm">
-        <SummaryBody stay={stay} totals={totals} titleId="booking-summary-title" />
-        {action && <ActionButton action={action} reasonId="booking-desktop-reason" className="mt-5" />}
+    <aside aria-labelledby="booking-summary-title" className="sticky top-[calc(var(--header-height)+16px)] hidden self-start min-[1080px]:block">
+      {/* Сводка выше окна (5 номеров с услугами) прокручивается сама: кнопка не должна уезжать за край */}
+      <div className="max-h-[calc(100dvh-var(--header-height)-32px)] overflow-y-auto overscroll-contain rounded-[20px] border border-black/8 bg-card p-6 shadow-[0_12px_32px_rgba(42,33,27,0.06)]">
+        <SummaryBody {...props} titleId="booking-summary-title" reasonId="booking-desktop-reason" />
       </div>
     </aside>
   );
 }
 
 /**
- * Нижняя панель на телефоне и планшете: сумма (открывает лист с деталями) и главное действие.
+ * Нижняя панель на телефоне и планшете: причина, состав заявки (открывает шторку с деталями), итог и главная кнопка.
  * Высоту сообщает странице через --bottom-bar-height: подвал и плавающие подсказки не заезжают под неё.
  */
 export function MobileBar({
+  stay,
   totals,
   action,
+  reasonInBanner,
   onOpenDetails,
 }: {
+  stay: DraftStay;
   totals: DraftTotals;
   action: FlowAction | null;
+  /** Ту же причину уже называет закреплённая плашка: второй раз на узком экране ей нет места */
+  reasonInBanner: boolean;
   onOpenDetails: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const hasStay = Boolean(stay.checkIn && stay.checkOut);
+  const count = totals.rooms.length;
 
   useEffect(() => {
     const bar = ref.current;
@@ -149,13 +195,15 @@ export function MobileBar({
     };
   }, []);
 
+  const rooms = count > 0 ? [`${count} ${roomsWord(count)}`, hasStay ? nightsLabel(totals.nights) : null, texts.details].filter(Boolean).join(" · ") : texts.noRoom;
+
   return (
     <div
       ref={ref}
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-black/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-black/10 bg-card px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] min-[1080px]:hidden"
     >
-      {action && !action.enabled && action.reason && (
-        <p id="booking-mobile-reason" className={`mb-2 line-clamp-2 text-xs ${action.conflict ? "text-red-700" : "text-foreground/70"}`}>
+      {action && !action.enabled && action.reason && !reasonInBanner && (
+        <p id="booking-mobile-reason" className={`mb-2 line-clamp-2 text-[13px] leading-snug ${action.stressed ? "booking-amber-text font-semibold" : "text-foreground/75"}`}>
           {action.reason}
         </p>
       )}
@@ -164,22 +212,27 @@ export function MobileBar({
           type="button"
           onClick={onOpenDetails}
           aria-haspopup="dialog"
-          className="min-w-0 flex-1 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
-          <span className="block text-lg font-semibold leading-tight tabular-nums">{totals.rooms.length > 0 ? formatPrice(totals.total) : "—"}</span>
-          <span className="block text-xs text-foreground/65">
-            {texts.totalNote} · <span className="text-accent-deep underline underline-offset-2">{texts.details}</span>
+          <span className="flex items-center gap-1 text-[13px] leading-tight text-foreground/75">
+            <span className="min-w-0">{rooms}</span>
+            {count > 0 && (
+              <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 15l6-6 6 6" />
+              </svg>
+            )}
           </span>
+          <span className="mt-0.5 block text-[21px] font-bold leading-tight tabular-nums">{count > 0 && hasStay ? formatPrice(totals.total) : "—"}</span>
         </button>
         {action && (
           <Button
             emphasis="strong"
             aria-disabled={!action.enabled}
-            aria-describedby={!action.enabled && action.reason ? "booking-mobile-reason" : undefined}
-            className="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-            onClick={() => action.enabled && action.onClick()}
+            aria-describedby={!action.enabled && action.reason && !reasonInBanner ? "booking-mobile-reason" : undefined}
+            className={`max-w-[58%] shrink-0 px-5 aria-disabled:opacity-45 ${primaryTone}`}
+            onClick={() => runAction(action)}
           >
-            {action.label} <span aria-hidden>→</span>
+            {action.label}
           </Button>
         )}
       </div>
@@ -187,110 +240,26 @@ export function MobileBar({
   );
 }
 
-/** Лист с деталями суммы: единственный модальный элемент страницы; Esc и «Закрыть» возвращают фокус */
-export function SummarySheet({ open, stay, totals, onClose }: { open: boolean; stay: DraftStay; totals: DraftTotals; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
-
+/** «Ваша заявка» шторкой снизу: на телефоне и планшете */
+export function SummarySheet({ open, onClose, ...body }: Omit<BodyProps, "titleId" | "reasonId"> & { open: boolean; onClose: () => void }) {
+  const titleId = useId();
   return (
-    <dialog
-      ref={ref}
-      aria-labelledby="booking-sheet-title"
-      onClose={onClose}
-      onClick={(event) => event.target === event.currentTarget && onClose()}
-      className="m-0 mt-auto max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-2xl bg-card p-0 text-foreground backdrop:bg-black/40 lg:hidden"
-    >
-      <div className="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <SummaryBody stay={stay} totals={totals} titleId="booking-sheet-title" />
-          </div>
+    <BottomSheet open={open} onClose={onClose} labelledBy={titleId}>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div className="relative">
           <button
             type="button"
             onClick={onClose}
             aria-label={texts.close}
-            className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-2xl leading-none text-foreground/70 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-accent"
+            className="absolute -right-2.5 -top-2 flex h-11 w-11 items-center justify-center rounded-full text-foreground/75 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-accent"
           >
-            <span aria-hidden>×</span>
+            <svg aria-hidden viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
           </button>
+          <SummaryBody {...body} titleId={titleId} reasonId="booking-sheet-reason" />
         </div>
       </div>
-    </dialog>
-  );
-}
-
-/**
- * Липкая плашка выбора на шаге «Размещение» (от lg; на телефоне и планшете — нижняя панель): «Выбрано:
- * 2 номера · 17 800 ₽» и «Продолжить». Даты и гостей не дублирует; состав раскрывается по нажатию.
- * Причина недоступности «Продолжить» — коротко рядом с кнопкой, подробности стоят у своего блока.
- */
-export function SelectionBar({ totals, action }: { totals: DraftTotals; action: FlowAction }) {
-  const [expanded, setExpanded] = useState(false);
-  const bar = siteConfig.booking.flow.placement.bar;
-  const groups = totals.rooms.reduce<{ roomId: string; name: string; count: number }[]>((list, room) => {
-    const existing = list.find((entry) => entry.roomId === room.roomId);
-    if (existing) existing.count += 1;
-    else list.push({ roomId: room.roomId, name: room.name, count: 1 });
-    return list;
-  }, []);
-  const count = totals.rooms.length;
-  const detailsId = "booking-selection-details";
-
-  return (
-    <div className="sticky top-[calc(var(--header-height)+8px)] z-20 mt-6 hidden lg:block">
-      <div className="rounded-2xl border border-black/10 bg-card/95 px-5 py-3 shadow-md backdrop-blur">
-        <div className="flex items-center justify-between gap-6">
-          {count === 0 ? (
-            <p className="text-base font-medium text-foreground/75">{bar.none}</p>
-          ) : (
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-controls={detailsId}
-              onClick={() => setExpanded((value) => !value)}
-              className="flex min-w-0 items-baseline gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <span className="text-base font-semibold tabular-nums">
-                {bar.selected({ roomsLabel: `${count} ${roomsWord(count)}`, priceLabel: formatPrice(totals.total) })}
-              </span>
-              <span className="text-xs text-foreground/65">{bar.priceNote}</span>
-              <span aria-hidden className="text-xs text-accent-deep">
-                {expanded ? "▲" : "▼"}
-              </span>
-              <span className="sr-only">{bar.toggle}</span>
-            </button>
-          )}
-          <div className="flex shrink-0 items-center gap-4">
-            {!action.enabled && action.reason && (
-              <p id="booking-bar-reason" className={`max-w-[22rem] text-right text-sm ${action.conflict ? "text-red-700" : "text-foreground/70"}`}>
-                {action.reason}
-              </p>
-            )}
-            <Button
-              emphasis="strong"
-              aria-disabled={!action.enabled}
-              aria-describedby={!action.enabled && action.reason ? "booking-bar-reason" : undefined}
-              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-              onClick={() => action.enabled && action.onClick()}
-            >
-              {action.label} <span aria-hidden>→</span>
-            </Button>
-          </div>
-        </div>
-        {expanded && count > 0 && (
-          <ul id={detailsId} className="mt-3 flex flex-col gap-1 border-t border-black/8 pt-3 text-sm">
-            {groups.map((group) => (
-              <li key={group.roomId}>{bar.line({ name: group.name, count: group.count })}</li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    </BottomSheet>
   );
 }

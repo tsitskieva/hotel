@@ -62,7 +62,7 @@ function parseStay(raw: unknown): DraftStay | null {
   return { checkIn: checkIn as string | null, checkOut: checkOut as string | null, party: parsedParty };
 }
 
-/** Черновик из хранилища: разобранное состояние или null, если данные негодны. Убранные номера не хранятся */
+/** Черновик из хранилища: разобранное состояние или null, если данные негодны */
 export function parseStoredDraft(raw: unknown): DraftState | null {
   if (!isRecord(raw) || raw.v !== VERSION) return null;
   const stay = parseStay(raw.stay);
@@ -96,7 +96,6 @@ export function parseStoredDraft(raw: unknown): DraftState | null {
     stay,
     rooms,
     step: raw.step as DraftStep,
-    removed: [],
     nextKey: nextKey as number,
     contact: { ...EMPTY_CONTACT, name: contact.name, phone: contact.phone, email: contact.email },
   };

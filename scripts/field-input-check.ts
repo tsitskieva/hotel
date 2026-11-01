@@ -360,7 +360,7 @@ console.log("\n7. Редакторы услуг и категорий и пан�
   check("услуги: «Сохранить» с ошибками показывает все поля и ведёт фокус к первому ошибочному, запрос не уходит", /validation\.attempt\(\);\s*goTo\(result\.blockers\.find\(\(blocker\) => !blocker\.general\)/.test(service) && service.includes('disabled={!canAttempt}'));
   check("категории: видимого списка блокеров нет, «Сохранить» ведёт к первому ошибочному полю", !room.includes("shownBlockers") && /validation\.attempt\(\);\s*goTo\(blockers\[0\]/.test(room) && room.includes('disabled={!canAttempt}'));
   check("категории: сохранение по-прежнему только без блокеров (единственный путь к PATCH проходит после проверки)", /if \(blockers\.length > 0\) \{[\s\S]*?return;\s*\}\s*if \(evaluation\.unitsDecrease\)/.test(room));
-  check("StayBar: текста ошибок даты и гостей на экране нет (red-state + пояснение для скринридера)", !/text-red-700/.test(stay) && stay.includes("FieldProblem") && stay.includes("validateCompletedRange") && stay.includes("guestsProblem"));
+  check("StayBar: правка в панели не даёт ошибок ввода (минимум один взрослый держит счётчик, один заезд дополняется выездом)", !/text-red-700/.test(stay) && stay.includes("canDecrease={party.adults > 1}") && stay.includes("addDay(draft.checkIn)"));
   check("панель дат: целиком выбранный диапазон проверяется при выборе, промежуточный — нет", panel.includes("validateCompletedRange") && !panel.includes("clearError"));
 }
 

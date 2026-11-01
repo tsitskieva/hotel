@@ -12,15 +12,19 @@ import {
   guestAddBlock,
   guestsIssues,
   guestsNeeded,
+  everythingBusy,
   initialDraft,
+  partyWithoutChildren,
   makeParty,
   parseBookingQuery,
-  restoreBlock,
   roomsIssues,
   contactIssues,
   contactsReady,
   effectiveStep,
+  placementBannerVisible,
   placementReady,
+  placementStatus,
+  largestRoomCapacity,
   type DraftAction,
   type DraftAvailability,
   type DraftContext,
@@ -29,6 +33,8 @@ import {
 } from "@/lib/bookingDraft";
 import { roomBlockReason, searchOutcome, outcomeHeading, freeAlternatives, freeSmallCapacity } from "@/components/booking/roomReasons";
 import { parseStoredDraft, serializeDraft } from "@/lib/bookingDraftStorage";
+import { draftTotals, serviceSummaryLines } from "@/lib/bookingFlowTotals";
+import { suggestRooms } from "@/lib/bookingSuggestion";
 import { stayQuery, withStay } from "@/components/booking/stayParams";
 import type { AvailabilityState } from "@/components/booking/useRoomAvailability";
 import { calculateRoomTotal, calculateTotal } from "@/lib/pricing";
@@ -50,8 +56,9 @@ import {
  *
  * Каждая клетка называет правило из плана: нет автоподбора; «+» блокируется всегда с причиной;
  * предел 5 номеров и свободный остаток; вместимость и «не хватает мест»; взрослый в каждом
- * номере; один номер заполняется сам; убранный номер с гостями не теряется молча; смена дат и
- * гостей ничего не переписывает, а несовпадение называется; адрес читается строго; подборка
+ * номере; один номер заполняется сам, только если все помещаются; убранный номер отдаёт гостей в
+ * неразмещённые; смена гостей снимает лишних с последних номеров, смена дат номера не трогает; номера
+ * идут в порядке добавления; подбор варианта; порядок проверок шага 1; адрес читается строго; подборка
  * из каталога переживает адрес и не трогает счётчики. Состав гостей — `Party | null`: `null`
  * («не выбран») не превращается в «1 взрослый» ни в адресе, ни в правилах; без него наличие по датам
  * работает, а вместимость, `few_adults` и `capacity_short` не считаются (разделы 12–15).
@@ -100,7 +107,7 @@ const inc = (key: string, kind: "adults" | "children"): DraftAction => ({ type: 
 const ids = (state: DraftState) => state.rooms.map((room) => room.roomId);
 /** Все номера без гостей — чтобы проверять ручное распределение с нуля (при двух и больше номерах оно и так ручное) */
 const blank = (state: DraftState): DraftState =>
-  run(state, { type: "restore", state: { ...state, rooms: state.rooms.map((room) => ({ ...room, adults: 0, children: 0 })) } });
+  run(state, { type: "restore", state: { ...state, rooms: state.rooms.map((room) => ({ ...room, adults: 0, children: 0 })) }, ctx: ctxOf(FREE) });
 
 // ── 1. «+»: у каждой блокировки своя причина, а не молчание ──────────────────────────────────
 
@@ -109,7 +116,10 @@ const blank = (state: DraftState): DraftState =>
   const empty = initialDraft({ ...STAY, party: { adults: 4, children: 0 } });
   check("свободная категория добавляется", addBlock(empty, ctx, "standard") === null);
 
-  check("нет дат — причина no_dates", addBlock(empty, ctxOf({ status: "idle" }), "standard")?.code === "no_dates");
+  check("нет дат — номер выбрать можно, причины нет", addBlock(empty, ctxOf({ status: "idle" }), "standard") === null);
+  const noDates = run(initialDraft({ checkIn: null, checkOut: null, party: { adults: 2, children: 0 } }), add("standard", ctxOf({ status: "idle" })));
+  check("выбран без дат: номер в заявке, гости в нём, дальше нельзя (no_dates)", noDates.rooms.length === 1 && noDates.rooms[0].adults === 2 && placementStatus(noDates, ctxOf({ status: "idle" })).code === "no_dates");
+  check("выбран без дат, а на даты занято: конфликт виден после проверки наличия", placementStatus(noDates, ctxOf(ready({ standard: 0, panorama: 3, lux: 2 }))).code === "over_free");
   check("идёт проверка — причина checking", addBlock(empty, ctxOf({ status: "loading" }), "standard")?.code === "checking");
   check("проверка упала — причина check_failed", addBlock(empty, ctxOf({ status: "error" }), "standard")?.code === "check_failed");
   check(
@@ -141,19 +151,19 @@ const blank = (state: DraftState): DraftState =>
   check("шестой — max_rooms с числом 5", block?.code === "max_rooms" && block.max === 5, block);
   check("предел действует и на другие категории", addBlock(state, ctx, "lux")?.code === "max_rooms");
   check("редьюсер не добавляет шестой", run(state, add("lux", ctx)) === state);
-  check("после «−» снова можно", addBlock(run(state, { type: "removeRoom", roomId: "standard" }), ctx, "lux") === null);
+  check("после «−» снова можно", addBlock(run(state, { type: "removeRoom", roomId: "standard", ctx: ctxOf(FREE) }), ctx, "lux") === null);
 
   // Общий лимит по взрослым: номеров не больше, чем взрослых, — для всех категорий сразу
   const oneAdult = run(initialDraft({ ...STAY, party: { adults: 1, children: 0 } }), add("standard", ctx));
   check("один взрослый и один номер — второй из другой категории нельзя", addBlock(oneAdult, ctx, "lux")?.code === "adults_limit" && addBlock(oneAdult, ctx, "standard")?.code === "adults_limit");
   check("редьюсер тоже не добавляет сверх взрослых", run(oneAdult, add("lux", ctx)) === oneAdult);
-  const twoAdults = run(oneAdult, { type: "setStay", stay: { ...oneAdult.stay, party: { adults: 2, children: 0 } } });
+  const twoAdults = run(oneAdult, { type: "setStay", stay: { ...oneAdult.stay, party: { adults: 2, children: 0 } }, ctx: ctxOf(FREE) });
   check("добавили взрослого — второй номер можно", addBlock(twoAdults, ctx, "lux") === null);
   // Взрослых стало меньше, чем номеров: выбор не удаляется, назван конфликт, уменьшение доступно
-  const conflict = run(run(twoAdults, add("lux", ctx)), { type: "setStay", stay: { ...oneAdult.stay, party: { adults: 1, children: 0 } } });
+  const conflict = run(run(twoAdults, add("lux", ctx)), { type: "setStay", stay: { ...oneAdult.stay, party: { adults: 1, children: 0 } }, ctx: ctxOf(FREE) });
   check("взрослых уменьшили — оба номера на месте", conflict.rooms.length === 2);
   check("конфликт few_adults назван и переход закрыт", roomsIssues(conflict, ctx).some((i) => i.code === "few_adults") && run(conflict, { type: "goTo", step: "extras", ctx }).step === "placement");
-  check("убрать номер можно", run(conflict, { type: "removeRoom", roomId: "lux" }).rooms.length === 1);
+  check("убрать номер можно", run(conflict, { type: "removeRoom", roomId: "lux", ctx: ctxOf(FREE) }).rooms.length === 1);
 
   // Остаток категории объясняется раньше общего предела: «свободно 1» точнее, чем «до 5»
   const tight = ctxOf(ready({ standard: 1, panorama: 9, lux: 9 }));
@@ -202,7 +212,7 @@ const blank = (state: DraftState): DraftState =>
   const ctx = ctxOf(FREE);
   const twoAdults = { ...STAY, party: { adults: 2, children: 1 } }; // 3 гостя
   // Два номера при двух взрослых, затем взрослых стало один: «+» закрыт заранее, а уже выбранное остаётся конфликтом
-  const state = run(initialDraft(twoAdults), add("standard", ctx), add("standard", ctx), { type: "setStay", stay: { ...STAY, party: { adults: 1, children: 2 } } });
+  const state = run(initialDraft(twoAdults), add("standard", ctx), add("standard", ctx), { type: "setStay", stay: { ...STAY, party: { adults: 1, children: 2 } }, ctx: ctxOf(FREE) });
   const issue = roomsIssues(state, ctx).find((i) => i.code === "few_adults");
   check("взрослых меньше номеров — few_adults", issue?.code === "few_adults" && issue.adults === 1 && issue.rooms === 2, issue);
   check("и вперёд не пройти", run(state, { type: "goTo", step: "extras", ctx }).step === "placement");
@@ -222,7 +232,7 @@ const blank = (state: DraftState): DraftState =>
   check("один номер: счётчики руками не меняются", run(single, inc(single.rooms[0].key, "adults")) === single);
   const tight = run(initialDraft(stay), add("standard", ctx)); // 3 гостя в двухместном
   check("один номер: вместимости не хватает — конфликт и переход закрыт", roomsIssues(tight, ctx).some((i) => i.code === "capacity_short") && run(tight, { type: "goTo", step: "extras", ctx }).step === "placement");
-  check("состав изменился — гости единственного номера следуют за ним", run(single, { type: "setStay", stay: { ...stay, party: { adults: 1, children: 0 } } }).rooms[0].adults === 1);
+  check("состав изменился — гости единственного номера следуют за ним", run(single, { type: "setStay", stay: { ...stay, party: { adults: 1, children: 0 } }, ctx: ctxOf(FREE) }).rooms[0].adults === 1);
 
   // 1 → 2: размещённые остаются, новый номер пустой
   const two = run(single, add("standard", ctx)); // standard встаёт перед lux
@@ -232,10 +242,10 @@ const blank = (state: DraftState): DraftState =>
   check("1→2: новый номер пустой", std.adults === 0 && std.children === 0);
   check("1→2: распределение ручное — пока нет взрослого в новом номере, дальше нельзя", !canProceedFromGuests(two, ctx));
   // 2 → 1: весь состав оставшемуся
-  const back = run(two, { type: "removeRoom", roomId: "standard" });
+  const back = run(two, { type: "removeRoom", roomId: "standard", ctx: ctxOf(FREE) });
   check("2→1: оставшийся номер получает весь состав", back.rooms.length === 1 && back.rooms[0].adults === 2 && back.rooms[0].children === 1);
-  const backTight = run(run(initialDraft(stay), add("lux", ctx), add("standard", ctx)), { type: "removeRoom", roomId: "lux" });
-  check("2→1: вместимости не хватает — конфликт, гости не обрезаны", backTight.rooms[0].roomId === "standard" && backTight.rooms[0].adults + backTight.rooms[0].children === 3 && roomsIssues(backTight, ctx).some((i) => i.code === "capacity_short"));
+  const backTight = run(run(initialDraft(stay), add("lux", ctx), add("standard", ctx)), { type: "removeRoom", roomId: "lux", ctx: ctxOf(FREE) });
+  check("2→1: вместимости не хватает — конфликт, в номере не больше мест", backTight.rooms[0].roomId === "standard" && backTight.rooms[0].adults + backTight.rooms[0].children <= 2 && roomsIssues(backTight, ctx).some((i) => i.code === "capacity_short"));
 
   let multi = blank(run(initialDraft(stay), add("standard", ctx), add("standard", ctx)));
   check("два номера: пустые", multi.rooms.every((room) => room.adults === 0 && room.children === 0));
@@ -275,51 +285,39 @@ const blank = (state: DraftState): DraftState =>
   check("минус на нуле — без изменений", run(lone, { type: "changeGuests", key: x, kind: "adults", delta: -1, ctx }) === lone);
 }
 
-// ── 7. «−» и «Вернуть»: гости не пропадают молча ─────────────────────────────────────────────
+// ── 7. Убрать номер: его гости становятся неразмещёнными ──────────────────────────────────────
 
 {
   const ctx = ctxOf(FREE);
-  const stay = { ...STAY, party: { adults: 2, children: 0 } };
-  let state = blank(run(initialDraft(stay), add("standard", ctx), add("standard", ctx)));
-  const [a, b] = state.rooms.map((room) => room.key);
-  state = run(
-    state,
-    { type: "changeGuests", key: a, kind: "adults", delta: 1, ctx },
-    { type: "changeGuests", key: b, kind: "adults", delta: 1, ctx }
-  );
+  const stay = { ...STAY, party: { adults: 3, children: 0 } };
+  let state = run(initialDraft(stay), add("standard", ctx), add("standard", ctx), add("standard", ctx));
+  const [a, b, c] = state.rooms.map((room) => room.key);
+  state = run(state, inc(a, "adults"), inc(b, "adults"), inc(c, "adults"));
+  check("все размещены", placementReady(state, ctx));
 
-  const afterRemove = run(state, { type: "removeRoom", roomId: "standard" });
-  check("«−» убирает последний номер категории", afterRemove.rooms.length === 1 && afterRemove.rooms[0].key === a);
-  check("остаток номера получил весь состав (один номер)", afterRemove.rooms[0].adults === 2);
-  check("номер с гостями лёг в «Вернуть»", afterRemove.removed.length === 1 && afterRemove.removed[0].key === b && afterRemove.removed[0].adults === 1);
+  const afterRemove = run(state, { type: "removeRoom", roomId: "standard", key: b, ctx });
+  check("убран именно этот номер, остальные с гостями", afterRemove.rooms.length === 2 && afterRemove.rooms[0].key === a && afterRemove.rooms[1].key === c && afterRemove.rooms[1].adults === 1);
+  check("гость убранного номера — неразмещённый, общее число не изменилось", distribution(afterRemove).remainingAdults === 1 && afterRemove.stay.party?.adults === 3);
+  check("«−» без ключа убирает последний номер категории", run(state, { type: "removeRoom", roomId: "standard", ctx }).rooms.at(-1)?.key === b);
+  check("убрать, чего нет — без изменений", run(initialDraft(stay), { type: "removeRoom", roomId: "lux", ctx }).rooms.length === 0);
 
-  const restored = run(afterRemove, { type: "restoreRoom", ctx });
-  check("«Вернуть» возвращает номер с теми же гостями", restored.rooms.length === 2 && restored.rooms[1].key === b && restored.rooms[1].adults === 1, restored.rooms);
-  check("после возврата память пуста", restored.removed.length === 0);
-
-  // Пустой номер уходит без следа: терять нечего
-  const empties = run(blank(run(initialDraft(stay), add("standard", ctx), add("standard", ctx))), { type: "removeRoom", roomId: "standard" });
-  check("пустой номер не попадает в «Вернуть»", empties.removed.length === 0 && empties.rooms.length === 1);
-
-  // Вернуть нельзя, если место занято: причина называется (то же правило, что у «+»)
-  const crowded = ctxOf(ready({ standard: 1, panorama: 3, lux: 2 }));
-  const blocked = run(afterRemove, add("standard", crowded));
-  check("место занято другим номером — «Вернуть» заблокирован с причиной", restoreBlock(blocked, crowded)?.code === "free_limit", restoreBlock(blocked, crowded));
-  check("заблокированный возврат не меняет состояние", run(blocked, { type: "restoreRoom", ctx: crowded }) === blocked);
-
-  check("убрать, чего нет — без изменений", run(initialDraft(stay), { type: "removeRoom", roomId: "lux" }).rooms.length === 0);
-  check("«Скрыть» забывает убранные", run(afterRemove, { type: "dismissRemoved" }).removed.length === 0);
+  // Остался один номер, и все помещаются — снова все в нём
+  const two = { ...STAY, party: { adults: 2, children: 0 } };
+  const pair = run(initialDraft(two), add("standard", ctx), add("lux", ctx));
+  const back = run(pair, { type: "removeRoom", roomId: "lux", ctx });
+  check("остался один номер и все помещаются — все в нём", back.rooms.length === 1 && back.rooms[0].adults === 2 && placementReady(back, ctx));
+  check("единственный номер можно убрать: заявка пуста", run(back, { type: "removeRoom", roomId: "standard", ctx }).rooms.length === 0);
 }
 
-// ── 8. Порядок номеров: категории по каталогу, внутри — по добавлению ───────────────────────
+// ── 8. Порядок номеров: по добавлению — это и есть сквозная нумерация ───────────────────────
 
 {
   const ctx = ctxOf(FREE);
   const state = run(initialDraft({ ...STAY, party: { adults: 4, children: 0 } }), add("lux", ctx), add("standard", ctx), add("lux", ctx), add("standard", ctx));
-  check("номера сгруппированы по каталогу", ids(state).join() === "standard,standard,lux,lux", ids(state));
+  check("номера идут в порядке добавления", ids(state).join() === "lux,standard,lux,standard", ids(state));
 }
 
-// ── 9. Смена дат и гостей ничего не переписывает ──────────────────────────────────────────────
+// ── 9. Смена гостей снимает лишних с последних номеров, смена дат номера не трогает ──────────────────────────────────────────────
 
 {
   const ctx = ctxOf(FREE);
@@ -334,20 +332,21 @@ const blank = (state: DraftState): DraftState =>
   );
   check("исходное распределение верно", canProceedFromGuests(state, ctx), guestsIssues(state, ctx));
 
-  // Гостей стало меньше: номера и их состав те же, распределено больше, чем нужно
-  const fewer = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 2, children: 1 } } });
-  check("смена гостей не трогает номера", fewer.rooms === state.rooms);
-  const excess = guestsIssues(fewer, ctx).find((i) => i.code === "remaining");
-  check("лишний взрослый назван (−1)", excess?.code === "remaining" && excess.adults === -1 && excess.children === 0, excess);
-  check("дальше нельзя, пока не исправлено", !canProceedFromGuests(fewer, ctx));
+  // Гостей стало меньше: лишние сняты с последних номеров, в первом всё как было
+  const fewer = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 2, children: 1 } }, ctx: ctxOf(FREE) });
+  check("лишний взрослый снят с последнего номера", fewer.rooms[0].adults === 1 && fewer.rooms[1].adults === 1 && fewer.rooms[1].children === 1, fewer.rooms);
+  check("лишних не осталось, можно дальше", canProceedFromGuests(fewer, ctx), guestsIssues(fewer, ctx));
+  const onlyOne = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 1, children: 0 } }, ctx: ctxOf(FREE) });
+  check("снимаются сначала с последних: первый номер сохраняет гостя", onlyOne.rooms[0].adults === 1 && onlyOne.rooms[1].adults === 0 && onlyOne.rooms[1].children === 0, onlyOne.rooms);
+  check("взрослых меньше номеров: номер пустой называется", placementStatus(onlyOne, ctx).code === "room_problem", placementStatus(onlyOne, ctx));
 
   // Гостей стало больше: осталось распределить
-  const more = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 3, children: 3 } } });
+  const more = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 3, children: 3 } }, ctx: ctxOf(FREE) });
   const rest = guestsIssues(more, ctx).find((i) => i.code === "remaining");
   check("больше гостей — осталось 2 ребёнка", rest?.code === "remaining" && rest.children === 2, rest);
 
   // Гостей стало больше вместимости выбранных номеров: на шаге 1 это «не хватает мест»
-  const crowd = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 5, children: 2 } } });
+  const crowd = run(state, { type: "setStay", stay: { ...state.stay, party: { adults: 5, children: 2 } }, ctx: ctxOf(FREE) });
   check("после роста группы названа нехватка мест", roomsIssues(crowd, ctx).some((i) => i.code === "capacity_short"), roomsIssues(crowd, ctx));
   check("категории при этом не заменены", ids(crowd).join() === "standard,lux");
 
@@ -358,8 +357,8 @@ const blank = (state: DraftState): DraftState =>
   check("и пройти дальше с ней нельзя", !canProceedFromGuests(state, fewFree));
   check("выбор в черновике при этом цел", state.rooms.length === 2);
 
-  const newDates = run(state, { type: "setStay", stay: { ...state.stay, checkIn: "2026-12-01", checkOut: "2026-12-04" } });
-  check("смена дат не меняет номера и гостей", newDates.rooms === state.rooms);
+  const newDates = run(state, { type: "setStay", stay: { ...state.stay, checkIn: "2026-12-01", checkOut: "2026-12-04" }, ctx: ctxOf(FREE) });
+  check("смена дат не меняет номера и гостей", same(newDates.rooms.map((room) => JSON.stringify(room)), state.rooms.map((room) => JSON.stringify(room))));
   check("и шаг не меняется сам", newDates.step === state.step);
 
   // Наличие снова неизвестно: пока идёт проверка, пройти нельзя — но номера целы
@@ -495,14 +494,14 @@ const blank = (state: DraftState): DraftState =>
 
   // Без гостей наличие и цены есть, но номер не добавить: «Сначала выберите гостей»
   check("без состава «+» закрыт причиной no_guests", addBlock(empty, ctx, "standard")?.code === "no_guests");
-  check("без состава нет дат — всё равно no_dates", addBlock(empty, ctxOf({ status: "idle" }), "standard")?.code === "no_dates");
+  check("без состава и без дат — тоже no_guests", addBlock(empty, ctxOf({ status: "idle" }), "standard")?.code === "no_guests");
   check("без состава занято — no_free", addBlock(empty, ctxOf(ready({ standard: 0, panorama: 3, lux: 2 })), "standard")?.code === "no_free");
   check("редьюсер без состава номер не добавляет", run(empty, add("standard", ctx)) === empty);
   check("без состава без номеров — только no_rooms", same(roomsIssues(empty, ctx).map((i) => i.code), ["no_rooms"]));
 
   // Состав сняли после выбора номеров: выбор не удаляется, одна понятная причина вместо вычислений над выдуманным числом
   const withRooms = run(initialDraft({ ...STAY, party: { adults: 5, children: 0 } }), add("standard", ctx), add("standard", ctx), add("standard", ctx), add("standard", ctx), add("standard", ctx));
-  const five = run(withRooms, { type: "setStay", stay: none });
+  const five = run(withRooms, { type: "setStay", stay: none, ctx: ctxOf(FREE) });
   check("состав снят — номера на месте", five.rooms.length === 5);
   check("пять номеров без состава — только no_guests", same(roomsIssues(five, ctx).map((i) => i.code), ["no_guests"]), roomsIssues(five, ctx));
   check("без состава нет few_adults", !roomsIssues(five, ctx).some((i) => i.code === "few_adults"));
@@ -523,16 +522,16 @@ const blank = (state: DraftState): DraftState =>
   check("без состава распределение не плодит проблем", guestsIssues(five, ctx).length === 0);
 
   // Состав появляется только из явного выбора, и дальше всё работает
-  const one = run(five, { type: "removeRoom", roomId: "standard" }, { type: "removeRoom", roomId: "standard" }, { type: "removeRoom", roomId: "standard" }, { type: "removeRoom", roomId: "standard" });
+  const one = run(five, { type: "removeRoom", roomId: "standard", ctx: ctxOf(FREE) }, { type: "removeRoom", roomId: "standard", ctx: ctxOf(FREE) }, { type: "removeRoom", roomId: "standard", ctx: ctxOf(FREE) }, { type: "removeRoom", roomId: "standard", ctx: ctxOf(FREE) });
   check("один номер без состава — no_guests", same(roomsIssues(one, ctx).map((i) => i.code), ["no_guests"]));
-  const chosen = run(one, { type: "setStay", stay: { ...none, party: { adults: 2, children: 0 } } });
+  const chosen = run(one, { type: "setStay", stay: { ...none, party: { adults: 2, children: 0 } }, ctx: ctxOf(FREE) });
   check("с составом один номер получает гостей, причин нет", chosen.rooms[0].adults === 2 && roomsIssues(chosen, ctx).length === 0, roomsIssues(chosen, ctx));
   check("и пускает к услугам", run(chosen, { type: "goTo", step: "extras", ctx }).step === "extras");
-  const shortOnce = run(chosen, { type: "setStay", stay: { ...none, party: { adults: 1, children: 3 } } });
+  const shortOnce = run(chosen, { type: "setStay", stay: { ...none, party: { adults: 1, children: 3 } }, ctx: ctxOf(FREE) });
   check("с составом вместимость считается как раньше", roomsIssues(shortOnce, ctx).some((i) => i.code === "capacity_short"));
 
   // Состав можно снять: номера остаются, дальше снова no_guests
-  const cleared = run(chosen, { type: "setStay", stay: { ...none, party: null } });
+  const cleared = run(chosen, { type: "setStay", stay: { ...none, party: null }, ctx: ctxOf(FREE) });
   check("состав снят — номера на месте", cleared.rooms.length === 1);
   check("состав снят — снова no_guests", roomsIssues(cleared, ctx).some((i) => i.code === "no_guests"));
   check("состав снят — продолжить нельзя", !canProceedFromGuests(cleared, ctx));
@@ -658,8 +657,8 @@ const blank = (state: DraftState): DraftState =>
   check("услуга номера включается и выключается по номеру", same(withService.rooms[0].services, ["breakfast"]) && withService.rooms[1].services.length === 0);
   const pruned = run(withService, { type: "pruneServices", validIds: ["transfer"] });
   check("недоступные услуги убираются из черновика", pruned.rooms[0].services.length === 0);
-  const removedRoom = run(filled, { type: "toggleService", key: b, serviceId: "breakfast" }, { type: "removeRoom", roomId: "standard" });
-  check("убранный номер уносит услуги и возвращает их", removedRoom.removed.at(-1)?.services.includes("breakfast") === true && run(removedRoom, { type: "restoreRoom", ctx }).rooms.some((room) => room.key === b && room.services.includes("breakfast")));
+  const removedRoom = run(filled, { type: "toggleService", key: b, serviceId: "breakfast" }, { type: "removeRoom", roomId: "standard", ctx });
+  check("убранный номер уносит свои услуги", removedRoom.rooms.every((room) => room.services.length === 0));
 
   // Страница открыта с «review», а размещение после смены наличия уже не годится — возврат на шаг 1
   const review = run(filled, { type: "goTo", step: "review", ctx });
@@ -680,6 +679,242 @@ const blank = (state: DraftState): DraftState =>
   broken.rooms[1].key = broken.rooms[0].key;
   check("хранилище: отрицательные гости и повтор ключа — отказ", parseStoredDraft(broken) === null);
   check("хранилище: пароли и согласия в черновик не пишутся", !JSON.stringify(serializeDraft(review)).includes("consent"));
+}
+
+// ── 18. Расселение: сценарии задания и порядок проверок ─────────────────────────────────────
+
+{
+  const ctx: DraftContext = { categories: CATEGORIES, availability: FREE, maxRooms: 5 };
+  const party = (adults: number, children = 0) => ({ ...STAY, party: { adults, children } });
+
+  // 1. 2 взрослых → один номер: блока и плашки нет, сразу можно дальше
+  const s1 = run(initialDraft(party(2)), add("standard", ctx));
+  const s1Status = placementStatus(s1, ctx);
+  check("сц.1: все в номере, готово", s1.rooms[0].adults === 2 && s1Status.code === "ready");
+  check("сц.1: плашки нет", !placementBannerVisible(s1, s1Status));
+
+  // 2. 3 взрослых → один двухместный: только «Не хватает мест»
+  const s2 = run(initialDraft(party(3)), add("standard", ctx));
+  const s2Status = placementStatus(s2, ctx);
+  check("сц.2: не хватает мест, плашка есть", s2Status.code === "capacity_short" && s2Status.capacity === 2 && s2Status.need === 3 && placementBannerVisible(s2, s2Status), s2Status);
+  check("сц.2: гостей автоматически в номер не посадили", s2.rooms[0].adults === 0);
+
+  // 3. 5 взрослых → вариант → номера пустые → расселить 2+2+1 → готово
+  const s3Pick = suggestRooms(
+    CATEGORIES.map((category) => ({ id: category.id, capacity: category.capacity, free: FREE.status === "ready" ? (FREE.free[category.id] ?? 0) : 0, pricePerNight: { standard: 100, panorama: 200, lux: 150 }[category.id] ?? 0 })),
+    5,
+    { maxRooms: 5, adults: 5 }
+  );
+  check("сц.3: вариант найден", s3Pick !== null);
+  const s3Empty = run(initialDraft(party(5)), { type: "addRooms", roomIds: s3Pick?.roomIds ?? [], ctx });
+  check("сц.3: номера добавлены пустыми", s3Empty.rooms.length >= 2 && s3Empty.rooms.every((room) => room.adults + room.children === 0), s3Empty.rooms);
+  const threeStd = run(initialDraft(party(5)), { type: "addRooms", roomIds: ["standard", "standard", "standard"], ctx });
+  const [r1, r2, r3] = threeStd.rooms.map((room) => room.key);
+  check("сц.3: пока никого — «неразмещённые», плашка есть", placementStatus(threeStd, ctx).code === "unplaced" && placementBannerVisible(threeStd, placementStatus(threeStd, ctx)));
+  const s3 = run(threeStd, inc(r1, "adults"), inc(r1, "adults"), inc(r2, "adults"), inc(r2, "adults"), inc(r3, "adults"));
+  check("сц.3: расселили 2+2+1 — готово, зелёная плашка", placementStatus(s3, ctx).code === "ready" && placementBannerVisible(s3, placementStatus(s3, ctx)));
+
+  // 4. Убрали взрослого из номера: общее число то же, «ещё 1 взрослый без номера»
+  const s4 = run(s3, { type: "changeGuests", key: r1, kind: "adults", delta: -1, ctx });
+  const s4Status = placementStatus(s4, ctx);
+  check("сц.4: общее число не изменилось", s4.stay.party?.adults === 5);
+  check("сц.4: один неразмещённый", s4Status.code === "unplaced" && s4Status.adults === 1 && s4Status.children === 0, s4Status);
+
+  // 5. Убрали номер: гости неразмещённые; остался один и все помещаются — блока и плашки снова нет
+  const s5 = run(s3, { type: "removeRoom", roomId: "standard", key: r3, ctx });
+  check("сц.5: гость убранного номера без номера", distribution(s5).remainingAdults === 1);
+  const s5Pair = run(initialDraft(party(2)), { type: "addRooms", roomIds: ["standard", "standard"], ctx });
+  const s5One = run(s5Pair, { type: "removeRoom", roomId: "standard", ctx });
+  check("сц.5: один номер, все помещаются — все в нём, плашки нет", s5One.rooms[0].adults === 2 && !placementBannerVisible(s5One, placementStatus(s5One, ctx)));
+
+  // 6. Уменьшили гостей после расселения: снимаются с последних
+  const s6 = run(s3, { type: "setStay", stay: party(4), ctx });
+  check("сц.6: снят гость последнего номера", s6.rooms[0].adults === 2 && s6.rooms[1].adults === 2 && s6.rooms[2].adults === 0, s6.rooms);
+  const s6More = run(s3, { type: "setStay", stay: party(6), ctx });
+  check("сц.6: прибавили — новый неразмещённый, размещённые на месте", distribution(s6More).remainingAdults === 1 && s6More.rooms[0].adults === 2);
+
+  // 7. Ребёнок без взрослого: нельзя продолжить, понятная причина
+  const kids = run(initialDraft(party(2, 1)), add("standard", ctx), add("standard", ctx));
+  const [k1, k2] = kids.rooms.map((room) => room.key);
+  const s7 = run(kids, inc(k1, "adults"), inc(k1, "adults"), inc(k2, "children"));
+  const s7Status = placementStatus(s7, ctx);
+  check("сц.7: номер с ребёнком без взрослого", s7Status.code === "room_problem" && s7Status.roomIndex === 1 && s7Status.problem === "children_only", s7Status);
+  check("сц.7: дальше нельзя", run(s7, { type: "goTo", step: "extras", ctx }).step === "placement");
+
+  // Правила «+» в номере
+  check("«+» только при неразмещённых: все размещены — all_distributed", guestAddBlock(s3, ctx, r3, "adults")?.code === "all_distributed");
+  const roomFull = run(threeStd, inc(r1, "adults"), inc(r1, "adults"));
+  check("«+» только при месте в номере: room_full", guestAddBlock(roomFull, ctx, r1, "adults")?.code === "room_full");
+  check("«+» сверх места не меняет состояние", run(roomFull, inc(r1, "adults")) === roomFull);
+  const s1To2 = run(s1, add("standard", ctx));
+  check("второй номер пустой, первый оставляет гостей", s1To2.rooms[0].adults === 2 && s1To2.rooms[1].adults === 0);
+
+  // Порядок проверок: нет дат → нет номеров → не хватает мест → неразмещённые → номер без взрослого/пустой
+  const idle = ctxOf({ status: "idle" });
+  check("порядок: без дат — no_dates даже без номеров", placementStatus(initialDraft(party(2)), idle).code === "no_dates");
+  check("порядок: с датами без номеров — no_rooms", placementStatus(initialDraft(party(2)), ctx).code === "no_rooms");
+  const shortUnplaced = run(initialDraft(party(5)), add("standard", ctx), add("standard", ctx));
+  check("порядок: мест нет раньше неразмещённых", placementStatus(shortUnplaced, ctx).code === "capacity_short");
+  const emptyRoom = run(initialDraft(party(2)), add("standard", ctx), add("standard", ctx), inc("r1", "adults"), inc("r1", "adults"));
+  const emptyStatus = placementStatus(emptyRoom, ctx);
+  check("порядок: все размещены, один номер пуст — empty с номером", emptyStatus.code === "room_problem" && emptyStatus.roomIndex === 1 && emptyStatus.problem === "empty", emptyStatus);
+
+  // ready тогда и только тогда, когда placementReady
+  for (const [name, state] of [["s1", s1], ["s2", s2], ["s3", s3], ["s4", s4], ["s5", s5], ["s7", s7], ["empty", emptyRoom]] as const) {
+    check(`ready ⇔ placementReady: ${name}`, (placementStatus(state, ctx).code === "ready") === placementReady(state, ctx));
+  }
+
+  // addRooms — всё или ничего
+  const tight = ctxOf(ready({ standard: 1, panorama: 3, lux: 2 }));
+  const refused = run(initialDraft(party(5)), { type: "addRooms", roomIds: ["standard", "standard"], ctx: tight });
+  check("addRooms: нельзя целиком — ничего не добавлено", refused.rooms.length === 0);
+
+  // Старый черновик приводится к правилам при восстановлении
+  const old = initialDraft(party(3));
+  const restored = run(old, {
+    type: "restore",
+    ctx,
+    state: { ...old, rooms: [{ key: "r1", roomId: "standard", adults: 3, children: 0, services: [] }], nextKey: 2 },
+  });
+  check("старый черновик: больше вместимости — номер обнулён, не хватает мест", restored.rooms[0].adults === 0 && placementStatus(restored, ctx).code === "capacity_short", restored.rooms);
+  const over = run(old, {
+    type: "restore",
+    ctx,
+    state: {
+      ...old,
+      rooms: [
+        { key: "r1", roomId: "lux", adults: 3, children: 0, services: [] },
+        { key: "r2", roomId: "lux", adults: 2, children: 0, services: [] },
+      ],
+      nextKey: 3,
+    },
+  });
+  check("старый черновик: лишние сняты с последнего номера", over.rooms[0].adults === 3 && over.rooms[1].adults === 0, over.rooms);
+
+  // Самый большой номер — среди свободных
+  check("самый большой среди свободных", largestRoomCapacity(ctxOf(ready({ standard: 2, panorama: 0, lux: 0 }))) === 2 && largestRoomCapacity(ctx) === 3);
+  check("без дат — среди всех", largestRoomCapacity(idle) === 3);
+  check("всё занято — 0", largestRoomCapacity(ctxOf(ready({}))) === 0);
+}
+
+// ── 19. Подбор варианта ───────────────────────────────────────────────────────────────────────
+
+{
+  const cats = [
+    { id: "std", capacity: 2, free: 3, pricePerNight: 6900 },
+    { id: "pan", capacity: 2, free: 2, pricePerNight: 8900 },
+    { id: "lux", capacity: 4, free: 1, pricePerNight: 14000 },
+  ];
+  const options = { maxRooms: 5, adults: 5 };
+  const price = (result: ReturnType<typeof suggestRooms>, source = cats) => result?.roomIds.reduce((sum, id) => sum + (source.find((c) => c.id === id)?.pricePerNight ?? 0), 0);
+
+  const five = suggestRooms(cats, 5, options);
+  check("самый дешёвый: 3 × Стандарт дешевле 2 + Люкс", same(five?.roomIds ?? [], ["std", "std", "std"]), five);
+  check("счётчики в порядке каталога", five?.counts[0]?.roomId === "std" && five.counts[0].count === 3);
+
+  const brute = (source: typeof cats, need: number, limit: number) => {
+    let best: { price: number; rooms: number } | null = null;
+    const walk = (index: number, rooms: number, capacity: number, cost: number) => {
+      if (index === source.length) {
+        if (rooms > 0 && rooms <= limit && capacity >= need && (!best || cost < best.price || (cost === best.price && rooms < best.rooms))) best = { price: cost, rooms };
+        return;
+      }
+      for (let count = 0; count <= source[index].free; count += 1) walk(index + 1, rooms + count, capacity + count * source[index].capacity, cost + count * source[index].pricePerNight);
+    };
+    walk(0, 0, 0, 0);
+    return best as { price: number; rooms: number } | null;
+  };
+  // Сверка с полным перебором на разных наборах
+  const sets = [
+    cats,
+    [{ id: "a", capacity: 1, free: 4, pricePerNight: 100 }, { id: "b", capacity: 3, free: 2, pricePerNight: 300 }],
+    [{ id: "a", capacity: 2, free: 2, pricePerNight: 500 }, { id: "b", capacity: 4, free: 1, pricePerNight: 1000 }, { id: "c", capacity: 5, free: 1, pricePerNight: 1000 }],
+    [{ id: "a", capacity: 2, free: 5, pricePerNight: 0 }, { id: "b", capacity: 3, free: 1, pricePerNight: 0 }],
+  ];
+  for (const [setIndex, source] of sets.entries()) {
+    for (let need = 1; need <= 12; need += 1) {
+      for (const limit of [1, 2, 3, 5]) {
+        const got = suggestRooms(source, need, { maxRooms: limit, adults: 9 });
+        const expected = brute(source, need, limit);
+        const ok = expected === null ? got === null : got !== null && price(got, source) === expected.price && got.roomIds.length === expected.rooms;
+        check(`сверка с перебором: набор ${setIndex}, гостей ${need}, лимит ${limit}`, ok, { got: got?.roomIds, expected });
+      }
+    }
+  }
+
+  check("при равной цене — меньше номеров", suggestRooms([{ id: "a", capacity: 2, free: 2, pricePerNight: 500 }, { id: "b", capacity: 4, free: 1, pricePerNight: 1000 }], 4, options)?.roomIds.length === 1);
+  check("не больше номеров, чем взрослых", suggestRooms([{ id: "a", capacity: 2, free: 9, pricePerNight: 100 }], 5, { maxRooms: 5, adults: 2 }) === null);
+  check("не больше лимита номеров", suggestRooms([{ id: "a", capacity: 2, free: 9, pricePerNight: 100 }], 12, { maxRooms: 5, adults: 12 }) === null);
+  check("только свободные", suggestRooms([{ id: "a", capacity: 4, free: 0, pricePerNight: 1 }, { id: "b", capacity: 2, free: 2, pricePerNight: 100 }], 4, options)?.roomIds.join() === "b,b");
+  check("вместимость 0 не считается", suggestRooms([{ id: "a", capacity: 0, free: 5, pricePerNight: 1 }], 1, options) === null);
+  check("нет гостей или категорий — нет варианта", suggestRooms(cats, 0, options) === null && suggestRooms([], 3, options) === null);
+
+  const started = Date.now();
+  const many = Array.from({ length: 12 }, (_, index) => ({ id: `c${index}`, capacity: 1 + (index % 4), free: 20, pricePerNight: 1000 + index * 137 }));
+  const large = suggestRooms(many, 60, { maxRooms: 20, adults: 40 });
+  check("12 категорий по 20 свободных, лимит 20: быстро (перебор бы завис)", large !== null && Date.now() - started < 1000, Date.now() - started);
+}
+
+// ── 20. Услуги в сводке: суммы — из строк расчёта ─────────────────────────────────────────────
+
+{
+  const ctx = ctxOf(FREE);
+  const stay = { ...STAY, party: { adults: 3, children: 0 } };
+  const two = run(initialDraft(stay), add("standard", ctx), add("standard", ctx));
+  const [a, b] = two.rooms.map((room) => room.key);
+  const placed = run(
+    two,
+    inc(a, "adults"),
+    inc(a, "adults"),
+    inc(b, "adults"),
+    { type: "toggleService", key: a, serviceId: "bf" },
+    { type: "toggleService", key: b, serviceId: "bf" },
+    { type: "toggleService", key: b, serviceId: "park" }
+  );
+  const services = [
+    { id: "bf", name: "Завтрак", description: "", price: 500, unit: "per_person_per_night" as const },
+    { id: "park", name: "Парковка", description: "", price: 400, unit: "per_night" as const },
+  ];
+  const totals = draftTotals(placed, [{ id: "standard", name: "Стандарт", pricePerNight: 1000 }], services);
+  const lines = serviceSummaryLines(totals);
+  const breakfast = lines.find((line) => line.service.id === "bf");
+  const parking = lines.find((line) => line.service.id === "park");
+  check("одна строка на услугу, во всех номерах", lines.length === 2 && breakfast?.allRooms === true && breakfast.guests === 3 && breakfast.amount === 500 * 3 * 3, breakfast);
+  check("услуга не во всех номерах — их номера", parking?.allRooms === false && parking.roomNumbers.join() === "2" && parking.amount === 400 * 3, parking);
+  check("сумма строк сводки равна сумме услуг заявки", lines.reduce((sum, line) => sum + line.amount, 0) === totals.servicesAmount);
+  const noDates = draftTotals({ stay: { ...stay, checkIn: null, checkOut: null }, rooms: placed.rooms }, [{ id: "standard", name: "Стандарт", pricePerNight: 1000 }], services);
+  check("без дат номера в сводке есть, сумм нет", noDates.rooms.length === 2 && noDates.total === 0 && noDates.nights === 0);
+}
+
+// ── 21. Отель без детей, снятая категория, заняты все ───
+{
+  const ctx = ctxOf(FREE);
+  const twoAndTwo = { adults: 2, children: 2 };
+  check("без детей: дети обнуляются, взрослые те же", partyWithoutChildren(twoAndTwo)?.children === 0 && partyWithoutChildren(twoAndTwo)?.adults === 2);
+  check("без детей: нулевой и пустой состав не меняются", partyWithoutChildren({ adults: 2, children: 0 })?.children === 0 && partyWithoutChildren(null) === null);
+
+  const stay = { checkIn: "2030-06-10", checkOut: "2030-06-12", party: { adults: 2, children: 1 } };
+  const two = run(initialDraft(stay), { type: "addRoom", roomId: "standard", ctx }, { type: "addRoom", roomId: "standard", ctx });
+  const kid = run(two, { type: "changeGuests", key: two.rooms[1].key, kind: "children", delta: 1, ctx });
+  const restored = draftReducer(kid, { type: "restore", state: { ...kid, stay: { ...stay, party: partyWithoutChildren(stay.party) } }, ctx });
+  check("старый черновик с ребёнком в номере: после обнуления детей в номерах нет", restored.rooms.every((room) => room.children === 0));
+
+  const withdrawn: DraftContext = { ...ctx, categories: ctx.categories.filter((category) => category.id !== "standard") };
+  const mixed = run(initialDraft({ ...stay, party: { adults: 3, children: 0 } }), { type: "addRoom", roomId: "standard", ctx }, { type: "addRoom", roomId: "lux", ctx });
+  const pruned = draftReducer(mixed, { type: "pruneRooms", ctx: withdrawn });
+  check("снятая категория: её номер убран, остальные на месте", pruned.rooms.length === 1 && pruned.rooms[0].roomId === "lux");
+  check("снятая категория: оставшийся один номер принимает всех, кто в него помещается", pruned.rooms[0].adults === 3 && placementStatus(pruned, withdrawn).code === "ready");
+  check("все категории в продаже: состояние не меняется", draftReducer(mixed, { type: "pruneRooms", ctx }) === mixed);
+
+  const five = run(initialDraft({ ...stay, party: { adults: 5, children: 0 } }), ...["standard", "standard", "standard", "standard", "standard"].map((id) => add(id, ctx)));
+  check("5 взрослых и 5 номеров: причина — предел заявки, а не «добавьте взрослого»", addBlock(five, ctx, "panorama")?.code === "max_rooms");
+  const stuck = run(initialDraft({ ...stay, party: { adults: 1, children: 2 } }), add("standard", ctx));
+  check("1 взрослый и 2 детей в номере на двоих: мест не хватает, а добавить номер нельзя", placementStatus(stuck, ctx).code === "capacity_short" && !canAddAny(stuck, ctx));
+
+  check("заняты все: да", everythingBusy(ctxOf(ready({ standard: 0, panorama: 0, lux: 0 }))));
+  check("заняты не все: нет", !everythingBusy(ctxOf(ready({ standard: 1, panorama: 0, lux: 0 }))));
+  check("в продаже ни одной категории: брать нечего", everythingBusy({ ...ctx, categories: [] }));
+  check("наличие не проверено: неизвестно, не «заняты»", !everythingBusy(ctxOf({ status: "idle" })) && !everythingBusy(ctxOf({ status: "loading" })) && !everythingBusy(ctxOf({ status: "error" })));
 }
 
 console.log(failures === 0 ? `Правила черновика: все ${total} проверок прошли.` : `Провалов: ${failures} из ${total}.`);

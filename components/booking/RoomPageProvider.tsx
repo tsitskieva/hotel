@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { BookingProvider } from "@/components/booking/BookingProvider";
 import { BookingUrlWriter } from "@/components/booking/BookingUrlWriter";
-import { HeaderCtaFocusBridge } from "@/components/booking/HeaderCtaFocusBridge";
 import type { BookingMode } from "@/lib/bookingMode";
 
 /* Страница номера живёт вне главной, поэтому несёт собственный провайдер: номер зафиксирован,
@@ -11,8 +10,7 @@ import type { BookingMode } from "@/lib/bookingMode";
    колонку с виджетом — intro и breadcrumb тоже читают useBooking() (кнопка "Проверить даты",
    ссылка "Главная" с сохранением дат).
 
-   Фокус по клику в шапке и запись дат в адрес — общие с каталогом /rooms механизмы,
-   см. HeaderCtaFocusBridge.tsx и BookingUrlWriter.tsx. */
+   Запись дат в адрес — общий с каталогом /rooms механизм (BookingUrlWriter.tsx): её читает кнопка «Забронировать» в шапке. */
 export function RoomPageProvider({
   roomId,
   bookingMode,
@@ -24,7 +22,6 @@ export function RoomPageProvider({
 }) {
   return (
     <BookingProvider initialRoomId={roomId} initialStep="rooms" lockRoom bookingMode={bookingMode}>
-      <HeaderCtaFocusBridge target="section" />
       <BookingUrlWriter />
       {children}
     </BookingProvider>

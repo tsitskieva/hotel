@@ -10,7 +10,7 @@ import { HeaderMenu, MENU_ID } from "@/components/layout/HeaderMenu";
 import { useHotelContacts } from "@/components/layout/HotelContactsProvider";
 import { MENU_CLOSE_MS, MENU_EASE_CSS, MENU_OPEN_MS } from "@/components/layout/menuMotion";
 import { socialIcons } from "@/components/landing/SocialIcons";
-import { useHasBookingAnchor } from "@/components/booking/bookingAnchor";
+import { useBookingCtaClick } from "@/components/booking/useBookingCtaClick";
 import { Button } from "@/components/ui/Button";
 import { hotelMessengerLinks, telHref } from "@/lib/hotelContactLinks";
 import { headerNavigation, isSectionActive } from "@/lib/siteNavigation";
@@ -90,13 +90,13 @@ function MenuIcon({ open }: { open: boolean }) {
 export function Header({ sections }: { sections: AvailableSection[] }) {
   const pathname = usePathname();
   const isActive = (path: string) => isSectionActive(pathname, path);
-  const hasBookingAnchor = useHasBookingAnchor();
+  const onBookingCta = useBookingCtaClick();
   const contacts = useHotelContacts();
   const messengers = hotelMessengerLinks(contacts);
   const [scrolled, setScrolled] = useState(false);
 
   const entries = headerNavigation(sections, siteConfig.header.hotelGroupLabel);
-  const ctaHref = hasBookingAnchor ? "#booking" : "/rooms";
+  const ctaHref = "/booking";
 
   const [open, setOpen] = useState(false);
   /* Смена адреса (в том числе «Назад» браузера) закрывает меню. Состояние сбрасывается прямо
@@ -348,10 +348,9 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
 
                 <div className={ctaClass} style={menuTiming(open)} inert={open}>
                   <Button
-                    /* Общее правило шаблона (см. bookingAnchor.ts): на странице с реальным виджетом
-                       бронирования — относительный якорь к полосе дат, гостя никуда не уводим;
-                       на странице без виджета — каталог /rooms, где даты действительно выбираются. */
+                    /* На любой странице — страница бронирования; выбранные даты и гости едут в адресе */
                     href={ctaHref}
+                    onClick={onBookingCta}
                     size="sm"
                     className="shrink-0 max-sm:px-4"
                   >
@@ -386,6 +385,7 @@ export function Header({ sections }: { sections: AvailableSection[] }) {
         entries={entries}
         isActive={isActive}
         ctaHref={ctaHref}
+        onCtaClick={onBookingCta}
         ctaLabel={siteConfig.booking.cta.headerBook}
         onClick={closeOnLink}
       />

@@ -15,7 +15,7 @@ const icon: SVGProps<SVGSVGElement> = {
 };
 
 /** Список — три широкие полосы */
-function ListViewIcon(props: SVGProps<SVGSVGElement>) {
+export function ListViewIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...icon} {...props}>
       <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
@@ -26,7 +26,7 @@ function ListViewIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 /** Сетка — четыре плитки 2×2 */
-function GridViewIcon(props: SVGProps<SVGSVGElement>) {
+export function GridViewIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...icon} {...props}>
       <rect x="4" y="4" width="7" height="7" rx="1.2" />

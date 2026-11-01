@@ -6,9 +6,11 @@
  * Принципы (план задачи 11, раздел 5, этап 4):
  *  — номера выбирает гость сам, автоподбора категорий нет;
  *  — «+» блокируется всегда с причиной (`addBlock`): ни одно ограничение не работает молча;
- *  — смена дат и гостей ничего не переписывает: выбор остаётся как был, а то, что перестало
- *    подходить, называется в `roomsIssues` / `guestsIssues` и не даёт пройти дальше;
- *  — убранный номер с гостями не пропадает молча: он ложится в `removed`, его можно вернуть;
+ *  — общее число гостей меняется только в строке поиска: действия в номерах его не трогают;
+ *  — смена гостей снимает лишних с размещения с последних номеров, новые становятся неразмещёнными;
+ *    смена дат номера не трогает: что перестало подходить, называет `placementStatus`;
+ *  — автоматического расселения нет, кроме одного случая: один номер, и все гости в него помещаются;
+ *  — убранный номер отдаёт гостей в число неразмещённых;
  *  — наличие приходит снаружи (`DraftContext.availability`) — это ответ `GET /api/availability/stay`,
  *    то есть та же функция `freeUnitsOf`, по которой сервер потом принимает заявку. Второго
  *    расчёта занятости здесь нет.
@@ -31,9 +33,6 @@ export const MAX_GUESTS_OF_KIND = 50;
 /** Сколько взрослых нужно в каждом номере. Единственное место правила на пути гостя в черновике */
 export const MIN_ADULTS_PER_ROOM = 1;
 
-/** Сколько убранных номеров с гостями помним для «Вернуть» */
-const REMOVED_MEMORY = 10;
-
 /** Состав гостей, который гость указал сам. Взрослых хотя бы один — иначе состава нет (`makeParty`) */
 export interface Party {
   adults: number;
@@ -47,6 +46,11 @@ export interface Party {
 export function makeParty(adults: number, children: number): Party | null {
   if (!Number.isInteger(adults) || !Number.isInteger(children) || adults < 1 || children < 0) return null;
   return { adults: Math.min(MAX_GUESTS_OF_KIND, adults), children: Math.min(MAX_GUESTS_OF_KIND, children) };
+}
+
+/** Состав у отеля, который не принимает детей: откуда бы они ни пришли (адрес, старый черновик), их нет */
+export function partyWithoutChildren(party: Party | null): Party | null {
+  return party && party.children > 0 ? { ...party, children: 0 } : party;
 }
 
 export interface DraftStay {
@@ -80,11 +84,9 @@ export const EMPTY_CONTACT: DraftContact = { name: "", phone: "", email: "" };
 
 export interface DraftState {
   stay: DraftStay;
-  /** Номера заявки: категории в порядке каталога, внутри категории — в порядке добавления */
+  /** Номера заявки в порядке добавления: «Номер N» на сайте — это позиция здесь */
   rooms: DraftRoom[];
   step: DraftStep;
-  /** Убранные номера с гостями, последний — в конце: ждут «Вернуть» */
-  removed: DraftRoom[];
   nextKey: number;
   contact: DraftContact;
 }
@@ -119,7 +121,7 @@ export interface DraftContext {
 // ───────────────────────── Начальное состояние и адрес ─────────────────────────
 
 export function initialDraft(stay: DraftStay): DraftState {
-  return { stay, rooms: [], step: "placement", removed: [], nextKey: 1, contact: EMPTY_CONTACT };
+  return { stay, rooms: [], step: "placement", nextKey: 1, contact: EMPTY_CONTACT };
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -273,7 +275,6 @@ export function exceedsOnlineLimit(ctx: DraftContext, need: number | null): bool
 
 /** Причина, по которой номер категории добавить нельзя. Всегда показывается гостю рядом с «+» */
 export type AddBlock =
-  | { code: "no_dates" }
   | { code: "dates_rejected"; error: "invalid_dates" | "past_date" | "beyond_horizon" }
   | { code: "checking" }
   | { code: "check_failed" }
@@ -290,41 +291,28 @@ export type AddBlock =
 
 export function addBlock(state: DraftState, ctx: DraftContext, roomId: string): AddBlock | null {
   const { availability } = ctx;
-  if (availability.status === "idle") return { code: "no_dates" };
   if (availability.status === "rejected") return { code: "dates_rejected", error: availability.error };
   if (availability.status === "error") return { code: "check_failed" };
   if (availability.status === "loading") return { code: "checking" };
   if (!ctx.categories.some((category) => category.id === roomId)) return { code: "unknown_category" };
 
-  const free = availability.free[roomId] ?? 0;
-  if (free <= 0) return { code: "no_free" };
+  // Без дат наличие неизвестно, и номер выбрать можно: дальше не пройти, а после выбора дат конфликт называет `over_free`
+  const free = availability.status === "ready" ? (availability.free[roomId] ?? 0) : null;
+  if (free !== null && free <= 0) return { code: "no_free" };
   if (!state.stay.party) return { code: "no_guests" };
-  if (countOf(state.rooms, roomId) >= free) return { code: "free_limit", free };
+  if (free !== null && countOf(state.rooms, roomId) >= free) return { code: "free_limit", free };
+  // Предел заявки раньше предела по взрослым: при нём совет «добавьте взрослого» не поможет
+  if (state.rooms.length >= ctx.maxRooms) return { code: "max_rooms", max: ctx.maxRooms };
   // Лимит по взрослым общий для всех категорий: номеров не больше, чем взрослых
   if (state.rooms.length >= state.stay.party.adults * MIN_ADULTS_PER_ROOM) {
     return { code: "adults_limit", adults: state.stay.party.adults };
   }
-  if (state.rooms.length >= ctx.maxRooms) return { code: "max_rooms", max: ctx.maxRooms };
   return null;
 }
 
 /** Можно ли добавить хоть какой-то номер — нужно, чтобы не обещать «добавьте ещё номер» впустую */
 export function canAddAny(state: DraftState, ctx: DraftContext): boolean {
   return ctx.categories.some((category) => addBlock(state, ctx, category.id) === null);
-}
-
-/** Куда встаёт новый номер категории: после последнего номера этой же или более ранней категории */
-function insertIndex(rooms: readonly DraftRoom[], categories: readonly DraftCategory[], roomId: string): number {
-  const rank = (id: string) => {
-    const index = categories.findIndex((category) => category.id === id);
-    return index === -1 ? categories.length : index;
-  };
-  const target = rank(roomId);
-  let at = 0;
-  rooms.forEach((room, index) => {
-    if (rank(room.roomId) <= target) at = index + 1;
-  });
-  return at;
 }
 
 // ───────────────────────── Проблемы шага 1 («Номера») ─────────────────────────
@@ -480,6 +468,95 @@ export function placementReady(state: DraftState, ctx: DraftContext): boolean {
   return canProceedFromGuests(state, ctx);
 }
 
+// ───────────────────────── Состояние шага 1 одним значением ─────────────────────────
+
+export type RoomProblem = "children_only" | "empty" | "over_capacity";
+
+export type PlacementStatus =
+  | { code: "no_dates" }
+  | { code: "dates_rejected"; error: "invalid_dates" | "past_date" | "beyond_horizon" }
+  | { code: "checking" }
+  | { code: "check_failed" }
+  | { code: "no_guests" }
+  | { code: "no_rooms" }
+  | { code: "over_free"; roomId: string; selected: number; free: number }
+  | { code: "too_many_rooms"; count: number; max: number }
+  | { code: "capacity_short"; capacity: number; need: number }
+  /** Сколько гостей ещё без номера */
+  | { code: "unplaced"; adults: number; children: number }
+  /** `roomIndex` — позиция в заявке с нуля */
+  | { code: "room_problem"; roomIndex: number; problem: RoomProblem }
+  | { code: "ready" };
+
+function roomProblem(room: DraftRoom, ctx: DraftContext): RoomProblem | null {
+  if (room.adults + room.children > capacityOf(ctx, room.roomId)) return "over_capacity";
+  if (room.adults >= MIN_ADULTS_PER_ROOM) return null;
+  return room.children > 0 ? "children_only" : "empty";
+}
+
+/**
+ * Что мешает пройти дальше — одно значение и один порядок для плашки, сводки и нижней панели:
+ * нет дат и наличия → нет номеров → выбрано больше, чем можно → не хватает мест → есть неразмещённые →
+ * номер без взрослого или пустой. `ready` тогда и только тогда, когда `placementReady`.
+ */
+export function placementStatus(state: DraftState, ctx: DraftContext): PlacementStatus {
+  const issues = roomsIssues(state, ctx);
+  const first = issues[0];
+  if (first?.code === "no_dates" || first?.code === "checking" || first?.code === "check_failed" || first?.code === "dates_rejected") return first;
+  if (first?.code === "no_rooms") return state.stay.party ? first : { code: "no_guests" };
+
+  for (const issue of issues) {
+    if (issue.code === "over_free" || issue.code === "too_many_rooms" || issue.code === "no_guests") return issue;
+  }
+  for (const issue of issues) {
+    if (issue.code === "capacity_short") return { code: "capacity_short", capacity: issue.capacity, need: issue.need };
+  }
+
+  const left = distribution(state);
+  if (left.remainingAdults !== 0 || left.remainingChildren !== 0) {
+    return { code: "unplaced", adults: Math.max(0, left.remainingAdults), children: Math.max(0, left.remainingChildren) };
+  }
+  for (const [roomIndex, room] of state.rooms.entries()) {
+    const problem = roomProblem(room, ctx);
+    if (problem) return { code: "room_problem", roomIndex, problem };
+  }
+  return { code: "ready" };
+}
+
+/**
+ * Показывать ли плашку расселения: только при двух и больше номерах или когда мест не хватает.
+ * При одном номере, где все поместились, плашки нет; состояния без дат и наличия называет страница.
+ */
+export function placementBannerVisible(state: DraftState, status: PlacementStatus): boolean {
+  switch (status.code) {
+    case "capacity_short":
+      return true;
+    case "unplaced":
+    case "room_problem":
+    case "over_free":
+    case "too_many_rooms":
+    case "ready":
+      return state.rooms.length >= 2;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Вместимость самого большого номера, который можно взять: при известном наличии — только среди
+ * свободных (большой номер занят — трёх гостей меньший не вместит), без дат — среди всех. 0 — брать нечего.
+ */
+export function largestRoomCapacity(ctx: DraftContext): number {
+  const { availability } = ctx;
+  const open = availability.status === "ready" ? ctx.categories.filter((category) => (availability.free[category.id] ?? 0) > 0) : ctx.categories;
+  return open.reduce((max, category) => Math.max(max, category.capacity), 0);
+}
+
+/** Наличие проверено, и взять нечего: заняты все категории или в продаже нет ни одной */
+export function everythingBusy(ctx: DraftContext): boolean {
+  return ctx.availability.status === "ready" && ctx.categories.every((category) => freeOf(ctx, category.id) === 0);
+}
+
 // ───────────────────────── Контакты ─────────────────────────
 
 export interface ContactIssues {
@@ -529,51 +606,73 @@ export function effectiveStep(state: DraftState, ctx: DraftContext): DraftStep {
 
 export type DraftAction =
   | { type: "addRoom"; roomId: string; ctx: DraftContext }
-  /** Убирает номер: с `key` — именно эту позицию, без него — последний номер категории; номер с гостями ложится в `removed` */
-  | { type: "removeRoom"; roomId: string; key?: string }
-  | { type: "restoreRoom"; ctx: DraftContext }
-  | { type: "dismissRemoved" }
-  /** Новые даты и состав (может быть `null`): ничего больше не меняет — ни номера, ни их гостей */
-  | { type: "setStay"; stay: DraftStay }
+  /** Несколько номеров одной операцией, пустыми (подбор варианта): всё или ничего, как у «+» каждого по очереди */
+  | { type: "addRooms"; roomIds: readonly string[]; ctx: DraftContext }
+  /** Убирает номер: с `key` — именно эту позицию, без него — последний номер категории; его гости становятся неразмещёнными */
+  | { type: "removeRoom"; roomId: string; key?: string; ctx: DraftContext }
+  /** Новые даты и состав (может быть `null`): лишние гости снимаются с размещения, номера остаются */
+  | { type: "setStay"; stay: DraftStay; ctx: DraftContext }
   /** Вперёд — только если предыдущие шаги выполнены; назад — всегда */
   | { type: "goTo"; step: DraftStep; ctx: DraftContext }
   | { type: "changeGuests"; key: string; kind: "adults" | "children"; delta: 1 | -1; ctx: DraftContext }
   | { type: "toggleService"; key: string; serviceId: string }
   /** Оставить только услуги из списка доступных; ничего не выбрано заново */
   | { type: "pruneServices"; validIds: readonly string[] }
+  /** Убрать номера категорий, которых больше нет в продаже: карточки у них нет, и убрать их самому было бы негде */
+  | { type: "pruneRooms"; ctx: DraftContext }
   | { type: "setContact"; contact: Partial<DraftContact> }
-  /** Черновик из sessionStorage (lib/bookingDraftStorage.ts): уже разобран и проверен по форме */
-  | { type: "restore"; state: DraftState }
+  /** Черновик из sessionStorage (lib/bookingDraftStorage.ts): уже разобран и проверен по форме; приводится к правилам размещения */
+  | { type: "restore"; state: DraftState; ctx: DraftContext }
   /** После успешной отправки: пустой черновик с теми же датами */
   | { type: "clear"; stay: DraftStay };
 
-function hasGuests(room: DraftRoom): boolean {
-  return room.adults + room.children > 0;
+/** Снимает с размещения гостей сверх состава: с последних номеров. Без состава — ничего не меняет */
+function clampToParty(rooms: readonly DraftRoom[], party: Party | null): DraftRoom[] {
+  if (!party) return [...rooms];
+  const next = rooms.map((room) => ({ ...room }));
+  for (const kind of ["adults", "children"] as const) {
+    let excess = next.reduce((sum, room) => sum + room[kind], 0) - party[kind];
+    for (let index = next.length - 1; index >= 0 && excess > 0; index--) {
+      const taken = Math.min(next[index][kind], excess);
+      next[index][kind] -= taken;
+      excess -= taken;
+    }
+  }
+  return next;
 }
 
 /**
- * Ровно один номер: все гости состава относятся к нему, отдельного распределения нет. Счётчики при
- * этом пишутся в номер, поэтому добавленный второй номер оставляет первому уже размещённых гостей
- * (новый — пустой), а возврат от нескольких номеров к одному отдаёт оставшемуся весь состав; если
- * вместимости не хватает, это конфликт (`room_over_capacity`, `capacity_short`), а не обрезка.
- * Без состава (`party` — `null`) и при двух и больше номерах — ничего не меняется.
+ * Единственный случай автоматического размещения: один номер, и весь состав в него помещается —
+ * счётчики пишутся в номер, поэтому заявка и расчёт видят настоящие числа. Состав не помещается —
+ * остаётся снятое до состава; больше вместимости в номере не бывает (старый черновик обнуляется).
+ * Второй добавленный номер приходит пустым, а первый оставляет своих гостей.
  */
-function syncSingleRoom(state: DraftState): DraftState {
-  const { party } = state.stay;
-  if (!party || state.rooms.length !== 1) return state;
-  const [room] = state.rooms;
-  if (room.adults === party.adults && room.children === party.children) return state;
-  return { ...state, rooms: [{ ...room, adults: party.adults, children: party.children }] };
+function settleSingleRoom(rooms: DraftRoom[], party: Party | null, ctx: DraftContext): DraftRoom[] {
+  if (!party || rooms.length !== 1) return rooms;
+  const [room] = rooms;
+  const capacity = capacityOf(ctx, room.roomId);
+  if (party.adults + party.children <= capacity) return [{ ...room, adults: party.adults, children: party.children }];
+  return room.adults + room.children > capacity ? [{ ...room, adults: 0, children: 0 }] : rooms;
+}
+
+/** Номера заявки после любого изменения номеров или состава: сначала снять лишних, затем единственный номер */
+function normalizeRooms(rooms: readonly DraftRoom[], party: Party | null, ctx: DraftContext): DraftRoom[] {
+  return settleSingleRoom(clampToParty(rooms, party), party, ctx);
 }
 
 export function draftReducer(state: DraftState, action: DraftAction): DraftState {
   switch (action.type) {
-    case "addRoom": {
-      if (addBlock(state, action.ctx, action.roomId)) return state;
-      const room: DraftRoom = { key: `r${state.nextKey}`, roomId: action.roomId, adults: 0, children: 0, services: [] };
-      const rooms = [...state.rooms];
-      rooms.splice(insertIndex(rooms, action.ctx.categories, action.roomId), 0, room);
-      return syncSingleRoom({ ...state, rooms, nextKey: state.nextKey + 1 });
+    case "addRoom":
+      return draftReducer(state, { type: "addRooms", roomIds: [action.roomId], ctx: action.ctx });
+
+    case "addRooms": {
+      let draft = state;
+      for (const roomId of action.roomIds) {
+        if (addBlock(draft, action.ctx, roomId)) return state;
+        const room: DraftRoom = { key: `r${draft.nextKey}`, roomId, adults: 0, children: 0, services: [] };
+        draft = { ...draft, rooms: [...draft.rooms, room], nextKey: draft.nextKey + 1 };
+      }
+      return draft === state ? state : { ...draft, rooms: normalizeRooms(draft.rooms, draft.stay.party, action.ctx) };
     }
 
     case "removeRoom": {
@@ -581,27 +680,11 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
         ? state.rooms.findIndex((room) => room.key === action.key)
         : state.rooms.findLastIndex((room) => room.roomId === action.roomId);
       if (index === -1) return state;
-      const [gone] = state.rooms.slice(index, index + 1);
-      const rooms = state.rooms.filter((_, i) => i !== index);
-      // Пустой номер ничего не уносит; с гостями — можно вернуть. Единственный номер гостей не «уносит»:
-      // они в нём только по правилу «один номер — весь состав», а состав остаётся в параметрах
-      const removed = hasGuests(gone) && state.rooms.length > 1 ? [...state.removed, gone].slice(-REMOVED_MEMORY) : state.removed;
-      return syncSingleRoom({ ...state, rooms, removed });
+      return { ...state, rooms: normalizeRooms(state.rooms.filter((_, i) => i !== index), state.stay.party, action.ctx) };
     }
-
-    case "restoreRoom": {
-      const room = state.removed.at(-1);
-      if (!room || restoreBlock(state, action.ctx)) return state;
-      const rooms = [...state.rooms];
-      rooms.splice(insertIndex(rooms, action.ctx.categories, room.roomId), 0, room);
-      return syncSingleRoom({ ...state, rooms, removed: state.removed.slice(0, -1) });
-    }
-
-    case "dismissRemoved":
-      return state.removed.length === 0 ? state : { ...state, removed: [] };
 
     case "setStay":
-      return syncSingleRoom({ ...state, stay: action.stay });
+      return { ...state, stay: action.stay, rooms: normalizeRooms(state.rooms, action.stay.party, action.ctx) };
 
     case "goTo": {
       if (action.step === state.step) return state;
@@ -629,21 +712,26 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
       const valid = new Set(action.validIds);
       const prune = (room: DraftRoom) =>
         room.services.every((id) => valid.has(id)) ? room : { ...room, services: room.services.filter((id) => valid.has(id)) };
-      return { ...state, rooms: state.rooms.map(prune), removed: state.removed.map(prune) };
+      return { ...state, rooms: state.rooms.map(prune) };
+    }
+
+    case "pruneRooms": {
+      const known = state.rooms.filter((room) => action.ctx.categories.some((category) => category.id === room.roomId));
+      return known.length === state.rooms.length ? state : { ...state, rooms: normalizeRooms(known, state.stay.party, action.ctx) };
     }
 
     case "setContact":
       return { ...state, contact: { ...state.contact, ...action.contact } };
 
     case "restore":
-      return syncSingleRoom(action.state);
+      return { ...action.state, rooms: normalizeRooms(action.state.rooms, action.state.stay.party, action.ctx) };
 
     case "clear":
       return initialDraft(action.stay);
 
     case "changeGuests": {
       const room = state.rooms.find((candidate) => candidate.key === action.key);
-      // Один номер — все гости в нём (syncSingleRoom): счётчики руками не меняются
+      // При одном номере блока расселения нет: его счётчики ведёт settleSingleRoom
       if (!room || state.rooms.length === 1) return state;
       if (action.delta === 1 && guestAddBlock(state, action.ctx, action.key, action.kind)) return state;
       if (action.delta === -1 && room[action.kind] <= 0) return state;
@@ -653,10 +741,4 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
       return { ...state, rooms };
     }
   }
-}
-
-/** Почему последний убранный номер сейчас не вернуть: то же правило, что у «+» его категории */
-export function restoreBlock(state: DraftState, ctx: DraftContext): AddBlock | null {
-  const room = state.removed.at(-1);
-  return room ? addBlock(state, ctx, room.roomId) : null;
 }

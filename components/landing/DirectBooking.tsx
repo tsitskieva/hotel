@@ -6,7 +6,6 @@ import { DirectBookingForm } from "@/components/booking/DirectBookingForm";
 import { DirectBookingPhoto } from "@/components/booking/DirectBookingPhoto";
 import { fadeUpVariants } from "@/components/landing/motionVariants";
 import { BookingBenefitIcon } from "@/components/landing/HeroIcons";
-import { useBookingAnchor } from "@/components/booking/bookingAnchor";
 
 /**
  * «Прямое бронирование»: фото-фрейм в той же колонке, что Hero (`.site-frame`, `--photo-radius`), поверх фона —
@@ -18,7 +17,6 @@ import { useBookingAnchor } from "@/components/booking/bookingAnchor";
  */
 export function DirectBooking() {
   const { directBooking } = siteConfig;
-  useBookingAnchor();
 
   return (
     <section id="booking" className="site-frame pb-12 md:pb-16">

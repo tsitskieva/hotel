@@ -14,6 +14,8 @@ interface Props {
    */
   blocked: boolean;
   reasonId?: string;
+  /** Та же причина подсказкой при наведении */
+  blockedTitle?: string;
   onDecrease: () => void;
   onIncrease: () => void;
   /** Подпись значения рядом со счётчиком, если нужна (например, «Взрослые») */
@@ -21,9 +23,9 @@ interface Props {
 }
 
 const buttonClass =
-  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xl font-semibold " +
-  "leading-none text-accent transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 " +
-  "focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-45 aria-disabled:hover:brightness-100";
+  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-accent-deep/35 bg-card text-xl font-semibold " +
+  "leading-none text-accent-deep transition hover:bg-accent-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 " +
+  "focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:border-black/10 aria-disabled:bg-black/[0.03] aria-disabled:text-foreground/45 aria-disabled:hover:bg-black/[0.03]";
 
 /**
  * «− 0 +». Недоступное действие — `aria-disabled`, а не `disabled`: кнопка остаётся в порядке
@@ -37,12 +39,13 @@ export function QuantityStepper({
   canDecrease,
   blocked,
   reasonId,
+  blockedTitle,
   onDecrease,
   onIncrease,
   children,
 }: Props) {
   return (
-    <div role="group" aria-label={groupLabel} className="flex items-center gap-3">
+    <div role="group" aria-label={groupLabel} className="flex items-center gap-2.5">
       <button
         type="button"
         aria-label={decreaseLabel}
@@ -52,7 +55,7 @@ export function QuantityStepper({
       >
         <span aria-hidden>−</span>
       </button>
-      <span className="min-w-8 text-center text-lg font-semibold tabular-nums" aria-live="polite">
+      <span className="min-w-6 text-center text-lg font-semibold tabular-nums" aria-live="polite">
         {value}
       </span>
       <button
@@ -60,6 +63,7 @@ export function QuantityStepper({
         aria-label={increaseLabel}
         aria-disabled={blocked}
         aria-describedby={blocked ? reasonId : undefined}
+        title={blocked ? blockedTitle : undefined}
         onClick={() => !blocked && onIncrease()}
         className={buttonClass}
       >

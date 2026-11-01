@@ -93,6 +93,11 @@ interface Props {
   cardClassName?: string;
   /** Под полосой состояния — например, предложенные свободные даты */
   children?: ReactNode;
+  /**
+   * Вид для панели «Даты и гости» страницы заявки: без карточки и полосы состояния, над сеткой — свои стрелки и
+   * живая подсказка, «сегодня» по часам отеля (`rules.notBefore`). Правила выбора те же.
+   */
+  panel?: { hint: ReactNode; stacked: boolean };
 }
 
 /**
@@ -116,6 +121,7 @@ export function StayCalendar({
   cellSize,
   cardClassName = "bg-card shadow-sm",
   children,
+  panel,
 }: Props) {
   const wide = useWideScreen(twoMonthsFrom);
   const months = forcedMonths ?? (wide ? 2 : 1);
@@ -203,6 +209,61 @@ export function StayCalendar({
           to: checkOut ? toDate(checkOut) : undefined,
         }
       : undefined;
+
+  if (panel) {
+    const shift = (delta: number) => setShown(new Date(month.getFullYear(), month.getMonth() + delta, 1));
+    // Не `disabled`: кнопка под фокусом стала бы недоступной, и фокус упал бы в начало страницы
+    const atFirstMonth = month.getTime() <= firstMonth.getTime();
+    const atLastMonth = month.getTime() >= Math.max(lastFirstMonth.getTime(), firstMonth.getTime());
+    const navClass =
+      "flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-black/12 bg-card text-accent-deep transition " +
+      "hover:bg-accent-soft/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-disabled:cursor-default aria-disabled:opacity-35 aria-disabled:hover:bg-card";
+    return (
+      <div className="stay-panel-calendar" data-stacked={panel.stacked}>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <button type="button" aria-label={texts.previousMonth} aria-disabled={atFirstMonth} onClick={() => !atFirstMonth && shift(-1)} className={navClass}>
+            <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 6l-6 6 6 6" />
+            </svg>
+          </button>
+          <div role="status" className="min-w-0 text-center text-sm font-semibold leading-snug">
+            {panel.hint}
+          </div>
+          <button type="button" aria-label={texts.nextMonth} aria-disabled={atLastMonth} onClick={() => !atLastMonth && shift(1)} className={navClass}>
+            <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+        <DayPicker
+          mode="range"
+          locale={ru}
+          today={toDate(rules.notBefore)}
+          style={cellSize ? ({ "--ns-cal-cell": `${cellSize}px` } as React.CSSProperties) : undefined}
+          selected={selected}
+          onSelect={handleSelect}
+          disabled={(date) => isDayDisabled(rules, selection, toISODate(date))}
+          month={month}
+          onMonthChange={setShown}
+          startMonth={firstMonth}
+          endMonth={monthStart(bounds.last)}
+          numberOfMonths={months}
+          hideNavigation
+          modifiers={{ booked: bookedDays.map(toDate) }}
+          modifiersClassNames={{ booked: "rdp-booked" }}
+          labels={{
+            labelDayButton: (date, modifiers, options, dateLib) => {
+              let dayLabel = dateLib?.format(date, "PPPP") ?? labelDayButton(date, {}, options, dateLib);
+              if (modifiers.today) dayLabel = `${texts.todayPrefix}, ${dayLabel}`;
+              if (modifiers.selected) dayLabel = `${dayLabel}, ${texts.selectedSuffix}`;
+              return dayLabel;
+            },
+          }}
+        />
+        {hint && <p className="mt-2 text-sm text-foreground/80">{hint}</p>}
+      </div>
+    );
+  }
 
   // «Готово» отдельным шагом нет: у готового выбора заполнены оба
   const currentStep = stage === "done" ? STEPS.length : STEPS.indexOf(stage);
