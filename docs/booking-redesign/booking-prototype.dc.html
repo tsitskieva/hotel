@@ -1,0 +1,1251 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Бронирование — ПАНОРАМА</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Playfair+Display:wght@500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F6F2EC}
+a{color:#A65A30}a:hover{color:#8F4C27}
+</style>
+</helmet>
+<div data-booking-root="1" style="min-height:100vh;background:#F6F2EC;color:#2A211B;font-family:'Manrope',system-ui,sans-serif;font-size:16px;line-height:1.5">
+
+<!-- ШАПКА САЙТА -->
+<header style="{{headerWrapStyle}}">
+  <div style="{{headerBarStyle}}">
+    <a href="#" style="display:flex;flex-direction:column;line-height:1;text-decoration:none;color:#2A211B">
+      <span style="font-weight:800;font-size:22px;letter-spacing:.02em">ПАНОРАМА</span>
+      <span style="font-size:12px;color:#76685C;margin-top:5px">городской отель</span>
+    </a>
+    <sc-if value="{{isDesktop}}" hint-placeholder-val="{{true}}">
+      <nav aria-label="Основное меню" style="display:flex;gap:28px;font-size:15px">
+        <a href="#" style="color:#2A211B;text-decoration:none">Номера</a>
+        <a href="#" style="color:#2A211B;text-decoration:none">Услуги</a>
+        <a href="#" style="color:#2A211B;text-decoration:none">Ресторан</a>
+        <a href="#" style="color:#2A211B;text-decoration:none">Чем заняться</a>
+        <a href="#" style="color:#2A211B;text-decoration:none">Контакты</a>
+      </nav>
+      <div style="display:flex;align-items:center;gap:20px">
+        <a href="#" style="color:#2A211B;text-decoration:none;font-size:15px">+7 900 000 00 00</a>
+        <a href="#" aria-current="page" style="display:inline-flex;align-items:center;min-height:44px;padding:0 22px;border-radius:12px;background:#A65A30;color:#fff;text-decoration:none;font-weight:700;font-size:15px">Забронировать</a>
+      </div>
+    </sc-if>
+    <sc-if value="{{isCompact}}" hint-placeholder-val="{{false}}">
+      <div style="display:flex;gap:8px">
+        <a href="#" aria-label="Позвонить в отель" style="width:44px;height:44px;border-radius:999px;border:1px solid #DDD3C6;display:flex;align-items:center;justify-content:center;color:#2A211B">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"></path></svg>
+        </a>
+        <button type="button" aria-label="Меню" style="width:44px;height:44px;border-radius:999px;border:1px solid #DDD3C6;background:#fff;display:flex;align-items:center;justify-content:center;color:#2A211B;padding:0;cursor:pointer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg>
+        </button>
+      </div>
+    </sc-if>
+  </div>
+</header>
+
+<main style="{{mainStyle}}">
+
+  <!-- ХЛЕБНЫЕ КРОШКИ + ШАГИ -->
+  <sc-if value="{{showStepper}}" hint-placeholder-val="{{true}}">
+    <sc-if value="{{isDesktop}}" hint-placeholder-val="{{true}}">
+      <nav aria-label="Хлебные крошки" style="font-size:14px;color:#76685C;margin-bottom:20px"><a href="#" style="color:#76685C;text-decoration:none">Главная</a><span aria-hidden="true" style="margin:0 10px">→</span><span style="color:#2A211B">Бронирование</span></nav>
+      <ol aria-label="Шаги бронирования" style="list-style:none;margin:0 0 32px;padding:0;display:flex;align-items:center;gap:16px">
+        <sc-for list="{{steps}}" as="st" hint-placeholder-count="3">
+          <li style="{{st.liStyle}}">
+            <button type="button" onClick="{{st.go}}" disabled="{{st.locked}}" aria-current="{{st.ariaCurrent}}" style="{{st.btnStyle}}">
+              <span style="{{st.circleStyle}}">
+                <sc-if value="{{st.done}}" hint-placeholder-val="{{false}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>
+                <sc-if value="{{st.notDone}}" hint-placeholder-val="{{true}}">{{st.n}}</sc-if>
+              </span>
+              <span style="{{st.labelStyle}}">{{st.label}}</span>
+            </button>
+            <sc-if value="{{st.hasLine}}" hint-placeholder-val="{{true}}"><span aria-hidden="true" style="flex:1;height:1px;background:#DDD3C6;min-width:24px"></span></sc-if>
+          </li>
+        </sc-for>
+      </ol>
+    </sc-if>
+    <sc-if value="{{isCompact}}" hint-placeholder-val="{{false}}">
+      <div style="margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+          <span style="font-weight:700;font-size:15px">{{stepNowLabel}}</span>
+          <span style="font-size:14px;color:#76685C">{{stepCounter}}</span>
+        </div>
+        <div aria-hidden="true" style="display:flex;gap:6px;margin-top:10px">
+          <sc-for list="{{stepBars}}" as="sb" hint-placeholder-count="3"><span style="{{sb.style}}"></span></sc-for>
+        </div>
+      </div>
+    </sc-if>
+  </sc-if>
+
+  <!-- ШАГ 1: ЗАГОЛОВОК И ПОИСК -->
+  <sc-if value="{{isStep1}}" hint-placeholder-val="{{true}}">
+    <h1 style="{{h1Style}}">Выберите даты и номера</h1>
+    <p style="{{leadStyle}}">В одной заявке можно взять несколько номеров — до 5.</p>
+
+    <div style="position:relative;margin-top:24px;z-index:20">
+      <div style="{{searchStyle}}">
+        <button type="button" onClick="{{openDates}}" aria-expanded="{{panelOpen}}" style="{{segDatesStyle}}">
+          <span style="color:#A65A30;display:flex"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg></span>
+          <span style="display:flex;flex-direction:column;align-items:flex-start;min-width:0">
+            <span style="font-size:13px;color:#76685C">Даты проживания</span>
+            <span style="{{datesValueStyle}}">{{datesText}}</span>
+            <span style="font-size:13px;color:#76685C">{{datesSub}}</span>
+          </span>
+        </button>
+        <span aria-hidden="true" style="{{segDividerStyle}}"></span>
+        <button type="button" onClick="{{openGuests}}" aria-expanded="{{panelOpen}}" style="{{segGuestsStyle}}">
+          <span style="color:#A65A30;display:flex"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></svg></span>
+          <span style="display:flex;flex-direction:column;align-items:flex-start;min-width:0">
+            <span style="font-size:13px;color:#76685C">Гости</span>
+            <span style="font-size:17px;font-weight:700">{{guestsText}}</span>
+            <span style="font-size:13px;color:#76685C">{{guestsSub}}</span>
+          </span>
+        </button>
+        <sc-if value="{{isDesktop}}" hint-placeholder-val="{{true}}">
+          <button type="button" onClick="{{openDates}}" style="{{searchBtnStyle}}">{{searchBtnLabel}}</button>
+        </sc-if>
+      </div>
+
+      <!-- ОДНА ПАНЕЛЬ: ДАТЫ + ГОСТИ -->
+      <sc-if value="{{panelOpen}}" hint-placeholder-val="{{false}}">
+        <button type="button" aria-label="Закрыть выбор дат и гостей" tabindex="-1" onClick="{{closePanel}}" style="{{panelBackdropStyle}}"></button>
+        <div role="dialog" aria-label="Даты и гости" style="{{panelStyle}}">
+          <sc-if value="{{isMobile}}" hint-placeholder-val="{{false}}">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #EFE8DF">
+              <span style="font-weight:700;font-size:17px">Даты и гости</span>
+              <button type="button" aria-label="Закрыть" onClick="{{closePanel}}" style="width:44px;height:44px;border:0;background:none;display:flex;align-items:center;justify-content:center;color:#2A211B;cursor:pointer;padding:0"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+            </div>
+          </sc-if>
+          <div style="{{panelBodyStyle}}">
+            <section aria-label="Календарь" style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px">
+                <button type="button" aria-label="Предыдущий месяц" disabled="{{prevDis}}" onClick="{{prevMonth}}" style="{{prevBtnStyle}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button>
+                <span role="status" style="{{pickHintStyle}}">{{pickHint}}</span>
+                <button type="button" aria-label="Следующий месяц" onClick="{{nextMonth}}" style="{{nextBtnStyle}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
+              </div>
+              <div style="{{monthsWrapStyle}}">
+                <sc-for list="{{months}}" as="mo" hint-placeholder-count="2">
+                  <div style="flex:1;min-width:0">
+                    <div style="text-align:center;font-weight:700;font-size:16px;margin-bottom:8px">{{mo.title}}</div>
+                    <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr))">
+                      <sc-for list="{{mo.wd}}" as="wd" hint-placeholder-count="7"><span style="{{wd.style}}">{{wd.t}}</span></sc-for>
+                      <sc-for list="{{mo.cells}}" as="c" hint-placeholder-count="35">
+                        <div style="{{c.wrapStyle}}">
+                          <sc-if value="{{c.isDay}}" hint-placeholder-val="{{true}}">
+                            <button type="button" disabled="{{c.disabled}}" onClick="{{c.pick}}" aria-label="{{c.aria}}" aria-pressed="{{c.selected}}" style="{{c.btnStyle}}">{{c.label}}</button>
+                          </sc-if>
+                        </div>
+                      </sc-for>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </section>
+            <div aria-hidden="true" style="{{panelDividerStyle}}"></div>
+            <section aria-label="Гости" style="{{guestsColStyle}}">
+              <h2 style="margin:0 0 4px;font-size:17px;font-weight:700">Кто едет</h2>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid #EFE8DF">
+                <span style="font-weight:600">Взрослые</span>
+                <div style="display:flex;align-items:center;gap:14px">
+                  <button type="button" aria-label="Меньше взрослых" disabled="{{aMinusDis}}" onClick="{{aMinus}}" style="{{aMinusStyle}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+                  <span aria-live="polite" style="min-width:20px;text-align:center;font-weight:700;font-size:17px">{{adults}}</span>
+                  <button type="button" aria-label="Больше взрослых" disabled="{{aPlusDis}}" onClick="{{aPlus}}" style="{{aPlusStyle}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid #EFE8DF">
+                <span style="display:flex;flex-direction:column"><span style="font-weight:600">Дети</span><span style="font-size:13px;color:#76685C">до 14 лет</span></span>
+                <div style="display:flex;align-items:center;gap:14px">
+                  <button type="button" aria-label="Меньше детей" disabled="{{kMinusDis}}" onClick="{{kMinus}}" style="{{kMinusStyle}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+                  <span aria-live="polite" style="min-width:20px;text-align:center;font-weight:700;font-size:17px">{{kids}}</span>
+                  <button type="button" aria-label="Больше детей" disabled="{{kPlusDis}}" onClick="{{kPlus}}" style="{{kPlusStyle}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+                </div>
+              </div>
+              <p style="margin:14px 0 0;font-size:14px;color:#5E5248;line-height:1.5">Едете большой компанией? Укажите всех — подскажем, сколько номеров нужно.</p>
+            </section>
+          </div>
+          <div style="{{panelFooterStyle}}">
+            <span style="font-size:15px;color:#5E5248;min-width:0">{{panelSummary}}</span>
+            <button type="button" onClick="{{closePanel}}" style="{{panelDoneStyle}}">{{panelDoneLabel}}</button>
+          </div>
+        </div>
+      </sc-if>
+    </div>
+  </sc-if>
+
+  <!-- ДВЕ КОЛОНКИ: СОДЕРЖАНИЕ ШАГА + ЗАЯВКА -->
+  <sc-if value="{{notDone}}" hint-placeholder-val="{{true}}">
+    <div style="{{colsStyle}}">
+      <div style="flex:1;min-width:0">
+
+        <!-- ШАГ 1: НОМЕРА -->
+        <sc-if value="{{isStep1}}" hint-placeholder-val="{{true}}">
+          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:36px 0 16px">
+            <div style="min-width:0">
+              <h2 style="{{h2Style}}">{{roomsTitle}}</h2>
+              <p style="margin:4px 0 0;color:#5E5248;font-size:15px">{{roomsSub}}</p>
+            </div>
+            <sc-if value="{{showViewToggle}}" hint-placeholder-val="{{true}}">
+              <div role="group" aria-label="Вид списка номеров" style="display:flex;background:#EFE8DF;border-radius:12px;padding:4px;gap:4px">
+                <button type="button" onClick="{{setList}}" aria-pressed="{{isListView}}" style="{{listBtnStyle}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"></path></svg>Списком</button>
+                <button type="button" onClick="{{setGrid}}" aria-pressed="{{isGridView}}" style="{{gridBtnStyle}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"></rect></svg>Плиткой</button>
+              </div>
+            </sc-if>
+          </div>
+
+          <sc-if value="{{showSuggest}}" hint-placeholder-val="{{false}}">
+            <div style="{{suggestStyle}}">
+              <div style="min-width:0;flex:1">
+                <div style="font-weight:700;font-size:16px">{{suggestTitle}}</div>
+                <div style="font-size:15px;color:#5E5248;margin-top:4px">{{suggestText}}</div>
+              </div>
+              <button type="button" onClick="{{applySuggest}}" style="{{suggestBtnStyle}}">Выбрать этот вариант</button>
+            </div>
+          </sc-if>
+
+          <!-- ПЛАШКА РАССЕЛЕНИЯ: всегда на виду, пока выбраны номера -->
+          <sc-if value="{{poolShow}}" hint-placeholder-val="{{false}}">
+            <div role="status" style="{{poolStyle}}">
+              <span aria-hidden="true" style="{{poolIconStyle}}">
+                <sc-if value="{{poolOk}}" hint-placeholder-val="{{false}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>
+                <sc-if value="{{poolNotOk}}" hint-placeholder-val="{{true}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"></path><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.5 2.4 3.5 5.2"></path></svg></sc-if>
+              </span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:700;font-size:16px">{{poolTitle}}</div>
+                <div style="font-size:14px;margin-top:2px">{{poolText}}</div>
+              </div>
+              <sc-if value="{{poolOk}}" hint-placeholder-val="{{false}}">
+                <button type="button" onClick="{{next}}" style="{{poolBtnStyle}}">Продолжить →</button>
+              </sc-if>
+            </div>
+          </sc-if>
+
+          <div style="{{roomsGridStyle}}">
+            <sc-for list="{{roomCards}}" as="r" hint-placeholder-count="3">
+              <article style="{{r.cardStyle}}">
+                <div style="{{r.imgWrapStyle}}">
+                  <img src="{{r.img}}" alt="{{r.name}}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">
+                  <sc-if value="{{r.scarce}}" hint-placeholder-val="{{false}}">
+                    <span style="position:absolute;top:12px;left:12px;background:#fff;color:#8A4B00;font-size:13px;font-weight:700;padding:6px 10px;border-radius:999px">{{r.scarceText}}</span>
+                  </sc-if>
+                </div>
+                <div style="{{r.bodyStyle}}">
+                  <h3 style="margin:0;font-family:'Playfair Display',Georgia,serif;font-size:24px;font-weight:600;line-height:1.2">{{r.name}}</h3>
+                  <ul style="list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;color:#5E5248">
+                    <li style="display:flex;align-items:center;gap:6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A65A30" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg>{{r.area}}</li>
+                    <li style="display:flex;align-items:center;gap:6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A65A30" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></svg>{{r.capText}}</li>
+                    <li style="display:flex;align-items:center;gap:6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A65A30" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6M3 18h18M3 21v-3M21 21v-3M6 10V8a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1v2M12.5 10V8a1 1 0 0 1 1-1H17a1 1 0 0 1 1 1v2"></path></svg>{{r.bed}}</li>
+                  </ul>
+                  <span style="align-self:flex-start;margin-top:12px;background:#F3E6DA;color:#7A4220;font-size:13px;font-weight:600;padding:5px 10px;border-radius:999px">{{r.chip}}</span>
+                  <a href="#" style="{{r.moreStyle}}">Подробнее о номере →</a>
+                </div>
+                <div style="{{r.sideStyle}}">
+                  <div><span style="font-size:22px;font-weight:700">{{r.priceNight}}</span><span style="font-size:15px;color:#5E5248"> / ночь</span></div>
+                  <sc-if value="{{r.hasTotal}}" hint-placeholder-val="{{true}}"><div style="font-size:14px;color:#5E5248;margin-top:2px">{{r.totalText}}</div></sc-if>
+                  <sc-if value="{{r.hasNote}}" hint-placeholder-val="{{false}}"><p style="{{r.noteStyle}}">{{r.note}}</p></sc-if>
+                  <div style="{{r.ctrlWrapStyle}}">
+                    <sc-if value="{{r.isZero}}" hint-placeholder-val="{{true}}">
+                      <button type="button" onClick="{{r.add}}" style="{{r.addBtnStyle}}">Выбрать</button>
+                    </sc-if>
+                    <sc-if value="{{r.isSel}}" hint-placeholder-val="{{false}}">
+                      <button type="button" onClick="{{r.add}}" disabled="{{r.plusDis}}" style="{{r.moreBtnStyle}}">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>{{r.moreBtnLabel}}
+                      </button>
+                    </sc-if>
+                  </div>
+                </div>
+
+                <!-- КТО ЖИВЁТ В ВЫБРАННЫХ НОМЕРАХ ЭТОГО ТИПА -->
+                <sc-if value="{{r.showInst}}" hint-placeholder-val="{{false}}">
+                  <div style="{{r.instWrapStyle}}">
+                    <div style="font-weight:700;font-size:15px">{{r.instTitle}}</div>
+                    <sc-for list="{{r.instances}}" as="ins" hint-placeholder-count="1">
+                      <div style="{{ins.rowStyle}}">
+                        <div style="{{ins.labelColStyle}}">
+                          <span style="display:block;font-weight:700">{{ins.label}}</span>
+                          <span style="{{ins.capStyle}}">{{ins.capText}}</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:10px">
+                          <span style="font-size:14px;min-width:70px">Взрослые</span>
+                          <button type="button" aria-label="{{ins.aMinusAria}}" disabled="{{ins.aMinusDis}}" onClick="{{ins.aMinus}}" style="{{ins.aMinusStyle}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+                          <span aria-live="polite" style="min-width:18px;text-align:center;font-weight:700;font-size:17px">{{ins.a}}</span>
+                          <button type="button" aria-label="{{ins.aPlusAria}}" disabled="{{ins.aPlusDis}}" onClick="{{ins.aPlus}}" style="{{ins.aPlusStyle}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+                        </div>
+                        <sc-if value="{{ins.showKids}}" hint-placeholder-val="{{false}}">
+                          <div style="display:flex;align-items:center;gap:10px">
+                            <span style="font-size:14px;min-width:70px">Дети</span>
+                            <button type="button" aria-label="{{ins.kMinusAria}}" disabled="{{ins.kMinusDis}}" onClick="{{ins.kMinus}}" style="{{ins.kMinusStyle}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+                            <span aria-live="polite" style="min-width:18px;text-align:center;font-weight:700;font-size:17px">{{ins.c}}</span>
+                            <button type="button" aria-label="{{ins.kPlusAria}}" disabled="{{ins.kPlusDis}}" onClick="{{ins.kPlus}}" style="{{ins.kPlusStyle}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+                          </div>
+                        </sc-if>
+                        <button type="button" onClick="{{ins.remove}}" aria-label="{{ins.removeAria}}" style="{{ins.removeStyle}}">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>Убрать
+                        </button>
+                      </div>
+                    </sc-for>
+                  </div>
+                </sc-if>
+              </article>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- ШАГ 2: УСЛУГИ И КОНТАКТЫ -->
+        <sc-if value="{{isStep2}}" hint-placeholder-val="{{false}}">
+          <button type="button" onClick="{{goStep1}}" style="{{backLinkStyle}}">← Номера и гости</button>
+          <h1 style="{{h1Style}}">Услуги и контакты</h1>
+          <p style="{{leadStyle}}">Услуги необязательны — этот блок можно пропустить.</p>
+
+          <h2 style="{{h2StyleTop}}">Дополнительные услуги</h2>
+
+          <sc-if value="{{svcMulti}}" hint-placeholder-val="{{false}}">
+            <h3 style="{{svcGroupTitleStyle}}">Для всей заявки</h3>
+            <p style="margin:2px 0 0;font-size:15px;color:#5E5248">Заказываются один раз на всех гостей.</p>
+          </sc-if>
+
+          <div style="display:flex;flex-direction:column;gap:12px;margin-top:16px">
+            <sc-for list="{{svcMainCats}}" as="sc" hint-placeholder-count="3">
+              <section style="{{sc.cardStyle}}">
+                <sc-if value="{{sc.hasHead}}" hint-placeholder-val="{{true}}">
+                  <button type="button" onClick="{{sc.toggle}}" aria-expanded="{{sc.open}}" style="width:100%;display:flex;align-items:center;gap:16px;padding:16px 20px;background:none;border:0;font:inherit;color:inherit;text-align:left;cursor:pointer">
+                    <span aria-hidden="true" style="width:48px;height:48px;border-radius:14px;background:#F3E6DA;color:#A65A30;display:flex;align-items:center;justify-content:center;flex:0 0 48px">
+                      <sc-if value="{{sc.isFood}}" hint-placeholder-val="{{true}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"></path><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17"></path><path d="M8 3c0 1.5 1 1.5 1 3M12 3c0 1.5 1 1.5 1 3"></path></svg></sc-if>
+                      <sc-if value="{{sc.isCar}}" hint-placeholder-val="{{false}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v-5l2.2-5.2A1.5 1.5 0 0 1 7.6 6h8.8a1.5 1.5 0 0 1 1.4.8L20 12v5zM4 12h16M6.5 17v2M17.5 17v2"></path><circle cx="8" cy="14.5" r="1"></circle><circle cx="16" cy="14.5" r="1"></circle></svg></sc-if>
+                      <sc-if value="{{sc.isSpa}}" hint-placeholder-val="{{false}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 11 11 5 20 5c0 9-6 15-14 15"></path><path d="M5 19c3-4 6-6 9-7"></path></svg></sc-if>
+                      <sc-if value="{{sc.isFamily}}" hint-placeholder-val="{{false}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="6" r="2.5"></circle><circle cx="17" cy="9" r="2"></circle><path d="M4 21v-6a4 4 0 0 1 8 0v6M14 21v-4a3 3 0 0 1 6 0v4"></path></svg></sc-if>
+                      <sc-if value="{{sc.isExtra}}" hint-placeholder-val="{{false}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"></path></svg></sc-if>
+                    </span>
+                    <span style="flex:1;min-width:0">
+                      <span style="display:block;font-weight:700;font-size:17px">{{sc.name}}</span>
+                      <span style="display:block;font-size:14px;color:#5E5248;margin-top:2px">{{sc.sub}}</span>
+                    </span>
+                    <sc-if value="{{sc.hasSel}}" hint-placeholder-val="{{false}}"><span style="background:#A65A30;color:#fff;font-size:13px;font-weight:700;border-radius:999px;padding:4px 10px;white-space:nowrap">{{sc.selText}}</span></sc-if>
+                    <span aria-hidden="true" style="{{sc.chevStyle}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></span>
+                  </button>
+                </sc-if>
+                <sc-if value="{{sc.open}}" hint-placeholder-val="{{false}}">
+                  <ul style="{{sc.listStyle}}">
+                    <sc-for list="{{sc.items}}" as="it" hint-placeholder-count="2">
+                      <li style="{{it.liStyle}}">
+                        <div style="display:flex;gap:16px;align-items:center;justify-content:space-between">
+                          <div style="min-width:0">
+                            <div style="font-weight:600;font-size:16px">{{it.name}}</div>
+                            <div style="font-size:14px;color:#5E5248;margin-top:2px">{{it.desc}}</div>
+                            <div style="font-size:15px;margin-top:6px;font-weight:700">{{it.priceText}}<span style="font-weight:400;color:#5E5248">{{it.unitText}}</span></div>
+                          </div>
+                          <button type="button" onClick="{{it.toggle}}" aria-pressed="{{it.on}}" aria-label="{{it.aria}}" style="{{it.btnStyle}}">
+                            <sc-if value="{{it.on}}" hint-placeholder-val="{{false}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>
+                            {{it.btnLabel}}
+                          </button>
+                        </div>
+                        <sc-if value="{{it.showCalc}}" hint-placeholder-val="{{false}}"><div style="margin-top:8px;font-size:14px;color:#5E5248">{{it.calc}}</div></sc-if>
+                      </li>
+                    </sc-for>
+                  </ul>
+                </sc-if>
+              </section>
+            </sc-for>
+          </div>
+
+          <!-- УСЛУГИ ПО НОМЕРАМ -->
+          <sc-if value="{{svcMulti}}" hint-placeholder-val="{{false}}">
+            <h3 style="{{svcGroupTitleStyle2}}">Для каждого номера</h3>
+            <p style="margin:2px 0 0;font-size:15px;color:#5E5248">Завтрак, кроватка, ранний заезд — откройте номер и отметьте нужное.</p>
+            <div style="display:flex;flex-direction:column;gap:12px;margin-top:16px">
+              <sc-for list="{{svcRooms}}" as="sr" hint-placeholder-count="2">
+                <section style="{{sr.cardStyle}}">
+                  <button type="button" onClick="{{sr.toggle}}" aria-expanded="{{sr.open}}" style="width:100%;display:flex;align-items:center;gap:16px;padding:16px 20px;background:none;border:0;font:inherit;color:inherit;text-align:left;cursor:pointer">
+                    <span aria-hidden="true" style="width:48px;height:48px;border-radius:14px;background:#2A211B;color:#fff;display:flex;align-items:center;justify-content:center;flex:0 0 48px;font-weight:700;font-size:18px">{{sr.num}}</span>
+                    <span style="flex:1;min-width:0">
+                      <span style="display:block;font-weight:700;font-size:17px">{{sr.title}}</span>
+                      <span style="display:block;font-size:14px;color:#5E5248;margin-top:2px">{{sr.sub}}</span>
+                    </span>
+                    <sc-if value="{{sr.hasSel}}" hint-placeholder-val="{{false}}"><span style="background:#A65A30;color:#fff;font-size:13px;font-weight:700;border-radius:999px;padding:4px 10px;white-space:nowrap">{{sr.selText}}</span></sc-if>
+                    <span aria-hidden="true" style="{{sr.chevStyle}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></span>
+                  </button>
+                  <sc-if value="{{sr.open}}" hint-placeholder-val="{{false}}">
+                    <div style="padding:0 20px 8px;border-top:1px solid #EFE8DF">
+                      <sc-for list="{{sr.cats}}" as="rc" hint-placeholder-count="2">
+                        <div>
+                          <sc-if value="{{rc.hasHead}}" hint-placeholder-val="{{true}}">
+                            <div style="display:flex;align-items:center;gap:10px;padding:16px 0 4px;font-weight:700;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:#5E5248">{{rc.name}}</div>
+                          </sc-if>
+                          <ul style="list-style:none;margin:0;padding:0">
+                            <sc-for list="{{rc.items}}" as="it" hint-placeholder-count="2">
+                              <li style="{{it.liStyle}}">
+                                <div style="display:flex;gap:16px;align-items:center;justify-content:space-between">
+                                  <div style="min-width:0">
+                                    <div style="font-weight:600;font-size:16px">{{it.name}}</div>
+                                    <div style="font-size:14px;color:#5E5248;margin-top:2px">{{it.desc}}</div>
+                                    <div style="font-size:15px;margin-top:6px;font-weight:700">{{it.priceText}}<span style="font-weight:400;color:#5E5248">{{it.unitText}}</span></div>
+                                  </div>
+                                  <button type="button" onClick="{{it.toggle}}" aria-pressed="{{it.on}}" aria-label="{{it.aria}}" style="{{it.btnStyle}}">
+                                    <sc-if value="{{it.on}}" hint-placeholder-val="{{false}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>
+                                    {{it.btnLabel}}
+                                  </button>
+                                </div>
+                                <sc-if value="{{it.showCalc}}" hint-placeholder-val="{{false}}"><div style="margin-top:8px;font-size:14px;color:#5E5248">{{it.calc}}</div></sc-if>
+                                <sc-if value="{{it.showAll}}" hint-placeholder-val="{{false}}">
+                                  <button type="button" onClick="{{it.addAll}}" style="margin-top:10px;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:10px;border:1px dashed #D9C3AF;background:#FBF8F4;color:#A65A30;font:inherit;font-size:14px;font-weight:700;cursor:pointer">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>{{it.allLabel}}
+                                  </button>
+                                </sc-if>
+                              </li>
+                            </sc-for>
+                          </ul>
+                        </div>
+                      </sc-for>
+                    </div>
+                  </sc-if>
+                </section>
+              </sc-for>
+            </div>
+          </sc-if>
+
+          <h2 style="{{h2StyleTop}}">Контактные данные</h2>
+          <p style="margin:6px 0 0;color:#5E5248;font-size:15px">Администратор позвонит по этому номеру, чтобы подтвердить бронирование.</p>
+          <div style="{{formGridStyle}}">
+            <div style="min-width:0">
+              <label for="bk-name" style="display:block;font-size:15px;font-weight:600;margin-bottom:6px">Имя и фамилия</label>
+              <input id="bk-name" value="{{name}}" onChange="{{setName}}" autocomplete="name" placeholder="Как к вам обращаться" aria-invalid="{{nameErrShow}}" style="{{nameInputStyle}}">
+              <sc-if value="{{nameErrShow}}" hint-placeholder-val="{{false}}"><p style="margin:6px 0 0;font-size:14px;color:#9A3412">Укажите имя</p></sc-if>
+            </div>
+            <div style="min-width:0">
+              <label for="bk-phone" style="display:block;font-size:15px;font-weight:600;margin-bottom:6px">Телефон</label>
+              <input id="bk-phone" type="tel" inputmode="tel" value="{{phone}}" onChange="{{setPhone}}" autocomplete="tel" placeholder="+7 (900) 000-00-00" aria-invalid="{{phoneErrShow}}" style="{{phoneInputStyle}}">
+              <sc-if value="{{phoneErrShow}}" hint-placeholder-val="{{false}}"><p style="margin:6px 0 0;font-size:14px;color:#9A3412">Укажите телефон полностью — 10 цифр после +7</p></sc-if>
+            </div>
+            <div style="grid-column:1 / -1;min-width:0">
+              <label for="bk-email" style="display:block;font-size:15px;font-weight:600;margin-bottom:6px">Электронная почта <span style="font-weight:400;color:#76685C">· необязательно</span></label>
+              <input id="bk-email" type="email" value="{{email}}" onChange="{{setEmail}}" autocomplete="email" placeholder="name@example.com" aria-invalid="{{emailErrShow}}" style="{{emailInputStyle}}">
+              <sc-if value="{{emailErrShow}}" hint-placeholder-val="{{false}}"><p style="margin:6px 0 0;font-size:14px;color:#9A3412">Проверьте адрес почты</p></sc-if>
+              <p style="margin:6px 0 0;font-size:14px;color:#5E5248">Пришлём ссылку на заявку и сообщим, когда администратор её подтвердит.</p>
+            </div>
+          </div>
+          <sc-if value="{{isDesktop}}" hint-placeholder-val="{{true}}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:32px">
+              <button type="button" onClick="{{goStep1}}" style="{{outlineBtnStyle}}">← Назад</button>
+              <button type="button" onClick="{{next}}" style="{{formNextStyle}}">Перейти к проверке →</button>
+            </div>
+          </sc-if>
+        </sc-if>
+
+        <!-- ШАГ 3: ПРОВЕРКА -->
+        <sc-if value="{{isStep3}}" hint-placeholder-val="{{false}}">
+          <button type="button" onClick="{{goStep2}}" style="{{backLinkStyle}}">← Услуги и контакты</button>
+          <h1 style="{{h1Style}}">Проверьте заявку</h1>
+          <p style="{{leadStyle}}">Если всё верно — отправьте. Платить сейчас ничего не нужно.</p>
+          <div style="display:flex;flex-direction:column;gap:16px;margin-top:28px">
+            <section style="{{reviewCardStyle}}">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+                <h2 style="{{h3Style}}">Даты и номера</h2>
+                <button type="button" onClick="{{goStep1}}" style="{{linkBtnStyle}}">Изменить</button>
+              </div>
+              <p style="margin:8px 0 0;font-size:15px;color:#5E5248">{{reviewDates}}</p>
+              <ul style="list-style:none;margin:12px 0 0;padding:0">
+                <sc-for list="{{reviewRooms}}" as="rr" hint-placeholder-count="2">
+                  <li style="display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid #EFE8DF">
+                    <span style="min-width:0"><span style="display:block;font-weight:600">{{rr.label}}</span><span style="display:block;font-size:14px;color:#5E5248">{{rr.guests}}</span></span>
+                    <span style="white-space:nowrap">{{rr.price}}</span>
+                  </li>
+                </sc-for>
+              </ul>
+            </section>
+            <section style="{{reviewCardStyle}}">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+                <h2 style="{{h3Style}}">Дополнительные услуги</h2>
+                <button type="button" onClick="{{goStep2}}" style="{{linkBtnStyle}}">Изменить</button>
+              </div>
+              <sc-if value="{{hasSvcLines}}" hint-placeholder-val="{{true}}">
+                <ul style="list-style:none;margin:12px 0 0;padding:0">
+                  <sc-for list="{{svcLines}}" as="sl" hint-placeholder-count="1">
+                    <li style="display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid #EFE8DF">
+                      <span style="min-width:0"><span style="display:block;font-weight:600">{{sl.name}}</span><span style="display:block;font-size:14px;color:#5E5248">{{sl.detail}}</span></span>
+                      <span style="white-space:nowrap">{{sl.price}}</span>
+                    </li>
+                  </sc-for>
+                </ul>
+              </sc-if>
+              <sc-if value="{{noSvc}}" hint-placeholder-val="{{false}}"><p style="margin:8px 0 0;font-size:15px;color:#5E5248">Без дополнительных услуг</p></sc-if>
+            </section>
+            <section style="{{reviewCardStyle}}">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+                <h2 style="{{h3Style}}">Контакты</h2>
+                <button type="button" onClick="{{goStep2}}" style="{{linkBtnStyle}}">Изменить</button>
+              </div>
+              <p style="margin:8px 0 0;font-size:15px;line-height:1.7">{{name}}<br>{{phone}}<sc-if value="{{hasEmail}}" hint-placeholder-val="{{false}}"><br>{{email}}</sc-if></p>
+            </section>
+            <section style="{{reviewCardStyle}}">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:16px">
+                <h2 style="{{h3Style}}">Предварительная стоимость</h2>
+                <span style="font-size:26px;font-weight:700;white-space:nowrap">{{totalText}}</span>
+              </div>
+              <p style="margin:6px 0 0;font-size:14px;color:#5E5248">Окончательную сумму подтвердит администратор.</p>
+              <div style="display:flex;flex-direction:column;gap:14px;margin-top:20px;padding-top:20px;border-top:1px solid #EFE8DF">
+                <label style="display:flex;gap:12px;align-items:flex-start;cursor:pointer;font-size:15px">
+                  <input type="checkbox" checked="{{c1}}" onChange="{{toggleC1}}" style="width:22px;height:22px;accent-color:#A65A30;margin:0;flex:0 0 22px">
+                  <span>Принимаю <a href="#">условия бронирования и отмены</a></span>
+                </label>
+                <label style="display:flex;gap:12px;align-items:flex-start;cursor:pointer;font-size:15px">
+                  <input type="checkbox" checked="{{c2}}" onChange="{{toggleC2}}" style="width:22px;height:22px;accent-color:#A65A30;margin:0;flex:0 0 22px">
+                  <span>Даю <a href="#">согласие на обработку персональных данных</a></span>
+                </label>
+                <sc-if value="{{consentErr}}" hint-placeholder-val="{{false}}"><p role="alert" style="margin:0;font-size:14px;color:#9A3412">Отметьте оба пункта, чтобы отправить заявку</p></sc-if>
+              </div>
+              <div style="{{submitRowStyle}}">
+                <sc-if value="{{isDesktop}}" hint-placeholder-val="{{true}}"><button type="button" onClick="{{goStep2}}" style="{{outlineBtnStyle}}">← Назад</button></sc-if>
+                <button type="button" onClick="{{submit}}" style="{{submitBtnStyle}}">Отправить заявку</button>
+              </div>
+              <p style="margin:14px 0 0;font-size:14px;color:#5E5248;line-height:1.5">Номер придержим за вами, пока администратор проверяет наличие. Он позвонит в течение 2 часов — мы работаем с 9:00 до 21:00.</p>
+            </section>
+          </div>
+        </sc-if>
+      </div>
+
+      <!-- ЗАЯВКА (справа на компьютере, шторка снизу на телефоне) -->
+      <aside aria-label="Ваша заявка" style="{{asideStyle}}">
+        <div style="{{cartCardStyle}}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+            <h2 style="margin:0;font-family:'Playfair Display',Georgia,serif;font-size:24px;font-weight:600">Ваша заявка</h2>
+            <sc-if value="{{isCompact}}" hint-placeholder-val="{{false}}">
+              <button type="button" aria-label="Свернуть" onClick="{{toggleCart}}" style="width:44px;height:44px;border:0;background:none;display:flex;align-items:center;justify-content:center;color:#2A211B;cursor:pointer;padding:0"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+            </sc-if>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-top:12px;padding-bottom:16px;border-bottom:1px solid #EFE8DF">
+            <div style="min-width:0">
+              <div style="font-weight:700">{{cartDates}}</div>
+              <div style="font-size:14px;color:#5E5248;margin-top:2px">{{cartDatesSub}}</div>
+            </div>
+            <button type="button" onClick="{{editDates}}" style="{{linkBtnStyle}}">Изменить</button>
+          </div>
+
+          <sc-if value="{{cartEmpty}}" hint-placeholder-val="{{true}}">
+            <p style="margin:16px 0 0;color:#5E5248;font-size:15px;line-height:1.5">Выберите номер — здесь появится расчёт стоимости.</p>
+          </sc-if>
+
+          <sc-if value="{{cartHasRooms}}" hint-placeholder-val="{{false}}">
+            <ul style="list-style:none;margin:0;padding:0">
+              <sc-for list="{{cartRooms}}" as="cr" hint-placeholder-count="2">
+                <li style="padding:12px 0;border-bottom:1px solid #EFE8DF">
+                  <div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline">
+                    <span style="font-weight:600;font-size:15px;min-width:0">{{cr.label}}</span>
+                    <span style="font-size:15px;white-space:nowrap">{{cr.price}}</span>
+                  </div>
+                  <div style="{{cr.guestStyle}}">{{cr.guests}}</div>
+                </li>
+              </sc-for>
+            </ul>
+            <sc-if value="{{cartWarnShow}}" hint-placeholder-val="{{false}}">
+              <p style="margin:12px 0 0;font-size:14px;font-weight:600;color:#8A4B00;background:#FBEFDC;border-radius:10px;padding:10px 12px">{{cartWarn}}</p>
+            </sc-if>
+          </sc-if>
+
+          <sc-if value="{{hasSvcLines}}" hint-placeholder-val="{{false}}">
+            <div style="padding-top:14px">
+              <div style="font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#5E5248">Услуги</div>
+              <ul style="list-style:none;margin:0;padding:0">
+                <sc-for list="{{svcLines}}" as="sl" hint-placeholder-count="1">
+                  <li style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;font-size:15px">
+                    <span style="min-width:0"><span style="display:block">{{sl.name}}</span><span style="display:block;font-size:13px;color:#5E5248">{{sl.detail}}</span></span>
+                    <span style="white-space:nowrap">{{sl.price}}</span>
+                  </li>
+                </sc-for>
+              </ul>
+            </div>
+          </sc-if>
+
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid #E8E0D6">
+            <div><div style="font-weight:700;font-size:17px">Итого</div><div style="font-size:13px;color:#5E5248">предварительно</div></div>
+            <div style="font-size:28px;font-weight:700;white-space:nowrap">{{totalText}}</div>
+          </div>
+          <sc-if value="{{cartShowBtn}}" hint-placeholder-val="{{true}}">
+            <button type="button" onClick="{{next}}" style="{{cartBtnStyle}}">{{nextLabel}} →</button>
+          </sc-if>
+          <sc-if value="{{hasReason}}" hint-placeholder-val="{{true}}"><p role="status" style="{{reasonStyle}}">{{reason}}</p></sc-if>
+          <ul style="list-style:none;margin:18px 0 0;padding:16px 0 0;border-top:1px solid #EFE8DF;display:flex;flex-direction:column;gap:8px;font-size:14px;color:#5E5248">
+            <li style="display:flex;gap:8px;align-items:flex-start"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A65A30" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:0 0 18px;margin-top:1px"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Оплата на сайте не нужна</li>
+            <li style="display:flex;gap:8px;align-items:flex-start"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A65A30" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:0 0 18px;margin-top:1px"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Номер придержим, пока отель проверяет наличие</li>
+            <li style="display:flex;gap:8px;align-items:flex-start"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A65A30" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:0 0 18px;margin-top:1px"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Напрямую в отель, без посредников</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </sc-if>
+
+  <!-- ЭКРАН ПОСЛЕ ОТПРАВКИ -->
+  <sc-if value="{{isStep4}}" hint-placeholder-val="{{false}}">
+    <section style="{{successStyle}}">
+      <span aria-hidden="true" style="width:60px;height:60px;border-radius:999px;background:#A65A30;color:#fff;display:flex;align-items:center;justify-content:center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+      <h1 style="{{h1SuccessStyle}}">Заявка №14 отправлена</h1>
+      <p style="margin:12px 0 0;font-size:17px;color:#5E5248;line-height:1.55">{{succText}}</p>
+      <ol style="list-style:none;margin:24px 0 0;padding:0;display:flex;flex-direction:column;gap:14px">
+        <li style="display:flex;gap:14px;align-items:flex-start"><span style="width:30px;height:30px;border-radius:999px;background:#F3E6DA;color:#A65A30;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;flex:0 0 30px">1</span><span style="padding-top:3px">Администратор проверит наличие и позвонит вам</span></li>
+        <li style="display:flex;gap:14px;align-items:flex-start"><span style="width:30px;height:30px;border-radius:999px;background:#F3E6DA;color:#A65A30;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;flex:0 0 30px">2</span><span style="padding-top:3px">После звонка бронирование считается подтверждённым</span></li>
+        <li style="display:flex;gap:14px;align-items:flex-start"><span style="width:30px;height:30px;border-radius:999px;background:#F3E6DA;color:#A65A30;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;flex:0 0 30px">3</span><span style="padding-top:3px">Оплата — при заселении, по условиям отеля</span></li>
+      </ol>
+      <div style="margin-top:24px;background:#FBF8F4;border:1px solid #EFE8DF;border-radius:16px;padding:16px 18px">
+        <div style="font-weight:700">Ссылка на вашу заявку</div>
+        <div style="font-size:14px;color:#5E5248;margin-top:2px">По ней можно в любой момент проверить статус.</div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px">
+          <a href="#" style="font-size:15px;word-break:break-all;flex:1;min-width:200px">hotel.northscript.ru/request/XEGRY6xf9vKR</a>
+          <button type="button" onClick="{{copyLink}}" style="{{outlineBtnSmallStyle}}">{{copyLabel}}</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:24px">
+        <a href="#" style="display:inline-flex;align-items:center;min-height:52px;padding:0 28px;border-radius:14px;background:#A65A30;color:#fff;text-decoration:none;font-weight:700">Открыть страницу заявки</a>
+        <button type="button" onClick="{{reset}}" style="{{outlineBtnStyle}}">Пройти прототип заново</button>
+      </div>
+    </section>
+  </sc-if>
+</main>
+
+<!-- НИЖНЯЯ ПАНЕЛЬ НА ТЕЛЕФОНЕ И ПЛАНШЕТЕ -->
+<sc-if value="{{showCartBackdrop}}" hint-placeholder-val="{{false}}">
+  <button type="button" aria-label="Свернуть заявку" tabindex="-1" onClick="{{toggleCart}}" style="position:fixed;inset:0;z-index:55;border:0;padding:0;background:rgba(42,33,27,.4);cursor:default"></button>
+</sc-if>
+<sc-if value="{{showBottomBar}}" hint-placeholder-val="{{false}}">
+  <div style="position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid #E8E0D6;box-shadow:0 -8px 24px rgba(42,33,27,.08);padding:12px 16px 14px">
+    <sc-if value="{{hasReason}}" hint-placeholder-val="{{false}}"><p role="status" style="{{bbReasonStyle}}">{{reason}}</p></sc-if>
+    <div style="display:flex;align-items:center;gap:12px">
+      <button type="button" onClick="{{toggleCart}}" aria-expanded="{{cartOpen}}" style="flex:1;min-width:0;text-align:left;background:none;border:0;padding:2px 0;font:inherit;color:inherit;cursor:pointer">
+        <span style="display:flex;align-items:center;gap:4px;font-size:13px;color:#5E5248">{{bbSub}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"></path></svg></span>
+        <span style="display:block;font-size:20px;font-weight:700">{{totalText}}</span>
+      </button>
+      <sc-if value="{{cartShowBtn}}" hint-placeholder-val="{{true}}">
+        <button type="button" onClick="{{next}}" style="{{bbBtnStyle}}">{{nextLabel}}</button>
+      </sc-if>
+    </div>
+  </div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"startWithDates":{"editor":"boolean","default":true,"section":"Сценарий"},"catalogView":{"editor":"enum","options":["auto","list","grid"],"default":"auto","section":"Настройки отеля"},"servicesView":{"editor":"enum","options":["categories","list"],"default":"categories","section":"Настройки отеля"},"$preview":{"width":1440,"height":1900}}'>
+var TODAY = Math.round(Date.UTC(2026, 10, 1) / 864e5);
+var MON_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+var MON_NOM = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+var WD = ['пн','вт','ср','чт','пт','сб','вс'];
+var MAX_ROOMS = 5;
+
+var CATS = [
+  { id: 'std', name: 'Стандарт', area: '24 м²', cap: 2, bed: 'Двуспальная кровать', price: 6900, free: 3, chip: 'Рабочее место', img: '/_blob/8e7872fc7b398c62082056257cc9d13a' },
+  { id: 'pan', name: 'Панорамный номер', area: '31 м²', cap: 2, bed: 'Кровать king-size', price: 8900, free: 2, chip: 'Вид на город', img: '/_blob/203f5a4b3a456887b0e3d674a5f432e7' },
+  { id: 'lux', name: 'Люкс с террасой', area: '62 м²', cap: 4, bed: 'King-size + 2 места', price: 14000, free: 1, chip: 'Своя терраса · 2 спальни', img: '/_blob/365f86c2ac3dbd1dc0446e540c4390e7' }
+];
+var CAT = {}; CATS.forEach(function (c) { CAT[c.id] = c; });
+var MAX_CAP = Math.max.apply(null, CATS.map(function (c) { return c.cap; }));
+
+// Категории — те же, что на странице «Услуги» (В отеле, Для поездки, Для работы, Для семьи, Питание, Отдых и wellness, Дополнительные услуги).
+// В форму попадают только категории, которые администратор отметил для формы заявки; пустые не показываются.
+// perRoom: true — услуга берётся на конкретный номер (завтрак, кроватка, ранний заезд); false — один раз на всю заявку.
+var SVC_CATS = [
+  { id: 'food', name: 'Питание', icon: 'food', items: [
+    { id: 'bf', name: 'Завтрак «шведский стол»', desc: 'Каждое утро в ресторане отеля', price: 500, unit: 'personNight', perRoom: true },
+    { id: 'bfr', name: 'Завтрак в номер', desc: 'Принесём к удобному времени', price: 900, unit: 'personNight', perRoom: true }
+  ]},
+  { id: 'trip', name: 'Для поездки', icon: 'car', items: [
+    { id: 'tr', name: 'Трансфер из аэропорта или с вокзала', desc: 'Встретим и довезём до отеля', price: 1800, unit: 'once', perRoom: false },
+    { id: 'trc', name: 'Поездки по городу', desc: 'На автомобиле отеля — по делам или на прогулку', price: 1500, unit: 'person', perRoom: false },
+    { id: 'park', name: 'Парковка', desc: 'Стоянка у отеля', price: 400, unit: 'night', perRoom: false }
+  ]},
+  { id: 'well', name: 'Отдых и wellness', icon: 'spa', items: [
+    { id: 'spa', name: 'Спа и массаж', desc: 'По предварительной записи', price: 2500, unit: 'once', perRoom: false }
+  ]},
+  { id: 'family', name: 'Для семьи', icon: 'family', items: [
+    { id: 'crib', name: 'Детская кроватка', desc: 'Поставим в номер к заезду', price: 0, unit: 'once', perRoom: true }
+  ]},
+  { id: 'extra', name: 'Дополнительные услуги', icon: 'extra', items: [
+    { id: 'early', name: 'Ранний заезд с 10:00', desc: 'Если номер будет готов — подтвердит администратор', price: 1500, unit: 'once', perRoom: true },
+    { id: 'late', name: 'Поздний выезд до 16:00', desc: 'Без спешки в день отъезда', price: 1500, unit: 'once', perRoom: true }
+  ]}
+];
+var SVC = {}; SVC_CATS.forEach(function (c) { c.items.forEach(function (i) { SVC[i.id] = i; }); });
+
+function dObj(n) { var d = new Date(n * 864e5); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), wd: (d.getUTCDay() + 6) % 7 }; }
+function plural(n, a, b, c) { var m10 = n % 10, m100 = n % 100; if (m10 === 1 && m100 !== 11) return a; if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return b; return c; }
+function rub(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽'; }
+function fmtDay(n) { var x = dObj(n); return x.d + ' ' + MON_GEN[x.m]; }
+function fmtRange(a, b) { var x = dObj(a), y = dObj(b); if (x.m === y.m) return x.d + '–' + y.d + ' ' + MON_GEN[x.m]; return x.d + ' ' + MON_GEN[x.m] + ' – ' + y.d + ' ' + MON_GEN[y.m]; }
+function nW(n) { return n + ' ' + plural(n, 'ночь', 'ночи', 'ночей'); }
+function aW(n) { return n + ' ' + plural(n, 'взрослый', 'взрослых', 'взрослых'); }
+function kW(n) { return n + ' ' + plural(n, 'ребёнок', 'ребёнка', 'детей'); }
+function guestsW(a, c) { if (a === 0 && c === 0) return 'Пока никого'; if (a === 0) return kW(c); return c ? aW(a) + ', ' + kW(c) : aW(a); }
+function gW(n) { return n + ' ' + plural(n, 'гость', 'гостя', 'гостей'); }
+function roomsW(n) { return n + ' ' + plural(n, 'номер', 'номера', 'номеров'); }
+function fmtPhone(v) {
+  var d = String(v).replace(/\D/g, '');
+  if (!d) return '';
+  if (d[0] === '7' || d[0] === '8') d = d.slice(1);
+  d = d.slice(0, 10);
+  var out = '+7';
+  if (d.length) out += ' (' + d.slice(0, 3);
+  if (d.length >= 3) out += ')';
+  if (d.length > 3) out += ' ' + d.slice(3, 6);
+  if (d.length > 6) out += '-' + d.slice(6, 8);
+  if (d.length > 8) out += '-' + d.slice(8, 10);
+  return out;
+}
+function stepBtnStyle(enabled, size) {
+  return 'width:' + size + 'px;height:' + size + 'px;border-radius:999px;padding:0;display:flex;align-items:center;justify-content:center;flex:0 0 ' + size + 'px;' +
+    (enabled ? 'border:1px solid #D9C3AF;background:#fff;color:#A65A30;cursor:pointer;' : 'border:1px solid #EDE6DD;background:#FBF8F4;color:#C9BDB1;cursor:default;');
+}
+function primaryBtn(full, dim) {
+  return 'display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 28px;border-radius:14px;border:0;background:#A65A30;color:#fff;font:inherit;font-size:16px;font-weight:700;cursor:pointer;' + (full ? 'width:100%;' : '') + (dim ? 'opacity:.45;' : '');
+}
+function outlineBtn() {
+  return 'display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 24px;border-radius:14px;border:1px solid #D9C3AF;background:#fff;color:#A65A30;font:inherit;font-size:16px;font-weight:700;cursor:pointer;';
+}
+function svcUnitText(it) {
+  if (!it.price) return '';
+  return { once: it.perRoom ? ' за номер' : '', person: ' с человека', personNight: ' с человека в сутки', night: ' в сутки' }[it.unit];
+}
+
+function initialState(props) {
+  var withDates = !props || props.startWithDates !== false;
+  return {
+    w: (typeof window !== 'undefined' ? window.innerWidth : 1440),
+    step: 1,
+    cin: withDates ? TODAY + 3 : null, cout: withDates ? TODAY + 7 : null,
+    adults: 2, kids: 0,
+    panel: null, monthOff: 0,
+    rooms: [], uid: 1,
+    view: null,
+    svcB: {}, svcR: {}, openCat: {}, openRoom: {},
+    name: '', phone: '', email: '', c1: false, c2: false,
+    tried1: false, tried2: false, tried3: false, cartOpen: false, copied: false
+  };
+}
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = initialState(props);
+    var self = this;
+    this.onResize = function () { self.setState({ w: window.innerWidth }); };
+    this.lastStart = props ? props.startWithDates : undefined;
+  }
+  componentDidMount() { window.addEventListener('resize', this.onResize); this.onResize(); }
+  componentWillUnmount() { window.removeEventListener('resize', this.onResize); }
+  componentDidUpdate() {
+    if (this.props.startWithDates !== this.lastStart) {
+      this.lastStart = this.props.startWithDates;
+      var st = initialState(this.props); st.w = this.state.w;
+      this.setState(st);
+    }
+  }
+  scrollTop() {
+    try { window.scrollTo(0, 0); } catch (e) {}
+    try { var boxes = document.querySelectorAll('[data-scrollbox]'); for (var i = 0; i < boxes.length; i++) boxes[i].scrollTop = 0; } catch (e) {}
+  }
+  go(n) { this.setState({ step: n, cartOpen: false, panel: null }); this.scrollTop(); }
+
+  // Общее число гостей задаётся только в поле «Гости». Расселение по номерам гость делает сам.
+  // Исключение: если выбран один номер и все гости в него помещаются — сразу ставим их туда (выбора нет).
+  fillSingle(rooms, A, K) {
+    if (rooms.length === 1 && A + K <= CAT[rooms[0].cat].cap) return [{ uid: rooms[0].uid, cat: rooms[0].cat, a: A, c: K }];
+    return rooms;
+  }
+  clamp(rooms, A, K) {
+    var rs = rooms.map(function (r) { return { uid: r.uid, cat: r.cat, a: r.a, c: r.c }; });
+    var exA = rs.reduce(function (t, r) { return t + r.a; }, 0) - A;
+    var exK = rs.reduce(function (t, r) { return t + r.c; }, 0) - K;
+    for (var i = rs.length - 1; i >= 0 && exA > 0; i--) { var da = Math.min(rs[i].a, exA); rs[i].a -= da; exA -= da; }
+    for (var j = rs.length - 1; j >= 0 && exK > 0; j--) { var dk = Math.min(rs[j].c, exK); rs[j].c -= dk; exK -= dk; }
+    return rs;
+  }
+  setGuests(A, K) {
+    var rooms = this.fillSingle(this.clamp(this.state.rooms, A, K), A, K);
+    this.setState({ adults: A, kids: K, rooms: rooms });
+  }
+  addRoom(catId) {
+    var s = this.state, c = CAT[catId];
+    var count = s.rooms.filter(function (r) { return r.cat === catId; }).length;
+    if (count >= c.free || s.rooms.length >= MAX_ROOMS) return;
+    var rooms = s.rooms.concat([{ uid: s.uid, cat: catId, a: 0, c: 0 }]);
+    if (s.rooms.length === 0) rooms = this.fillSingle(rooms, s.adults, s.kids);
+    this.setState({ rooms: rooms, uid: s.uid + 1, tried1: false });
+  }
+  removeUid(uid) {
+    var s = this.state;
+    var rooms = s.rooms.filter(function (r) { return r.uid !== uid; });
+    if (rooms.length === 1) rooms = this.fillSingle([{ uid: rooms[0].uid, cat: rooms[0].cat, a: 0, c: 0 }], s.adults, s.kids);
+    var svcR = Object.assign({}, s.svcR); delete svcR[uid];
+    this.setState({ rooms: rooms, svcR: svcR });
+  }
+  roomAdj(uid, field, d) {
+    var s = this.state;
+    var rooms = s.rooms.map(function (r) { return { uid: r.uid, cat: r.cat, a: r.a, c: r.c }; });
+    var r = rooms.filter(function (x) { return x.uid === uid; })[0];
+    if (!r) return;
+    var cap = CAT[r.cat].cap;
+    var poolA = s.adults - s.rooms.reduce(function (t, x) { return t + x.a; }, 0);
+    var poolK = s.kids - s.rooms.reduce(function (t, x) { return t + x.c; }, 0);
+    if (d > 0) {
+      if (r.a + r.c >= cap) return;
+      if (field === 'a') { if (poolA <= 0) return; r.a++; } else { if (poolK <= 0) return; r.c++; }
+    } else {
+      if (field === 'a') { if (r.a <= 0) return; r.a--; } else { if (r.c <= 0) return; r.c--; }
+    }
+    this.setState({ rooms: rooms });
+  }
+  pickDay(n) {
+    var s = this.state;
+    if (s.cin == null || (s.cin != null && s.cout != null) || n <= s.cin) this.setState({ cin: n, cout: null });
+    else this.setState({ cout: n });
+  }
+  closePanel() {
+    var s = this.state;
+    if (s.cin != null && s.cout == null) this.setState({ cout: s.cin + 1, panel: null });
+    else this.setState({ panel: null });
+  }
+  toggleB(id) { var b = Object.assign({}, this.state.svcB); if (b[id]) delete b[id]; else b[id] = true; this.setState({ svcB: b }); }
+  toggleR(uid, id) {
+    var all = Object.assign({}, this.state.svcR), cur = Object.assign({}, all[uid] || {});
+    if (cur[id]) delete cur[id]; else cur[id] = true;
+    all[uid] = cur; this.setState({ svcR: all });
+  }
+  addToAll(id) {
+    var all = Object.assign({}, this.state.svcR);
+    this.state.rooms.forEach(function (r) { var cur = Object.assign({}, all[r.uid] || {}); cur[id] = true; all[r.uid] = cur; });
+    this.setState({ svcR: all });
+  }
+  suggestion(g, A) {
+    var best = null, counts = CATS.map(function () { return 0; });
+    var rec = function (i) {
+      if (i === CATS.length) {
+        var n = 0, cap = 0, price = 0;
+        for (var j = 0; j < CATS.length; j++) { n += counts[j]; cap += counts[j] * CATS[j].cap; price += counts[j] * CATS[j].price; }
+        if (n < 1 || n > MAX_ROOMS || n > A || cap < g) return;
+        if (!best || price < best.price || (price === best.price && n < best.n)) best = { n: n, price: price, counts: counts.slice() };
+        return;
+      }
+      for (var k = 0; k <= CATS[i].free; k++) { counts[i] = k; rec(i + 1); }
+      counts[i] = 0;
+    };
+    rec(0);
+    return best;
+  }
+
+  renderVals() {
+    var self = this, s = this.state, p = this.props || {};
+    var w = s.w || 1440, isMobile = w < 760, isCompact = w < 1080, isDesktop = !isCompact;
+    var padX = isMobile ? 16 : (isCompact ? 24 : 40);
+    var nights = (s.cin != null && s.cout != null) ? s.cout - s.cin : 0;
+    var hasDates = nights > 0;
+    var rooms = s.rooms;
+    var totalG = s.adults + s.kids;
+    var placedA = rooms.reduce(function (t, r) { return t + r.a; }, 0);
+    var placedK = rooms.reduce(function (t, r) { return t + r.c; }, 0);
+    var poolA = Math.max(0, s.adults - placedA), poolK = Math.max(0, s.kids - placedK);
+    var unplaced = poolA + poolK;
+    var capSum = rooms.reduce(function (t, r) { return t + CAT[r.cat].cap; }, 0);
+    var roomNo = {}; rooms.forEach(function (r, i) { roomNo[r.uid] = i + 1; });
+
+    // ---- проверка шага 1
+    var reason1 = '', badRoom = -1;
+    for (var ri = 0; ri < rooms.length; ri++) { if (rooms[ri].a < 1) { badRoom = ri; break; } }
+    if (!hasDates) reason1 = 'Выберите даты проживания';
+    else if (!rooms.length) reason1 = 'Выберите хотя бы один номер';
+    else if (capSum < totalG) reason1 = 'Не хватает мест: номера вмещают ' + capSum + ' из ' + gW(totalG) + '. Добавьте номер.';
+    else if (unplaced > 0) reason1 = 'Разместите по номерам: ' + guestsW(poolA, poolK);
+    else if (badRoom >= 0) reason1 = rooms[badRoom].c > 0 ? 'В номере ' + (badRoom + 1) + ' дети без взрослого — так заселить нельзя' : 'Номер ' + (badRoom + 1) + ' пустой — уберите его или переселите туда гостя';
+    var phoneDigits = s.phone.replace(/\D/g, '').slice(1);
+    var nameErr = !s.name.trim();
+    var phoneErr = phoneDigits.length < 10;
+    var emailErr = !!s.email.trim() && !/^\S+@\S+\.\S+$/.test(s.email.trim());
+    var step2Valid = !nameErr && !phoneErr && !emailErr;
+
+    // ---- услуги: расчёт
+    var roomPersons = function (r) { return r.a + r.c; };
+    var costFor = function (it, persons, k) {
+      if (it.unit === 'personNight') return { cost: it.price * persons * nights, calc: rub(it.price) + ' × ' + gW(persons) + ' × ' + nW(nights) };
+      if (it.unit === 'person') return { cost: it.price * persons, calc: rub(it.price) + ' × ' + gW(persons) };
+      if (it.unit === 'night') return { cost: it.price * nights, calc: rub(it.price) + ' × ' + nW(nights) };
+      return { cost: it.price * k, calc: k > 1 && it.price ? rub(it.price) + ' × ' + roomsW(k) : '' };
+    };
+    var svcLines = [], svcTotal = 0;
+    Object.keys(SVC).forEach(function (id) {
+      var it = SVC[id];
+      if (it.perRoom) {
+        var rs = rooms.filter(function (r) { return s.svcR[r.uid] && s.svcR[r.uid][id]; });
+        if (!rs.length) return;
+        var persons = rs.reduce(function (t, r) { return t + roomPersons(r); }, 0);
+        var cf = costFor(it, persons, rs.length);
+        var tag = rooms.length > 1 ? (rs.length === rooms.length ? 'Все номера' : 'Номер ' + rs.map(function (r) { return roomNo[r.uid]; }).join(', ')) : '';
+        svcTotal += cf.cost;
+        svcLines.push({ id: id, name: it.name, detail: [tag, cf.calc].filter(Boolean).join(' · '), price: cf.cost ? rub(cf.cost) : 'Бесплатно' });
+      } else if (s.svcB[id]) {
+        var cb = costFor(it, placedA + placedK, 1);
+        svcTotal += cb.cost;
+        svcLines.push({ id: id, name: it.name, detail: cb.calc, price: cb.cost ? rub(cb.cost) : 'Бесплатно' });
+      }
+    });
+    var roomTotal = rooms.reduce(function (t, r) { return t + CAT[r.cat].price * nights; }, 0);
+    var total = roomTotal + svcTotal;
+    var totalText = rooms.length && hasDates ? rub(total) : '—';
+
+    // ---- шаги
+    var labels = ['Номера и гости', 'Услуги и контакты', 'Проверка'];
+    var steps = labels.map(function (l, i) {
+      var n = i + 1, done = n < s.step, cur = n === s.step, last = i === labels.length - 1;
+      return {
+        n: n, label: l, done: done, notDone: !done, hasLine: !last, locked: n > s.step, ariaCurrent: cur ? 'step' : 'false',
+        go: function () { if (n < s.step) self.go(n); },
+        liStyle: 'display:flex;align-items:center;gap:16px;' + (last ? 'flex:0 0 auto' : 'flex:1;min-width:0'),
+        btnStyle: 'display:flex;align-items:center;gap:12px;background:none;border:0;padding:4px 0;font:inherit;color:inherit;' + (done ? 'cursor:pointer;' : 'cursor:default;'),
+        circleStyle: 'width:36px;height:36px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex:0 0 36px;' +
+          (done ? 'background:#F3E6DA;color:#A65A30;' : cur ? 'background:#A65A30;color:#fff;' : 'background:transparent;color:#5E5248;box-shadow:inset 0 0 0 1px #CFC3B6;'),
+        labelStyle: 'font-size:16px;white-space:nowrap;' + (cur ? 'font-weight:700;color:#2A211B;' : 'color:#5E5248;')
+      };
+    });
+    var stepBars = [1, 2, 3].map(function (n) { return { style: 'flex:1;height:4px;border-radius:4px;background:' + (n <= s.step ? '#A65A30' : '#E3D9CD') }; });
+
+    // ---- поиск и календарь
+    var pOpen = !!s.panel;
+    var segBase = 'flex:1;min-width:0;display:flex;align-items:center;gap:14px;padding:12px 18px;background:none;border:0;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:14px;';
+    var segActive = 'background:#FBF3EC;box-shadow:inset 0 0 0 2px #A65A30;';
+    var months = [], base = dObj(TODAY);
+    for (var mo = 0; mo < 2; mo++) {
+      var mm = base.m + s.monthOff + mo, yy = base.y + Math.floor(mm / 12); mm = mm % 12;
+      var first = Math.round(Date.UTC(yy, mm, 1) / 864e5);
+      var fd = dObj(first).wd, dim = new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate();
+      var cells = [];
+      for (var e = 0; e < fd; e++) cells.push({ isDay: false, wrapStyle: 'height:44px' });
+      for (var dd = 1; dd <= dim; dd++) {
+        (function (n, dnum) {
+          var past = n < TODAY, isIn = n === s.cin, isOut = n === s.cout;
+          var inRange = s.cin != null && s.cout != null && n > s.cin && n < s.cout;
+          var soft = '#F3E6DA';
+          var wrap = 'height:44px;display:flex;align-items:center;justify-content:center;';
+          if (inRange) wrap += 'background:' + soft + ';';
+          else if (isIn && s.cout != null) wrap += 'background:linear-gradient(90deg, transparent 50%, ' + soft + ' 50%);';
+          else if (isOut) wrap += 'background:linear-gradient(90deg, ' + soft + ' 50%, transparent 50%);';
+          var btn = 'width:42px;height:42px;border-radius:999px;border:0;padding:0;font:inherit;font-size:15px;';
+          if (isIn || isOut) btn += 'background:#A65A30;color:#fff;font-weight:700;cursor:pointer;';
+          else if (past) btn += 'background:transparent;color:#C4B9AE;cursor:default;';
+          else if (n === TODAY) btn += 'background:transparent;color:#A65A30;font-weight:700;cursor:pointer;box-shadow:inset 0 0 0 1px #E3CDB9;';
+          else btn += 'background:transparent;color:#2A211B;cursor:pointer;';
+          cells.push({ isDay: true, label: String(dnum), disabled: past, selected: isIn || isOut, aria: fmtDay(n), wrapStyle: wrap, btnStyle: btn, pick: function () { self.pickDay(n); } });
+        })(first + dd - 1, dd);
+      }
+      months.push({ title: MON_NOM[mm] + ' ' + yy, wd: WD.map(function (t, i) { return { t: t, style: 'text-align:center;font-size:13px;padding:6px 0;color:' + (i > 4 ? '#A65A30' : '#5E5248') }; }), cells: cells });
+    }
+    var navBtn = function (en) { return 'width:44px;height:44px;border-radius:999px;border:1px solid #E8E0D6;background:#fff;display:flex;align-items:center;justify-content:center;padding:0;' + (en ? 'color:#A65A30;cursor:pointer;' : 'color:#D3C8BC;cursor:default;'); };
+    var pickHint = s.cin == null ? 'Выберите дату заезда' : (s.cout == null ? 'Теперь — дату выезда' : fmtDay(s.cin) + ' → ' + fmtDay(s.cout) + ' · ' + nW(nights));
+
+    // ---- вид каталога
+    var catView = p.catalogView === 'list' ? 'list' : p.catalogView === 'grid' ? 'grid' : (CATS.length <= 3 ? 'list' : 'grid');
+    var view = s.view || catView;
+    var isList = view === 'list' && !isMobile;
+    var segBtn = function (on) { return 'display:flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:9px;border:0;font:inherit;font-size:14px;font-weight:600;cursor:pointer;' + (on ? 'background:#fff;color:#2A211B;box-shadow:0 1px 3px rgba(42,33,27,.12);' : 'background:transparent;color:#5E5248;'); };
+
+    // ---- карточки номеров + расселение внутри
+    var roomCards = CATS.map(function (c) {
+      var mine = rooms.filter(function (r) { return r.cat === c.id; });
+      var count = mine.length, left = c.free - count, atMax = rooms.length >= MAX_ROOMS;
+      var plusDis = left <= 0 || atMax, sel = count > 0;
+      var note = '';
+      if (!sel && hasDates && totalG > c.cap) note = 'Вмещает до ' + gW(c.cap) + ' — для вашей компании понадобится ещё номер';
+      var card = 'background:#fff;border-radius:20px;overflow:hidden;' + (sel ? 'border:1px solid #A65A30;box-shadow:0 0 0 1px #A65A30;' : 'border:1px solid #E8E0D6;');
+      card += isList ? 'display:grid;grid-template-columns:270px minmax(0, 1fr) 250px;' : 'display:flex;flex-direction:column;';
+      var instances = mine.map(function (r) {
+        var cap = c.cap, full = r.a + r.c >= cap, no = roomNo[r.uid];
+        var aPlus = !full && poolA > 0, kPlus = !full && poolK > 0;
+        var empty = r.a + r.c === 0, noAdult = r.a < 1 && r.c > 0;
+        return {
+          label: 'Номер ' + no, a: r.a, c: r.c,
+          capText: noAdult ? 'Нужен хотя бы один взрослый' : (empty ? 'Пока никого — добавьте гостей' : 'Занято ' + (r.a + r.c) + ' из ' + cap + ' мест'),
+          capStyle: 'display:block;font-size:13px;' + ((noAdult || empty) ? 'color:#8A4B00;font-weight:600;' : 'color:#5E5248;'),
+          showKids: s.kids > 0,
+          aMinusDis: r.a <= 0, aPlusDis: !aPlus, kMinusDis: r.c <= 0, kPlusDis: !kPlus,
+          aMinusStyle: stepBtnStyle(r.a > 0, 40), aPlusStyle: stepBtnStyle(aPlus, 40), kMinusStyle: stepBtnStyle(r.c > 0, 40), kPlusStyle: stepBtnStyle(kPlus, 40),
+          aMinusAria: 'Номер ' + no + ': меньше взрослых', aPlusAria: 'Номер ' + no + ': больше взрослых', kMinusAria: 'Номер ' + no + ': меньше детей', kPlusAria: 'Номер ' + no + ': больше детей',
+          aMinus: function () { self.roomAdj(r.uid, 'a', -1); }, aPlus: function () { self.roomAdj(r.uid, 'a', 1); },
+          kMinus: function () { self.roomAdj(r.uid, 'c', -1); }, kPlus: function () { self.roomAdj(r.uid, 'c', 1); },
+          remove: function () { self.removeUid(r.uid); }, removeAria: 'Убрать номер ' + no,
+          rowStyle: 'display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px;padding:14px 0;border-top:1px solid #EADFD3;',
+          labelColStyle: 'min-width:' + (isMobile ? '100%' : '170px') + ';flex:' + (isMobile ? '1 1 100%' : '0 0 170px'),
+          removeStyle: 'margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:10px;border:0;background:none;font:inherit;font-size:14px;color:#5E5248;cursor:pointer'
+        };
+      });
+      return {
+        name: c.name, img: c.img, area: c.area, bed: c.bed, chip: c.chip,
+        capText: 'до ' + gW(c.cap), priceNight: rub(c.price),
+        hasTotal: hasDates, totalText: hasDates ? rub(c.price * nights) + ' за ' + nW(nights) : '',
+        scarce: left > 0 && c.free <= 2, scarceText: left === 1 ? 'Остался 1 номер' : 'Осталось ' + roomsW(left),
+        isZero: !sel, isSel: sel, plusDis: plusDis,
+        moreBtnLabel: left <= 0 ? 'Больше нет свободных' : (atMax ? 'Максимум ' + MAX_ROOMS + ' номеров' : 'Ещё такой номер'),
+        moreBtnStyle: 'display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 18px;border-radius:14px;font:inherit;font-size:15px;font-weight:700;' + (isList ? '' : 'width:100%;') +
+          (plusDis ? 'border:1px solid #EDE6DD;background:#FBF8F4;color:#9C8F83;cursor:default;' : 'border:1px solid #D9C3AF;background:#fff;color:#A65A30;cursor:pointer;'),
+        add: function () { self.addRoom(c.id); },
+        hasNote: !!note, note: note,
+        noteStyle: 'margin:10px 0 0;font-size:13px;line-height:1.4;color:#5E5248;' + (isList ? 'text-align:right;' : ''),
+        cardStyle: card,
+        imgWrapStyle: 'position:relative;' + (isList ? 'min-height:210px;' : 'height:' + (isMobile ? 200 : 190) + 'px;'),
+        bodyStyle: isList ? 'padding:24px;display:flex;flex-direction:column;min-width:0' : 'padding:20px 20px 0;display:flex;flex-direction:column;min-width:0',
+        moreStyle: 'color:#A65A30;font-size:15px;font-weight:600;text-decoration:none;' + (isList ? 'margin-top:auto;padding-top:16px;' : 'margin-top:12px;'),
+        sideStyle: isList ? 'padding:24px;border-left:1px solid #EFE8DF;display:flex;flex-direction:column;align-items:flex-end;text-align:right' : 'padding:16px 20px 20px;margin-top:auto;display:flex;flex-direction:column;align-items:stretch',
+        ctrlWrapStyle: 'margin-top:auto;padding-top:16px;display:flex;' + (isList ? 'justify-content:flex-end;' : ''),
+        addBtnStyle: primaryBtn(!isList, false) + (isList ? 'min-width:160px;' : ''),
+        instances: instances, showInst: sel && rooms.length > 1,
+        instTitle: count > 1 ? 'Кто будет жить в этих номерах' : 'Кто будет жить в номере',
+        instWrapStyle: 'background:#FBF8F4;border-top:1px solid #EADFD3;padding:16px ' + (isMobile ? 16 : 24) + 'px 6px;' + (isList ? 'grid-column:1 / -1;' : '')
+      };
+    });
+
+    // ---- плашка расселения
+    var poolShow = s.step === 1 && hasDates && (rooms.length > 1 || (rooms.length === 1 && capSum < totalG));
+    var poolOk = poolShow && !reason1;
+    var poolTitle = '', poolText = '';
+    if (poolOk) { poolTitle = 'Все гости размещены'; poolText = rooms.map(function (r, i) { return 'Номер ' + (i + 1) + ': ' + guestsW(r.a, r.c); }).join(' · '); }
+    else if (capSum < totalG) { poolTitle = 'Не хватает мест'; poolText = 'Выбранные номера вмещают ' + capSum + ' из ' + gW(totalG) + '. Добавьте ещё номер.'; }
+    else if (unplaced > 0) { poolTitle = 'Разместите гостей: ещё ' + guestsW(poolA, poolK) + ' без номера'; poolText = 'Нажмите «+» в номере ниже, где они будут жить. Всего гостей: ' + guestsW(s.adults, s.kids) + '.'; }
+    else { poolTitle = 'Проверьте номера'; poolText = reason1; }
+    var poolFlash = s.tried1 && !poolOk;
+
+    // ---- подсказка «подобрать номера»
+    var sug = (hasDates && !rooms.length && totalG > MAX_CAP) ? this.suggestion(totalG, s.adults) : null;
+    var sugParts = sug ? CATS.map(function (c, i) { return sug.counts[i] ? (sug.counts[i] > 1 ? sug.counts[i] + ' × ' : '') + c.name : null; }).filter(Boolean) : [];
+
+    // ---- корзина
+    var cartRooms = rooms.map(function (r, i) {
+      var c = CAT[r.cat], bad = r.a < 1;
+      return {
+        label: 'Номер ' + (i + 1) + ' · ' + c.name, price: hasDates ? rub(c.price * nights) : '',
+        guests: guestsW(r.a, r.c),
+        guestStyle: 'font-size:14px;margin-top:2px;' + (bad ? 'color:#8A4B00;font-weight:600;' : 'color:#5E5248;')
+      };
+    });
+    var reason = s.step === 1 ? reason1 : (s.step === 2 && s.tried2 && !step2Valid ? 'Заполните имя и телефон' : '');
+    var tried = s.step === 1 ? s.tried1 : s.tried2;
+    var valid = s.step === 1 ? !reason1 : step2Valid;
+    var next = function () {
+      if (s.step === 1) { if (reason1) { self.setState({ tried1: true, cartOpen: false }); self.scrollTop(); } else self.go(2); }
+      else if (s.step === 2) { if (!step2Valid) self.setState({ tried2: true, cartOpen: false }); else self.go(3); }
+    };
+
+    // ---- услуги: отображение
+    var asList = p.servicesView === 'list';
+    var multi = rooms.length > 1;
+    var itemModel = function (it, uid) {
+      var on = it.perRoom ? !!(uid != null && s.svcR[uid] && s.svcR[uid][it.id]) : !!s.svcB[it.id];
+      var calc = '';
+      if (on) {
+        var r = it.perRoom ? rooms.filter(function (x) { return x.uid === uid; })[0] : null;
+        var cf = costFor(it, r ? roomPersons(r) : placedA + placedK, 1);
+        if (cf.calc) calc = cf.calc + ' = ' + (cf.cost ? rub(cf.cost) : 'бесплатно');
+      }
+      var inAll = it.perRoom && rooms.every(function (x) { return s.svcR[x.uid] && s.svcR[x.uid][it.id]; });
+      return {
+        name: it.name, desc: it.desc, on: on,
+        priceText: it.price ? rub(it.price) : 'Бесплатно', unitText: svcUnitText(it),
+        btnLabel: on ? 'Добавлено' : 'Добавить', aria: (on ? 'Убрать: ' : 'Добавить: ') + it.name,
+        btnStyle: 'flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border-radius:12px;font:inherit;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap;' +
+          (on ? 'border:1px solid #A65A30;background:#A65A30;color:#fff;' : 'border:1px solid #D9C3AF;background:#fff;color:#A65A30;'),
+        toggle: function () { if (it.perRoom) self.toggleR(uid, it.id); else self.toggleB(it.id); },
+        showCalc: !!calc, calc: calc,
+        showAll: multi && it.perRoom && on && !inAll,
+        allLabel: 'Добавить во все номера (' + rooms.length + ')',
+        addAll: function () { self.addToAll(it.id); },
+        liStyle: 'padding:16px 0;border-top:1px solid #EFE8DF'
+      };
+    };
+    var buildCats = function (filterFn, uid, prefix, collapsible) {
+      var groups = SVC_CATS.map(function (sc) { return { sc: sc, items: sc.items.filter(filterFn) }; }).filter(function (g) { return g.items.length; });
+      if (asList) {
+        var flat = [];
+        groups.forEach(function (g) { g.items.forEach(function (it) { flat.push(itemModel(it, uid)); }); });
+        if (!flat.length) return [];
+        if (flat.length) flat[0].liStyle = 'padding:16px 0;' + (collapsible ? '' : 'border-top:1px solid #EFE8DF');
+        return [{ hasHead: false, open: true, items: flat, name: '', sub: '', toggle: function () {}, listStyle: 'list-style:none;margin:0;padding:0 20px 4px',
+          cardStyle: collapsible ? 'background:#fff;border-radius:18px;overflow:hidden;border:1px solid #E8E0D6' : '' }];
+      }
+      return groups.map(function (g, gi) {
+        var sc = g.sc, key = prefix + sc.id;
+        var open = collapsible ? (s.openCat[key] === undefined ? gi === 0 : !!s.openCat[key]) : true;
+        var models = g.items.map(function (it) { return itemModel(it, uid); });
+        var selNames = models.filter(function (m) { return m.on; }).map(function (m) { return m.name; });
+        var paid = g.items.filter(function (i) { return i.price > 0; }).map(function (i) { return i.price; });
+        if (!collapsible && models.length) models[0].liStyle = 'padding:12px 0 16px';
+        return {
+          hasHead: true, name: sc.name, open: open,
+          sub: selNames.length ? 'Выбрано: ' + selNames.join(', ') : g.items.length + ' ' + plural(g.items.length, 'услуга', 'услуги', 'услуг') + (paid.length ? ' · от ' + rub(Math.min.apply(null, paid)) : ''),
+          hasSel: selNames.length > 0, selText: String(selNames.length),
+          isFood: sc.icon === 'food', isCar: sc.icon === 'car', isSpa: sc.icon === 'spa', isFamily: sc.icon === 'family', isExtra: sc.icon === 'extra',
+          cardStyle: 'background:#fff;border-radius:18px;overflow:hidden;border:1px solid ' + (selNames.length ? '#E3C9B2' : '#E8E0D6'),
+          chevStyle: 'display:flex;color:#5E5248;transition:transform .2s;' + (open ? 'transform:rotate(180deg);' : ''),
+          listStyle: 'list-style:none;margin:0;padding:0 20px 4px',
+          toggle: function () { var oc = Object.assign({}, s.openCat); oc[key] = !open; self.setState({ openCat: oc }); },
+          items: models
+        };
+      });
+    };
+    var firstUid = rooms.length ? rooms[0].uid : null;
+    var svcMainCats = multi ? buildCats(function (it) { return !it.perRoom; }, null, 'B:', true) : buildCats(function () { return true; }, firstUid, 'S:', true);
+    var svcRooms = multi ? rooms.map(function (r, i) {
+      var open = s.openRoom[r.uid] === undefined ? i === 0 : !!s.openRoom[r.uid];
+      var chosen = Object.keys(s.svcR[r.uid] || {}).map(function (id) { return SVC[id].name; });
+      return {
+        num: String(i + 1), title: 'Номер ' + (i + 1) + ' · ' + CAT[r.cat].name, open: open,
+        sub: guestsW(r.a, r.c) + (chosen.length ? ' · ' + chosen.join(', ') : ''),
+        hasSel: chosen.length > 0, selText: String(chosen.length),
+        cardStyle: 'background:#fff;border-radius:18px;overflow:hidden;border:1px solid ' + (chosen.length ? '#E3C9B2' : '#E8E0D6'),
+        chevStyle: 'display:flex;color:#5E5248;transition:transform .2s;' + (open ? 'transform:rotate(180deg);' : ''),
+        toggle: function () { var o = Object.assign({}, s.openRoom); o[r.uid] = !open; self.setState({ openRoom: o }); },
+        cats: buildCats(function (it) { return it.perRoom; }, r.uid, 'R' + r.uid + ':', false)
+      };
+    }) : [];
+
+    var inputStyle = function (err) { return 'width:100%;box-sizing:border-box;min-height:52px;padding:0 16px;border-radius:12px;border:1px solid ' + (err ? '#B4532A' : '#DDD3C6') + ';background:#fff;font:inherit;font-size:16px;color:#2A211B;outline-color:#A65A30'; };
+    var h1Style = "margin:0;font-family:'Playfair Display',Georgia,serif;font-weight:600;line-height:1.1;font-size:" + (isMobile ? 32 : 46) + 'px';
+    var h2Style = "margin:0;font-family:'Playfair Display',Georgia,serif;font-weight:600;line-height:1.2;font-size:" + (isMobile ? 24 : 30) + 'px';
+    var bottomPad = (isCompact && s.step <= 3) ? 150 : 80;
+
+    return {
+      isMobile: isMobile, isCompact: isCompact, isDesktop: isDesktop,
+      headerWrapStyle: 'max-width:1280px;margin:0 auto;padding:' + (isMobile ? 12 : 16) + 'px ' + padX + 'px 0;box-sizing:border-box',
+      headerBarStyle: 'display:flex;align-items:center;justify-content:space-between;gap:24px;background:#FBF8F4;border:1px solid #E8E0D6;border-radius:20px;padding:' + (isMobile ? '10px 12px 10px 16px' : '14px 24px') + ';box-shadow:0 6px 20px rgba(42,33,27,.05)',
+      mainStyle: 'max-width:1280px;margin:0 auto;box-sizing:border-box;padding:' + (isMobile ? 24 : 40) + 'px ' + padX + 'px ' + bottomPad + 'px',
+      showStepper: s.step <= 3, steps: steps, stepBars: stepBars,
+      stepNowLabel: labels[Math.min(s.step, 3) - 1], stepCounter: 'Шаг ' + Math.min(s.step, 3) + ' из 3',
+      isStep1: s.step === 1, isStep2: s.step === 2, isStep3: s.step === 3, isStep4: s.step === 4, notDone: s.step <= 3,
+      h1Style: h1Style,
+      h1SuccessStyle: "margin:20px 0 0;font-family:'Playfair Display',Georgia,serif;font-weight:600;line-height:1.15;font-size:" + (isMobile ? 30 : 40) + 'px',
+      h2Style: h2Style, h2StyleTop: h2Style + ';margin-top:' + (isMobile ? 32 : 44) + 'px',
+      h3Style: "margin:0;font-family:'Playfair Display',Georgia,serif;font-weight:600;font-size:22px;line-height:1.25",
+      leadStyle: 'margin:10px 0 0;max-width:680px;color:#5E5248;font-size:' + (isMobile ? 16 : 18) + 'px;line-height:1.5',
+      backLinkStyle: 'display:inline-flex;align-items:center;min-height:44px;margin:0 0 4px;padding:0;background:none;border:0;font:inherit;font-size:15px;font-weight:600;color:#A65A30;cursor:pointer',
+
+      // поиск
+      panelOpen: pOpen,
+      searchStyle: 'display:flex;gap:4px;background:#fff;border:1px solid #E8E0D6;border-radius:18px;padding:6px;box-shadow:0 8px 24px rgba(42,33,27,.05);' + (isMobile ? 'flex-direction:column;' : 'align-items:center;'),
+      segDatesStyle: segBase + (s.panel === 'dates' ? segActive : ''),
+      segGuestsStyle: segBase + (s.panel === 'guests' ? segActive : ''),
+      segDividerStyle: isMobile ? 'height:1px;margin:0 14px;background:#EFE8DF' : 'width:1px;align-self:stretch;margin:12px 0;background:#EFE8DF',
+      datesText: hasDates ? fmtRange(s.cin, s.cout) : (s.cin != null ? 'с ' + fmtDay(s.cin) : 'Выберите даты'),
+      datesSub: hasDates ? nW(nights) : 'заезд — выезд',
+      datesValueStyle: 'font-size:17px;font-weight:700;' + (hasDates ? '' : 'color:#A65A30;'),
+      guestsText: guestsW(s.adults, s.kids), guestsSub: totalG > MAX_CAP ? 'понадобится несколько номеров' : 'взрослые и дети',
+      searchBtnLabel: hasDates ? 'Изменить' : 'Выбрать даты',
+      searchBtnStyle: (hasDates ? outlineBtn() : primaryBtn(false, false)) + 'margin-right:2px;min-height:48px',
+      openDates: function () { self.setState({ panel: 'dates', cartOpen: false }); },
+      openGuests: function () { self.setState({ panel: 'guests', cartOpen: false }); },
+      closePanel: function () { self.closePanel(); },
+      panelBackdropStyle: 'position:fixed;inset:0;z-index:30;border:0;padding:0;cursor:default;background:' + (isMobile ? 'transparent' : 'rgba(42,33,27,.18)'),
+      panelStyle: isMobile ? 'position:fixed;inset:0;z-index:70;background:#fff;display:flex;flex-direction:column' : 'position:absolute;left:0;right:0;top:calc(100% + 10px);z-index:35;background:#fff;border:1px solid #E8E0D6;border-radius:20px;box-shadow:0 24px 60px rgba(42,33,27,.18);display:flex;flex-direction:column',
+      panelBodyStyle: isMobile ? 'flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:20px' : 'display:flex;gap:32px;padding:24px 28px',
+      panelDividerStyle: isMobile ? 'display:none' : 'width:1px;background:#EFE8DF;align-self:stretch',
+      guestsColStyle: isMobile ? 'order:-1' : 'width:290px;flex:0 0 290px',
+      panelFooterStyle: 'display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid #EFE8DF;padding:' + (isMobile ? '12px 16px' : '16px 28px'),
+      panelSummary: hasDates ? fmtRange(s.cin, s.cout) + ' · ' + nW(nights) + ' · ' + guestsW(s.adults, s.kids) : (s.cin != null ? 'Выезд выберем на следующий день, если не укажете' : 'Даты не выбраны'),
+      panelDoneLabel: hasDates ? 'Показать номера' : 'Готово',
+      panelDoneStyle: primaryBtn(false, false) + 'flex:0 0 auto;min-height:48px',
+      months: months, monthsWrapStyle: isMobile ? 'display:flex;flex-direction:column;gap:20px' : 'display:flex;gap:32px',
+      prevDis: s.monthOff <= 0, prevBtnStyle: navBtn(s.monthOff > 0), nextBtnStyle: navBtn(true),
+      prevMonth: function () { if (s.monthOff > 0) self.setState({ monthOff: s.monthOff - 1 }); },
+      nextMonth: function () { if (s.monthOff < 11) self.setState({ monthOff: s.monthOff + 1 }); },
+      pickHint: pickHint, pickHintStyle: 'font-size:14px;font-weight:600;text-align:center;' + (s.cin != null && s.cout == null ? 'color:#A65A30;' : 'color:#5E5248;'),
+      adults: s.adults, kids: s.kids,
+      aMinusDis: s.adults <= 1, aPlusDis: totalG >= 12, kMinusDis: s.kids <= 0, kPlusDis: totalG >= 12,
+      aMinusStyle: stepBtnStyle(s.adults > 1, 44), aPlusStyle: stepBtnStyle(totalG < 12, 44), kMinusStyle: stepBtnStyle(s.kids > 0, 44), kPlusStyle: stepBtnStyle(totalG < 12, 44),
+      aMinus: function () { if (s.adults > 1) self.setGuests(s.adults - 1, s.kids); },
+      aPlus: function () { if (totalG < 12) self.setGuests(s.adults + 1, s.kids); },
+      kMinus: function () { if (s.kids > 0) self.setGuests(s.adults, s.kids - 1); },
+      kPlus: function () { if (totalG < 12) self.setGuests(s.adults, s.kids + 1); },
+
+      // номера
+      roomsTitle: hasDates ? 'Свободно на ' + fmtRange(s.cin, s.cout) : 'Номера отеля',
+      roomsSub: hasDates ? 'Цена за ' + nW(nights) + ' — сразу в карточке' : 'Выберите даты — покажем наличие и цену за весь срок',
+      showViewToggle: !isMobile, isListView: view === 'list', isGridView: view === 'grid',
+      listBtnStyle: segBtn(view === 'list'), gridBtnStyle: segBtn(view === 'grid'),
+      setList: function () { self.setState({ view: 'list' }); }, setGrid: function () { self.setState({ view: 'grid' }); },
+      roomsGridStyle: isList ? 'display:flex;flex-direction:column;gap:16px' : 'display:grid;grid-template-columns:repeat(auto-fill, minmax(' + (isMobile ? 260 : 300) + 'px, 1fr));gap:16px',
+      roomCards: roomCards,
+      showSuggest: !!sug,
+      suggestTitle: 'Для ' + gW(totalG) + ' нужно несколько номеров',
+      suggestText: sug ? 'Подходящий вариант: ' + sugParts.join(' + ') + ' — ' + rub(sug.price * nights) + ' за ' + nW(nights) + '. Потом останется расселить гостей по номерам.' : '',
+      suggestStyle: 'display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:#FBF1E7;border:1px solid #EBCFB6;border-radius:16px;padding:16px 20px;margin-bottom:16px',
+      suggestBtnStyle: primaryBtn(isMobile, false) + 'min-height:46px',
+      applySuggest: function () {
+        if (!sug) return;
+        var rs = [], uid = s.uid;
+        CATS.forEach(function (c, i) { for (var k = 0; k < sug.counts[i]; k++) rs.push({ uid: uid++, cat: c.id, a: 0, c: 0 }); });
+        self.setState({ rooms: self.fillSingle(rs, s.adults, s.kids), uid: uid });
+      },
+      poolShow: poolShow, poolOk: poolOk, poolNotOk: !poolOk, poolTitle: poolTitle, poolText: poolText,
+      poolStyle: 'position:sticky;top:' + (isMobile ? 8 : 16) + 'px;z-index:15;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-radius:16px;padding:14px 18px;margin-bottom:16px;box-shadow:0 10px 30px rgba(42,33,27,.10);' +
+        (poolOk ? 'background:#E6F0E8;color:#24563A;border:1px solid #BCD6C3;' : 'background:#FBEFDC;color:#6E3C00;border:' + (poolFlash ? '2px solid #C9781E;' : '1px solid #EBCB98;')),
+      poolIconStyle: 'width:44px;height:44px;border-radius:999px;display:flex;align-items:center;justify-content:center;flex:0 0 44px;' + (poolOk ? 'background:#2F6B45;color:#fff;' : 'background:#fff;color:#8A4B00;'),
+      poolBtnStyle: primaryBtn(isMobile, false) + 'min-height:46px;padding:0 22px',
+
+      // колонки и корзина
+      colsStyle: 'display:flex;gap:32px;align-items:flex-start',
+      asideStyle: isDesktop ? 'width:360px;flex:0 0 360px;position:sticky;top:24px;align-self:flex-start;margin-top:' + (s.step === 1 ? 36 : 0) + 'px' :
+        (s.cartOpen ? 'position:fixed;left:0;right:0;bottom:0;z-index:60;max-height:86vh;overflow-y:auto' : 'display:none'),
+      cartCardStyle: isDesktop ? 'background:#fff;border:1px solid #E8E0D6;border-radius:20px;padding:24px;box-shadow:0 12px 32px rgba(42,33,27,.06)' : 'background:#fff;border-radius:20px 20px 0 0;padding:16px 16px 24px;max-width:640px;margin:0 auto',
+      cartDates: hasDates ? fmtRange(s.cin, s.cout) : 'Даты не выбраны',
+      cartDatesSub: hasDates ? nW(nights) + ' · ' + guestsW(s.adults, s.kids) : guestsW(s.adults, s.kids),
+      editDates: function () { self.setState({ step: 1, panel: 'dates', cartOpen: false }); self.scrollTop(); },
+      linkBtnStyle: 'flex:0 0 auto;background:none;border:0;padding:4px 0;min-height:32px;font:inherit;font-size:15px;font-weight:600;color:#A65A30;cursor:pointer',
+      cartEmpty: !rooms.length, cartHasRooms: rooms.length > 0, cartRooms: cartRooms,
+      cartWarnShow: s.step === 1 && rooms.length > 0 && hasDates && !!reason1, cartWarn: poolTitle,
+      svcLines: svcLines, hasSvcLines: svcLines.length > 0, noSvc: svcLines.length === 0,
+      totalText: totalText,
+      cartShowBtn: s.step <= 2, nextLabel: s.step === 1 ? 'Продолжить' : 'Перейти к проверке',
+      cartBtnStyle: primaryBtn(true, !valid) + 'margin-top:16px',
+      next: next,
+      hasReason: !!reason, reason: reason,
+      reasonStyle: 'margin:10px 0 0;font-size:14px;line-height:1.4;text-align:center;' + (tried ? 'color:#8A4B00;font-weight:600;' : 'color:#5E5248;'),
+      toggleCart: function () { self.setState({ cartOpen: !s.cartOpen }); },
+      cartOpen: s.cartOpen,
+      showCartBackdrop: isCompact && s.cartOpen && s.step <= 3,
+      showBottomBar: isCompact && s.step <= 3 && !(isMobile && pOpen),
+      bbSub: rooms.length ? roomsW(rooms.length) + (hasDates ? ' · ' + nW(nights) : '') + ' · подробнее' : 'Номер не выбран',
+      bbBtnStyle: primaryBtn(false, !valid) + 'flex:0 0 auto;padding:0 20px',
+      bbReasonStyle: 'margin:0 0 8px;font-size:13px;line-height:1.35;' + (tried ? 'color:#8A4B00;font-weight:600;' : 'color:#5E5248;'),
+
+      // шаг 2
+      goStep1: function () { self.go(1); }, goStep2: function () { self.go(2); },
+      svcMulti: multi, svcMainCats: svcMainCats, svcRooms: svcRooms,
+      svcGroupTitleStyle: 'margin:20px 0 0;font-size:18px;font-weight:700',
+      svcGroupTitleStyle2: 'margin:32px 0 0;font-size:18px;font-weight:700',
+      formGridStyle: 'display:grid;grid-template-columns:' + (isMobile ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))') + ';gap:18px 20px;margin-top:18px',
+      name: s.name, phone: s.phone, email: s.email, hasEmail: !!s.email.trim(),
+      setName: function (ev) { self.setState({ name: ev.target.value }); },
+      setPhone: function (ev) { self.setState({ phone: fmtPhone(ev.target.value) }); },
+      setEmail: function (ev) { self.setState({ email: ev.target.value }); },
+      nameErrShow: s.tried2 && nameErr, phoneErrShow: s.tried2 && phoneErr, emailErrShow: s.tried2 && emailErr,
+      nameInputStyle: inputStyle(s.tried2 && nameErr), phoneInputStyle: inputStyle(s.tried2 && phoneErr), emailInputStyle: inputStyle(s.tried2 && emailErr),
+      outlineBtnStyle: outlineBtn(),
+      outlineBtnSmallStyle: outlineBtn() + 'min-height:44px;font-size:15px;padding:0 18px',
+      formNextStyle: primaryBtn(false, false),
+
+      // шаг 3
+      reviewCardStyle: 'background:#fff;border:1px solid #E8E0D6;border-radius:20px;padding:' + (isMobile ? '18px 16px' : '24px 28px'),
+      reviewDates: hasDates ? fmtRange(s.cin, s.cout) + ' · ' + nW(nights) + ' · ' + guestsW(s.adults, s.kids) : '',
+      reviewRooms: cartRooms.map(function (cr) { return { label: cr.label, guests: cr.guests, price: cr.price }; }),
+      c1: s.c1, c2: s.c2,
+      toggleC1: function () { self.setState({ c1: !s.c1 }); }, toggleC2: function () { self.setState({ c2: !s.c2 }); },
+      consentErr: s.tried3 && !(s.c1 && s.c2),
+      submitRowStyle: 'display:flex;gap:12px;margin-top:24px;' + (isDesktop ? 'justify-content:space-between;' : 'flex-direction:column;'),
+      submitBtnStyle: primaryBtn(!isDesktop, false) + (isDesktop ? 'min-width:280px;' : ''),
+      submit: function () { if (!(s.c1 && s.c2)) self.setState({ tried3: true }); else self.go(4); },
+
+      // шаг 4
+      successStyle: 'max-width:720px;margin:' + (isMobile ? 0 : 24) + 'px auto 0;background:#fff;border:1px solid #E8E0D6;border-radius:24px;padding:' + (isMobile ? '24px 18px' : '40px 44px'),
+      succText: 'Администратор проверит наличие и позвонит вам' + (s.phone ? ' по номеру ' + s.phone : '') + ' в течение 2 часов. ' + (rooms.length > 1 ? 'Номера придержаны' : 'Номер придержан') + ' за вами до 19:05.',
+      copyLabel: s.copied ? 'Скопировано' : 'Скопировать ссылку',
+      copyLink: function () { try { navigator.clipboard.writeText('https://hotel.northscript.ru/request/XEGRY6xf9vKR'); } catch (e) {} self.setState({ copied: true }); },
+      reset: function () { var st = initialState(self.props); st.w = s.w; self.setState(st); self.scrollTop(); }
+    };
+  }
+}
+</script>
+</body>
+</html>
