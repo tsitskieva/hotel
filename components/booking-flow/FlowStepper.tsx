@@ -5,6 +5,8 @@ const STEP_ORDER = ["placement", "extras", "review"] as const satisfies readonly
 
 interface Props {
   step: DraftStep;
+  /** Названия шагов: без услуг второй шаг называется «Контакты» */
+  labels: Record<DraftStep, string>;
   /** Вернуться к уже пройденному шагу: остальные данные сохраняются */
   onGo: (step: DraftStep) => void;
 }
@@ -14,15 +16,15 @@ interface Props {
  * сбрасывает), будущий контурный и не нажимается: вперёд ведёт только главная кнопка шага с проверкой. Ниже 1080 px —
  * название шага, «Шаг 1 из 3» и три полоски.
  */
-export function FlowStepper({ step, onGo }: Props) {
-  const { steps, stepOf } = siteConfig.booking.flow;
+export function FlowStepper({ step, labels, onGo }: Props) {
+  const { stepOf } = siteConfig.booking.flow;
   const currentIndex = STEP_ORDER.indexOf(step);
 
   return (
     <nav aria-label="Шаги заявки">
       <div className="min-[1080px]:hidden">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[15px] font-bold">{steps[step]}</span>
+          <span className="text-[15px] font-bold">{labels[step]}</span>
           <span className="shrink-0 text-sm text-foreground/75">{stepOf({ current: currentIndex + 1, total: STEP_ORDER.length })}</span>
         </div>
         <div aria-hidden className="mt-2.5 flex gap-1.5">
@@ -54,7 +56,7 @@ export function FlowStepper({ step, onGo }: Props) {
               )}
             </span>
           );
-          const label = <span className={`whitespace-nowrap text-base ${current ? "font-bold" : "text-foreground/75"}`}>{steps[id]}</span>;
+          const label = <span className={`whitespace-nowrap text-base ${current ? "font-bold" : "text-foreground/75"}`}>{labels[id]}</span>;
 
           return (
             <li key={id} aria-current={current ? "step" : undefined} className={`flex items-center gap-4 ${last ? "shrink-0" : "min-w-0 flex-1"}`}>

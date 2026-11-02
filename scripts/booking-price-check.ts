@@ -7,6 +7,7 @@ import { suggestRooms } from "@/lib/bookingSuggestion";
 import { listActiveServices } from "@/lib/db/services";
 import { shiftDays, hotelToday } from "@/lib/dates";
 import { calculateRoomTotal } from "@/lib/pricing";
+import { guestRequestRooms } from "@/lib/requestServices";
 import { getActiveRooms } from "@/lib/rooms";
 import { parseGuestRequest } from "@/lib/validation";
 
@@ -38,7 +39,7 @@ function random(max: number): number {
 }
 
 const rooms = getActiveRooms();
-const services = listActiveServices().map(({ id, name, description, price, unit }) => ({ id, name, description, price, unit }));
+const services = listActiveServices().map(({ id, name, description, price, unit, bookingScope, category }) => ({ id, name, description, price, unit, bookingScope, category }));
 const maxRooms = siteConfig.booking.maxRoomsPerRequest;
 const today = hotelToday();
 
@@ -51,7 +52,13 @@ function ctxFor(): DraftContext {
     categories: rooms.map((room) => ({ id: room.id, capacity: room.capacity, units: room.unitsCount })),
     availability: { status: "ready", free: Object.fromEntries(rooms.map((room) => [room.id, room.unitsCount])) },
     maxRooms,
+    requestServiceIds: services.filter((service) => service.bookingScope === "request").map((service) => service.id),
   };
+}
+
+/** То же, что ручка `POST /api/bookings` делает с телом перед записью */
+function serverRooms<T extends { upsellIds: string[] }>(parsedRooms: T[]): T[] {
+  return guestRequestRooms(parsedRooms, (id) => services.find((service) => service.id === id)?.bookingScope === "request");
 }
 
 function run(state: DraftState, ...actions: DraftAction[]): DraftState {
@@ -68,13 +75,15 @@ function compare(label: string, state: DraftState) {
     check(`${label}: сервер принимает тело`, false, parsed.error.flatten());
     return false;
   }
-  const quote = quoteRequest({ checkIn: parsed.data.checkIn, checkOut: parsed.data.checkOut, rooms: parsed.data.rooms });
+  const quote = quoteRequest({ checkIn: parsed.data.checkIn, checkOut: parsed.data.checkOut, rooms: serverRooms(parsed.data.rooms) });
   if (!quote.ok) {
     check(`${label}: сервер считает заявку`, false, quote);
     return false;
   }
   const totals = draftTotals(state, rooms, services);
   check(`${label}: итог совпадает`, totals.total === quote.totalPrice, { client: totals.total, server: quote.totalPrice });
+  const requestIds = ctxFor().requestServiceIds ?? [];
+  check(`${label}: услуга всей заявки только в первом номере`, state.rooms.slice(1).every((room) => !room.services.some((id) => requestIds.includes(id))));
   check(`${label}: каждый номер совпадает`, quote.rooms.every((room, index) => room.totalPrice === totals.rooms[index].total && room.room.id === totals.rooms[index].roomId));
   check(`${label}: сводка услуг складывается в сумму услуг`, serviceSummaryLines(totals).reduce((sum, line) => sum + line.amount, 0) === totals.servicesAmount);
   return true;
@@ -112,7 +121,7 @@ function randomDraft(roomsWanted: number, nights: number): DraftState | null {
   }
   for (const room of state.rooms) {
     for (const service of services) {
-      if (random(3) === 0) state = run(state, { type: "toggleService", key: room.key, serviceId: service.id });
+      if (random(3) === 0) state = run(state, { type: "toggleService", key: room.key, serviceId: service.id, ctx });
     }
   }
   return placementReady(state, ctx) ? state : null;
@@ -120,6 +129,8 @@ function randomDraft(roomsWanted: number, nights: number): DraftState | null {
 
 let compared = 0;
 let withServices = 0;
+let withRequestLevel = 0;
+let withRoomLevel = 0;
 for (const nights of [1, 2, 3, 7, 14, 30, 365]) {
   for (let roomsWanted = 1; roomsWanted <= maxRooms; roomsWanted += 1) {
     for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -127,11 +138,16 @@ for (const nights of [1, 2, 3, 7, 14, 30, 365]) {
       if (!state) continue;
       if (compare(`ночей ${nights}, номеров ${roomsWanted}, попытка ${attempt}`, state)) compared += 1;
       if (state.rooms.some((room) => room.services.length > 0)) withServices += 1;
+      const scopes = state.rooms.flatMap((room) => room.services).map((id) => services.find((service) => service.id === id)?.bookingScope);
+      if (scopes.includes("request")) withRequestLevel += 1;
+      if (scopes.includes("room")) withRoomLevel += 1;
     }
   }
 }
 check("сверок достаточно, проверка не пустая", compared >= 100, compared);
 check("сверки с услугами были", withServices >= 50, withServices);
+check("сверки с услугами всей заявки были", withRequestLevel >= 50, withRequestLevel);
+check("сверки с услугами «на номер» были", withRoomLevel >= 50, withRoomLevel);
 check("среди услуг базы есть расчёт «с человека»", units.has("per_person") || units.has("per_person_per_night"));
 
 // Цена карточки: без услуг итог одного номера равен calculateRoomTotal, который показывает карточка

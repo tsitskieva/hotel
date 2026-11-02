@@ -23,8 +23,12 @@
  * Номер в черновике — объект `{ roomId, adults, children }`: возраст детей и проживание без
  * взрослого позже добавляются полями, без смены формы (план, раздел 4, «Дети»). Правило «в номере
  * нужен взрослый» живёт в одном месте — `MIN_ADULTS_PER_ROOM`.
+ *
+ * Услуга «на всю заявку» лежит в `services` первого номера и больше нигде (`settleRequestServices`): отдельного поля нет,
+ * поэтому сумма считается теми же строками, что на сервере. Какие это услуги, приходит снаружи: `requestServiceIds`.
  */
 
+import { requestServicesToFirstRoom } from "@/lib/requestServices";
 import { parseShortlist, serializeShortlist } from "@/lib/roomsShortlist";
 
 /** Предел гостей одного вида в заявке — технический, как в zod на сервере (`lib/validation.ts`) */
@@ -116,6 +120,8 @@ export interface DraftContext {
   maxRooms: number;
   /** Обязательна ли почта (`booking.guestEmail.required`); не задано — нет */
   emailRequired?: boolean;
+  /** Услуги «на всю заявку» (действующий признак услуги): в черновике они стоят только в первом номере. Не задано — таких нет */
+  requestServiceIds?: readonly string[];
 }
 
 // ───────────────────────── Начальное состояние и адрес ─────────────────────────
@@ -615,9 +621,12 @@ export type DraftAction =
   /** Вперёд — только если предыдущие шаги выполнены; назад — всегда */
   | { type: "goTo"; step: DraftStep; ctx: DraftContext }
   | { type: "changeGuests"; key: string; kind: "adults" | "children"; delta: 1 | -1; ctx: DraftContext }
-  | { type: "toggleService"; key: string; serviceId: string }
-  /** Оставить только услуги из списка доступных; ничего не выбрано заново */
-  | { type: "pruneServices"; validIds: readonly string[] }
+  /** Услуга всей заявки переключается в первом номере, какой бы `key` ни пришёл: в отдельный номер она не попадает */
+  | { type: "toggleService"; key: string; serviceId: string; ctx: DraftContext }
+  /** «Добавить во все номера»: только услуга «на номер», услугу всей заявки не размножает */
+  | { type: "addServiceToAllRooms"; serviceId: string; ctx: DraftContext }
+  /** Оставить только услуги из списка доступных и разложить заново, если у услуги сменился признак; ничего не выбрано заново */
+  | { type: "syncServices"; validIds: readonly string[]; ctx: DraftContext }
   /** Убрать номера категорий, которых больше нет в продаже: карточки у них нет, и убрать их самому было бы негде */
   | { type: "pruneRooms"; ctx: DraftContext }
   | { type: "setContact"; contact: Partial<DraftContact> }
@@ -655,9 +664,35 @@ function settleSingleRoom(rooms: DraftRoom[], party: Party | null, ctx: DraftCon
   return room.adults + room.children > capacity ? [{ ...room, adults: 0, children: 0 }] : rooms;
 }
 
-/** Номера заявки после любого изменения номеров или состава: сначала снять лишних, затем единственный номер */
+function isRequestService(ctx: DraftContext, serviceId: string): boolean {
+  return ctx.requestServiceIds?.includes(serviceId) ?? false;
+}
+
+/** Услуги всей заявки — один раз в первом номере (то же правило на сервере). Номер без изменений остаётся тем же объектом */
+function settleRequestServices(rooms: DraftRoom[], ctx: DraftContext): DraftRoom[] {
+  const lists = requestServicesToFirstRoom(rooms.map((room) => room.services), (id) => isRequestService(ctx, id));
+  return rooms.map((room, index) => (lists[index].length === room.services.length && lists[index].every((id, i) => id === room.services[i]) ? room : { ...room, services: lists[index] }));
+}
+
+/** Номера заявки после любого изменения номеров или состава: снять лишних, единственный номер, услуги всей заявки */
 function normalizeRooms(rooms: readonly DraftRoom[], party: Party | null, ctx: DraftContext): DraftRoom[] {
-  return settleSingleRoom(clampToParty(rooms, party), party, ctx);
+  return settleRequestServices(settleSingleRoom(clampToParty(rooms, party), party, ctx), ctx);
+}
+
+/** Без этих номеров. Услуга «на номер» уходит вместе с номером, услуга всей заявки остаётся: переходит на новый первый */
+function dropRooms(rooms: readonly DraftRoom[], drop: (room: DraftRoom, index: number) => boolean, ctx: DraftContext): DraftRoom[] {
+  const dropped = rooms.filter(drop);
+  const [first, ...others] = rooms.filter((room, index) => !drop(room, index));
+  if (!first) return [];
+  const carried = dropped.flatMap((room) => room.services).filter((id) => isRequestService(ctx, id) && !first.services.includes(id));
+  return [{ ...first, services: [...first.services, ...new Set(carried)] }, ...others];
+}
+
+/** Уйдут ли услуги вместе с этим номером: услуга всей заявки перейдёт на другой номер, если он есть */
+export function servicesLostWithRoom(state: DraftState, ctx: DraftContext, index: number): boolean {
+  const room = state.rooms[index];
+  if (!room) return false;
+  return state.rooms.length === 1 ? room.services.length > 0 : room.services.some((id) => !isRequestService(ctx, id));
 }
 
 export function draftReducer(state: DraftState, action: DraftAction): DraftState {
@@ -680,7 +715,7 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
         ? state.rooms.findIndex((room) => room.key === action.key)
         : state.rooms.findLastIndex((room) => room.roomId === action.roomId);
       if (index === -1) return state;
-      return { ...state, rooms: normalizeRooms(state.rooms.filter((_, i) => i !== index), state.stay.party, action.ctx) };
+      return { ...state, rooms: normalizeRooms(dropRooms(state.rooms, (_, i) => i === index, action.ctx), state.stay.party, action.ctx) };
     }
 
     case "setStay":
@@ -695,8 +730,9 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
     }
 
     case "toggleService": {
+      const key = isRequestService(action.ctx, action.serviceId) ? state.rooms[0]?.key : action.key;
       const rooms = state.rooms.map((room) =>
-        room.key !== action.key
+        room.key !== key
           ? room
           : {
               ...room,
@@ -708,16 +744,22 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
       return { ...state, rooms };
     }
 
-    case "pruneServices": {
+    case "addServiceToAllRooms": {
+      if (isRequestService(action.ctx, action.serviceId)) return state;
+      const rooms = state.rooms.map((room) => (room.services.includes(action.serviceId) ? room : { ...room, services: [...room.services, action.serviceId] }));
+      return { ...state, rooms };
+    }
+
+    case "syncServices": {
       const valid = new Set(action.validIds);
-      const prune = (room: DraftRoom) =>
-        room.services.every((id) => valid.has(id)) ? room : { ...room, services: room.services.filter((id) => valid.has(id)) };
-      return { ...state, rooms: state.rooms.map(prune) };
+      const pruned = state.rooms.map((room) => (room.services.every((id) => valid.has(id)) ? room : { ...room, services: room.services.filter((id) => valid.has(id)) }));
+      const rooms = settleRequestServices(pruned, action.ctx);
+      return rooms.every((room, index) => room === state.rooms[index]) ? state : { ...state, rooms };
     }
 
     case "pruneRooms": {
-      const known = state.rooms.filter((room) => action.ctx.categories.some((category) => category.id === room.roomId));
-      return known.length === state.rooms.length ? state : { ...state, rooms: normalizeRooms(known, state.stay.party, action.ctx) };
+      const gone = (room: DraftRoom) => !action.ctx.categories.some((category) => category.id === room.roomId);
+      return state.rooms.some(gone) ? { ...state, rooms: normalizeRooms(dropRooms(state.rooms, gone, action.ctx), state.stay.party, action.ctx) } : state;
     }
 
     case "setContact":

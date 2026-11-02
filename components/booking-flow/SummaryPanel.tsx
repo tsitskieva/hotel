@@ -43,10 +43,30 @@ interface BodyProps {
   reasonId: string;
 }
 
+/** Строки услуг: «Ваша заявка» и шаг проверки показывают их одинаково. Одна строка на услугу, сумма — из строк расчёта */
+export function ServiceLines({ totals }: { totals: DraftTotals }) {
+  return (
+    <ul className="flex flex-col divide-y divide-black/8">
+      {serviceSummaryLines(totals).map((line) => {
+        const detail = serviceLineDetail(line, totals.nights, totals.rooms.length);
+        return (
+          <li key={line.service.id} className="py-3">
+            <div className="flex items-baseline justify-between gap-3 text-[15px]">
+              <span className="min-w-0 break-words">{line.service.name}</span>
+              <span className="shrink-0 tabular-nums">{line.amount > 0 ? formatPrice(line.amount) : texts.free}</span>
+            </div>
+            {detail && <p className="mt-0.5 text-[13px] leading-snug text-foreground/75">{detail}</p>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** «Ваша заявка»: даты, номера с тем, кто в них живёт, услуги, итог, кнопка и гарантии. Одна для боковой колонки и шторки */
 function SummaryBody({ stay, totals, titleId, problem, bookingMode, onEdit, action, reasonId }: BodyProps) {
   const hasStay = Boolean(stay.checkIn && stay.checkOut);
-  const services = serviceSummaryLines(totals);
+  const hasServices = totals.rooms.some((room) => room.services.length > 0);
   const assurance = [texts.assurance.noPayment, ...(bookingMode === "pending" ? [texts.assurance.held] : []), texts.assurance.direct];
 
   return (
@@ -89,21 +109,10 @@ function SummaryBody({ stay, totals, titleId, problem, bookingMode, onEdit, acti
 
           {problem && <p className="booking-banner mt-1 rounded-xl px-3.5 py-2.5 text-sm font-semibold leading-snug">{problem}</p>}
 
-          {services.length > 0 && (
-            <ul className="mt-1 flex flex-col divide-y divide-black/8 border-t border-black/8">
-              {services.map((line) => {
-                const detail = serviceLineDetail(line, totals.nights, totals.rooms.length);
-                return (
-                  <li key={line.service.id} className="py-3">
-                    <div className="flex items-baseline justify-between gap-3 text-[15px]">
-                      <span className="min-w-0 break-words">{line.service.name}</span>
-                      <span className="shrink-0 tabular-nums">{line.amount > 0 ? formatPrice(line.amount) : texts.free}</span>
-                    </div>
-                    {detail && <p className="mt-0.5 text-[13px] leading-snug text-foreground/75">{detail}</p>}
-                  </li>
-                );
-              })}
-            </ul>
+          {hasServices && (
+            <div className="mt-1 border-t border-black/8">
+              <ServiceLines totals={totals} />
+            </div>
           )}
 
           <div className="mt-2 flex items-baseline justify-between gap-3 border-t border-black/10 pt-4">
@@ -229,7 +238,7 @@ export function MobileBar({
             emphasis="strong"
             aria-disabled={!action.enabled}
             aria-describedby={!action.enabled && action.reason && !reasonInBanner ? "booking-mobile-reason" : undefined}
-            className={`max-w-[58%] shrink-0 px-5 aria-disabled:opacity-45 ${primaryTone}`}
+            className={`max-w-[46%] shrink-0 px-4 text-sm leading-tight aria-disabled:opacity-45 sm:max-w-[58%] sm:px-5 sm:text-base ${primaryTone}`}
             onClick={() => runAction(action)}
           >
             {action.label}
@@ -241,10 +250,10 @@ export function MobileBar({
 }
 
 /** «Ваша заявка» шторкой снизу: на телефоне и планшете */
-export function SummarySheet({ open, onClose, ...body }: Omit<BodyProps, "titleId" | "reasonId"> & { open: boolean; onClose: () => void }) {
+export function SummarySheet({ open, onClose, onClosed, ...body }: Omit<BodyProps, "titleId" | "reasonId"> & { open: boolean; onClose: () => void; onClosed: () => void }) {
   const titleId = useId();
   return (
-    <BottomSheet open={open} onClose={onClose} labelledBy={titleId}>
+    <BottomSheet open={open} onClose={onClose} onClosed={onClosed} labelledBy={titleId}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="relative">
           <button

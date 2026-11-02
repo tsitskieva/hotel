@@ -2,6 +2,8 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { siteConfig } from "@/config/site.config";
 import { getBookingMode } from "@/lib/bookingMode";
 import { getMaxRoomsPerRequest } from "@/lib/db/bookingFormSettings";
+import { getServiceById } from "@/lib/db/services";
+import { guestRequestRooms } from "@/lib/requestServices";
 import { stayErrorStatus } from "@/lib/bookingQuote";
 import { responseTimeLabel } from "@/components/booking/formatting";
 import { bookingWindow } from "@/lib/availability";
@@ -74,7 +76,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const input = parsed.data;
+  // Услуга всей заявки считается один раз, даже если вкладка, открытая до нового шага услуг, поставила её в каждый номер.
+  // Признак читается здесь же, без await до записи (правило 6)
+  const input = { ...parsed.data, rooms: guestRequestRooms(parsed.data.rooms, (id) => getServiceById(id)?.bookingScope === "request") };
 
   const mode = getBookingMode();
   const status = mode === "instant" ? "confirmed" : "pending";

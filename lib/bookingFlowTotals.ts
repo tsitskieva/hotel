@@ -1,6 +1,6 @@
 import { calculateBreakdown, nightsBetween, type PricingLine } from "@/lib/pricing";
 import type { DraftState } from "@/lib/bookingDraft";
-import type { Service } from "@/types";
+import type { ServiceRecord } from "@/types";
 
 /**
  * Предварительная стоимость заявки на странице `/booking` — ровно та же арифметика, что считает
@@ -10,8 +10,8 @@ import type { Service } from "@/types";
  * записи определяет сервер.
  */
 
-/** Услуга, которую страница предлагает добавить к номеру (активные услуги из базы) */
-export type BookingService = Pick<Service, "id" | "name" | "description" | "price" | "unit">;
+/** Услуга, которую страница предлагает добавить к заявке (услуги формы из базы) */
+export type BookingService = Pick<ServiceRecord, "id" | "name" | "description" | "price" | "unit" | "bookingScope" | "category">;
 
 export interface PricedRoom {
   key: string;
@@ -21,7 +21,7 @@ export interface PricedRoom {
   adults: number;
   children: number;
   guests: number;
-  /** Услуги номера: выбранные, которые есть в предложении */
+  /** Услуги номера: выбранные, которые есть в предложении. В первом номере — и услуги всей заявки */
   services: { service: BookingService; line: PricingLine }[];
   /** Проживание без услуг */
   stayAmount: number;
@@ -100,6 +100,8 @@ export interface ServiceSummaryLine {
   roomNumbers: number[];
   /** Услуга есть во всех номерах заявки */
   allRooms: boolean;
+  /** Услуга всей заявки: она в первом номере, но не «для номера 1», и подпись это не утверждает */
+  requestLevel: boolean;
   /** Гостей в этих номерах */
   guests: number;
   /** Сумма готовых строк расчёта: отдельной арифметики здесь нет, итог с сервером разойтись не может */
@@ -110,7 +112,7 @@ export function serviceSummaryLines(totals: Pick<DraftTotals, "rooms">): Service
   const lines = new Map<string, ServiceSummaryLine>();
   for (const room of totals.rooms) {
     for (const { service, line } of room.services) {
-      const entry = lines.get(service.id) ?? { service, roomNumbers: [], allRooms: false, guests: 0, amount: 0 };
+      const entry = lines.get(service.id) ?? { service, roomNumbers: [], allRooms: false, requestLevel: service.bookingScope === "request", guests: 0, amount: 0 };
       entry.roomNumbers.push(room.index + 1);
       entry.guests += room.guests;
       entry.amount += line.amount;

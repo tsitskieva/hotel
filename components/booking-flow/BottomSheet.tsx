@@ -16,6 +16,8 @@ interface Props {
   tall?: boolean;
   /** Куда вернуть фокус, если кнопки, открывшей шторку, больше нет */
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** Шторка закрылась совсем: диалог закрыт, страница снова доступна, фокус возвращён. Раньше ставить фокус на странице бесполезно */
+  onClosed?: () => void;
   children: ReactNode;
 }
 
@@ -40,9 +42,10 @@ function unlockPageScroll() {
  * `CatalogSheet`: фон инертен, фокус внутри, при закрытии фокус возвращается на кнопку. Поверх него — анимация: выезд и
  * уезд ~280 мс, затемнение плавно. Диалог живёт до конца анимации закрытия; Esc перехватывается, чтобы она успела пройти.
  * Закрывают Esc, касание фона и свайп вниз за ручку; кнопку «×» и кнопку действия рисует содержимое. Прокрутка страницы
- * заблокирована, пока шторка на экране.
+ * заблокирована, пока шторка на экране. У диалога `overflow: clip`, а не `hidden` (`.booking-sheet-dialog`, браузеры без него остаются на `hidden`): `showModal` ставит фокус внутрь шторки, которая ещё
+ * за краем, и браузер прокрутил бы диалог к фокусу, съев выезд.
  */
-export function BottomSheet({ open, onClose, labelledBy, tall = false, fallbackFocus, children }: Props) {
+export function BottomSheet({ open, onClose, labelledBy, tall = false, fallbackFocus, onClosed, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const reduced = useReducedMotion();
   const drag = useDragControls();
@@ -50,6 +53,11 @@ export function BottomSheet({ open, onClose, labelledBy, tall = false, fallbackF
   // Приём React «подстроить состояние под пропс»: шторка на экране, пока открыта или пока доигрывает закрытие
   const [present, setPresent] = useState(open);
   if (open && !present) setPresent(true);
+
+  const closed = useRef(onClosed);
+  useEffect(() => {
+    closed.current = onClosed;
+  });
 
   useEffect(() => {
     const dialog = ref.current;
@@ -64,6 +72,7 @@ export function BottomSheet({ open, onClose, labelledBy, tall = false, fallbackF
         // Нужен именно элемент на момент закрытия
         // eslint-disable-next-line react-hooks/exhaustive-deps
         if (document.activeElement === document.body) fallbackFocus?.current?.focus();
+        closed.current?.();
       });
     };
   }, [present, fallbackFocus]);
@@ -84,7 +93,7 @@ export function BottomSheet({ open, onClose, labelledBy, tall = false, fallbackF
         event.preventDefault();
         onClose();
       }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent p-0 text-foreground backdrop:bg-transparent"
+      className="fixed inset-0 m-0 h-dvh max-h-none booking-sheet-dialog w-full max-w-none bg-transparent p-0 text-foreground backdrop:bg-transparent"
     >
       <AnimatePresence initial onExitComplete={() => setPresent(false)}>
         {open && (

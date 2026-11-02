@@ -7,7 +7,8 @@ import type { BookingRoom } from "@/components/booking-flow/RoomParts";
 import { parseBookingQuery } from "@/lib/bookingDraft";
 import { getBookingMode } from "@/lib/bookingMode";
 import { getRoomsCatalogViewSetting } from "@/lib/db/roomsCatalogView";
-import { getMaxRoomsPerRequest, listBookingFormServices } from "@/lib/db/bookingFormSettings";
+import { getBookingFormSettings, listBookingFormServices } from "@/lib/db/bookingFormSettings";
+import { listServiceCategories } from "@/lib/db/serviceCategories";
 import { resolveCatalogDefaultView } from "@/lib/roomsCatalogView";
 import { contentLinkHref } from "@/lib/sitePages";
 import "@/app/booking-flow.css";
@@ -69,7 +70,8 @@ export default async function BookingPage({
 
   // Услуги, которые гость добавляет к номеру, — предлагаемые, кроме скрытых категорий (`upsellIds` заявки): без своих
   // копий. Цена и способ расчёта те же, по которым сервер посчитает заявку
-  const services = listBookingFormServices().map(({ id, name, description, price, unit }) => ({ id, name, description, price, unit }));
+  const services = listBookingFormServices().map(({ id, name, description, price, unit, bookingScope, category }) => ({ id, name, description, price, unit, bookingScope, category }));
+  const formSettings = getBookingFormSettings();
 
   // `room=` с адресом чужой или снятой категории — просто без подсветки
   const highlightRoomId = rooms.some((room) => room.id === query.roomId) ? query.roomId : null;
@@ -79,7 +81,9 @@ export default async function BookingPage({
       <BookingFlow
         rooms={rooms}
         services={services}
-        maxRooms={getMaxRoomsPerRequest()}
+        serviceMode={formSettings.mode}
+        serviceCategories={listServiceCategories().map(({ key, name, icon }) => ({ key, name, icon }))}
+        maxRooms={formSettings.maxRooms}
         initialStay={query.stay}
         highlightRoomId={highlightRoomId}
         shortlist={shortlist}

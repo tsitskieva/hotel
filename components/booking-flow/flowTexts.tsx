@@ -1,9 +1,10 @@
 import { siteConfig } from "@/config/site.config";
-import { adultsWord, childrenWord, formatDateLong, formatPrice, guestsGenitiveLabel, guestsWord, nightsLabel, roomsWord } from "@/components/booking/formatting";
+import { adultsWord, childrenWord, formatDateLong, formatPrice, guestsGenitiveLabel, guestsWord, nightsLabel, roomsWord, servicesWord } from "@/components/booking/formatting";
 import { MAX_STAY_NIGHTS, bookingHorizonEnd } from "@/lib/availability";
 import { hotelToday } from "@/lib/dates";
 import type { AddBlock, DraftState, PlacementStatus, RoomProblem } from "@/lib/bookingDraft";
-import type { ServiceSummaryLine } from "@/lib/bookingFlowTotals";
+import type { BookingService, ServiceSummaryLine } from "@/lib/bookingFlowTotals";
+import { REQUEST_LEVEL_TITLE } from "@/lib/requestServices";
 
 /**
  * Тексты страницы заявки для причин и проблем из `lib/bookingDraft.ts`. Само правило — там;
@@ -151,7 +152,7 @@ export function bannerText(status: PlacementStatus, state: DraftState, canAdd: b
 export function serviceLineDetail(line: ServiceSummaryLine, nights: number, totalRooms: number): string {
   const texts = flow.aside;
   const { service, guests, roomNumbers } = line;
-  const scope = totalRooms <= 1 ? null : line.allRooms ? texts.allRooms : texts.someRooms({ numbersLabel: roomNumbers.join(", ") });
+  const scope = totalRooms <= 1 ? null : line.requestLevel ? REQUEST_LEVEL_TITLE : line.allRooms ? texts.allRooms : texts.someRooms({ numbersLabel: roomNumbers.join(", ") });
   const roomsCount = roomNumbers.length;
   const factors: string[] = [];
   if (service.price > 0) {
@@ -161,4 +162,28 @@ export function serviceLineDetail(line: ServiceSummaryLine, nights: number, tota
   }
   const calc = factors.length > 0 ? [formatPrice(service.price), ...factors].join(" × ") : null;
   return [scope, calc].filter(Boolean).join(" · ");
+}
+
+/** Цена в строке услуги: «500 ₽» жирным и «с человека в сутки» обычным. Бесплатная — без единицы. «За номер» — разовая услуга номера */
+export function servicePriceParts(service: Pick<BookingService, "price" | "unit" | "bookingScope">): { price: string; unit: string | null } {
+  if (service.price === 0) return { price: flow.aside.free, unit: null };
+  const units = flow.extras.unit;
+  const unit = { per_person: units.perPerson, per_person_per_night: units.perPersonPerNight, per_night: units.perNight, once: service.bookingScope === "room" ? units.perRoom : null }[service.unit];
+  return { price: formatPrice(service.price), unit };
+}
+
+/** Расчёт под выбранной услугой: «500 ₽ × 2 гостя × 4 ночи = 4 000 ₽». Сумма — готовая строка расчёта; разовой и бесплатной пояснять нечего */
+export function serviceCalcLabel(service: Pick<BookingService, "price" | "unit">, amount: number, guests: number, nights: number): string | null {
+  if (service.price === 0 || service.unit === "once") return null;
+  const factors: string[] = [];
+  if (service.unit === "per_person" || service.unit === "per_person_per_night") factors.push(`${guests} ${guestsWord(guests)}`);
+  if (service.unit === "per_person_per_night" || service.unit === "per_night") factors.push(nightsLabel(nights));
+  return `${[formatPrice(service.price), ...factors].join(" × ")} = ${formatPrice(amount)}`;
+}
+
+/** Подпись шапки категории: что выбрано, иначе «2 услуги · от 500 ₽» */
+export function groupSummaryLabel(count: number, lowest: number | null, selectedNames: readonly string[]): string {
+  const texts = flow.extras;
+  if (selectedNames.length > 0) return texts.selected({ namesLabel: selectedNames.join(", ") });
+  return texts.groupSummary({ countLabel: `${count} ${servicesWord(count)}`, priceLabel: lowest === null ? null : formatPrice(lowest) });
 }

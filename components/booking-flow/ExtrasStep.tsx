@@ -3,11 +3,13 @@
 import { useEffect, useId, type FormEvent } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
-import { formatPrice, formatServicePrice, guestsLabel } from "@/components/booking/formatting";
-import type { PricedRoom } from "@/lib/bookingFlowTotals";
-import type { BookingService } from "@/lib/bookingFlowTotals";
+import { primaryTone, outlineTone } from "@/components/booking-flow/buttonTones";
+import { ServicePicker } from "@/components/booking-flow/ServicePicker";
+import type { BookingFormMode } from "@/lib/bookingFormSettings";
+import type { FormCategory } from "@/lib/bookingFormServices";
+import type { BookingMode } from "@/lib/bookingMode";
+import type { BookingService, PricedRoom } from "@/lib/bookingFlowTotals";
 import { contactIssues, type DraftContact } from "@/lib/bookingDraft";
-import { FieldProblem } from "@/components/ui/FieldProblem";
 import { PhoneInput } from "@/components/ui/PhoneInput";
 import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
@@ -21,38 +23,65 @@ interface Props {
   /** Номера заявки с их ценами (`draftTotals`) */
   rooms: PricedRoom[];
   services: readonly BookingService[];
+  categories: readonly FormCategory[];
+  serviceMode: BookingFormMode;
+  bookingMode: BookingMode;
   nights: number;
   contact: DraftContact;
   emailRequired: boolean;
   /** Ошибки полей из ответа сервера (имена полей сервера: guestName, contact, contactEmail) */
   serverErrors: FieldErrors;
   onToggleService: (key: string, serviceId: string) => void;
+  onAddServiceToAll: (serviceId: string) => void;
   onContact: (patch: Partial<DraftContact>) => void;
   onContinue: () => void;
   onBack: () => void;
 }
 
-const flow = siteConfig.booking.flow;
-const texts = flow.extras;
+/** Заголовок контактов: «Изменить» на шаге проверки ведёт сюда, а не к началу шага, где может быть 30 услуг */
+export const CONTACTS_HEADING_ID = "booking-extras-contacts";
+
+const texts = siteConfig.booking.flow.extras;
 const emailSettings = siteConfig.booking.guestEmail;
 
 // Красную рамку ошибочного поля даёт app/field-validation.css по `aria-invalid`
 const inputClass =
   "w-full rounded-xl border border-black/12 bg-card px-4 py-3 text-base transition-colors focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30";
 
+/** Подпись над контактами: заявку подтверждает администратор, при мгновенном подтверждении звонок обещать нельзя */
+export function contactsIntroFor(mode: BookingMode): string {
+  return mode === "pending" ? texts.contactsIntro : texts.contactsIntroInstant;
+}
+
 /**
- * Шаг «Дополнительно»: услуги по номерам (существующие активные услуги, `upsellIds`) и контакты.
- * Количества услуг нет: сервер считает «с человека» на всех гостей номера и весь период. Все
- * услуги необязательны, поэтому пропускать шаг отдельной кнопкой не нужно.
+ * Текст ошибки у поля — по заданию (раздел 8.6) на этой форме он виден, в отличие от общего правила сайта. Цвет —
+ * `--booking-error`. Живой регион есть всегда, даже пустой: появившийся вместе с текстом диктор часто не озвучивает.
+ */
+function ContactProblem({ id, text }: { id: string; text?: string }) {
+  return (
+    <p id={id} aria-live="polite" className="booking-error text-sm">
+      {text && <span className="mt-1.5 block">{text}</span>}
+    </p>
+  );
+}
+
+/**
+ * Шаг «Услуги и контакты»: услуги (`ServicePicker`) и контакты. Услуг для формы нет — только контакты, шаг так и называется.
+ * Количества услуг нет: сервер считает «с человека» на всех гостей номера и весь период. Все услуги необязательны,
+ * поэтому пропускать шаг отдельной кнопкой не нужно. Ошибки контактов — после попытки перейти дальше, а не при уходе из поля.
  */
 export function ExtrasStep({
   rooms,
   services,
+  categories,
+  serviceMode,
+  bookingMode,
   nights,
   contact,
   emailRequired,
   serverErrors,
   onToggleService,
+  onAddServiceToAll,
   onContact,
   onContinue,
   onBack,
@@ -92,7 +121,6 @@ export function ExtrasStep({
   const problemId = (field: Field) => `${idPrefix}-${field}-problem`;
   const bind = (field: Field) => ({
     id: fieldId(field),
-    onBlur: () => validation.touch(field),
     "aria-invalid": validation.invalid(field, problems[field]),
   });
   const shownProblem = (field: Field) => (validation.checked(field) ? problems[field] : undefined);
@@ -122,58 +150,24 @@ export function ExtrasStep({
       noValidate
     >
       {hasServices && (
-        <section aria-labelledby="booking-extras-services" className="mt-8">
-          <h2 id="booking-extras-services" className="text-2xl font-semibold">
+        <section aria-labelledby="booking-extras-services" className="mb-10">
+          <h2 id="booking-extras-services" className="mb-4 text-[26px] font-semibold leading-tight md:text-[30px]">
             {texts.servicesHeading}
           </h2>
-          <ul className="mt-4 flex flex-col gap-4">
-            {rooms.map((room) => (
-              <li key={room.key} className="rounded-2xl border border-black/8 bg-card">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-black/8 px-4 py-3 md:px-5">
-                  <h3 className="text-base font-semibold">{texts.roomTitle({ index: room.index + 1, name: room.name })}</h3>
-                  <p className="text-sm text-foreground/65">{guestsLabel(room.adults, room.children)}</p>
-                </div>
-                <ul className="divide-y divide-black/8">
-                  {services.map((service) => {
-                    const chosen = room.services.find((entry) => entry.service.id === service.id);
-                    const perPerson = service.unit === "per_person" || service.unit === "per_person_per_night";
-                    return (
-                      <li key={service.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 md:px-5">
-                        <div className="min-w-0 flex-1 basis-56">
-                          <p className="text-sm font-medium">{service.name}</p>
-                          {service.description && <p className="mt-0.5 line-clamp-2 text-sm text-foreground/65">{service.description}</p>}
-                          <p className="mt-0.5 text-sm text-foreground/75">
-                            {formatServicePrice(service)}
-                            {perPerson && ` · ${texts.forAllGuests}`}
-                            {chosen && nights > 0 && (
-                              <span className="font-medium text-foreground"> · {formatPrice(chosen.line.amount)}</span>
-                            )}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant={chosen ? "accent" : "outline"}
-                          aria-pressed={Boolean(chosen)}
-                          aria-label={(chosen ? texts.removeLabel : texts.addLabel)({ serviceName: service.name, roomIndex: room.index + 1 })}
-                          onClick={() => onToggleService(room.key, service.id)}
-                        >
-                          {chosen ? texts.remove : texts.add}
-                        </Button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            ))}
-          </ul>
+          <ServicePicker rooms={rooms} services={services} categories={categories} mode={serviceMode} nights={nights} onToggle={onToggleService} onAddToAll={onAddServiceToAll} />
         </section>
       )}
 
-      <section aria-labelledby="booking-extras-contacts" className="mt-10">
-        <h2 id="booking-extras-contacts" className="text-2xl font-semibold">
-          {texts.contactsHeading}
-        </h2>
-        <p className="mt-1 text-sm text-foreground/70">{texts.contactsIntro}</p>
+      <section className="booking-contacts" aria-labelledby={hasServices ? CONTACTS_HEADING_ID : undefined} aria-label={hasServices ? undefined : texts.contactsHeading}>
+        {/* Без услуг заголовок шага и есть «Контакты», а подпись стоит под ним: повторять незачем */}
+        {hasServices && (
+          <>
+            <h2 id={CONTACTS_HEADING_ID} tabIndex={-1} className="text-[26px] font-semibold leading-tight outline-none md:text-[30px]">
+              {texts.contactsHeading}
+            </h2>
+            <p className="mt-1.5 text-[15px] text-foreground/75">{contactsIntroFor(bookingMode)}</p>
+          </>
+        )}
 
         <div className="mt-5 grid gap-5 sm:grid-cols-2">
           <div>
@@ -192,7 +186,7 @@ export function ExtrasStep({
               aria-describedby={problemId("name")}
               className={inputClass}
             />
-            <FieldProblem id={problemId("name")} text={shownProblem("name")} />
+            <ContactProblem id={problemId("name")} text={shownProblem("name")} />
           </div>
 
           <div>
@@ -207,7 +201,7 @@ export function ExtrasStep({
               aria-describedby={problemId("phone")}
               className={inputClass}
             />
-            <FieldProblem id={problemId("phone")} text={shownProblem("phone")} />
+            <ContactProblem id={problemId("phone")} text={shownProblem("phone")} />
           </div>
 
           <div className="sm:col-span-2">
@@ -216,7 +210,7 @@ export function ExtrasStep({
               {emailRequired ? (
                 <span aria-hidden className="text-red-600"> *</span>
               ) : (
-                <span className="font-normal text-foreground/60"> · {texts.optional}</span>
+                <span className="font-normal text-foreground/75"> · {texts.optional}</span>
               )}
             </label>
             <input
@@ -232,17 +226,21 @@ export function ExtrasStep({
               aria-describedby={`${idPrefix}-email-hint ${problemId("email")}`}
               className={inputClass}
             />
-            <p id={`${idPrefix}-email-hint`} className="mt-1.5 text-sm text-foreground/65">
-              {emailSettings.hint}
+            <p id={`${idPrefix}-email-hint`} className="mt-1.5 text-sm text-foreground/75">
+              {bookingMode === "pending" ? emailSettings.hint : texts.emailHintInstant}
             </p>
-            <FieldProblem id={problemId("email")} text={shownProblem("email")} />
+            <ContactProblem id={problemId("email")} text={shownProblem("email")} />
           </div>
         </div>
       </section>
 
-      <div className="mt-8">
-        <Button variant="outline" onClick={onBack} className="sm:w-auto">
+      {/* На компьютере. Ниже 1080 px назад ведёт ссылка над заголовком, вперёд — нижняя панель */}
+      <div className="mt-8 hidden items-center justify-between gap-4 min-[1080px]:flex">
+        <Button variant="outline" onClick={onBack} className={outlineTone}>
           <span aria-hidden>←</span> {texts.back}
+        </Button>
+        <Button type="submit" emphasis="strong" className={primaryTone}>
+          {texts.continue} <span aria-hidden>→</span>
         </Button>
       </div>
     </form>

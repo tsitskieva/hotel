@@ -1126,17 +1126,33 @@ export interface SiteConfig {
       /** Шаг 2 «Услуги и контакты» */
       extras: {
         heading: string;
+        headingContactsOnly: string;
         intro: string;
         servicesHeading: string;
+        requestIntro: string;
+        perRoomHeading: string;
+        perRoomIntro: string;
         roomTitle: (parts: { index: number; name: string }) => string;
         guestsInRoom: (parts: { guestsLabel: string }) => string;
         add: string;
-        remove: string;
-        addLabel: (parts: { serviceName: string; roomIndex: number }) => string;
-        removeLabel: (parts: { serviceName: string; roomIndex: number }) => string;
-        forAllGuests: string;
+        added: string;
+        /** `roomIndex: null` — услуга не привязана к номеру: один номер в заявке или услуга всей заявки */
+        addLabel: (parts: { serviceName: string; roomIndex: number | null }) => string;
+        removeLabel: (parts: { serviceName: string; roomIndex: number | null }) => string;
+        addToAll: (parts: { count: number }) => string;
+        addToAllLabel: (parts: { serviceName: string; count: number }) => string;
+        more: string;
+        less: string;
+        /** «2 услуги · от 500 ₽»; `priceLabel: null` — все услуги группы бесплатные */
+        groupSummary: (parts: { countLabel: string; priceLabel: string | null }) => string;
+        selected: (parts: { namesLabel: string }) => string;
+        selectedCount: (parts: { count: number }) => string;
+        /** Единица рядом с ценой: «500 ₽ с человека в сутки». `perRoom` — разовая услуга с признаком «на номер» */
+        unit: { perPerson: string; perPersonPerNight: string; perNight: string; perRoom: string };
         contactsHeading: string;
         contactsIntro: string;
+        contactsIntroInstant: string;
+        emailHintInstant: string;
         nameLabel: string;
         namePlaceholder: string;
         phoneLabel: string;
@@ -1160,11 +1176,15 @@ export interface SiteConfig {
         guestsInRoom: (parts: { guestsLabel: string }) => string;
         total: string;
         terms: string;
+        termsInstant: string;
         /** «Принимаю {link}» */
         termsText: string;
         termsLinkLabel: string;
-        termsError: string;
-        privacyError: string;
+        consentError: string;
+        /** Строка под кнопкой отправки; только в режиме заявки */
+        holdNote: (parts: { roomsCount: number; responseLabel: string; windowLabel: string }) => string;
+        workingHours: (parts: { start: string; end: string }) => string;
+        workingAllDay: string;
         submit: string;
         sending: string;
         resend: string;
@@ -1197,17 +1217,15 @@ export interface SiteConfig {
       };
       /** «Заявка отправлена» */
       done: {
-        heading: string;
-        text: string;
-        requestNumber: string;
-        dates: string;
-        rooms: string;
-        guests: string;
-        total: string;
+        heading: (parts: { id: number }) => string;
+        headingInstant: (parts: { id: number }) => string;
         nextHeading: string;
+        next: string[];
+        nextInstant: string[];
         emailSent: (parts: { email: string }) => string;
-        home: string;
-        contact: string;
+        linkHeading: string;
+        linkHint: string;
+        copyLink: string;
         openRequest: string;
         another: string;
       };

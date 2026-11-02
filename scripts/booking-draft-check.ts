@@ -21,6 +21,7 @@ import {
   contactIssues,
   contactsReady,
   effectiveStep,
+  servicesLostWithRoom,
   placementBannerVisible,
   placementReady,
   placementStatus,
@@ -33,7 +34,10 @@ import {
 } from "@/lib/bookingDraft";
 import { roomBlockReason, searchOutcome, outcomeHeading, freeAlternatives, freeSmallCapacity } from "@/components/booking/roomReasons";
 import { parseStoredDraft, serializeDraft } from "@/lib/bookingDraftStorage";
-import { draftTotals, serviceSummaryLines } from "@/lib/bookingFlowTotals";
+import { draftTotals, serviceSummaryLines, type BookingService } from "@/lib/bookingFlowTotals";
+import { groupFormServices, lowestPrice, splitFormServices } from "@/lib/bookingFormServices";
+import { groupSummaryLabel, serviceCalcLabel, serviceLineDetail, servicePriceParts } from "@/components/booking-flow/flowTexts";
+import { requestServicesToFirstRoom } from "@/lib/requestServices";
 import { suggestRooms } from "@/lib/bookingSuggestion";
 import { stayQuery, withStay } from "@/components/booking/stayParams";
 import type { AvailabilityState } from "@/components/booking/useRoomAvailability";
@@ -653,11 +657,11 @@ const blank = (state: DraftState): DraftState =>
   check("почта не обязательна, пока отель не решил иначе", contactsReady(contacts) && !contactsReady(contacts, true));
   check("почта с ошибкой — отказ", contactIssues({ ...contacts, email: "ivanova@" }).email === "invalid");
 
-  const withService = run(filled, { type: "toggleService", key: a, serviceId: "breakfast" }, { type: "toggleService", key: b, serviceId: "breakfast" }, { type: "toggleService", key: b, serviceId: "breakfast" });
+  const withService = run(filled, { type: "toggleService", key: a, serviceId: "breakfast", ctx }, { type: "toggleService", key: b, serviceId: "breakfast", ctx }, { type: "toggleService", key: b, serviceId: "breakfast", ctx });
   check("услуга номера включается и выключается по номеру", same(withService.rooms[0].services, ["breakfast"]) && withService.rooms[1].services.length === 0);
-  const pruned = run(withService, { type: "pruneServices", validIds: ["transfer"] });
+  const pruned = run(withService, { type: "syncServices", validIds: ["transfer"], ctx });
   check("недоступные услуги убираются из черновика", pruned.rooms[0].services.length === 0);
-  const removedRoom = run(filled, { type: "toggleService", key: b, serviceId: "breakfast" }, { type: "removeRoom", roomId: "standard", ctx });
+  const removedRoom = run(filled, { type: "toggleService", key: b, serviceId: "breakfast", ctx }, { type: "removeRoom", roomId: "standard", ctx });
   check("убранный номер уносит свои услуги", removedRoom.rooms.every((room) => room.services.length === 0));
 
   // Страница открыта с «review», а размещение после смены наличия уже не годится — возврат на шаг 1
@@ -867,13 +871,13 @@ const blank = (state: DraftState): DraftState =>
     inc(a, "adults"),
     inc(a, "adults"),
     inc(b, "adults"),
-    { type: "toggleService", key: a, serviceId: "bf" },
-    { type: "toggleService", key: b, serviceId: "bf" },
-    { type: "toggleService", key: b, serviceId: "park" }
+    { type: "toggleService", key: a, serviceId: "bf", ctx },
+    { type: "toggleService", key: b, serviceId: "bf", ctx },
+    { type: "toggleService", key: b, serviceId: "park", ctx }
   );
   const services = [
-    { id: "bf", name: "Завтрак", description: "", price: 500, unit: "per_person_per_night" as const },
-    { id: "park", name: "Парковка", description: "", price: 400, unit: "per_night" as const },
+    { id: "bf", name: "Завтрак", description: "", price: 500, unit: "per_person_per_night" as const, bookingScope: "room" as const, category: null },
+    { id: "park", name: "Парковка", description: "", price: 400, unit: "per_night" as const, bookingScope: "room" as const, category: null },
   ];
   const totals = draftTotals(placed, [{ id: "standard", name: "Стандарт", pricePerNight: 1000 }], services);
   const lines = serviceSummaryLines(totals);
@@ -915,6 +919,107 @@ const blank = (state: DraftState): DraftState =>
   check("заняты не все: нет", !everythingBusy(ctxOf(ready({ standard: 1, panorama: 0, lux: 0 }))));
   check("в продаже ни одной категории: брать нечего", everythingBusy({ ...ctx, categories: [] }));
   check("наличие не проверено: неизвестно, не «заняты»", !everythingBusy(ctxOf({ status: "idle" })) && !everythingBusy(ctxOf({ status: "loading" })) && !everythingBusy(ctxOf({ status: "error" })));
+}
+
+// ── 22. Услуги: «на всю заявку» один раз в первом номере, «на номер» — по номерам (этап 3) ───
+{
+  const ctx: DraftContext = { ...ctxOf(FREE), requestServiceIds: ["park", "transfer"] };
+  const stay = { ...STAY, party: { adults: 3, children: 0 } };
+  const three = run(initialDraft(stay), add("standard", ctx), add("standard", ctx), add("standard", ctx));
+  const [a, b, c] = three.rooms.map((room) => room.key);
+  const inFirstOnly = (state: DraftState, id: string) => state.rooms[0].services.filter((x) => x === id).length === 1 && state.rooms.slice(1).every((room) => !room.services.includes(id));
+  const toggle = (key: string, serviceId: string): DraftAction => ({ type: "toggleService", key, serviceId, ctx });
+
+  check("услуга всей заявки из номера 3 попадает в первый, а не в третий", inFirstOnly(run(three, toggle(c, "park")), "park"));
+  check("повторное нажатие снимает её, откуда бы ни пришло", run(three, toggle(a, "park"), toggle(b, "park")).rooms.every((room) => !room.services.includes("park")));
+  check("услуга «на номер» остаётся в своём номере", same(run(three, toggle(b, "bf")).rooms.map((room) => String(room.services.length)), ["0", "1", "0"]));
+  check("в первом номере обе живут рядом и не мешают", same(run(three, toggle(a, "bf"), toggle(c, "park")).rooms[0].services, ["bf", "park"]));
+
+  const everywhere = run(three, toggle(b, "bf"), { type: "addServiceToAllRooms", serviceId: "bf", ctx });
+  check("«во все номера»: услуга в каждом номере по разу", everywhere.rooms.every((room) => room.services.filter((id) => id === "bf").length === 1));
+  check("«во все номера» не размножает услугу всей заявки", inFirstOnly(run(three, toggle(a, "park"), { type: "addServiceToAllRooms", serviceId: "park", ctx }), "park"));
+
+  const both = run(three, toggle(a, "park"), toggle(a, "bf"), toggle(b, "bf"));
+  const noFirst = run(both, { type: "removeRoom", roomId: "standard", key: a, ctx });
+  check("убрали номер 1: услуга всей заявки на новом первом, услуга «на номер» ушла с ним", same(noFirst.rooms[0].services, ["bf", "park"]) && noFirst.rooms.length === 2);
+  check("убрали номер 2: услуга всей заявки на месте", same(run(both, { type: "removeRoom", roomId: "standard", key: b, ctx }).rooms[0].services, ["park", "bf"]));
+  check("уведомление: номер 1 с услугой «на номер» — услуги теряются", servicesLostWithRoom(both, ctx, 0));
+  const onlyShared = run(three, toggle(a, "park"));
+  check("уведомление: номер 1 только с услугой всей заявки — ничего не потеряно", !servicesLostWithRoom(onlyShared, ctx, 0));
+  check("уведомление: номер без услуг — ничего не потеряно", !servicesLostWithRoom(onlyShared, ctx, 1));
+  check("уведомление: единственный номер уносит и услугу всей заявки", servicesLostWithRoom(run(initialDraft(STAY), add("standard", ctx), toggle("r1", "park")), ctx, 0));
+  const lastOne = run(onlyShared, { type: "removeRoom", roomId: "standard", key: a, ctx }, { type: "removeRoom", roomId: "standard", key: b, ctx });
+  check("остался один номер: услуга всей заявки у него", same(lastOne.rooms[0].services, ["park"]));
+
+  const oldDraft: DraftState = { ...three, rooms: three.rooms.map((room, index) => ({ ...room, services: index === 0 ? ["bf"] : ["park", "bf"] })) };
+  const restored = draftReducer(three, { type: "restore", state: oldDraft, ctx });
+  check("черновик вкладки до этапа 3: услуга всей заявки один раз в первом", same(restored.rooms[0].services, ["bf", "park"]) && restored.rooms.slice(1).every((room) => same(room.services, ["bf"])));
+
+  const scopeChanged = run({ ...oldDraft }, { type: "syncServices", validIds: ["bf", "park"], ctx });
+  check("признак сменился после обновления: услуга встаёт в первый номер", inFirstOnly(scopeChanged, "park"));
+  check("ничего не изменилось — состояние то же (нет лишней перерисовки)", run(scopeChanged, { type: "syncServices", validIds: ["bf", "park"], ctx }) === scopeChanged);
+  check("снятая услуга уходит отовсюду", run(scopeChanged, { type: "syncServices", validIds: ["bf"], ctx }).rooms.every((room) => !room.services.includes("park")));
+
+  const withdrawnFirst = run(initialDraft(stay), add("standard", ctx), add("panorama", ctx), toggle("r1", "park"));
+  const pruned = draftReducer(withdrawnFirst, { type: "pruneRooms", ctx: { ...ctx, categories: ctx.categories.filter((category) => category.id !== "standard") } });
+  check("категорию первого номера сняли с продажи: услуга всей заявки перешла на новый первый", pruned.rooms.length === 1 && same(pruned.rooms[0].services, ["park"]));
+
+  const parsed = parseStoredDraft(JSON.parse(JSON.stringify(serializeDraft(both))));
+  check("черновик с услугами обоих типов переживает хранилище", parsed !== null && same(parsed.rooms[0].services, both.rooms[0].services));
+
+  check("общее правило: пусто — пусто", requestServicesToFirstRoom([], () => true).length === 0);
+  check("общее правило: неизвестная услуга остаётся на месте", same(requestServicesToFirstRoom([[], ["x"]], () => false)[1], ["x"]));
+  check("общее правило: услуга одна на всю заявку и из нескольких номеров", same(requestServicesToFirstRoom([["p"], ["p"], ["p", "b"]], (id) => id === "p").flat(), ["p", "b"]));
+}
+
+// ── 23. Раскладка услуг и подписи на шаге 2 ───
+{
+  const service = (id: string, unit: BookingService["unit"], bookingScope: BookingService["bookingScope"], category: BookingService["category"], price = 500): BookingService => ({ id, name: id, description: "", price, unit, bookingScope, category });
+  const list = [service("bf", "per_person_per_night", "room", "food"), service("park", "per_night", "request", "hotel", 400), service("crib", "once", "room", null, 0), service("transfer", "once", "request", "trip", 1800)];
+  const categories = [
+    { key: "food" as const, name: "Питание", icon: "food" as const },
+    { key: "hotel" as const, name: "В отеле", icon: "hotel" as const },
+    { key: "wellness" as const, name: "Отдых", icon: "wellness" as const },
+    { key: "extra" as const, name: "Дополнительные услуги", icon: "request" as const },
+    { key: "trip" as const, name: "Для поездки", icon: "trip" as const },
+  ];
+  const split = splitFormServices(list);
+  check("две части: услуга только в своей", same(split.requestLevel.map((s) => s.id), ["park", "transfer"]) && same(split.perRoom.map((s) => s.id), ["bf", "crib"]));
+  const groups = groupFormServices(list, categories);
+  check("группы в порядке владельца, пустой нет, без категории — в общей", same(groups.map((g) => g.category.key), ["food", "hotel", "extra", "trip"]));
+  check("нет услуг — нет групп и частей", groupFormServices([], categories).length === 0 && splitFormServices([]).perRoom.length === 0);
+  check("нет категорий в настройках — групп нет, падения нет", groupFormServices(list, []).length === 0);
+  check("самая низкая цена без бесплатных; только бесплатные — null", lowestPrice(list) === 400 && lowestPrice([list[2]]) === null);
+
+  const norm = (text: string | null) => (text ?? "").replace(/\u00a0|\u202f/g, " ");
+  check("подпись группы: число и цена", norm(groupSummaryLabel(2, 500, [])) === "2 услуги · от 500 ₽", norm(groupSummaryLabel(2, 500, [])));
+  check("подпись группы: только бесплатные — без цены", groupSummaryLabel(1, null, []) === "1 услуга");
+  check("подпись группы: выбранное", groupSummaryLabel(2, 500, ["Завтрак", "Ужин"]) === "Выбрано: Завтрак, Ужин");
+
+  const unitOf = (s: BookingService) => { const parts = servicePriceParts(s); return norm(`${parts.price}${parts.unit ? ` ${parts.unit}` : ""}`); };
+  check("цена: с человека в сутки", unitOf(service("a", "per_person_per_night", "room", null)) === "500 ₽ с человека в сутки");
+  check("цена: разово на всю заявку — без единицы", unitOf(service("a", "once", "request", null, 1800)) === "1 800 ₽");
+  check("цена: в сутки", unitOf(service("a", "per_night", "request", null, 400)) === "400 ₽ в сутки");
+  check("цена: разово на номер — «за номер»", unitOf(service("a", "once", "room", null, 1500)) === "1 500 ₽ за номер");
+  check("цена: бесплатная", unitOf(service("a", "once", "room", null, 0)) === "Бесплатно");
+
+  const calc = (s: BookingService, amount: number, guests: number, nights: number) => norm(serviceCalcLabel(s, amount, guests, nights));
+  check("расчёт: с человека в сутки", calc(service("a", "per_person_per_night", "room", null), 4000, 2, 4) === "500 ₽ × 2 гостя × 4 ночи = 4 000 ₽", calc(service("a", "per_person_per_night", "room", null), 4000, 2, 4));
+  check("расчёт: с человека", calc(service("a", "per_person", "room", null), 1000, 2, 4) === "500 ₽ × 2 гостя = 1 000 ₽");
+  check("расчёт: за ночь", calc(service("a", "per_night", "request", null, 400), 1600, 2, 4) === "400 ₽ × 4 ночи = 1 600 ₽");
+  check("расчёт: разовая и бесплатная — без строки", serviceCalcLabel(service("a", "once", "room", null), 500, 2, 4) === null && serviceCalcLabel(service("a", "per_night", "room", null, 0), 0, 2, 4) === null);
+
+  const ctx: DraftContext = { ...ctxOf(FREE), requestServiceIds: ["park"] };
+  const placed = run(initialDraft({ ...STAY, party: { adults: 2, children: 0 } }), add("standard", ctx), add("standard", ctx));
+  const withPark = run(placed, { type: "toggleService", key: placed.rooms[0].key, serviceId: "park", ctx }, { type: "toggleService", key: placed.rooms[0].key, serviceId: "bf", ctx }, { type: "changeGuests", key: placed.rooms[0].key, kind: "adults", delta: 1, ctx }, { type: "changeGuests", key: placed.rooms[1].key, kind: "adults", delta: 1, ctx }, { type: "addServiceToAllRooms", serviceId: "bf", ctx });
+  const totals = draftTotals(withPark, [{ id: "standard", name: "Стандарт", pricePerNight: 1000 }], list);
+  const lines = serviceSummaryLines(totals);
+  const park = lines.find((line) => line.service.id === "park")!;
+  const bf = lines.find((line) => line.service.id === "bf")!;
+  check("сводка: услуга всей заявки не называет «Номер 1»", park.requestLevel && !serviceLineDetail(park, totals.nights, 2).includes("Номер"), serviceLineDetail(park, totals.nights, 2));
+  check("сводка: услуга всей заявки подписана и один множитель ночей", norm(serviceLineDetail(park, 2, 2)) === "Для всей заявки · 400 ₽ × 2 ночи", norm(serviceLineDetail(park, 2, 2)));
+  check("сводка: услуга во всех номерах — «Все номера» и гости всех номеров", !bf.requestLevel && serviceLineDetail(bf, 2, 2).startsWith("Все номера") && bf.guests === 2, serviceLineDetail(bf, 2, 2));
+  check("сводка складывается в сумму услуг", lines.reduce((sum, line) => sum + line.amount, 0) === totals.servicesAmount);
 }
 
 console.log(failures === 0 ? `Правила черновика: все ${total} проверок прошли.` : `Провалов: ${failures} из ${total}.`);

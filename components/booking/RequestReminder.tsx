@@ -53,11 +53,12 @@ export function RequestReminder() {
   const [entry, setEntry] = useState<RememberedRequest | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
-  // На самой странице заявки напоминать о ней незачем
-  const onRequestPage = pathname.startsWith("/request/");
+  // На самой странице заявки напоминать о ней незачем. На оформлении тоже: полоса закрыла бы главную кнопку шага,
+  // а отправленная заявка и её ссылка уже на экране успеха
+  const hiddenHere = pathname.startsWith("/request/") || pathname === "/booking";
 
   useEffect(() => {
-    if (onRequestPage) return;
+    if (hiddenHere) return;
 
     const remembered = readRememberedRequest();
     if (!remembered || wasDismissed()) return;
@@ -75,12 +76,12 @@ export function RequestReminder() {
       });
 
     return () => aborted.abort();
-  }, [onRequestPage]);
+  }, [hiddenHere]);
 
-  // `onRequestPage` проверяется и здесь, а не только в эффекте: переход по ссылке внутри
+  // `hiddenHere` проверяется и здесь, а не только в эффекте: переход по ссылке внутри
   // сайта не размонтирует компонент, и уже показанное напоминание осталось бы висеть
   // поверх той самой заявки, на которую оно ведёт.
-  if (onRequestPage || !entry || dismissed) return null;
+  if (hiddenHere || !entry || dismissed) return null;
 
   return (
     <motion.div

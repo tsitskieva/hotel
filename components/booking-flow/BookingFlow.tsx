@@ -6,7 +6,7 @@ import { siteConfig } from "@/config/site.config";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { formatDateLong, guestsGenitiveLabel, nightsLabel } from "@/components/booking/formatting";
 import { withStay } from "@/components/booking/stayParams";
-import { ExtrasStep } from "@/components/booking-flow/ExtrasStep";
+import { CONTACTS_HEADING_ID, ExtrasStep, contactsIntroFor } from "@/components/booking-flow/ExtrasStep";
 import { FlowStepper } from "@/components/booking-flow/FlowStepper";
 import { ReviewStep } from "@/components/booking-flow/ReviewStep";
 import { AVAILABILITY_NOTICE_ID, PLACEMENT_BANNER_ID, ROOMS_LIST_ID, RoomPickStep } from "@/components/booking-flow/RoomPickStep";
@@ -34,6 +34,7 @@ import {
   placementBannerVisible,
   placementReady,
   placementStatus,
+  servicesLostWithRoom,
   type DraftContact,
   type DraftContext,
   type DraftStay,
@@ -51,14 +52,19 @@ import {
   type StoredResult,
 } from "@/lib/bookingDraftStorage";
 import { bookingRequestBody, draftTotals, type BookingService } from "@/lib/bookingFlowTotals";
+import type { BookingFormMode } from "@/lib/bookingFormSettings";
+import type { FormCategory } from "@/lib/bookingFormServices";
 import type { BookingMode } from "@/lib/bookingMode";
 import { nightsBetween } from "@/lib/pricing";
 import { effectiveCatalogView, type CatalogView } from "@/lib/roomsCatalogView";
 
 interface Props {
   rooms: BookingRoom[];
-  /** Активные услуги, которые можно добавить к номеру (существующие, `upsellIds`) */
+  /** Услуги формы: предлагаемые, кроме скрытых категорий (`upsellIds` заявки) */
   services: BookingService[];
+  /** Режим показа услуг и категории в порядке владельца (настройки формы) */
+  serviceMode: BookingFormMode;
+  serviceCategories: FormCategory[];
   /** Предел номеров в заявке из настройки владельца; сервер проверяет его сам */
   maxRooms: number;
   initialStay: DraftStay;
@@ -110,7 +116,7 @@ function initialState(stay: DraftStay) {
  * решает черновик, наличие — `GET /api/availability/stay`, цену считает lib/pricing.ts, заявку
  * принимает существующий `POST /api/bookings`. Здесь — связка этого с экраном, фокусом и отправкой.
  */
-export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist, defaultView, viewScript, bookingMode, contactsHref }: Props) {
+export function BookingFlow({ rooms, services, serviceMode, serviceCategories, maxRooms, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist, defaultView, viewScript, bookingMode, contactsHref }: Props) {
   const router = useRouter();
   const [draft, dispatch] = useReducer(draftReducer, initialStay, initialState);
   const [hydrated, setHydrated] = useState(false);
@@ -127,6 +133,7 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
   const [submitVisible, setSubmitVisible] = useState(false);
   const sendingRef = useRef(false);
   const submitAnchorRef = useRef<HTMLDivElement>(null);
+  const afterSheet = useRef<(() => void) | null>(null);
 
   const { availability, retry } = useStayAvailability(draft.stay.checkIn, draft.stay.checkOut);
   const guestView = useGuestCatalogView();
@@ -140,8 +147,9 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
       availability,
       maxRooms,
       emailRequired: EMAIL_REQUIRED,
+      requestServiceIds: services.filter((service) => service.bookingScope === "request").map((service) => service.id),
     }),
-    [rooms, availability, maxRooms]
+    [rooms, availability, maxRooms, services]
   );
 
   const view = draft;
@@ -154,6 +162,8 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
   const statusKey = JSON.stringify(status);
   const needed = guestsNeeded(draft.stay);
   const largest = largestRoomCapacity(ctx);
+  const hasServices = services.length > 0;
+  const stepLabels = useMemo(() => ({ ...flow.steps, extras: hasServices ? flow.steps.extras : flow.extras.headingContactsOnly }), [hasServices]);
 
   // ── Восстановление после загрузки страницы ────────────────────────────────────
   // Читать sessionStorage можно только после монтирования: сервер его не видит, и иначе разметка разошлась бы.
@@ -211,17 +221,16 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
     writeSession(DRAFT_STORAGE_KEY, serializeDraft(draft));
   }, [draft, hydrated, result]);
 
-  // Услуги, которых больше нет в предложении, убираются из заявки с объяснением, а не остаются в сумме
+  // Услуги, которых больше нет в предложении, убираются из заявки с объяснением, а не остаются в сумме. Сменившая признак встаёт на своё место
   const validServiceIds = useMemo(() => services.map((service) => service.id), [services]);
   useEffect(() => {
     if (!hydrated) return;
     const gone = new Set(draft.rooms.flatMap((room) => room.services).filter((id) => !validServiceIds.includes(id)));
-    if (gone.size === 0) return;
     /* eslint-disable react-hooks/set-state-in-effect -- реакция на смену списка услуг с сервера (после восстановления или router.refresh) */
-    setDroppedServices((count) => count + gone.size);
-    dispatch({ type: "pruneServices", validIds: validServiceIds });
+    if (gone.size > 0) setDroppedServices((count) => count + gone.size);
+    dispatch({ type: "syncServices", validIds: validServiceIds, ctx });
     /* eslint-enable react-hooks/set-state-in-effect */
-  }, [hydrated, draft.rooms, validServiceIds]);
+  }, [hydrated, draft.rooms, validServiceIds, ctx]);
 
   // Категорию сняли с продажи, а её номер остался в черновике: карточки нет, убрать самому негде. Убираем с объяснением
   useEffect(() => {
@@ -260,14 +269,31 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
   // Смена шага — фокус на заголовок нового шага: гость с клавиатуры или скринридера не остаётся на исчезнувшей кнопке
   const headingRef = useRef<HTMLHeadingElement>(null);
   const shownStep = useRef(step);
+  // «Изменить» у контактов на шаге проверки: шаг 2 открывается на контактах
+  const toContacts = useRef(false);
   useEffect(() => {
     if (shownStep.current === step) return;
     shownStep.current = step;
+    const contacts = toContacts.current ? document.getElementById(CONTACTS_HEADING_ID) : null;
+    toContacts.current = false;
+    if (contacts) {
+      contacts.scrollIntoView({ behavior: "instant", block: "start" });
+      contacts.focus({ preventScroll: true });
+      return;
+    }
+    // Страница уже поднята к началу (goTo): фокус её не двигает, иначе шапка шагов уходит под шапку сайта.
     // «Изменить» со шага 2 или 3 открывает панель дат: фокус уже в ней
-    if (stayPanel === null) headingRef.current?.focus();
+    if (stayPanel === null) headingRef.current?.focus({ preventScroll: true });
     // Только при смене шага
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
+
+  // «Отправить ещё одну заявку»: нажатой кнопки больше нет, фокус — на заголовке нового шага
+  const showedResult = useRef(false);
+  useEffect(() => {
+    if (showedResult.current && !result) headingRef.current?.focus({ preventScroll: true });
+    showedResult.current = Boolean(result);
+  }, [result]);
 
   // Шаг откатился сам (номер заняли, пока гость был на шаге 2): откат записывается в черновик. Иначе, когда гость исправит номер, страница сама перескочит вперёд без «Продолжить»
   useEffect(() => {
@@ -302,7 +328,7 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
 
   function removeRoom(roomId: string, key?: string) {
     const index = key ? draft.rooms.findIndex((room) => room.key === key) : draft.rooms.findLastIndex((room) => room.roomId === roomId);
-    if (draft.rooms[index]?.services.length) setNotice(flow.placement.removedWithServices);
+    if (servicesLostWithRoom(draft, ctx, index)) setNotice(flow.placement.removedWithServices);
     dispatch({ type: "removeRoom", roomId, key, ctx });
   }
 
@@ -324,14 +350,27 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
     document.getElementById(targetId)?.scrollIntoView({ behavior, block: "start" });
   }
 
+  /**
+   * Действие из шторки «Ваша заявка» — когда она закроется: пока диалог открыт, страница инертна и фокус на неё не встанет,
+   * а само закрытие вернёт его на кнопку панели.
+   */
+  function whenSheetClosed(run: () => void) {
+    if (!sheetOpen) return run();
+    afterSheet.current = run;
+    setSheetOpen(false);
+  }
+
   /** «Изменить» в «Вашей заявке»: панель дат и гостей на шаге 1 */
   function editStay() {
+    if (sending.status === "sending") return;
     setSheetOpen(false);
     if (step !== "placement") goTo("placement");
     setStayPanel("dates");
   }
 
   function goTo(next: DraftStep) {
+    // Заявка уходит с данными на момент нажатия: правка во время отправки молча потерялась бы
+    if (sending.status === "sending") return;
     setNotice(null);
     setSubmitError(null);
     setSheetOpen(false);
@@ -523,7 +562,7 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
     enabled: status.code === "ready",
     reason: placementReason(status, canAddAny(view, ctx)),
     stressed: attentionActive,
-    onClick: () => goTo("extras"),
+    onClick: () => whenSheetClosed(() => goTo("extras")),
     onBlocked: showPlacementProblem,
   };
   const extrasAction: FlowAction = {
@@ -531,7 +570,7 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
     enabled: true,
     reason: null,
     // Проверку полей делает форма; она же вызывает goTo
-    onClick: () => (document.getElementById("booking-extras-form") as HTMLFormElement | null)?.requestSubmit(),
+    onClick: () => whenSheetClosed(() => (document.getElementById("booking-extras-form") as HTMLFormElement | null)?.requestSubmit()),
   };
   const reviewAction: FlowAction = {
     label: flow.review.gotoSubmit,
@@ -560,14 +599,14 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
           onClick={() => goTo(backStep)}
           className="mb-1 inline-flex min-h-11 items-center gap-1.5 rounded-lg text-[15px] font-semibold text-accent-deep underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
-          <span aria-hidden>←</span> {flow.steps[backStep]}
+          <span aria-hidden>←</span> {stepLabels[backStep]}
         </button>
       )}
-      <h1 ref={headingRef} tabIndex={-1} className="scroll-mt-[calc(var(--header-height)+16px)] text-[32px] font-semibold leading-[1.1] outline-none md:text-[46px]">
-        {flow[step].heading}
+      <h1 ref={headingRef} tabIndex={-1} className="text-[32px] font-semibold leading-[1.1] outline-none md:text-[46px]">
+        {step === "extras" && !hasServices ? flow.extras.headingContactsOnly : flow[step].heading}
       </h1>
       <p className="mt-2.5 text-base text-foreground/75 md:text-lg">
-        {step === "placement" ? flow.placement.intro({ max: ctx.maxRooms }) : flow[step].intro}
+        {step === "placement" ? flow.placement.intro({ max: ctx.maxRooms }) : step === "extras" && !hasServices ? contactsIntroFor(bookingMode) : flow[step].intro}
       </p>
     </div>
   );
@@ -616,11 +655,15 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
       <ExtrasStep
         rooms={totals.rooms}
         services={services}
+        categories={serviceCategories}
+        serviceMode={serviceMode}
+        bookingMode={bookingMode}
         nights={totals.nights}
         contact={draft.contact}
         emailRequired={EMAIL_REQUIRED}
         serverErrors={serverErrors}
-        onToggleService={(key, serviceId) => dispatch({ type: "toggleService", key, serviceId })}
+        onToggleService={(key, serviceId) => dispatch({ type: "toggleService", key, serviceId, ctx })}
+        onAddServiceToAll={(serviceId) => dispatch({ type: "addServiceToAllRooms", serviceId, ctx })}
         onContact={patchContact}
         onContinue={() => goTo("review")}
         onBack={() => goTo("placement")}
@@ -630,11 +673,17 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
         stay={view.stay}
         totals={totals}
         contact={view.contact}
+        hasServices={hasServices}
+        bookingMode={bookingMode}
         submitting={sending.status === "sending"}
         error={submitError}
         unknown={sending.status === "unknown"}
         anchorRef={submitAnchorRef}
         onChange={goTo}
+        onChangeContacts={() => {
+          toContacts.current = true;
+          goTo("extras");
+        }}
         onSubmit={handleSubmit}
         onBack={() => goTo("extras")}
       />
@@ -649,13 +698,13 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
         </div>
 
         {result ? (
-          <div className="mt-6">
+          <div className="booking-step-fade mt-6">
             <SuccessView result={result} onAnother={startAnother} />
           </div>
         ) : (
           <>
             <div className="min-[1080px]:mt-5">
-              <FlowStepper step={step} onGo={goTo} />
+              <FlowStepper step={step} labels={stepLabels} onGo={goTo} />
             </div>
 
             {/* Смена шага: контент плавно проявляется; страница уже поднята к началу (goTo) */}
@@ -673,7 +722,7 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
                   />
                 </div>
               )}
-              <div className={`min-[1080px]:grid min-[1080px]:grid-cols-[minmax(0,1fr)_360px] min-[1080px]:items-start min-[1080px]:gap-8 ${step === "placement" ? "mt-8" : "mt-2"}`}>
+              <div className={`min-[1080px]:grid min-[1080px]:grid-cols-[minmax(0,1fr)_360px] min-[1080px]:items-start min-[1080px]:gap-8 mt-8`}>
                 <div className="min-w-0">{stepBody}</div>
                 <DesktopSummary {...summary} action={step === "review" ? null : action} />
               </div>
@@ -686,7 +735,17 @@ export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightR
       {!result && !(step === "review" && submitVisible) && (
         <MobileBar stay={view.stay} totals={totals} action={action} reasonInBanner={step === "placement" && placementBannerVisible(view, status)} onOpenDetails={() => setSheetOpen(true)} />
       )}
-      {!result && <SummarySheet {...summary} open={sheetOpen} action={step === "review" ? null : action} onClose={() => setSheetOpen(false)} />}
+      {!result && <SummarySheet
+          {...summary}
+          open={sheetOpen}
+          action={step === "review" ? null : action}
+          onClose={() => setSheetOpen(false)}
+          onClosed={() => {
+            const run = afterSheet.current;
+            afterSheet.current = null;
+            run?.();
+          }}
+        />}
     </div>
   );
 }

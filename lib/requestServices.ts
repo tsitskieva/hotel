@@ -30,6 +30,24 @@ export function withRequestServices<T extends { upsellIds: string[] }>(rooms: re
   return rooms.map((room, index) => (index === 0 ? { ...room, upsellIds: [...new Set([...room.upsellIds, ...requestLevel])] } : room));
 }
 
+/**
+ * Услуги всей заявки — по одному разу в первом номере: где бы они ни стояли. Одно правило для черновика на странице и
+ * для `POST /api/bookings` (вкладка, открытая до этого шага, могла поставить такую услугу в каждый номер). Остальные
+ * услуги и их порядок не меняются; неизвестный `id` не трогается: его отклонит проверка заявки.
+ */
+export function requestServicesToFirstRoom(lists: readonly (readonly string[])[], isRequestLevel: (id: string) => boolean): string[][] {
+  const [first, ...others] = lists;
+  if (!first) return [];
+  const moved = new Set(others.flatMap((list) => list.filter(isRequestLevel)).filter((id) => !first.includes(id)));
+  return [[...first, ...moved], ...others.map((list) => list.filter((id) => !isRequestLevel(id)))];
+}
+
+/** То же для номеров заявки с сайта: что `POST /api/bookings` записывает */
+export function guestRequestRooms<T extends { upsellIds: string[] }>(rooms: readonly T[], isRequestLevel: (id: string) => boolean): T[] {
+  const lists = requestServicesToFirstRoom(rooms.map((room) => room.upsellIds), isRequestLevel);
+  return rooms.map((room, index) => ({ ...room, upsellIds: lists[index] }));
+}
+
 export interface RequestServicesView {
   /** `amount: null` — сумму не отделить: цены менялись после приёма, она внутри суммы первого номера */
   requestLevel: { id: string; amount: number | null }[];

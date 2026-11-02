@@ -10,6 +10,7 @@
   --booking-ok-border: #bcd6c3;
   --booking-ok-text: #24563a;
   --booking-ok-strong: #2f6b45;
+  --booking-error: #9a3412;
 }
 
 /* Подзаголовки панелей и блоков — гротеском: правило h1–h4 в globals.css вне слоёв и перебивает утилиту `font-sans` */
@@ -19,6 +20,44 @@
 
 .booking-amber-text {
   color: var(--booking-amber-strong);
+}
+
+/* clip запрещает и программную прокрутку: фокус внутри шторки за краем экрана не съест её выезд. hidden — для браузеров без clip */
+.booking-sheet-dialog {
+  overflow: hidden;
+  overflow: clip;
+}
+
+/* Нижнюю панель при фокусе учитывает глобальный scroll-padding-bottom; у поля ещё место под текст ошибки */
+.booking-contacts input {
+  scroll-margin-bottom: 3rem;
+}
+
+/* Ошибка у поля контактов: текст и рамка красно-коричневые; рамку ставит app/field-validation.css из этой переменной */
+.booking-error {
+  color: var(--booking-error);
+}
+
+.booking-contacts {
+  --field-invalid: var(--booking-error);
+}
+
+/* Раскрытие категории и номера: плавная высота; свёрнутое не видно и клавиатуре */
+.booking-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms ease,
+    visibility 0s linear 200ms;
+}
+
+.booking-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows 200ms ease,
+    visibility 0s;
 }
 
 /* Смена шага: только прозрачность и без `fill-mode` — слой исчезает с концом анимации и не держит панель дат под шапкой */
@@ -209,7 +248,9 @@
     animation: none;
   }
 
-  .booking-banner {
+  .booking-banner,
+  .booking-collapse,
+  .booking-collapse[data-open="true"] {
     transition: none;
   }
 }
