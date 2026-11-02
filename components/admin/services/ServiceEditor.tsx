@@ -15,6 +15,7 @@ import { useFieldValidation } from "@/lib/useFieldValidation";
 import {
   basesOf,
   evaluateDraft,
+  saveBlockedLine,
   takeCurrentExpanded,
   toDraft,
   whereServerError,
@@ -52,7 +53,7 @@ function focusAnchor(id: string) {
   const el = document.getElementById(id);
   if (!el) return;
   el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: "center" });
+  el.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 
 /**
@@ -202,9 +203,11 @@ export function ServiceEditor({
     }
   }
 
-  // Кнопка доступна, пока есть что сохранять: при ошибках нажатие не пишет ничего, а показывает все ошибочные поля
-  // и переводит фокус на первое из них (общие условия — на первое из них, если полей с ошибкой нет)
+  // Кнопка нажимается, пока есть что сохранять. При ошибках она приглушена, рядом причина; нажатие не пишет ничего, а показывает
+  // все ошибочные поля и переводит фокус на первое из них (общие условия — на первое из них, если полей с ошибкой нет)
   const canAttempt = result.changed && !locked && !uploading;
+  const blocked = canAttempt && result.blockers.length > 0;
+  const blockedLine = blocked ? saveBlockedLine(result.blockers) : null;
 
   function save() {
     if (!canAttempt) return;
@@ -421,11 +424,16 @@ export function ServiceEditor({
                   Отменить
                 </button>
               )}
-              <button type="submit" disabled={!canAttempt} className={primaryButton}>
+              <button type="submit" disabled={!canAttempt} aria-disabled={blocked || undefined} aria-describedby={blockedLine ? "service-save-reason" : undefined} className={`${primaryButton} aria-disabled:opacity-50`}>
                 {pending === "save" ? "Сохраняем…" : uploading ? "Идёт загрузка фото…" : "Сохранить"}
               </button>
             </div>
           </div>
+          {blockedLine && (
+            <p id="service-save-reason" className="text-sm font-medium text-red-700 sm:text-right">
+              {blockedLine}
+            </p>
+          )}
           <div aria-live="polite">
             {message && (
               <p className={message.kind === "error" ? "text-sm text-red-700" : "text-sm opacity-70"}>

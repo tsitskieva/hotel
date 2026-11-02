@@ -3,8 +3,7 @@
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { useEditor } from "@/components/admin/services/editor/context";
 import { Panel, selectClass, Toggle } from "@/components/admin/services/editor/FormBits";
-import { Field } from "@/components/admin/services/serviceAdmin";
-import { FieldProblem } from "@/components/ui/FieldProblem";
+import { Field, FieldError } from "@/components/admin/services/serviceAdmin";
 import { FALLBACK_FORM_CATEGORY } from "@/lib/bookingFormSettings";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { BOOKING_SCOPE_LABELS, BOOKING_SCOPES, bookingScopeSelectable, effectiveBookingScope, serviceCategoryTab, SERVICE_UNITS, UNIT_LABELS } from "@/lib/serviceFields";
@@ -43,7 +42,7 @@ export function BookingTab() {
             ).map(([mode, label]) => (
               <label
                 key={mode}
-                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-black/10 px-4 text-sm transition has-[:checked]:border-accent has-[:checked]:bg-accent-soft/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${result.problems.cost ? "border-[var(--field-invalid)]" : ""}`}
+                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-4 text-sm transition has-[:checked]:border-accent has-[:checked]:bg-accent-soft/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${result.problems.cost ? "border-[var(--field-invalid)]" : "border-black/10"}`}
               >
                 <input
                   type="radio"
@@ -58,14 +57,16 @@ export function BookingTab() {
               </label>
             ))}
           </div>
-          <p id="field-cost-hint" className="text-xs opacity-60">
-            {values.costMode === "free"
-              ? "Гость добавит услугу без доплаты."
-              : values.costMode === "paid"
-                ? "Новая цена — для новых заявок; у созданных сумма не меняется."
-                : "Выберите, бесплатная это услуга или платная."}
-            <FieldProblem id="field-cost-problem" text={result.problems.cost} />
-          </p>
+          <div id="field-cost-hint">
+            <p className="text-xs opacity-60">
+              {values.costMode === "free"
+                ? "Гость добавит услугу без доплаты."
+                : values.costMode === "paid"
+                  ? "Новая цена — для новых заявок; у созданных сумма не меняется."
+                  : !result.problems.cost && "Выберите, бесплатная это услуга или платная."}
+            </p>
+            <FieldError id="field-cost-problem" text={result.problems.cost} />
+          </div>
           {values.costMode === "paid" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field id="field-price" label="Цена, ₽" required hint="Целое число больше 0." problem={result.problems.price}>

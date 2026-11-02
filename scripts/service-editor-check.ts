@@ -272,8 +272,22 @@ async function main(): Promise<void> {
       const r1 = evaluate(crafted.undecided!, noPrice);
       check("включение «в заявке» без выбора стоимости — блокер «cost», цены в патче нет", r1.blockers.some((b) => b.id === "cost") && r1.patch.price === undefined);
       check("блокер «cost» — ошибка поля (видна у поля), а не общее условие", r1.blockers.find((b) => b.id === "cost")?.general !== true);
+      check("строка у кнопки: что выбрать", D.saveBlockedLine(r1.blockers) === "Чтобы сохранить, выберите стоимость: платно или бесплатно", String(D.saveBlockedLine(r1.blockers)));
+      check("блокер «cost» ведёт к полю на вкладке «В заявке»", r1.blockers.find((b) => b.id === "cost")?.anchor === "field-cost-mode" && r1.blockers.find((b) => b.id === "cost")?.tab === "booking");
+      const unsaved = svc.getServiceForAdmin(crafted.undecided!)!;
+      const refused = svc.updateService(crafted.undecided!, r1.patch as Parameters<typeof svc.updateService>[1]);
+      const untouched = svc.getServiceForAdmin(crafted.undecided!)!;
+      check("сервер не принимает «предлагать» без стоимости и ничего не пишет", !refused.ok && refused.error === "price_choice_required" && !untouched.isActive && untouched.price === unsaved.price && untouched.name === unsaved.name, JSON.stringify(refused));
+      check("пустое название сервер не принимает", !servicePatchSchema.safeParse({ name: "   " }).success);
       noPrice.costMode = "free";
       const r2 = evaluate(crafted.undecided!, noPrice);
+      check("выбрали «Бесплатно» — строки у кнопки нет", D.saveBlockedLine(r2.blockers) === null);
+      check("строка: другое поле называется, остальные считаются, общие условия не входят", D.saveBlockedLine([{ id: "price", tab: "booking", text: "Цена: укажите цену" }, { id: "x", tab: "site", text: "Текст", anchor: "field-x" }, { id: "image", tab: "site", text: "Фото", general: true }]) === "Чтобы сохранить — цена: укажите цену (и ещё 1)");
+      check("строка: только общие условия — их называет список", D.saveBlockedLine([{ id: "image", tab: "site", text: "Фото", general: true }]) === null);
+      const editorSources = ["components/admin/services/serviceAdmin.tsx", "components/admin/services/editor/FormBits.tsx", "components/admin/services/editor/BookingTab.tsx", "components/admin/services/editor/ExpandedPanel.tsx", "components/admin/services/ServiceFactsEditor.tsx"];
+      check("текст ошибки в редакторе виден: скрытого FieldProblem там нет", editorSources.every((file) => !fs.readFileSync(file, "utf8").includes("<FieldProblem")));
+      const editorSource = fs.readFileSync("components/admin/services/ServiceEditor.tsx", "utf8");
+      check("кнопка приглушена, но нажимается, рядом причина", editorSource.includes("aria-disabled={blocked") && !editorSource.includes("disabled={!canAttempt || blocked") && editorSource.includes('id="service-save-reason"'));
       check("«Бесплатно» при включении уходит явной ценой 0 в той же правке", r2.patch.isActive === true && r2.patch.price === 0 && r2.blockers.length === 0, canon(r2.patch));
       check("и сервер это принимает", apply(crafted.undecided!, r2.patch).ok);
     }
@@ -616,6 +630,14 @@ async function main(): Promise<void> {
       const page = (id: string) => request(port, "GET", `/admin/services/${id}`, { Cookie: cookie });
 
       // Составляем услуги: обычная с подробностями, ключевая с фактами, расширенные (скрытая, показанная), без представления
+      const hNoCost = make("HTTP без стоимости");
+      const noCostBefore = svc.getServiceForAdmin(hNoCost)!;
+      const patchJson = (id: string, body: unknown) => request(port, "PATCH", `/api/admin/services/${id}`, { Cookie: cookie, Origin: origin, "Content-Type": "application/json" }, JSON.stringify(body));
+      const noCost = await patchJson(hNoCost, { isActive: true });
+      const noCostAfter = svc.getServiceForAdmin(hNoCost)!;
+      check("PATCH «предлагать» без стоимости: 400 price_choice_required, строка не изменилась", noCost.status === 400 && JSON.parse(noCost.body).error === "price_choice_required" && !noCostAfter.isActive && noCostAfter.price === noCostBefore.price, noCost.body);
+      const freeChosen = await patchJson(hNoCost, { isActive: true, price: 0 });
+      check("выбрали «Бесплатно»: запись прошла", freeChosen.status === 200 && svc.getServiceForAdmin(hNoCost)!.isActive, freeChosen.body);
       const hOrdinary = make("HTTP обычная");
       apply(hOrdinary, { public: { representation: "ordinary", category, popupEnabled: true, popupDescription: "Подробности" }, showcase: { cardStatus: "included" } });
       const hKey = make("HTTP ключевая");

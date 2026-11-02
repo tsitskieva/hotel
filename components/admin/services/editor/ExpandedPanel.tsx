@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import type { ReactNode } from "react";
-import { FieldProblem } from "@/components/ui/FieldProblem";
 import { MediaListField, type MediaListTexts } from "@/components/admin/media/MediaListField";
 import { fieldClass, secondaryButton } from "@/components/admin/rooms/roomAdmin";
 import { Collapsible } from "@/components/admin/services/editor/Collapsible";
@@ -10,7 +9,7 @@ import { useEditor } from "@/components/admin/services/editor/context";
 import { FeatureRows } from "@/components/admin/services/editor/FeatureRows";
 import { cardTeaserHint, SectionChip, selectClass } from "@/components/admin/services/editor/FormBits";
 import { TabList, TabPanel } from "@/components/admin/services/editor/Tabs";
-import { Field } from "@/components/admin/services/serviceAdmin";
+import { Field, FieldError } from "@/components/admin/services/serviceAdmin";
 import { ServiceFactsEditor, type FactSet } from "@/components/admin/services/ServiceFactsEditor";
 import {
   ADVICE,
@@ -323,7 +322,7 @@ function PagePanel() {
       <>
         <TextField field="featuresHeading" label="Заголовок раздела" required hint="Например: «Что вас ждёт»." max={EXPANDED_LIMITS.featuresHeading} problem="features_heading_required" />
         {gap("features_count", `Нужно от ${EXPANDED_LIMITS.featuresMin} до ${EXPANDED_LIMITS.featuresMax} возможностей`) && (
-          <FieldProblem id="expanded-features-problem" text={`Нужно от ${EXPANDED_LIMITS.featuresMin} до ${EXPANDED_LIMITS.featuresMax} возможностей`} />
+          <FieldError id="expanded-features-problem" text={`Нужно от ${EXPANDED_LIMITS.featuresMin} до ${EXPANDED_LIMITS.featuresMax} возможностей`} />
         )}
         <FeatureRows features={values.expanded.features} onChange={(apply) => update((draft) => ({ ...draft, expanded: { ...draft.expanded, features: apply(draft.expanded.features) } }))} shown={strict} />
       </>

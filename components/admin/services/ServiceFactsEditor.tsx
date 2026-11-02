@@ -1,6 +1,6 @@
 "use client";
 
-import { FieldProblem } from "@/components/ui/FieldProblem";
+import { FieldError } from "@/components/admin/services/serviceAdmin";
 import { useEffect, useRef, useState } from "react";
 import { formatServiceCost } from "@/components/booking/formatting";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
@@ -200,7 +200,7 @@ export function ServiceFactsEditor({
                     </button>
                   </div>
                 </div>
-                <FieldProblem id={`${inputId}-error`} text={problems[fact.key]} />
+                <FieldError id={`${inputId}-error`} text={problems[fact.key]} />
               </li>
             );
           })}

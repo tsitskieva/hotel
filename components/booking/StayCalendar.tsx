@@ -220,21 +220,22 @@ export function StayCalendar({
       "hover:bg-accent-soft/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-disabled:cursor-default aria-disabled:opacity-35 aria-disabled:hover:bg-card";
     return (
       <div className="stay-panel-calendar" data-stacked={panel.stacked}>
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <button type="button" aria-label={texts.previousMonth} aria-disabled={atFirstMonth} onClick={() => !atFirstMonth && shift(-1)} className={navClass}>
+        {/* Заголовок колонки календаря, на одной линии с «Кто едет»: постоянная высота, смена текста не двигает сетку */}
+        <div role="status" className="mb-2 min-h-6 text-[17px] font-bold leading-snug">
+          {panel.hint}
+        </div>
+        {/* Стрелки в строке названий месяцев: слева от первого, справа от последнего */}
+        <div className="relative">
+          <button type="button" aria-label={texts.previousMonth} aria-disabled={atFirstMonth} onClick={() => !atFirstMonth && shift(-1)} className={`absolute left-0 top-0 z-[1] ${navClass}`}>
             <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M15 6l-6 6 6 6" />
             </svg>
           </button>
-          <div role="status" className="min-w-0 text-center text-sm font-semibold leading-snug">
-            {panel.hint}
-          </div>
-          <button type="button" aria-label={texts.nextMonth} aria-disabled={atLastMonth} onClick={() => !atLastMonth && shift(1)} className={navClass}>
+          <button type="button" aria-label={texts.nextMonth} aria-disabled={atLastMonth} onClick={() => !atLastMonth && shift(1)} className={`absolute right-0 top-0 z-[1] ${navClass}`}>
             <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M9 6l6 6-6 6" />
             </svg>
           </button>
-        </div>
         <DayPicker
           mode="range"
           locale={ru}
@@ -260,6 +261,7 @@ export function StayCalendar({
             },
           }}
         />
+        </div>
         {hint && <p className="mt-2 text-sm text-foreground/80">{hint}</p>}
       </div>
     );

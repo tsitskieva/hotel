@@ -204,10 +204,30 @@
   width: 100%;
 }
 
+/* Месяцы занимают всю колонку календаря поровну, в сетке 7 равных колонок; кружок даты — по центру колонки */
 .stay-panel-calendar .rdp-months {
   flex-wrap: nowrap;
-  justify-content: center;
+  width: 100%;
   max-width: none;
+}
+
+.stay-panel-calendar .rdp-month {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.stay-panel-calendar .rdp-month_grid {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.stay-panel-calendar .rdp-weekday,
+.stay-panel-calendar .rdp-day {
+  width: auto;
+}
+
+.stay-panel-calendar .rdp-day_button {
+  margin-inline: auto;
 }
 
 .stay-panel-calendar[data-stacked="true"] .rdp-months {
@@ -215,9 +235,29 @@
   gap: 1.25rem;
 }
 
+.stay-panel-calendar[data-stacked="true"] .rdp-month {
+  flex: none;
+  width: 100%;
+}
+
+/* На 320–374 px кружок уже 44 px: высота зоны нажатия всё равно 44 px */
+@media (max-width: 374px) {
+  .stay-panel-calendar .rdp-day_button {
+    position: relative;
+  }
+
+  .stay-panel-calendar .rdp-day_button::after {
+    content: "";
+    position: absolute;
+    inset: -2px 0;
+  }
+}
+
+/* Высота строки — как у стрелок, они стоят в ней; поля — чтобы длинное название их не задевало */
 .stay-panel-calendar .rdp-month_caption {
   justify-content: center;
-  height: 2.25rem;
+  height: 2.75rem;
+  padding-inline: 3rem;
   font-size: 1rem;
   font-weight: 700;
   text-transform: capitalize;

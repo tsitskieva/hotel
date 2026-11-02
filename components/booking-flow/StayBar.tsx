@@ -31,10 +31,13 @@ const texts = siteConfig.booking.flow.search;
 const guests = siteConfig.booking.guests;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** Самая мелкая клетка, при которой два месяца ещё читаются рядом на широком экране */
-const MIN_CELL_TWO_MONTHS = 36;
-const MAX_CELL = 44;
+/** Клетка на компьютере и планшете: двух месяцев с меньшей нет ни на какой ширине, тогда месяц один */
+const CELL = 44;
+/** Кружок на телефоне; колонки там на всю ширину, на 320 px кружок уже: 41 px */
+const PHONE_MAX_CELL = 46;
 const MONTHS_GAP = 32;
+/** Колонка «Кто едет» рядом с двумя месяцами */
+const WHO_WIDTH = 290;
 
 function CalendarIcon() {
   return (
@@ -62,21 +65,25 @@ function CloseIcon() {
   );
 }
 
-/** Сколько месяцев и какой клетки помещается в колонку календаря: панель сужается вместе с окном, число месяцев от окна не зависит */
+/**
+ * Сколько месяцев и какой клетки помещается: панель сужается вместе с окном, число месяцев от окна не зависит. На телефоне
+ * `box` — сама колонка календаря, иначе ряд панели: от числа месяцев зависит ширина колонки, её нельзя мерить саму по себе.
+ */
 function useCalendarFit(box: RefObject<HTMLDivElement | null>, phone: boolean) {
-  const [fit, setFit] = useState({ months: 2 as 1 | 2, cell: 40 });
+  const [fit, setFit] = useState({ months: 2 as 1 | 2, cell: CELL });
 
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
     const update = () => {
-      const width = element.clientWidth;
       if (phone) {
-        setFit({ months: 2, cell: Math.min(MAX_CELL + 2, Math.floor(width / 7)) });
+        setFit({ months: 2, cell: Math.min(PHONE_MAX_CELL, Math.floor(element.clientWidth / 7)) });
         return;
       }
-      const twoMonths = Math.floor((width - MONTHS_GAP) / 14);
-      setFit(twoMonths >= MIN_CELL_TWO_MONTHS ? { months: 2, cell: Math.min(MAX_CELL, twoMonths) } : { months: 1, cell: Math.min(MAX_CELL, Math.floor(width / 7)) });
+      const style = getComputedStyle(element);
+      // Ряд: календарь, промежуток, линия 1 px, промежуток, «Кто едет»
+      const available = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2 * parseFloat(style.columnGap) - 1 - WHO_WIDTH;
+      setFit({ months: available >= CELL * 14 + MONTHS_GAP ? 2 : 1, cell: CELL });
     };
     update();
     const observer = new ResizeObserver(update);
@@ -115,8 +122,10 @@ function StayPanel({
   const { party } = draft;
   const dates = { checkIn: draft.checkIn, checkOut: draft.checkOut };
   const setParty = (next: Party) => onDraft({ ...draft, party: next });
-  const calendarBox = useRef<HTMLDivElement>(null);
-  const { months, cell } = useCalendarFit(calendarBox, phone);
+  const fitBox = useRef<HTMLDivElement>(null);
+  const { months, cell } = useCalendarFit(fitBox, phone);
+  // Один месяц не растягивается на всю панель: остальное место отдаётся «Кто едет»
+  const oneMonth = !phone && months === 1;
 
   const { notBefore, notAfter } = bookingWindow();
   const rules: StayCalendarRules = { notBefore, notAfter, maxNights: MAX_STAY_NIGHTS };
@@ -142,7 +151,7 @@ function StayPanel({
         : texts.noDatesSummary;
 
   const who = (
-    <section aria-labelledby={`${titleId}-who`} className={phone ? "" : "w-[290px] shrink-0"}>
+    <section aria-labelledby={`${titleId}-who`} className={phone ? "" : oneMonth ? "min-w-[240px] flex-1" : "w-[290px] shrink-0"}>
       <h3 id={`${titleId}-who`} className="booking-plain-heading text-[17px] font-bold">
         {texts.who}
       </h3>
@@ -182,7 +191,7 @@ function StayPanel({
   );
 
   const calendar = (
-    <section aria-label={texts.dates} ref={calendarBox} className="min-w-0 flex-1">
+    <section aria-label={texts.dates} ref={phone ? fitBox : undefined} className={oneMonth ? "min-w-[308px] shrink basis-[448px]" : "min-w-0 flex-1"}>
       <StayCalendar
         rules={rules}
         months={months}
@@ -201,12 +210,11 @@ function StayPanel({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
           <div className="flex flex-col gap-5">
             {who}
-            {/* Поля сетки в шторке 6 px, а не 16: при 320 px 7 клеток по 44 px помещаются только так */}
-            <div className="-mx-2.5">{calendar}</div>
+            {calendar}
           </div>
         </div>
       ) : (
-        <div className="flex gap-6 p-5 lg:gap-8 lg:p-7">
+        <div ref={fitBox} className="flex gap-6 p-5 lg:gap-8 lg:p-7">
           {calendar}
           <div aria-hidden className="w-px self-stretch bg-black/8" />
           {who}

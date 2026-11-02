@@ -761,6 +761,17 @@ export function buildExpandedPatch(saved: ServiceExpandedAdmin, base: ExpandedBa
 // ── Отказ сервера → куда вести владельца ─────────────────────────────────────────────────────
 
 /** Где лежит поле, из-за которого запись отказала: вкладка и (если есть) якорь для фокуса */
+/**
+ * Строка у кнопки «Сохранить»: почему пока нельзя и что сделать. Общие условия сюда не входят: их называет список над
+ * кнопкой. Подробности — у самого поля после нажатия.
+ */
+export function saveBlockedLine(blockers: readonly Blocker[]): string | null {
+  const [first, ...others] = blockers.filter((blocker) => !blocker.general);
+  if (!first) return null;
+  const head = first.id === "cost" ? "Чтобы сохранить, выберите стоимость: платно или бесплатно" : `Чтобы сохранить — ${first.text.charAt(0).toLowerCase()}${first.text.slice(1)}`;
+  return others.length > 0 ? `${head} (и ещё ${others.length})` : head;
+}
+
 export function whereServerError(data: Record<string, unknown>): { tab: EditorTab; anchor?: string; reveal?: Reveal } | null {
   switch (data.error) {
     case "price_choice_required":

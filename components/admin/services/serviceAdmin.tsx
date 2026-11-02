@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { FieldProblem } from "@/components/ui/FieldProblem";
 import { SERVICE_CATEGORY_NAME_MAX, serviceCategoryType, type ServiceCategoryKey } from "@/lib/serviceCategories";
 import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
 import { EXPANDED_LIMITS, EXPANDED_PROBLEM_TEXT, type ExpandedProblem } from "@/lib/serviceExpanded";
@@ -246,6 +245,18 @@ export function Group({ title, intro, children }: { title: string; intro?: strin
   );
 }
 
+/**
+ * Текст ошибки у поля в редакторе услуги: он виден, в отличие от общего правила форм, иначе на нажатие «Сохранить» владелец
+ * не получает ответа. Живой регион есть всегда: появившийся вместе с текстом скринридер часто не озвучивает.
+ */
+export function FieldError({ id, text }: { id: string; text?: string | null }) {
+  return (
+    <p id={id} aria-live="polite" className="text-sm text-red-700">
+      {text && <span className="mt-1 block">{text}</span>}
+    </p>
+  );
+}
+
 export function Field({
   id,
   label,
@@ -269,12 +280,11 @@ export function Field({
         {required && <span className="ml-1.5 text-xs font-normal opacity-60">обязательно</span>}
       </label>
       {children}
-      {/* Есть всегда: на него ссылается aria-describedby поля. Ошибка поля на экране не пишется — красная рамка у поля,
-          для скринридера она добавляется к описанию */}
-      <p id={`${id}-hint`} className={hint ? "text-xs opacity-60" : "sr-only"}>
-        {hint}
-        <FieldProblem id={`${id}-problem`} text={problem} />
-      </p>
+      {/* Есть всегда: на него ссылается aria-describedby поля */}
+      <div id={`${id}-hint`}>
+        <p className={hint ? "text-xs opacity-60" : "sr-only"}>{hint}</p>
+        <FieldError id={`${id}-problem`} text={problem} />
+      </div>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { FieldProblem } from "@/components/ui/FieldProblem";
+import { FieldError } from "@/components/admin/services/serviceAdmin";
 import { fieldClass } from "@/components/admin/rooms/roomAdmin";
 import { Chip } from "@/components/admin/services/ui";
 import type { SectionState } from "@/lib/serviceEditorDraft";
@@ -57,11 +57,10 @@ export function Toggle({
         />
         {label}
       </label>
-      {/* Ошибка — красная отметка переключателя и текст для скринридера; пояснение остаётся на экране */}
-      <p id={`${id}-hint`} className={hint ? "text-xs opacity-60" : "sr-only"}>
-        {hint}
-        <FieldProblem id={`${id}-problem`} text={problem} />
-      </p>
+      <div id={`${id}-hint`}>
+        <p className={hint ? "text-xs opacity-60" : "sr-only"}>{hint}</p>
+        <FieldError id={`${id}-problem`} text={problem} />
+      </div>
     </div>
   );
 }
@@ -93,7 +92,7 @@ export function OptionCards<T extends string>({
         {options.map((option) => (
           <label
             key={option.value}
-            className="flex min-h-11 cursor-pointer flex-col gap-0.5 rounded-xl border border-black/10 p-3 text-sm transition has-[:checked]:border-accent has-[:checked]:bg-accent-soft/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
+            className={`flex min-h-11 cursor-pointer flex-col gap-0.5 rounded-xl border p-3 text-sm transition has-[:checked]:border-accent has-[:checked]:bg-accent-soft/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 ${problem ? "border-[var(--field-invalid)]" : "border-black/10"}`}
           >
             <span className="flex items-center gap-2 font-medium">
               <input
@@ -110,7 +109,7 @@ export function OptionCards<T extends string>({
           </label>
         ))}
       </div>
-      <FieldProblem id={`${id}-error`} text={problem} />
+      <FieldError id={`${id}-error`} text={problem} />
     </fieldset>
   );
 }
