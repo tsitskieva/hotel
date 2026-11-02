@@ -112,7 +112,7 @@ export type DraftAvailability =
 export interface DraftContext {
   categories: readonly DraftCategory[];
   availability: DraftAvailability;
-  /** `booking.maxRoomsPerRequest` */
+  /** Предел номеров в заявке из настройки владельца (lib/db/bookingFormSettings.ts) */
   maxRooms: number;
   /** Обязательна ли почта (`booking.guestEmail.required`); не задано — нет */
   emailRequired?: boolean;

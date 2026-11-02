@@ -202,7 +202,8 @@ function beforeShowcase(dbPath: string): void {
      DELETE FROM showcase_placements; DELETE FROM service_media; DELETE FROM hotel_amenities;
      UPDATE services SET display_name = NULL, detail_description = NULL, card_status = NULL, schedule = NULL, details = '[]', note = NULL;
      DELETE FROM media WHERE id NOT IN (SELECT feature_media_id FROM room_categories WHERE feature_media_id IS NOT NULL)
-       AND id NOT IN (SELECT media_id FROM room_category_media);
+       AND id NOT IN (SELECT media_id FROM room_category_media)
+       AND id NOT IN (SELECT media_id FROM leisure_place_media);
      DELETE FROM legacy_handoff WHERE key = 'service_showcase';`
   );
 }

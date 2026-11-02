@@ -49,6 +49,7 @@
     "check:requests": "tsx --env-file-if-exists=.env scripts/requests-check.ts",
     "check:booking-draft": "tsx scripts/booking-draft-check.ts",
     "check:booking-price": "tsx scripts/booking-price-check.ts",
+    "check:service-scope": "tsx scripts/service-scope-check.ts",
     "check:room-card": "tsx scripts/room-card-check.ts",
     "check:catalog-filters": "tsx scripts/catalog-filters-check.ts",
     "check:catalog-view": "tsx scripts/catalog-view-check.ts",

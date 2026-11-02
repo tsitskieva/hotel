@@ -63,7 +63,7 @@ function compare(label: string, state: DraftState) {
   const body = {
     ...bookingRequestBody({ ...state, contact: { name: "Проверка Цены", phone: "+7 (900) 000-00-00", email: "" } }),
   };
-  const parsed = parseGuestRequest(body);
+  const parsed = parseGuestRequest(body, { maxRooms });
   if (!parsed.success) {
     check(`${label}: сервер принимает тело`, false, parsed.error.flatten());
     return false;

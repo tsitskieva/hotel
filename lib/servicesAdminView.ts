@@ -5,7 +5,7 @@ import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import { SERVICE_PUBLIC_LIMITS, type ServiceRepresentation } from "@/lib/serviceFields";
 import { cardTeaserTooLong, keyFactsTooMany } from "@/lib/servicePublicRules";
 import { getKeyServiceCards, getOrdinaryServiceCatalog } from "@/lib/showcase";
-import type { ServiceUnit } from "@/types";
+import type { BookingScope, ServiceUnit } from "@/types";
 
 /**
  * Услуги для экранов «Все услуги», «Страница „Услуги“» и «Форма заявки» (частичная перестройка
@@ -27,6 +27,8 @@ export interface ServiceOverview {
   unit: ServiceUnit;
   /** Предлагается в форме заявки — фактическое участие в заявке (is_active) */
   isActive: boolean;
+  /** Действующий признак «на номер / на всю заявку» */
+  bookingScope: BookingScope;
   /** Отмечена к показу на сайте (public_visible) — ещё не значит, что гость её видит */
   visible: boolean;
   representation: ServiceRepresentation | null;
@@ -114,6 +116,7 @@ export function listServiceOverview(): ServiceOverview[] {
       price: service.price,
       unit: service.unit,
       isActive: service.isActive,
+      bookingScope: service.bookingScope,
       visible,
       representation,
       category,

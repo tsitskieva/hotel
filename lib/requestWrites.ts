@@ -251,6 +251,7 @@ export function updateRequest(
           rooms: rooms.map((room, index) => ({
             ...room,
             existing: existing[index] && { roomId: existing[index].roomId, upsellIds: existing[index].upsellIds },
+            keptServiceIds: index === 0 ? anchor.upsellIds : undefined,
           })),
         },
         {

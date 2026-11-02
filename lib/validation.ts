@@ -13,7 +13,9 @@ import {
   SERVICE_POPUP_ACTIONS,
   SERVICE_REPRESENTATIONS,
   SERVICE_UNITS,
+  BOOKING_SCOPES,
 } from "@/lib/serviceFields";
+import { BOOKING_FORM_MODES, BOOKING_ROOMS_LIMIT } from "@/lib/bookingFormSettings";
 import { SERVICE_CATEGORY_KEYS, SERVICE_CATEGORY_NAME_MAX } from "@/lib/serviceCategories";
 import { SERVICE_FACTS_MAX, SERVICE_FACT_KEYS, SERVICE_FACT_VALUE_MAX } from "@/lib/serviceFacts";
 import { SERVICE_MEDIA_ALT_MAX, SERVICE_MEDIA_MAX } from "@/lib/serviceMedia";
@@ -95,12 +97,6 @@ export type BookingInputParsed = z.infer<typeof bookingInputSchema>;
 // ошибки прежнего тела остаются прежними (форма ставит ошибку телефона у своего поля).
 
 /**
- * Сколько номеров принимает заявка с сайта — предел из данных отеля (задача 11, этап 2); больше —
- * по телефону. Прежнее тело — всегда один номер.
- */
-const MAX_GUEST_ROOMS = siteConfig.booking.maxRoomsPerRequest;
-
-/**
  * Потолок номеров в теле запроса администратора — только от мусорных запросов. Настоящий предел
  * у администратора — свободные номера (решение по задаче 11), его проверяет quoteRequest.
  */
@@ -170,13 +166,18 @@ const editVersionSchema: z.ZodType<RequestEditVersion> = z.object({
 
 const requestFields = bookingInputSchema.omit({ roomId: true, guests: true, upsellIds: true });
 
-/** Взрослый в каждом номере обязателен на сайте; администратор, говоривший с гостем, решает сам */
-const guestRequestSchema = requestFields
-  .extend({ rooms: z.array(roomItem(1)).min(1).max(MAX_GUEST_ROOMS) })
-  .refine((input) => !siteConfig.booking.guestEmail.required || Boolean(input.contactEmail), {
-    path: ["contactEmail"],
-    message: "Укажите электронную почту",
-  });
+/**
+ * Взрослый в каждом номере обязателен на сайте; администратор, говоривший с гостем, решает сам. `maxRooms` — предел
+ * номеров из настройки владельца; больше — по телефону. Значение передаёт ручка: этот модуль базу не импортирует.
+ * Прежнее тело — всегда один номер.
+ */
+const guestRequestSchema = (maxRooms: number) =>
+  requestFields
+    .extend({ rooms: z.array(roomItem(1)).min(1).max(maxRooms) })
+    .refine((input) => !siteConfig.booking.guestEmail.required || Boolean(input.contactEmail), {
+      path: ["contactEmail"],
+      message: "Укажите электронную почту",
+    });
 
 const adminRequestFields = requestFields.extend({ rooms: z.array(roomItem(0)).min(1).max(MAX_ADMIN_ROOMS) });
 
@@ -227,8 +228,8 @@ function requestOf(input: ContactFields & { checkIn: string; checkOut: string } 
 }
 
 /** Заявка с сайта: прежнее тело или новое с `rooms` */
-export function parseGuestRequest(body: unknown): Parsed<RequestInput> {
-  return parseRequestBody(body, guestBookingInputSchema, guestRequestSchema, requestOf);
+export function parseGuestRequest(body: unknown, { maxRooms }: { maxRooms: number }): Parsed<RequestInput> {
+  return parseRequestBody(body, guestBookingInputSchema, guestRequestSchema(maxRooms), requestOf);
 }
 
 const internalNote = z.string().trim().max(2000, "Заметка длиннее 2000 символов");
@@ -533,6 +534,7 @@ export const servicePatchSchema = z
     price: servicePrice.optional(),
     unit: serviceUnit.optional(),
     isActive: z.boolean().optional(),
+    bookingScope: z.enum(BOOKING_SCOPES).optional(),
     showcase: z
       .object({
         displayName: showcaseText(SERVICE_LIMITS.displayName).optional(),
@@ -740,3 +742,10 @@ export const nearestStaysQuerySchema = z
     roomId: z.string().min(1).max(64).optional(),
   })
   .refine((query) => query.checkIn < query.checkOut, { message: "Выезд должен быть позже заезда", path: ["checkOut"] });
+
+/** Настройки формы заявки: одно изменение за запрос (предел номеров, режим услуг или показ категории) */
+export const bookingFormSettingsSchema = z.union([
+  z.object({ maxRooms: z.number().int().min(BOOKING_ROOMS_LIMIT.min).max(BOOKING_ROOMS_LIMIT.max) }).strict(),
+  z.object({ mode: z.enum(BOOKING_FORM_MODES) }).strict(),
+  z.object({ category: z.enum(SERVICE_CATEGORY_KEYS), shown: z.boolean() }).strict(),
+]);

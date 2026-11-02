@@ -16,7 +16,7 @@ import {
   type ServicePublicProblem,
   type ServicePublicState,
 } from "@/lib/servicePublicRules";
-import { SERVICE_PUBLIC_LIMITS } from "@/lib/serviceFields";
+import { SERVICE_PUBLIC_LIMITS, bookingScopeSelectable, effectiveBookingScope } from "@/lib/serviceFields";
 import {
   EXPANDED_INTRO_DEFAULT,
   EXPANDED_LIMITS,
@@ -35,7 +35,7 @@ import {
 } from "@/lib/serviceExpanded";
 import { sameMediaState, SERVICE_MEDIA_MAX, type MediaStateEntry, type ServiceMediaImage, type ServiceMediaPatch } from "@/lib/serviceMedia";
 import { slugify, uniqueSlug } from "@/lib/slug";
-import type { ServiceRecord, ServiceStatus, ServiceUnit } from "@/types";
+import type { BookingScope, ServiceRecord, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
  * Услуги — одна сущность (задача 20, этап 9): ядро заявки (название, короткий текст, цена, способ
@@ -87,6 +87,7 @@ interface ServiceRow {
   promo_label: string | null;
   promo_title: string | null;
   promo_teaser: string | null;
+  booking_scope: BookingScope | null;
 }
 
 function rowToService(row: ServiceRow): ServiceRecord {
@@ -98,6 +99,8 @@ function rowToService(row: ServiceRow): ServiceRecord {
     unit: row.unit,
     photo: row.photo,
     isActive: Boolean(row.is_active),
+    bookingScope: effectiveBookingScope(row.unit, row.booking_scope),
+    category: row.category_key,
   };
 }
 
@@ -291,6 +294,8 @@ export function publishedCounts(): { key: number; expanded: number } {
 }
 
 export interface ServiceAdmin extends ServiceRecord {
+  /** Явный выбор «на номер / на всю заявку» как он записан; null — действует правило. `bookingScope` — итог */
+  bookingScopeChoice: BookingScope | null;
   showcase: ServiceShowcaseFields;
   /** Публичный контекст (шаг C3) */
   public: ServicePublicAdmin;
@@ -310,6 +315,7 @@ export interface ServiceAdmin extends ServiceRecord {
 function toAdmin(row: ServiceRow): ServiceAdmin {
   return {
     ...rowToService(row),
+    bookingScopeChoice: row.booking_scope,
     showcase: showcaseOf(row),
     public: publicOf(row),
     facts: factsOf(row.id),
@@ -409,6 +415,8 @@ export interface ServicePatch {
   unit?: ServiceUnit;
   /** Предлагать гостям в форме заявки */
   isActive?: boolean;
+  /** «На номер / на всю заявку». «На всю заявку» у услуги «с человека» — отказ `scope_not_allowed` */
+  bookingScope?: BookingScope;
   showcase?: Partial<ServiceShowcaseFields>;
   /** Публичный контекст (шаг C3) */
   public?: Partial<ServicePublicState>;
@@ -437,7 +445,7 @@ export interface ExpandedConflictState {
 }
 
 export type ServicePatchError =
-  | { ok: false; error: "not_found" | "price_choice_required" }
+  | { ok: false; error: "not_found" | "price_choice_required" | "scope_not_allowed" }
   | { ok: false; error: ServicePublicProblem }
   /** Показанных ключевых стало бы 1 или больше 4; `count` — сколько было бы */
   | { ok: false; error: "key_count_invalid"; count: number }
@@ -589,6 +597,7 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       }
 
       // ── итоговое состояние ──
+      if (patch.bookingScope === "request" && !bookingScopeSelectable(patch.unit ?? row.unit)) return { ok: false, error: "scope_not_allowed" };
       const teaser = patch.showcase?.detailDescription !== undefined ? patch.showcase.detailDescription : row.detail_description;
 
       const wasActive = Boolean(row.is_active);
@@ -711,6 +720,8 @@ export function updateService(id: string, patch: ServicePatch): ServicePatchResu
       if (patch.price !== undefined) set.price = patch.price;
       if (patch.unit !== undefined) set.unit = patch.unit;
       if (patch.isActive !== undefined) set.is_active = patch.isActive ? 1 : 0;
+      // Смена единицы колонку не трогает: у «с человека» чтение и так даёт «на номер», возврат единицы возвращает выбор
+      if (patch.bookingScope !== undefined) set.booking_scope = patch.bookingScope;
       for (const [key, column] of Object.entries(SHOWCASE_COLUMN) as [keyof ServiceShowcaseFields, string][]) {
         const value = patch.showcase?.[key];
         if (value === undefined) continue;

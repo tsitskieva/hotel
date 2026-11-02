@@ -9,7 +9,13 @@ import { listServiceOverview } from "@/lib/servicesAdminView";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Услуга" };
 
-export default async function AdminServicePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function AdminServicePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const session = await requireSession();
   if (!session) {
     redirect("/admin/login");
@@ -27,5 +33,8 @@ export default async function AdminServicePage({ params }: { params: Promise<{ i
   }
 
   const categories = listServiceCategories().map(({ key, name, enabled }) => ({ key, name, enabled }));
-  return <ServiceEditor key={service.id} service={service} counts={publishedCounts()} categories={categories} overview={overview} />;
+  // Ссылка с экрана «Форма заявки» ведёт сразу на нужную вкладку
+  const { tab } = await searchParams;
+  const initialTab = tab === "booking" || tab === "site" ? tab : "basic";
+  return <ServiceEditor key={service.id} service={service} counts={publishedCounts()} categories={categories} overview={overview} initialTab={initialTab} />;
 }

@@ -59,6 +59,8 @@ interface Props {
   rooms: BookingRoom[];
   /** Активные услуги, которые можно добавить к номеру (существующие, `upsellIds`) */
   services: BookingService[];
+  /** Предел номеров в заявке из настройки владельца; сервер проверяет его сам */
+  maxRooms: number;
   initialStay: DraftStay;
   /** `room=<id>` из адреса, уже проверенный: категория есть в продаже */
   highlightRoomId: string | null;
@@ -108,7 +110,7 @@ function initialState(stay: DraftStay) {
  * решает черновик, наличие — `GET /api/availability/stay`, цену считает lib/pricing.ts, заявку
  * принимает существующий `POST /api/bookings`. Здесь — связка этого с экраном, фокусом и отправкой.
  */
-export function BookingFlow({ rooms, services, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist, defaultView, viewScript, bookingMode, contactsHref }: Props) {
+export function BookingFlow({ rooms, services, maxRooms, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist, defaultView, viewScript, bookingMode, contactsHref }: Props) {
   const router = useRouter();
   const [draft, dispatch] = useReducer(draftReducer, initialStay, initialState);
   const [hydrated, setHydrated] = useState(false);
@@ -136,10 +138,10 @@ export function BookingFlow({ rooms, services, initialStay, highlightRoomId, sho
     () => ({
       categories: rooms.map((room) => ({ id: room.id, capacity: room.capacity, units: room.unitsCount })),
       availability,
-      maxRooms: siteConfig.booking.maxRoomsPerRequest,
+      maxRooms,
       emailRequired: EMAIL_REQUIRED,
     }),
-    [rooms, availability]
+    [rooms, availability, maxRooms]
   );
 
   const view = draft;
@@ -440,6 +442,14 @@ export function BookingFlow({ rooms, services, initialStay, highlightRoomId, sho
     if (Object.keys(contactFields).length > 0) {
       setServerErrors(contactFields);
       goTo("extras");
+      return;
+    }
+    // Номера не прошли разбор (например, владелец снизил предел, пока вкладка открыта): обновить предел с сервера и вернуть к номерам
+    if (fields.rooms) {
+      router.refresh();
+      setNotice(flow.review.roomsRejected);
+      dispatch({ type: "goTo", step: "placement", ctx });
+      window.scrollTo({ top: 0, behavior: "instant" });
       return;
     }
     if (Object.keys(fields).length > 0) {

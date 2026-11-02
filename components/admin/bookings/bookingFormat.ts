@@ -252,6 +252,8 @@ export interface RefusalDetails {
   error: unknown;
   roomIndex?: number;
   roomId?: string;
+  /** Какая услуга не прошла — у отказа по услуге */
+  serviceId?: string;
   shortages: ShortageInfo[];
 }
 
@@ -271,6 +273,7 @@ export function refusalDetails(data: unknown): RefusalDetails {
     error: raw.error,
     roomIndex: Number.isInteger(raw.roomIndex) ? (raw.roomIndex as number) : undefined,
     roomId: typeof raw.roomId === "string" ? raw.roomId : undefined,
+    serviceId: typeof raw.serviceId === "string" ? raw.serviceId : undefined,
     shortages,
   };
 }

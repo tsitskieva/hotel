@@ -16,6 +16,7 @@ import {
 } from "@/lib/serviceExpanded";
 import { serviceFactType, type ServiceFactKey } from "@/lib/serviceFacts";
 import {
+  bookingScopeSelectable,
   SERVICE_LIMITS,
   SERVICE_PUBLIC_LIMITS,
   type ServicePopupAction,
@@ -36,7 +37,7 @@ import {
 } from "@/lib/servicePublicRules";
 import { SLUG_PATTERN } from "@/lib/slug";
 import type { ServiceExpandedAdmin, ServiceFeatureAdmin } from "@/lib/db/services";
-import type { ServiceStatus, ServiceUnit } from "@/types";
+import type { BookingScope, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
  * Черновик редактора услуги без разметки и без базы (только типы из lib/db/services — стираются):
@@ -64,6 +65,8 @@ export interface EditableService {
   price: number;
   unit: ServiceUnit;
   isActive: boolean;
+  /** Явный выбор «на номер / на всю заявку»; null — действует правило (lib/serviceFields.ts) */
+  bookingScopeChoice: BookingScope | null;
   showcase: ServiceShowcaseFields;
   public: ServicePublicState;
   facts: ServiceFactChoice[];
@@ -115,6 +118,7 @@ export interface ServiceDraft {
   price: string;
   unit: ServiceUnit;
   isActive: boolean;
+  bookingScope: BookingScope | null;
   visible: boolean;
   representation: ServiceRepresentation | "";
   category: ServiceCategoryKey | "";
@@ -191,6 +195,7 @@ export function toDraft(service: EditableService): ServiceDraft {
     price: service.price > 0 ? String(service.price) : "",
     unit: service.unit,
     isActive: service.isActive,
+    bookingScope: service.bookingScopeChoice,
     visible: service.public.visible,
     representation: service.public.representation ?? "",
     category: service.public.category ?? "",
@@ -434,6 +439,10 @@ export function evaluateDraft({ service, bases, counts }: DraftContext, values: 
     if (values.costMode === "paid" && values.unit !== service.unit) patch.unit = values.unit;
   }
   if (values.isActive !== service.isActive) patch.isActive = values.isActive;
+  // У услуги «с человека» выбора нет: её признак сервер ставит сам вместе со сменой единицы
+  if (values.bookingScope !== null && values.bookingScope !== service.bookingScopeChoice && bookingScopeSelectable(values.isActive && values.costMode === "paid" ? values.unit : service.unit)) {
+    patch.bookingScope = values.bookingScope;
+  }
 
   // ── Витрина и публичный контекст ──
   const showcaseText = {

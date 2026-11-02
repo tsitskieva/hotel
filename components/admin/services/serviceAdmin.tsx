@@ -77,6 +77,8 @@ export function serviceErrorText(data: Record<string, unknown>): string {
   switch (data.error) {
     case "price_choice_required":
       return "Выберите стоимость услуги в заявке: бесплатно или платно с ценой больше 0 ₽.";
+    case "scope_not_allowed":
+      return "Услуга считается с человека, поэтому она всегда на номер: на всю заявку её не поставить.";
     case "public_representation_required":
       return "Чтобы показывать услугу на сайте, выберите представление: обычная, ключевая или расширенная.";
     case "public_category_required":

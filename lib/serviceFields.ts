@@ -1,4 +1,4 @@
-import type { ServiceStatus, ServiceUnit } from "@/types";
+import type { BookingScope, ServiceStatus, ServiceUnit } from "@/types";
 
 /**
  * Поля услуги для админки и проверки ввода (задача 20, этап 9). Без базы: модуль читают и
@@ -22,13 +22,47 @@ export const SERVICE_LIMITS = {
 
 /** Как считается цена услуги в заявке — те же правила, что в lib/pricing.ts */
 export const UNIT_LABELS: Record<ServiceUnit, string> = {
-  once: "Разово за бронь",
+  once: "Разово",
   per_night: "За каждую ночь",
   per_person: "С человека",
   per_person_per_night: "С человека за ночь",
 };
 
 export const SERVICE_UNITS = ["once", "per_night", "per_person", "per_person_per_night"] as const satisfies readonly ServiceUnit[];
+
+export const BOOKING_SCOPES = ["room", "request"] as const satisfies readonly BookingScope[];
+
+export const BOOKING_SCOPE_LABELS: Record<BookingScope, string> = {
+  room: "На номер",
+  request: "На всю заявку",
+};
+
+/**
+ * Можно ли выбирать признак «на номер / на всю заявку». Услуга «с человека» всегда на номер: сервер считает её
+ * по гостям номера, в котором она записана, поэтому «по всем гостям заявки» при записи на один номер не посчитать.
+ */
+export function bookingScopeSelectable(unit: ServiceUnit): boolean {
+  return unit === "once" || unit === "per_night";
+}
+
+/**
+ * Действующий признак услуги. Колонка `booking_scope` хранит явный выбор; NULL — по правилу: «разово» и
+ * «за ночь» на всю заявку, «с человека» на номер. Единица проверяется всегда: код до этого шага может сменить её,
+ * не зная о признаке, а связи между колонками в схеме намеренно нет (упал бы при откате).
+ */
+export function effectiveBookingScope(unit: ServiceUnit, stored: BookingScope | null): BookingScope {
+  if (!bookingScopeSelectable(unit)) return "room";
+  return stored ?? "request";
+}
+
+/**
+ * На какой вкладке редактора выбирается категория услуги. Поле одно (`category_key`); у показанной обычной услуги
+ * оно определяет место на странице «Услуги», поэтому выбирается на вкладке «На сайте». У остальных оно влияет только
+ * на группу в форме заявки — там и выбирается.
+ */
+export function serviceCategoryTab(state: { visible: boolean; representation: string | null }): "site" | "booking" {
+  return state.visible && state.representation === "ordinary" ? "site" : "booking";
+}
 
 /** Бейдж карточки; подписи на сайте — servicesPage.statusLabels в конфиге */
 export const CARD_STATUSES = ["included", "paid", "on_request"] as const satisfies readonly ServiceStatus[];

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { DraftResult, EditableService, ExpandedSection, ExpandedSubtab, ServiceDraft } from "@/lib/serviceEditorDraft";
+import type { DraftResult, EditableService, EditorTab, ExpandedSection, ExpandedSubtab, ServiceDraft } from "@/lib/serviceEditorDraft";
 import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 import type { FieldValidation } from "@/lib/useFieldValidation";
 
@@ -29,6 +29,8 @@ export interface EditorApi {
   /** Колбэк «идёт загрузка» для места `key`; одна и та же функция на один ключ (эффекты фото не дёргаются) */
   busyFor: (key: string) => (busy: boolean) => void;
   categories: CategoryOption[];
+  /** Перейти на другую вкладку редактора (ссылка «Категория из вкладки „На сайте“») */
+  goToField: (target: { tab: EditorTab; anchor?: string }) => void;
   counts: { key: number; expanded: number };
   subtab: ExpandedSubtab;
   setSubtab: (subtab: ExpandedSubtab) => void;

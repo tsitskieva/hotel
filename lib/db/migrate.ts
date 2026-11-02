@@ -145,6 +145,9 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
     "promo_label",
     "promo_title",
     "promo_teaser",
+    // Признак «на номер / на всю заявку» (бронирование, этап 2). NULL у существующих услуг — действует правило
+    // effectiveBookingScope: данные не переписываются, код до этого шага колонку не читает
+    "booking_scope",
   ].map((definition): ColumnMigration => {
     const [column, ...rest] = definition.split(" ");
     return { table: "services", column: column!, ddl: `ALTER TABLE services ADD COLUMN ${column} ${rest.length > 0 ? rest.join(" ") : "TEXT"}` };

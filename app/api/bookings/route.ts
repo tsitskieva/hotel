@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { siteConfig } from "@/config/site.config";
 import { getBookingMode } from "@/lib/bookingMode";
+import { getMaxRoomsPerRequest } from "@/lib/db/bookingFormSettings";
 import { stayErrorStatus } from "@/lib/bookingQuote";
 import { responseTimeLabel } from "@/components/booking/formatting";
 import { bookingWindow } from "@/lib/availability";
@@ -66,8 +67,8 @@ function requestMessage(hold: RequestHold, id: number, roomsCount: number, now: 
 export async function POST(request: NextRequest) {
   const body = await request.json();
   // Прежнее тело (один номер) или новое с `rooms` — lib/validation.ts; номеров не больше
-  // предела из данных отеля (booking.maxRoomsPerRequest), в каждом — взрослый
-  const parsed = parseGuestRequest(body);
+  // предела из настройки владельца, в каждом — взрослый
+  const parsed = parseGuestRequest(body, { maxRooms: getMaxRoomsPerRequest() });
 
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });

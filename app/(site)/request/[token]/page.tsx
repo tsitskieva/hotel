@@ -14,6 +14,7 @@ import { getServiceById } from "@/lib/db/services";
 import { guestLinkValid } from "@/lib/guestLink";
 import { guestStatusView } from "@/lib/guestStatus";
 import { nightsBetween } from "@/lib/pricing";
+import { INCLUDES_REQUEST_LEVEL, REQUEST_LEVEL_TITLE, requestServiceLabel, requestServicesView } from "@/lib/requestServices";
 import { getRoomById } from "@/lib/rooms";
 import type { BookingRecord } from "@/types";
 
@@ -73,6 +74,10 @@ export default async function GuestRequestPage({ params }: { params: Promise<{ t
   // только якорю, но показывать нужно всю заявку целиком.
   const rooms = getRequestRows(booking.requestId);
   const isMultiRoom = rooms.length > 1;
+  const servicesView = requestServicesView(rooms, nightsBetween(booking.checkIn, booking.checkOut), {
+    service: getServiceById,
+    roomPrice: (id) => getRoomById(id)?.pricePerNight,
+  });
   const totalPriceSum = rooms.reduce((sum, room) => sum + room.totalPrice, 0);
 
   const view = guestStatusView(booking, new Date(), rooms.length);
@@ -102,7 +107,8 @@ export default async function GuestRequestPage({ params }: { params: Promise<{ t
                 {rooms.map((room, index) => {
                   // Категорию берём даже снятую с продажи: гость забронировал именно её
                   const roomInfo = getRoomById(room.roomId);
-                  const services = serviceNames(room);
+                  const shown = servicesView.rooms[index];
+                  const services = serviceNames({ upsellIds: shown.serviceIds });
                   return (
                     <li key={room.id} className="py-3 first:pt-0 last:pb-0">
                       <p className="font-medium">
@@ -112,10 +118,23 @@ export default async function GuestRequestPage({ params }: { params: Promise<{ t
                         {room.guests} {guestsWord(room.guests)}
                         {services.length > 0 && ` · ${services.join(", ")}`}
                       </p>
-                      <p className="mt-1 text-sm font-medium">{formatPrice(room.totalPrice)}</p>
+                      <p className="mt-1 text-sm font-medium">
+                        {formatPrice(shown.amount)}
+                        {shown.includesRequestLevel && <span className="font-normal opacity-65"> ({INCLUDES_REQUEST_LEVEL})</span>}
+                      </p>
                     </li>
                   );
                 })}
+                {servicesView.requestLevel.length > 0 && (
+                  <li className="py-3 first:pt-0 last:pb-0">
+                    <p className="font-medium">{REQUEST_LEVEL_TITLE}</p>
+                    <ul className="mt-1 text-sm">
+                      {servicesView.requestLevel.map(({ id, amount }) => (
+                        <li key={id}>{requestServiceLabel(getServiceById(id)?.name ?? "Дополнительная услуга", amount, formatPrice)}</li>
+                      ))}
+                    </ul>
+                  </li>
+                )}
               </ul>
               <div className="flex justify-between gap-4 pt-3 mt-3 border-t border-black/5">
                 <dt className="opacity-65">Предварительная стоимость</dt>

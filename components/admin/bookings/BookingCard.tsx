@@ -49,6 +49,7 @@ import { fromSqliteTimestamp } from "@/lib/dates";
 import { guestLinkValid, guestRequestPath } from "@/lib/guestLink";
 import { formatHoldDate, formatHoldTime, suggestedHoldExtension } from "@/lib/roomHold";
 import { calculateBreakdown, nightsBetween } from "@/lib/pricing";
+import { INCLUDES_REQUEST_LEVEL, REQUEST_LEVEL_TITLE, requestServicesView } from "@/lib/requestServices";
 import type { BookingRecord, BookingStatus, GuestEmailLog } from "@/types";
 
 type Transition = Exclude<BookingStatus, "pending">;
@@ -175,6 +176,11 @@ export function BookingCard({
   // У заявки из одного номера ветка ниже не задействуется вовсе.
   const isMultiRoom = rooms.length > 1;
   const totalPriceSum = rooms.reduce((sum, room) => sum + room.totalPrice, 0);
+  // Услуга всей заявки показывается один раз (lib/requestServices.ts); одного номера это не касается
+  const requestView = requestServicesView(rooms, nights, {
+    service: (id) => catalog.services.find((s) => s.id === id),
+    roomPrice: (id) => catalog.rooms.find((r) => r.id === id)?.pricePerNight,
+  });
   // Продлевать можно только новую заявку и только если есть куда: срок не дальше конца дня
   // заезда (раздел 9.1, задача 6). Считается на момент с сервера, как и подпись срока.
   const extensionSuggestion =
@@ -570,12 +576,20 @@ export function BookingCard({
                           {adultsCount} {adultsWord(adultsCount)}
                           {childrenCount > 0 && `, ${childrenCount} ${childrenWord(childrenCount)}`}
                         </p>
-                        {room.upsellIds.length > 0 && (
-                          <p className="mt-1 text-sm opacity-80">Услуги: {serviceNames(catalog, room.upsellIds).join(", ")}</p>
+                        {requestView.rooms[index].serviceIds.length > 0 && (
+                          <p className="mt-1 text-sm opacity-80">Услуги: {serviceNames(catalog, requestView.rooms[index].serviceIds).join(", ")}</p>
                         )}
                       </li>
                     );
                   })}
+                  {requestView.requestLevel.length > 0 && (
+                    <li className="pt-3 border-t border-black/10">
+                      <p className="text-sm font-medium">{REQUEST_LEVEL_TITLE}</p>
+                      <p className="text-sm opacity-80">
+                        Услуги: {serviceNames(catalog, requestView.requestLevel.map(({ id }) => id)).join(", ")}
+                      </p>
+                    </li>
+                  )}
                 </ul>
               </InfoBlock>
             ) : (
@@ -600,10 +614,23 @@ export function BookingCard({
                     <div key={room.id} className="flex justify-between gap-4">
                       <dt className="opacity-80">
                         Номер {index + 1} · {roomName(catalog, room.roomId)}
+                        {requestView.rooms[index].includesRequestLevel && ` (${INCLUDES_REQUEST_LEVEL})`}
                       </dt>
-                      <dd className="whitespace-nowrap">{formatPrice(room.totalPrice)}</dd>
+                      <dd className="whitespace-nowrap">{formatPrice(requestView.rooms[index].amount)}</dd>
                     </div>
                   ))}
+                  {requestView.requestLevel.flatMap(({ id, amount }) =>
+                    amount === null
+                      ? []
+                      : [
+                          <div key={id} className="flex justify-between gap-4">
+                            <dt className="opacity-80">
+                              {REQUEST_LEVEL_TITLE} · {serviceNames(catalog, [id])[0]}
+                            </dt>
+                            <dd className="whitespace-nowrap">{amount === 0 ? "Бесплатно" : formatPrice(amount)}</dd>
+                          </div>,
+                        ]
+                  )}
                   <div className="mt-2 pt-2 border-t border-black/10 flex justify-between gap-4 font-semibold">
                     <dt>Сумма {recordNoun(booking, "gen")}</dt>
                     <dd className="whitespace-nowrap">{formatPrice(totalPriceSum)}</dd>

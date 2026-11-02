@@ -50,6 +50,12 @@ export interface ServicePublicMigration {
    * переносится
    */
   legacyTeaserService: string | null;
+  /**
+   * Услуги, которые перенос создаёт с признаком «на номер»: правило по умолчанию («разово» — на всю заявку) им не
+   * подходит по смыслу. Только начальное значение новой строки: при наличии метки перенос не выполняется, и
+   * существующие услуги не меняются
+   */
+  roomScopedServices: readonly string[];
 }
 
 export const servicePublicMigration: ServicePublicMigration = {
@@ -99,4 +105,5 @@ export const servicePublicMigration: ServicePublicMigration = {
   // Тизер «SPA и wellness» — услуга «Спа и массаж» (C8; вывод разработчика по смыслу, владелец
   // может стереть перенесённое в редакторе услуги)
   legacyTeaserService: "sauna",
+  roomScopedServices: ["svc_amenity_extra_bed", "svc_amenity_baby_cot", "svc_amenity_early_checkin", "svc_amenity_late_checkout"],
 };

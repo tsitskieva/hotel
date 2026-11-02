@@ -1,5 +1,6 @@
 import type { CountryCode } from "libphonenumber-js";
 import type { RoomCardSpec } from "@/lib/roomCardSpecs";
+import type { ServiceCategoryKey } from "@/lib/serviceCategories";
 
 export type RoomAmenityIcon = "comfort" | "bathroom" | "tech" | "service";
 
@@ -141,6 +142,9 @@ export interface RoomPhoto {
 
 export type ServiceUnit = "once" | "per_night" | "per_person" | "per_person_per_night";
 
+/** Услуга выбирается для каждого номера или один раз на всю заявку (правило — lib/serviceFields.ts) */
+export type BookingScope = "room" | "request";
+
 export interface Service {
   id: string;
   name: string;
@@ -153,6 +157,10 @@ export interface Service {
 /** Услуга из БД: в отличие от Service в конфиге, её можно снять с предложения */
 export interface ServiceRecord extends Service {
   isActive: boolean;
+  /** Действующий признак: у услуг «с человека» всегда "room", что бы ни лежало в базе */
+  bookingScope: BookingScope;
+  /** Категория (services.category_key); null — не выбрана, форма заявки показывает её в группе по умолчанию */
+  category: ServiceCategoryKey | null;
 }
 
 export interface CareItem {
@@ -1165,6 +1173,8 @@ export interface SiteConfig {
         unknownResult: string;
         gotoSubmit: string;
         roomsGone: string;
+        /** Сервер не принял номера заявки: например, предел номеров снизили, пока вкладка была открыта */
+        roomsRejected: string;
         servicesGone: string;
       };
       /** Боковая сводка «Ваше бронирование» и нижняя панель на телефоне */

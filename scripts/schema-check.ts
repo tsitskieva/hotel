@@ -246,6 +246,8 @@ const ADDED_COLUMNS: Record<string, string[]> = {
     ...Object.keys(SERVICE_PUBLIC_DEFAULTS),
     // C8: расширенная услуга
     ...Object.keys(SERVICE_EXPANDED_DEFAULTS),
+    // Бронирование, этап 2: признак «на номер / на всю заявку». У существующих услуг NULL — действует правило
+    "booking_scope",
   ],
   room_categories: ["sort_order"],
   service_media: ["alt"],

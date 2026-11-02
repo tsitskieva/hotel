@@ -5,9 +5,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { formatServiceCost, formatServicePrice } from "@/components/booking/formatting";
 import { fieldClass, sendJson } from "@/components/admin/rooms/roomAdmin";
 import { bookingActionErrorText } from "@/components/admin/services/serviceAdmin";
-import { CounterChip, EditLink, EmptyNote, MoveButtons, NoticeLine, RowIndex, rowClass, smallButton, useDiscreteAction } from "@/components/admin/services/ui";
+import { BookingFormSettingsPanel, type BookingFormCategory } from "@/components/admin/services/BookingFormSettingsPanel";
+import { CounterChip, EditLink, EmptyNote, MoveButtons, NoticeLine, RowIndex, smallButton, useDiscreteAction } from "@/components/admin/services/ui";
 import type { ServiceOverview } from "@/lib/servicesAdminView";
+import { formCategoryOf, type BookingFormSettings } from "@/lib/bookingFormSettings";
+import { BOOKING_SCOPE_LABELS, BOOKING_SCOPES, bookingScopeSelectable, serviceCategoryTab } from "@/lib/serviceFields";
 import { bookingCandidates, bookingReadiness, type BookingReadyFilter } from "@/lib/servicesBookingView";
+import type { BookingScope } from "@/types";
 
 /** Цена в том виде, как её видит гость в форме заявки (то же форматирование, что на сайте) */
 function priceLabel(service: Pick<ServiceOverview, "price" | "unit">): string {
@@ -19,9 +23,9 @@ const addButton =
   "inline-flex min-h-8 items-center justify-center rounded-lg bg-accent px-3 text-sm font-medium text-white transition hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100";
 
 /**
- * «Форма заявки»: какие услуги гость может добавить к заявке и в каком порядке. Меняется только состав
- * (is_active) и порядок (sort_order); цена, описание, показ на сайте, подробности и категория — на странице
- * услуги. Добавление, снятие и порядок сохраняются сразу. «Убрать из заявки» только выключает предложение:
+ * «Форма заявки»: настройки формы и какие услуги гость может добавить к заявке, в каком порядке. Меняется только
+ * состав (is_active), порядок (sort_order) и признак «на номер / на всю заявку»; цена, описание, показ на сайте,
+ * подробности и категория — на странице услуги, категория здесь только показывается со ссылкой на нужную вкладку. Добавление, снятие и порядок сохраняются сразу. «Убрать из заявки» только выключает предложение:
  * услуга, её данные и представление на сайте остаются.
  *
  * Добавление — встроенный блок под заголовком (одна кнопка сверху открывает и закрывает его): поиск и
@@ -30,7 +34,15 @@ const addButton =
  * неактивное «Добавить»: цену экран никому не назначает и «бесплатно» за неё не решает. После добавления блок
  * остаётся открытым, поиск сохраняется, строка уходит из кандидатов в выбранные.
  */
-export function BookingFormView({ services }: { services: ServiceOverview[] }) {
+export function BookingFormView({
+  services,
+  settings,
+  categories,
+}: {
+  services: ServiceOverview[];
+  settings: BookingFormSettings;
+  categories: BookingFormCategory[];
+}) {
   const { busy, notice, run } = useDiscreteAction();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -42,6 +54,12 @@ export function BookingFormView({ services }: { services: ServiceOverview[] }) {
   const search = useRef<HTMLInputElement>(null);
   // Куда перевести фокус, когда нажатая строка исчезнет из списка
   const focusAfter = useRef<{ goneId: string; from: "candidates" | "offered"; targetId: string } | null>(null);
+
+  /** Услуга без категории в форме стоит в группе по умолчанию */
+  const categoryName = (service: ServiceOverview) => {
+    const name = categories.find((category) => category.key === formCategoryOf(service))?.name ?? "";
+    return service.category === null ? `не выбрана (группа «${name}»)` : name;
+  };
 
   // Порядок формы: тот, в котором их присылает сервер (sort_order)
   const offered = services.filter((service) => service.isActive);
@@ -117,6 +135,14 @@ export function BookingFormView({ services }: { services: ServiceOverview[] }) {
     return done;
   }
 
+  function setScope(service: ServiceOverview, bookingScope: BookingScope) {
+    void run({
+      send: () => sendJson(`/api/admin/services/${service.id}`, "PATCH", { bookingScope }),
+      ok: `«${service.name}»: ${BOOKING_SCOPE_LABELS[bookingScope].toLowerCase()}.`,
+      error: bookingActionErrorText,
+    });
+  }
+
   const unready = candidates.some((service) => !bookingReadiness(service).ready);
 
   return (
@@ -141,6 +167,8 @@ export function BookingFormView({ services }: { services: ServiceOverview[] }) {
           {open ? "Закрыть" : "Добавить в заявку"}
         </button>
       </div>
+
+      <BookingFormSettingsPanel settings={settings} categories={categories} offered={offered} />
 
       {open && (
         <div
@@ -214,14 +242,41 @@ export function BookingFormView({ services }: { services: ServiceOverview[] }) {
       ) : (
         <ol className="bg-card rounded-2xl shadow-sm divide-y divide-black/5" aria-label="Услуги в форме заявки по порядку">
           {offered.map((service, index) => (
-            <li key={service.id} className={rowClass}>
+            <li key={service.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 xl:flex-nowrap">
               <RowIndex n={index + 1} />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-56">
                 <Link href={`/admin/services/${service.id}`} className="font-medium hover:text-accent break-words">
                   {service.name}
                 </Link>
                 <p className="text-xs opacity-60">{priceLabel(service)}</p>
+                <p className="text-xs">
+                  <Link
+                    href={`/admin/services/${service.id}?tab=${serviceCategoryTab({ visible: service.visible, representation: service.representation })}`}
+                    className="underline underline-offset-2 opacity-70 hover:no-underline"
+                  >
+                    Категория: {categoryName(service)}
+                  </Link>
+                  {settings.hiddenCategories.includes(formCategoryOf(service)) && <span className="text-amber-900"> · Категория скрыта: гость её не увидит</span>}
+                </p>
               </div>
+              {bookingScopeSelectable(service.unit) ? (
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="sr-only">Признак услуги «{service.name}»</span>
+                  <select
+                    value={service.bookingScope}
+                    onChange={(event) => setScope(service, event.target.value as BookingScope)}
+                    className={`${fieldClass} admin-select w-auto py-1.5`}
+                  >
+                    {BOOKING_SCOPES.map((value) => (
+                      <option key={value} value={value}>
+                        {BOOKING_SCOPE_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span className="text-xs opacity-70">На номер — считается с человека</span>
+              )}
               {offered.length > 1 && <MoveButtons title={service.name} index={index} count={offered.length} busy={busy} onMove={(delta) => move(index, delta)} />}
               <button id={removeId(service.id)} type="button" disabled={busy} onClick={() => void toggle(service, false)} className={smallButton}>
                 Убрать из заявки<span className="sr-only"> «{service.name}»</span>

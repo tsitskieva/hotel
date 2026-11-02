@@ -29,6 +29,7 @@ import { phoneProblem, toPhoneMask } from "@/lib/phoneMask";
 import { PHONE_EMPTY_ERROR, PHONE_ERROR } from "@/lib/phoneMessages";
 import { useFieldValidation } from "@/lib/useFieldValidation";
 import { calculateTotal, nightsBetween } from "@/lib/pricing";
+import { splitRequestServices, withRequestServices } from "@/lib/requestServices";
 import { requestEditVersion } from "@/lib/requestEditVersion";
 import type { BookingRecord } from "@/types";
 
@@ -202,6 +203,10 @@ export function BookingForm(props: Props) {
 
   // Ключи номеров: начальные — по порядку, новые — дальше счётчиком (только в обработчиках)
   const nextKey = useRef(Math.max(initialRows.length, 1));
+  // Услуга всей заявки живёт в форме отдельно от номеров: убрали первый номер — она не теряется, при отправке
+  // ложится в новый первый. Услуга, стоящая в нескольких номерах (старые заявки), остаётся в этих номерах
+  const [initialSplit] = useState(() => splitRequestServices(initialRows, (id) => services.find((s) => s.id === id)?.bookingScope));
+  const [requestServiceIds, setRequestServiceIds] = useState<string[]>(initialSplit.requestLevel);
   const [drafts, setDrafts] = useState<RoomDraft[]>(() =>
     initialRows.length > 0
       ? initialRows.map((row, index) => ({
@@ -211,7 +216,7 @@ export function BookingForm(props: Props) {
           adults: row.guests - (row.children ?? 0),
           children: row.children ?? 0,
           childrenUnknown: row.children === null,
-          upsellIds: row.upsellIds,
+          upsellIds: initialSplit.perRoom[index],
         }))
       : [
           {
@@ -242,6 +247,8 @@ export function BookingForm(props: Props) {
   const [error, setError] = useState<string | null>(null);
   /** Ошибка у конкретного номера — своя проверка или отказ сервера по этому номеру */
   const [roomErrors, setRoomErrors] = useState<Record<number, RoomError>>({});
+  /** Отказ по услуге блока «Для всей заявки»: услуга там, а не в номере 1 */
+  const [requestServicesError, setRequestServicesError] = useState<string | null>(null);
   // Отпечаток заявки, из которой собраны поля формы, — один раз при открытии
   // (lib/requestEditVersion.ts): сервер откажет, если с тех пор её изменило другое сохранение
   const [expectedVersion] = useState(() => (initial ? requestEditVersion(initial, initialRows) : null));
@@ -310,6 +317,9 @@ export function BookingForm(props: Props) {
   const takenByOthers = (id: string, key: number) =>
     drafts.filter((d) => d.key !== key && d.roomId === id).length;
 
+  /** Номера в том виде, как уйдут на сервер: сумму считают и отправляют одно и то же */
+  const roomsToSave = withRequestServices(drafts, requestServiceIds);
+
   /** Номер не менялся — сумма прежняя; иначе — по текущим ценам (то же правило, что на сервере) */
   function unchangedSource(draft: RoomDraft): BookingRecord | undefined {
     const source = sourceRow(draft.rowId);
@@ -332,7 +342,7 @@ export function BookingForm(props: Props) {
     });
   }
 
-  const priced = drafts.map((draft) => {
+  const priced = roomsToSave.map((draft) => {
     const kept = unchangedSource(draft);
     return { kept, total: kept ? kept.totalPrice : draftTotal(draft) };
   });
@@ -363,6 +373,21 @@ export function BookingForm(props: Props) {
     const left = free - others;
     if (left <= 0) return "Свободных номеров этой категории на эти даты не осталось";
     return `На эти даты ${freeOfLabel(left, room.unitsCount)}${others ? " с учётом других номеров формы" : ""}`;
+  }
+
+  /** Услуги блока «Для всей заявки»; услугу, стоящую в номерах по отдельности, снимают там, где она стоит */
+  const requestServiceOptions = services.filter(
+    (s) =>
+      // Уже стоящая здесь остаётся, даже если признак сменили в другой вкладке, пока форма открыта
+      requestServiceIds.includes(s.id) ||
+      (s.bookingScope === "request" && (s.isActive || initialSplit.requestLevel.includes(s.id)) && !drafts.some((d) => d.upsellIds.includes(s.id)))
+  );
+
+  function toggleRequestService(id: string) {
+    setRequestServiceIds((prev) => (prev.includes(id) ? prev.filter((other) => other !== id) : [...prev, id]));
+    setError(null);
+    setRequestServicesError(null);
+    setRoomErrors({});
   }
 
   function updateDraft(key: number, patch: Partial<RoomDraft>) {
@@ -472,7 +497,7 @@ export function BookingForm(props: Props) {
       guestName,
       contact,
       contactEmail,
-      rooms: drafts.map((d) => ({
+      rooms: roomsToSave.map((d) => ({
         ...(d.rowId !== undefined ? { rowId: d.rowId } : {}),
         roomId: d.roomId,
         adults: d.adults,
@@ -526,6 +551,14 @@ export function BookingForm(props: Props) {
         if (refusal.error !== "unavailable" && index !== undefined && drafts[index]) {
           const key = drafts[index].key;
           const byService = refusal.error === "service_inactive" || refusal.error === "unknown_service";
+          // Услуга всей заявки уходит с первым номером, но выбирается в своём блоке; сервер называет её сам: каталог
+          // формы мог устареть, пока она открыта
+          if (multi && byService && refusal.serviceId && requestServiceIds.includes(refusal.serviceId)) {
+            const name = services.find((s) => s.id === refusal.serviceId)?.name;
+            setRequestServicesError(`Услуга${name ? ` «${name}»` : ""} снята с предложения. Снимите галочку, чтобы сохранить заявку.`);
+            document.getElementById("booking-request-services")?.focus();
+            return;
+          }
           const field: RoomErrorField =
             refusal.error === "too_many_guests"
               ? "adults"
@@ -599,7 +632,17 @@ export function BookingForm(props: Props) {
             // заявки, категорию или услугу могли снять с продажи позже — их оставляем в списке,
             // иначе правка подменила бы состав (сервер проверяет то же самое).
             const bookableRooms = catalogRooms.filter((r) => r.isActive || r.id === source?.roomId);
-            const bookableServices = services.filter((s) => s.isActive || source?.upsellIds.includes(s.id));
+            const bookableServices = services.filter((s) => s.isActive || source?.upsellIds.includes(s.id) || requestServiceIds.includes(s.id));
+            // При нескольких номерах услуги всей заявки — в своём блоке; в номере остаётся то, что уже стоит в нём.
+            // При одном номере делить нечего: список один
+            // Снятая галочка остаётся до конца правки: иначе исчезнет строка с фокусом клавиатуры
+            const roomServices = multi
+              ? bookableServices.filter(
+                  (s) =>
+                    !requestServiceIds.includes(s.id) &&
+                    (s.bookingScope === "room" || draft.upsellIds.includes(s.id) || (source?.upsellIds.includes(s.id) && !initialSplit.requestLevel.includes(s.id)))
+                )
+              : bookableServices;
             const guests = draft.adults + draft.children;
             const overCapacity = room ? guests > room.capacity : false;
             const roomError = roomErrors[index];
@@ -707,28 +750,30 @@ export function BookingForm(props: Props) {
                     {overCapacity && room && <span className="sr-only">{`В этот номер — не больше ${room.capacity}`}</span>}
                   </p>
 
-                  {bookableServices.length > 0 && (
+                  {roomServices.length > 0 && (
                     <ServicesBlock
                       id={`booking-services-${draft.key}`}
                       multi={multi}
-                      selected={draft.upsellIds.length}
+                      selected={multi ? draft.upsellIds.length : draft.upsellIds.length + requestServiceIds.length}
                       errorId={errorOn("services") ? errorId : undefined}
                     >
                       <div className="grid gap-2 sm:grid-cols-2">
-                        {bookableServices.map((service) => (
+                        {roomServices.map((service) => (
                           <label
                             key={service.id}
                             className="flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm cursor-pointer hover:bg-accent-soft/30 has-[:checked]:border-accent min-w-0"
                           >
                             <input
                               type="checkbox"
-                              checked={draft.upsellIds.includes(service.id)}
+                              checked={draft.upsellIds.includes(service.id) || requestServiceIds.includes(service.id)}
                               onChange={() =>
-                                updateDraft(draft.key, {
-                                  upsellIds: draft.upsellIds.includes(service.id)
-                                    ? draft.upsellIds.filter((id) => id !== service.id)
-                                    : [...draft.upsellIds, service.id],
-                                })
+                                requestServiceIds.includes(service.id) || (!multi && service.bookingScope === "request" && !draft.upsellIds.includes(service.id))
+                                  ? toggleRequestService(service.id)
+                                  : updateDraft(draft.key, {
+                                      upsellIds: draft.upsellIds.includes(service.id)
+                                        ? draft.upsellIds.filter((id) => id !== service.id)
+                                        : [...draft.upsellIds, service.id],
+                                    })
                               }
                               className="mt-0.5 accent-accent"
                             />
@@ -767,6 +812,45 @@ export function BookingForm(props: Props) {
             );
           })}
         </ol>
+
+        {multi && requestServiceOptions.length > 0 && (
+          <fieldset
+            id="booking-request-services"
+            tabIndex={-1}
+            aria-describedby={requestServicesError ? "booking-request-services-error" : undefined}
+            className="flex flex-col gap-2 min-w-0 rounded-xl border border-black/10 p-4"
+          >
+            <legend className="px-1 text-sm font-medium">Для всей заявки</legend>
+            <p className="text-xs opacity-60">Заказываются один раз на всех гостей. Сумма входит в первый номер.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {requestServiceOptions.map((service) => (
+                <label
+                  key={service.id}
+                  className="flex items-start gap-3 rounded-xl border border-black/10 px-3 py-2.5 text-sm cursor-pointer hover:bg-accent-soft/30 has-[:checked]:border-accent min-w-0"
+                >
+                  <input
+                    type="checkbox"
+                    checked={requestServiceIds.includes(service.id)}
+                    onChange={() => toggleRequestService(service.id)}
+                    className="mt-0.5 accent-accent"
+                  />
+                  <span className="min-w-0 break-words">
+                    <span className="block font-medium">
+                      {service.name}
+                      {!service.isActive ? " (снята с предложения)" : ""}
+                    </span>
+                    <span className="block text-xs opacity-60">{formatServicePrice(service)}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {requestServicesError && (
+              <p id="booking-request-services-error" role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+                {requestServicesError}
+              </p>
+            )}
+          </fieldset>
+        )}
 
         {/* Сервер проверяет занятость только у нового или изменённого состава (или дат): правка
             имени или телефона у заявки, чьи номера пока заняты другими, сохранится */}

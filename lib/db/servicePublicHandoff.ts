@@ -306,7 +306,7 @@ function plan(database: Database.Database, sources: ContentSources, map: Service
   return { newServices, publicOf, facts };
 }
 
-function apply(database: Database.Database, p: Plan): { created: number; public: number; facts: number; links: number } {
+function apply(database: Database.Database, p: Plan, map: ServicePublicMigration): { created: number; public: number; facts: number; links: number } {
   const { next } = database.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM services").get() as { next: number };
   const insert = database.prepare(
     `INSERT INTO services (id, name, description, price, unit, is_active, sort_order, detail_description, card_status)
@@ -323,6 +323,7 @@ function apply(database: Database.Database, p: Plan): { created: number; public:
       detail: amenity.detail_description,
       status: amenity.card_status,
     });
+    if (map.roomScopedServices.includes(serviceId)) database.prepare("UPDATE services SET booking_scope = 'room' WHERE id = ?").run(serviceId);
     if (amenity.media_id !== null) {
       // Подпись фото у карточки — на связи (как у услуг этапа 9); у возможности она была в media.alt
       const { alt } = database.prepare("SELECT alt FROM media WHERE id = ?").get(amenity.media_id) as { alt: string | null };
@@ -452,7 +453,7 @@ export function handoffServicePublicModel(
         throw new ServicePublicHandoffRefusal(["витрина услуг этапа 9 не переключена — переносить нечего"]);
       }
       const p = plan(database, sources, map);
-      const counts = apply(database, p);
+      const counts = apply(database, p, map);
       const broken = database.pragma("foreign_key_check") as unknown[];
       if (broken.length > 0) throw new ServicePublicHandoffRefusal([`нарушены внешние ключи (${broken.length})`]);
       writeHandoff(database, MARKER_KEY, {

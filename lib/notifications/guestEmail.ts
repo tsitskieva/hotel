@@ -11,6 +11,7 @@ import { guestRequestUrl } from "@/lib/guestLink";
 import { getHotelContacts } from "@/lib/hotelContacts";
 import { guestStatusView } from "@/lib/guestStatus";
 import { nightsBetween } from "@/lib/pricing";
+import { INCLUDES_REQUEST_LEVEL, REQUEST_LEVEL_TITLE, requestServiceLabel, requestServicesView } from "@/lib/requestServices";
 import { getRoomById } from "@/lib/rooms";
 import type { BookingRecord, BookingStatus, GuestEmailKind } from "@/types";
 
@@ -82,14 +83,23 @@ function summaryRows(booking: BookingRecord, rooms: BookingRecord[]): [string, s
       ["Номер заявки", `№${booking.requestId}`],
       ["Даты", `${formatDateRange(booking.checkIn, booking.checkOut)} · ${nights} ${nightsWord(nights)}`],
     ];
+    const view = requestServicesView(rooms, nights, { service: getServiceById, roomPrice: (id) => getRoomById(id)?.pricePerNight });
     rooms.forEach((room, index) => {
       // Категорию и услуги берём даже снятые с продажи: гость заказывал именно их
       const roomInfo = getRoomById(room.roomId);
-      const services = serviceNamesOf(room);
+      const shown = view.rooms[index];
+      const services = serviceNamesOf({ upsellIds: shown.serviceIds });
       const guestsPart = `${room.guests} ${guestsWord(room.guests)}`;
       const servicesPart = services.length > 0 ? ` · ${services.join(", ")}` : "";
-      rows.push([`Номер ${index + 1} · ${roomInfo?.name ?? room.roomId}`, `${guestsPart}${servicesPart} · ${formatPrice(room.totalPrice)}`]);
+      const pricePart = `${formatPrice(shown.amount)}${shown.includesRequestLevel ? ` (${INCLUDES_REQUEST_LEVEL})` : ""}`;
+      rows.push([`Номер ${index + 1} · ${roomInfo?.name ?? room.roomId}`, `${guestsPart}${servicesPart} · ${pricePart}`]);
     });
+    if (view.requestLevel.length > 0) {
+      rows.push([
+        REQUEST_LEVEL_TITLE,
+        view.requestLevel.map(({ id, amount }) => requestServiceLabel(getServiceById(id)?.name ?? "Дополнительная услуга", amount, formatPrice)).join(", "),
+      ]);
+    }
     const totalPriceSum = rooms.reduce((sum, room) => sum + room.totalPrice, 0);
     rows.push(["Предварительная стоимость", formatPrice(totalPriceSum)]);
     return rows;

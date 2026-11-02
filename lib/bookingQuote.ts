@@ -143,11 +143,18 @@ export type RequestQuote =
       free?: number;
       /** Только у занятости: все категории, которых не хватило, по порядку появления в заявке */
       shortages?: Shortage[];
+      /** Только у отказа по услуге: какая услуга не прошла */
+      serviceId?: string;
     };
 
 /** Номер заявки для проверки; `existing` — каким он был до правки (см. QuoteOptions.requireActive) */
 export type QuoteRoom = Pick<RequestRoom, "roomId" | "guests" | "upsellIds"> & {
   existing?: { roomId: string; upsellIds: string[] };
+  /**
+   * Услуги, которые уже были в первой строке заявки. Услуга всей заявки лежит в первом номере и при его удалении
+   * переходит на новый первый: для снятой с предложения это не добавление (lib/requestServices.ts)
+   */
+  keptServiceIds?: string[];
 };
 
 /**
@@ -237,7 +244,7 @@ export function quoteRequest(
   const quoted: (QuotedRoom & { services: ServiceRecord[] })[] = [];
 
   for (const [roomIndex, item] of request.rooms.entries()) {
-    const fail = (error: StayError): RequestQuote => ({ ok: false, error, roomIndex, roomId: item.roomId });
+    const fail = (error: StayError): Extract<RequestQuote, { ok: false }> => ({ ok: false, error, roomIndex, roomId: item.roomId });
     // Номер, оставшийся в своей категории при правке, может быть в снятой — остальные нет
     const roomMustBeActive = requireActive && item.existing?.roomId !== item.roomId;
 
@@ -249,12 +256,13 @@ export function quoteRequest(
     if (roomMustBeActive && !room.isActive) return fail("room_inactive");
 
     const services = [...new Set(item.upsellIds)].map((id) => getServiceById(id));
-    if (services.some((service) => !service)) return fail("unknown_service");
+    const unknownIndex = services.findIndex((service) => !service);
+    if (unknownIndex !== -1) return { ...fail("unknown_service"), serviceId: [...new Set(item.upsellIds)][unknownIndex] };
     const selected = services.filter((service) => service !== undefined);
-    const addedInactive = selected.some(
-      (service) => !service.isActive && !item.existing?.upsellIds.includes(service.id)
+    const addedInactive = selected.find(
+      (service) => !service.isActive && !item.existing?.upsellIds.includes(service.id) && !item.keptServiceIds?.includes(service.id)
     );
-    if (requireActive && addedInactive) return fail("service_inactive");
+    if (requireActive && addedInactive) return { ...fail("service_inactive"), serviceId: addedInactive.id };
 
     // Всё, кроме занятости: её категория проверяет ниже один раз на все свои номера
     const blocker = stayBlocker(

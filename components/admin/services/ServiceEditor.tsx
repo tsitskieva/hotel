@@ -72,11 +72,14 @@ export function ServiceEditor({
   counts,
   categories,
   overview,
+  initialTab = "basic",
 }: {
   service: EditableService;
   counts: { key: number; expanded: number };
   categories: CategoryOption[];
   overview: ServiceOverview;
+  /** Вкладка при открытии: ссылка с экрана «Форма заявки» ведёт сразу к категории */
+  initialTab?: EditorTab;
 }) {
   const router = useRouter();
   const [saved, setSaved] = useState(service);
@@ -101,7 +104,7 @@ export function ServiceEditor({
   const [message, setMessage] = useState<Message | null>(null);
 
   // Состояние экрана, не входящее в черновик и в PATCH
-  const [tab, setTab] = useState<EditorTab>("basic");
+  const [tab, setTab] = useState<EditorTab>(initialTab);
   const [subtab, setSubtab] = useState<ExpandedSubtab>("promo");
   const [openSections, setOpenSections] = useState<ReadonlySet<ExpandedSection>>(() => new Set());
   const [detailsRevealed, setDetailsRevealed] = useState(false);
@@ -308,6 +311,7 @@ export function ServiceEditor({
         return next;
       }),
     detailsRevealed,
+    goToField: goTo,
   };
 
   const badge = listBadge(overview);

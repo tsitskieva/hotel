@@ -996,9 +996,9 @@ async function main() {
         rooms: rooms.map((r) => ({ roomId: A.id, ...r, upsellIds: [] })),
       });
       const adultEach = (n: number) => Array.from({ length: n }, () => ({ adults: 1, children: 0 }));
-      check(`гость: ${max} номеров — разбор проходит`, parseGuestRequest(body(adultEach(max))).success);
-      check(`гость: ${max + 1} номеров — отказ разбора`, !parseGuestRequest(body(adultEach(max + 1))).success);
-      check("гость: номер без взрослого — отказ разбора", !parseGuestRequest(body([{ adults: 1, children: 0 }, { adults: 0, children: 2 }])).success);
+      check(`гость: ${max} номеров — разбор проходит`, parseGuestRequest(body(adultEach(max)), { maxRooms: max }).success);
+      check(`гость: ${max + 1} номеров — отказ разбора`, !parseGuestRequest(body(adultEach(max + 1)), { maxRooms: max }).success);
+      check("гость: номер без взрослого — отказ разбора", !parseGuestRequest(body([{ adults: 1, children: 0 }, { adults: 0, children: 2 }]), { maxRooms: max }).success);
       check(
         `администратор: ${max + 1} номеров и номер без взрослого — разбор проходит`,
         parseAdminRequestCreate({ ...body([...adultEach(max), { adults: 0, children: 1 }]), status: "confirmed" }).success

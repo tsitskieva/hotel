@@ -195,7 +195,11 @@ CREATE TABLE IF NOT EXISTS services (
   -- собственный текст (не вводный текст страницы и не текст карточки)
   promo_label            TEXT,
   promo_title            TEXT,
-  promo_teaser           TEXT
+  promo_teaser           TEXT,
+  -- Услуга в заявке из нескольких номеров: 'room' — выбирается для номера, 'request' — один раз на всю
+  -- заявку. NULL — явного выбора нет, действует правило lib/serviceFields.ts (effectiveBookingScope).
+  -- Связи с unit в схеме нет: код до этого шага меняет unit, не зная о колонке, и не должен падать
+  booking_scope          TEXT
 );
 
 -- Гость узнаётся по нормализованному телефону (lib/phone.ts): цифры E.164 без «+».
