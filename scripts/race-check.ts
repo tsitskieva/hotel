@@ -108,8 +108,11 @@ interface Reply {
   json: Record<string, unknown>;
 }
 
+/** Действующие редакции: без них ручка гостя отказывает раньше всех проверок занятости. Читаются после подъёма сервера (main) */
+let acceptedEditions: { booking_terms: number; consent: number } | null = null;
+
 function open(method: string, url: string, body: unknown) {
-  const payload = JSON.stringify(body ?? {});
+  const payload = JSON.stringify(url === "/api/bookings" ? { ...(body as object), acceptedEditions } : (body ?? {}));
   let resolveReply!: (r: Reply) => void;
   let rejectReply!: (e: Error) => void;
   const reply = new Promise<Reply>((ok, fail) => {
@@ -1554,6 +1557,11 @@ async function main() {
 
   const login = await request("POST", "/api/admin/auth/login", ADMIN);
   if (login.status !== 200) throw new Error(`Вход тестового администратора: ${login.status}`);
+  const editions = db.prepare("SELECT role, current_edition_id AS edition FROM site_documents WHERE role IN ('booking_terms', 'consent')").all() as { role: "booking_terms" | "consent"; edition: number | null }[];
+  const editionOf = (role: "booking_terms" | "consent") => editions.find((row) => row.role === role)?.edition;
+  const [terms, consent] = [editionOf("booking_terms"), editionOf("consent")];
+  if (!terms || !consent) throw new Error("В копии базы условия или согласие не опубликованы: заявки с сайта не принимаются, проверять нечего");
+  acceptedEditions = { booking_terms: terms, consent };
   // Прогрев: в dev маршрут компилируется при первом запросе — компиляция не должна попасть в окно гонки
   await request("PATCH", "/api/admin/bookings/0", { type: "note", internalNote: "" });
   await request("POST", "/api/admin/bookings", {});

@@ -32,7 +32,7 @@ export function withRequestServices<T extends { upsellIds: string[] }>(rooms: re
 
 /**
  * Услуги всей заявки — по одному разу в первом номере: где бы они ни стояли. Одно правило для черновика на странице и
- * для `POST /api/bookings` (вкладка, открытая до этого шага, могла поставить такую услугу в каждый номер). Остальные
+ * для `POST /api/bookings` (пока вкладка открыта, владелец мог сменить признак, и услуга окажется в каждом номере). Остальные
  * услуги и их порядок не меняются; неизвестный `id` не трогается: его отклонит проверка заявки.
  */
 export function requestServicesToFirstRoom(lists: readonly (readonly string[])[], isRequestLevel: (id: string) => boolean): string[][] {

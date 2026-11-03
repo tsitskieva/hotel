@@ -14,7 +14,7 @@ import path from "node:path";
  * На 1–5 номерах с услугами обоих типов черновик собирается редьюсером страницы, его тело уходит в настоящий
  * `POST /api/bookings`, и сравниваются: `draftTotals` = `total` ответа = сумма `total_price` в базе = сумма строк показа
  * (`requestServicesView`) = карточка администратора = страница гостя. Услуга всей заявки лежит один раз в первой строке и
- * показывается один раз. Вкладка, открытая до этапа 3: та же услуга в нескольких номерах записывается один раз.
+ * показывается один раз. Владелец сменил признак, пока вкладка открыта: та же услуга в нескольких номерах записывается один раз. Заявка без `acceptedEditions` — отказ.
  *
  * РАБОЧАЯ БАЗА НЕ ОТКРЫВАЕТСЯ: база во временной папке ОС, свой `next dev` на свободном порту и своя папка сборки,
  * письма — в файлы (MAIL_PREVIEW_DIR). Пустая проверка (нет свободных номеров на 5 штук) — тоже провал. Падение — код 1.
@@ -160,6 +160,9 @@ async function main(): Promise<void> {
     const rowsOf = (requestId: number) =>
       (db.prepare("SELECT id, room_id AS roomId, guests, upsell_ids AS upsell, total_price AS totalPrice, guest_token AS token FROM bookings WHERE request_id = ? ORDER BY id").all(requestId) as { id: number; roomId: string; guests: number; upsell: string; totalPrice: number; token: string }[]).map((row) => ({ ...row, upsellIds: JSON.parse(row.upsell) as string[] }));
 
+    const documents = getBookingConsentDocuments();
+    const acceptedEditions = { booking_terms: documents?.booking_terms.editionId, consent: documents?.consent.editionId };
+
     /** Номера из разных категорий, пока хватает: всего в демо-данных может быть мало номеров одной категории */
     function pickRooms(count: number): string[] {
       const left = new Map(rooms.map((room) => [room.id, room.unitsCount]));
@@ -210,8 +213,6 @@ async function main(): Promise<void> {
       state = run(state, { type: "setContact", contact: { name: `Цена ${count}`, phone: "+7 900 000 00 33", email: "" } });
 
       const client = draftTotals(state, rooms, services);
-      const documents = getBookingConsentDocuments();
-      const acceptedEditions = { booking_terms: documents?.booking_terms.editionId, consent: documents?.consent.editionId };
       const posted = await request(port, "POST", "/api/bookings", json, JSON.stringify({ ...bookingRequestBody(state), acceptedEditions }));
       const reply = JSON.parse(posted.body) as { id: number; total: number; requestToken: string };
       check("заявка принята", posted.status === 200, posted.body.slice(0, 300));
@@ -258,18 +259,19 @@ async function main(): Promise<void> {
       }
     }
 
-    // Вкладка, открытая до этапа 3: услуга всей заявки в каждом номере, сервер считает её один раз
-    console.log("\nВкладка, открытая до этапа 3:");
+    // Владелец сменил признак, пока вкладка открыта: услуга всей заявки в каждом номере, сервер считает её один раз
+    console.log("\nУслуга всей заявки в каждом номере:");
     {
       const picks = pickRooms(3);
       const checkIn = shiftDays(hotelToday(), 120);
       const body = {
         checkIn,
         checkOut: shiftDays(checkIn, 2),
-        guestName: "Старая вкладка",
+        guestName: "Открытая вкладка",
         contact: "+7 900 000 00 33",
         contactEmail: "",
         rooms: picks.map((roomId, index) => ({ roomId, adults: 1, children: 0, upsellIds: index === 0 ? [parking.id, breakfast.id] : [parking.id, transfer.id, breakfast.id] })),
+        acceptedEditions,
       };
       const posted = await request(port, "POST", "/api/bookings", json, JSON.stringify(body));
       const reply = JSON.parse(posted.body) as { id: number; total: number };
@@ -285,8 +287,12 @@ async function main(): Promise<void> {
 
     console.log("\nОтказы:");
     {
+      const before = (db.prepare("SELECT COUNT(*) AS n FROM bookings").get() as { n: number }).n;
+      const stayIn = shiftDays(hotelToday(), 130);
+      const withoutField = await request(port, "POST", "/api/bookings", json, JSON.stringify({ checkIn: stayIn, checkOut: shiftDays(stayIn, 1), guestName: "Без согласия", contact: "+7 900 000 00 33", contactEmail: "", rooms: [{ roomId: rooms[0].id, adults: 1, children: 0, upsellIds: [] }] }));
+      check("заявка без `acceptedEditions`: отказ, ничего не записано", withoutField.status === 409 && JSON.parse(withoutField.body).error === "documents_not_accepted" && (db.prepare("SELECT COUNT(*) AS n FROM bookings").get() as { n: number }).n === before, withoutField.body.slice(0, 200));
       const checkIn = shiftDays(hotelToday(), 140);
-      const posted = await request(port, "POST", "/api/bookings", json, JSON.stringify({ checkIn, checkOut: shiftDays(checkIn, 1), guestName: "Несуществующая услуга", contact: "+7 900 000 00 33", contactEmail: "", rooms: [{ roomId: rooms[0].id, adults: 1, children: 0, upsellIds: [] }, { roomId: pickRooms(2)[1], adults: 1, children: 0, upsellIds: ["нет-такой"] }] }));
+      const posted = await request(port, "POST", "/api/bookings", json, JSON.stringify({ checkIn, checkOut: shiftDays(checkIn, 1), guestName: "Несуществующая услуга", contact: "+7 900 000 00 33", contactEmail: "", rooms: [{ roomId: rooms[0].id, adults: 1, children: 0, upsellIds: [] }, { roomId: pickRooms(2)[1], adults: 1, children: 0, upsellIds: ["нет-такой"] }], acceptedEditions }));
       check("несуществующая услуга: отказ, ничего не записано", posted.status === 400 && JSON.parse(posted.body).error === "unknown_service" && (db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE guest_name = 'Несуществующая услуга'").get() as { n: number }).n === 0, posted.body.slice(0, 200));
     }
   } finally {

@@ -27,7 +27,7 @@ export type ConsentDocuments = Record<ConsentRole, ConsentDocument>;
 /** Блок «Документы» в карточке заявки */
 export type RequestDocumentsView =
   | { state: "accepted"; documents: { title: string; editionLine: string; href: string }[] }
-  /** Заявка с сайта без записи: «Согласие дано до учёта редакций» */
+  /** Заявка с сайта без записи: «Согласие дано до учёта редакций». Новую такую сервер не принимает: это заявки до обязательной записи и времени отката */
   | { state: "before_tracking" }
   /** Запись есть, но её не прочитать: утверждать что-либо о согласии нельзя */
   | { state: "unreadable" };
@@ -40,13 +40,13 @@ export interface AcceptedDocument {
 
 const isEditionNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
-/** Поле `acceptedEditions` тела заявки. Нет поля — вкладка, открытая до этапа 3: `value` null */
-export function parseAcceptedEditions(body: unknown): { ok: true; value: AcceptedEditions | null } | { ok: false } {
+/** Поле `acceptedEditions` тела заявки, обязательное. `missing` — форма, открытая до этапа 3, такого поля не знает */
+export function parseAcceptedEditions(body: unknown): { ok: true; value: AcceptedEditions } | { ok: false; reason: "missing" | "invalid" } {
   const raw = typeof body === "object" && body !== null ? (body as { acceptedEditions?: unknown }).acceptedEditions : undefined;
-  if (raw === undefined) return { ok: true, value: null };
-  if (typeof raw !== "object" || raw === null || Object.keys(raw).length !== CONSENT_ROLES.length) return { ok: false };
+  if (raw === undefined) return { ok: false, reason: "missing" };
+  if (typeof raw !== "object" || raw === null || Object.keys(raw).length !== CONSENT_ROLES.length) return { ok: false, reason: "invalid" };
   const { booking_terms, consent } = raw as Partial<AcceptedEditions>;
-  return isEditionNumber(booking_terms) && isEditionNumber(consent) ? { ok: true, value: { booking_terms, consent } } : { ok: false };
+  return isEditionNumber(booking_terms) && isEditionNumber(consent) ? { ok: true, value: { booking_terms, consent } } : { ok: false, reason: "invalid" };
 }
 
 const isAcceptedDocument = (entry: unknown): entry is AcceptedDocument => {

@@ -76,13 +76,16 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
-  // Номера редакций, показанных гостю. Единственное новое поле тела, необязательное: вкладка, открытая до выкладки, его не присылает
+  // Номера редакций, показанных гостю. Без них записать согласие не с чего, и заявка не принимается. Форма, открытая до этапа 3, поля не присылает и показывает на
+  // такой отказ свою строку «Проверьте данные и попробуйте ещё раз»: сообщения сервера она зрячему гостю не выводит, её черновик переживает обновление страницы
   const accepted = parseAcceptedEditions(body);
   if (!accepted.ok) {
-    return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    return accepted.reason === "missing"
+      ? NextResponse.json({ error: "documents_not_accepted" }, { status: 409 })
+      : NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }
 
-  // Услуга всей заявки считается один раз, даже если вкладка, открытая до нового шага услуг, поставила её в каждый номер.
+  // Услуга всей заявки считается один раз, даже если вкладка поставила её в каждый номер: владелец мог сменить признак, пока она открыта.
   // Признак читается здесь же, без await до записи (правило 6)
   const input = { ...parsed.data, rooms: guestRequestRooms(parsed.data.rooms, (id) => getServiceById(id)?.bookingScope === "request") };
 

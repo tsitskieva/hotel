@@ -354,6 +354,20 @@ async function checkSite(): Promise<void> {
     db.prepare("SELECT id FROM room_categories WHERE status = 'published' AND is_active = 1 ORDER BY sort_order, id LIMIT 1").get()
   ) as { id: string };
   const checkIn = shiftDays(hotelToday(), 30);
+  // Без записи о согласии заявка не принимается и ничего не пишет
+  const oldTab = await request("POST", "/api/bookings", { roomId: room.id, checkIn, checkOut: shiftDays(checkIn, 2), guests: 1, upsellIds: [], guestName: "Вкладка до выкладки", contact: "+7 900 000 19 19" });
+  check("заявка без записи о согласии: отказ", oldTab.status === 409 && oldTab.json.error === "documents_not_accepted", `${oldTab.status} ${JSON.stringify(oldTab.json).slice(0, 200)}`);
+  check("отказ ничего не записал", readDb(dbPath, (db) => db.prepare("SELECT COUNT(*) FROM bookings").pluck().get()) === 0);
+
+  // Какие редакции действуют, сервер называет сам, как устаревшей вкладке
+  const consentCheckIn = shiftDays(hotelToday(), 40);
+  const consentStay = { roomId: room.id, checkIn: consentCheckIn, checkOut: shiftDays(consentCheckIn, 2), guests: 1, upsellIds: [], guestName: "Проверка согласия", contact: "+7 900 000 19 19" };
+  const staleTab = await request("POST", "/api/bookings", { ...consentStay, acceptedEditions: { booking_terms: 999999, consent: 999999 } });
+  const shown = staleTab.json.documents as { booking_terms: { editionId: number }; consent: { editionId: number } } | undefined;
+  check("устаревшая вкладка: отказ с действующими редакциями", staleTab.status === 409 && staleTab.json.error === "documents_changed" && typeof shown?.consent.editionId === "number", `${staleTab.status} ${JSON.stringify(staleTab.json).slice(0, 200)}`);
+  if (!shown) return;
+  const acceptedEditions = { booking_terms: shown.booking_terms.editionId, consent: shown.consent.editionId };
+
   const booking = await request("POST", "/api/bookings", {
     roomId: room.id,
     checkIn,
@@ -362,6 +376,7 @@ async function checkSite(): Promise<void> {
     upsellIds: [],
     guestName: "Проверка первого запуска",
     contact: "+7 900 000 19 19",
+    acceptedEditions,
   });
   const id = booking.json.id as number | undefined;
   check("заявка с сайта принята", booking.status === 200 && typeof id === "number", `${booking.status} ${JSON.stringify(booking.json)}`);
@@ -373,13 +388,7 @@ async function checkSite(): Promise<void> {
   check("в базе — бронь", status === "confirmed", status);
 
   // Согласие на настоящем сервере: значения полей и шрифт читает ручка заявки, а PDF собирает pdfkit. С `--prod` это единственный прогон на next start
-  const consentCheckIn = shiftDays(hotelToday(), 40);
-  const consentStay = { roomId: room.id, checkIn: consentCheckIn, checkOut: shiftDays(consentCheckIn, 2), guests: 1, upsellIds: [], guestName: "Проверка согласия", contact: "+7 900 000 19 19" };
-  const staleTab = await request("POST", "/api/bookings", { ...consentStay, acceptedEditions: { booking_terms: 999999, consent: 999999 } });
-  const shown = staleTab.json.documents as { booking_terms: { editionId: number }; consent: { editionId: number } } | undefined;
-  check("устаревшая вкладка: отказ с действующими редакциями", staleTab.status === 409 && staleTab.json.error === "documents_changed" && typeof shown?.consent.editionId === "number", `${staleTab.status} ${JSON.stringify(staleTab.json).slice(0, 200)}`);
-  if (!shown) return;
-  const accepted = await request("POST", "/api/bookings", { ...consentStay, acceptedEditions: { booking_terms: shown.booking_terms.editionId, consent: shown.consent.editionId } });
+  const accepted = await request("POST", "/api/bookings", { ...consentStay, acceptedEditions });
   const acceptedId = accepted.json.id as number | undefined;
   check("повтор с действующими редакциями принят", accepted.status === 200 && typeof acceptedId === "number", `${accepted.status} ${JSON.stringify(accepted.json).slice(0, 200)}`);
   if (typeof acceptedId !== "number") return;

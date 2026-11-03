@@ -78,7 +78,7 @@ export type ConsentFailure = Extract<ConsentCheck, { ok: false }>;
  * документа (lib/db/siteDocuments.ts), поэтому порядок строгий и между процессами. Сверка раньше проверки номеров: при отказе заявка, цена
  * и удержание не затронуты, а гость подтверждает согласие, не теряя выбранного.
  */
-export function createGuestRequest(input: NewRequest, accepted: AcceptedEditions | null, options: CreateOptions = {}): CreateRequestResult | ConsentFailure {
+export function createGuestRequest(input: NewRequest, accepted: AcceptedEditions, options: CreateOptions = {}): CreateRequestResult | ConsentFailure {
   return db
     .transaction((): CreateRequestResult | ConsentFailure => {
       const consent = checkGuestConsent(accepted);

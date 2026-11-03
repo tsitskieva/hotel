@@ -14,7 +14,8 @@ import path from "node:path";
  * На настоящей ручке `POST /api/bookings`: запись одна на заявку, значения полей совпадают со страницей документа на момент отправки,
  * новая редакция → новая заявка на ней, старая на старой; устаревшая вкладка — отказ без единой записи и письма; публикация под блокировкой
  * против заявки, задержанное тело, публикации из другого процесса против потока заявок; неопубликованный документ; карточка и предпросмотр
- * с теми значениями, страница и PDF; вкладка без поля; правка заявки и очистка базы.
+ * с теми значениями, страница и PDF; вкладка без поля — отказ; ручная бронь без поля; заявки старого
+ * кода в карточке; правка заявки и очистка базы.
  *
  * РАБОЧАЯ БАЗА НЕ ОТКРЫВАЕТСЯ: база во временной папке ОС, свой `next dev` на свободном порту и своя папка сборки, письма — в файлы
  * (MAIL_PREVIEW_DIR). Пустая проверка (в гонке ни одного принятого или ни одного отказа) — тоже провал. Падение — код 1.
@@ -86,10 +87,10 @@ const VALID_COMPANY = { form: "company" as const, formShort: "ООО", formLabel
 async function main(): Promise<void> {
   console.log("\nЧистые правила:");
   const { parseAcceptance, parseAcceptedEditions } = await import("@/lib/documentAcceptance");
-  check("нет поля — вкладка до этапа 3", (() => { const r = parseAcceptedEditions({}); return r.ok && r.value === null; })());
+  check("нет поля — вкладка до этапа 3: отказ `missing`", (() => { const r = parseAcceptedEditions({ checkIn: "2030-01-01" }); return !r.ok && r.reason === "missing"; })());
   check("оба номера принимаются", (() => { const r = parseAcceptedEditions({ acceptedEditions: { booking_terms: 3, consent: 2 } }); return r.ok && r.value?.booking_terms === 3 && r.value.consent === 2; })());
   const garbage: unknown[] = [null, 5, "1", [], {}, { booking_terms: 1 }, { booking_terms: "1", consent: 2 }, { booking_terms: 1, consent: 2, extra: 3 }, { booking_terms: -1, consent: 2 }, { booking_terms: 1.5, consent: 2 }, { booking_terms: 0, consent: 2 }];
-  check("мусор в поле — отказ разбора", garbage.every((value) => !parseAcceptedEditions({ acceptedEditions: value }).ok));
+  check("мусор в поле — отказ `invalid`", garbage.every((value) => { const r = parseAcceptedEditions({ acceptedEditions: value }); return !r.ok && r.reason === "invalid"; }));
   check("запись: пусто и мусор — нет записи", [null, "", "{", "[]", "[1]", '[{"role":"privacy","editionId":1,"fieldValues":{}}]', '[{"role":"consent","editionId":"1","fieldValues":{}}]'].every((json) => parseAcceptance(json) === null));
   check("запись: разбирается", parseAcceptance('[{"role":"consent","editionId":1,"fieldValues":{"name":"А"}}]')?.[0].fieldValues.name === "А");
 
@@ -224,11 +225,30 @@ async function main(): Promise<void> {
     check("заявка на 3 номера: запись одна, в первой строке", threeRows.length === 3 && threeRows[0].document_acceptance !== null && threeRows.slice(1).every((row) => row.document_acceptance === null), JSON.stringify(threeRows.map((r) => r.document_acceptance !== null)));
 
     console.log("\nВкладка без поля и мусор:");
-    const oldTab = await post(stay("Вкладка до выкладки"));
-    const oldTabId = JSON.parse(oldTab.body).id as number;
-    check("вкладка без поля: заявка принята, записи нет", oldTab.status === 200 && acceptanceOf(oldTabId) === null, oldTab.body.slice(0, 200));
+    const { fieldErrors } = await import("@/lib/apiErrors");
+    // Письма принятых выше заявок пишутся после ответа: снимок — когда они дописаны
+    await sleep(500);
+    const noField = { bookings: count("bookings"), guests: count("guests"), mail: mailCount() };
+    const oldTabBody = stay("Вкладка до выкладки");
+    const oldTab = await post(oldTabBody);
+    const oldTabReply = JSON.parse(oldTab.body);
+    check("вкладка без поля: 409 documents_not_accepted", oldTab.status === 409 && oldTabReply.error === "documents_not_accepted", oldTab.body.slice(0, 200));
+    // Ошибка поля увела бы старую форму на шаг назад: зрячему гостю там видна только красная рамка, без текста (проверено в браузере на коде main)
+    check("без ошибок полей: старая форма остаётся на шаге проверки со своей строкой", Object.keys(fieldErrors(oldTabReply)).length === 0, oldTab.body.slice(0, 200));
+    const singleRoomBody = { checkIn: oldTabBody.checkIn, checkOut: oldTabBody.checkOut, roomId: rooms[0].id, guests: 1, upsellIds: [], guestName: "Прежнее тело", contact: oldTabBody.contact };
+    const singleRoom = await post(singleRoomBody);
+    check("прежнее тело (один номер) без поля: тот же отказ", singleRoom.status === 409 && JSON.parse(singleRoom.body).error === "documents_not_accepted", singleRoom.body.slice(0, 200));
+    const brokenPhone = await post({ ...oldTabBody, contact: "1" });
+    check("поля с ошибкой: прежний отказ у поля, разбор идёт первым", brokenPhone.status === 400 && Boolean(fieldErrors(JSON.parse(brokenPhone.body)).contact), brokenPhone.body.slice(0, 200));
+    await sleep(500);
+    check("отказ вкладке без поля: ничего не записано, ни заявки, ни гостя, ни письма", count("bookings") === noField.bookings && count("guests") === noField.guests && mailCount() === noField.mail);
+    const afterRefresh = await post({ ...oldTabBody, acceptedEditions: initial });
+    check("те же данные после обновления страницы: принята, запись есть", afterRefresh.status === 200 && acceptanceOf(JSON.parse(afterRefresh.body).id)?.length === 2, afterRefresh.body.slice(0, 200));
+    // Заявка, созданная до обязательной записи: запрос старого кода
+    const insertAsOldCode = (dayOffsetFromToday: number) => Number(db.prepare("INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact, total_price, status, source, created_at) VALUES (?, ?, ?, 1, '[]', 'Старый код', '+79000000042', 1000, 'pending', 'guest', datetime('now'))").run(rooms[0].id, shiftDays(hotelToday(), dayOffsetFromToday), shiftDays(hotelToday(), dayOffsetFromToday + 1)).lastInsertRowid);
+    const oldTabId = insertAsOldCode(610);
     const before = count("bookings");
-    for (const value of [5, { booking_terms: 1 }, { booking_terms: "1", consent: 1 }, { ...initial, extra: 1 }]) {
+    for (const value of [5, null, { booking_terms: 1 }, { booking_terms: "1", consent: 1 }, { ...initial, extra: 1 }]) {
       const reply = await post({ ...stay("Мусор"), acceptedEditions: value });
       check(`мусор ${JSON.stringify(value)}: 400, ничего не записано`, reply.status === 400 && JSON.parse(reply.body).error === "invalid_input" && count("bookings") === before);
     }
@@ -355,8 +375,10 @@ async function main(): Promise<void> {
       const withField = await post({ ...stay("Без документа"), acceptedEditions: held });
       const withoutField = await post(stay("Без документа"));
       check("заявка с полем: 409 documents_unavailable", withField.status === 409 && JSON.parse(withField.body).error === "documents_unavailable", withField.body.slice(0, 200));
-      check("вкладка без поля: тоже отказ", withoutField.status === 409 && JSON.parse(withoutField.body).error === "documents_unavailable");
+      check("вкладка без поля: свой отказ documents_not_accepted, после обновления — страница без формы", withoutField.status === 409 && JSON.parse(withoutField.body).error === "documents_not_accepted");
       check("ничего не записано", count("bookings") === closedSnapshot);
+      const manualClosed = await request(port, "POST", "/api/admin/bookings", { ...json, ...asAdmin }, JSON.stringify({ ...stay("Ручная при закрытой форме"), status: "confirmed" }));
+      check("ручная бронь: проходит и при неопубликованном документе", manualClosed.status === 201, manualClosed.body.slice(0, 200));
       const closedPage = visible((await request(port, "GET", "/booking")).body);
       check("/booking: сообщение и контакты вместо формы", closedPage.includes("Заявки через сайт сейчас не принимаются") && closedPage.includes("Свяжитесь с отелем") && !closedPage.includes("Проверьте заявку") && !closedPage.includes("Номера и гости"), closedPage.slice(0, 300));
       const dashboard = visible((await request(port, "GET", "/admin", { Cookie: cookie })).body);
@@ -428,7 +450,7 @@ async function main(): Promise<void> {
     const cardRaw = (await request(port, "GET", `/admin/bookings/${acceptedId}`, { Cookie: cookie })).body;
     check("с записью: оба документа, дата, ссылка на редакцию гостя", card.includes("Условия бронирования, оплаты и отмены") && card.includes("Согласие на обработку персональных данных") && card.includes("Редакция от ") && cardRaw.includes(`acceptance=${acceptedId}`) && !card.includes("Согласие дано до учёта редакций"));
     const legacyCard = visible((await request(port, "GET", `/admin/bookings/${oldTabId}`, { Cookie: cookie })).body);
-    check("без записи: «Согласие дано до учёта редакций»", legacyCard.includes("Согласие дано до учёта редакций"));
+    check("заявка старого кода: «Согласие дано до учёта редакций», как раньше", legacyCard.includes("Согласие дано до учёта редакций") && !legacyCard.includes("Согласие отмечено"));
     {
       const damaged = await post({ ...stay("Гость с повреждённой записью"), acceptedEditions: current() });
       const damagedId = JSON.parse(damaged.body).id as number;
@@ -443,7 +465,7 @@ async function main(): Promise<void> {
     const adminCreated = await request(port, "POST", "/api/admin/bookings", { ...json, ...asAdmin }, JSON.stringify({ ...stay("Ручная бронь"), status: "confirmed" }));
     const adminId = (JSON.parse(adminCreated.body).booking?.id ?? JSON.parse(adminCreated.body).id) as number;
     const adminCard = visible((await request(port, "GET", `/admin/bookings/${adminId}`, { Cookie: cookie })).body);
-    check("ручная бронь: блока нет и согласие не приписано", adminCreated.status < 300 && acceptanceOf(adminId) === null && !adminCard.includes("Согласие дано до учёта редакций") && !adminCard.includes("Согласие отмечено"), adminCreated.body.slice(0, 200));
+    check("ручная бронь: без поля проходит, блока нет и согласие не приписано", adminCreated.status === 201 && acceptanceOf(adminId) === null && !adminCard.includes("Согласие дано до учёта редакций") && !adminCard.includes("Согласие отмечено"), adminCreated.body.slice(0, 200));
 
     console.log("\nПравка заявки:");
     {
@@ -464,8 +486,8 @@ async function main(): Promise<void> {
     const columns = (db.prepare("PRAGMA table_info(bookings)").all() as { name: string; notnull: number; dflt_value: unknown }[]);
     const column = columns.at(-1);
     check("колонка последняя, необязательная, без значения по умолчанию", column?.name === "document_acceptance" && column.notnull === 0 && column.dflt_value === null);
-    const oldInsert = db.prepare("INSERT INTO bookings (room_id, check_in, check_out, guests, upsell_ids, guest_name, contact, total_price, status, source, created_at) VALUES (?, ?, ?, 1, '[]', 'Старый код', '+79000000042', 1000, 'pending', 'guest', datetime('now'))").run(rooms[0].id, shiftDays(hotelToday(), 600), shiftDays(hotelToday(), 601));
-    check("запрос старого кода: вставка работает, записи нет, карточка как у старой заявки", acceptanceOf(Number(oldInsert.lastInsertRowid)) === null && visible((await request(port, "GET", `/admin/bookings/${oldInsert.lastInsertRowid}`, { Cookie: cookie })).body).includes("Согласие дано до учёта редакций"));
+    const oldInsert = insertAsOldCode(600);
+    check("запрос старого кода: вставка работает, записи нет, карточка как у старой заявки", acceptanceOf(oldInsert) === null && visible((await request(port, "GET", `/admin/bookings/${oldInsert}`, { Cookie: cookie })).body).includes("Согласие дано до учёта редакций"));
     const sources = spawnSync("grep", ["-rln", "document_acceptance", "lib", "app", "components"], { encoding: "utf8" }).stdout.trim().split("\n").sort();
     check("колонку знают только схема, миграция и слой заявок", sources.join() === ["lib/db/bookings.ts", "lib/db/migrate.ts", "lib/db/schema.sql", "lib/documentAcceptance.ts"].sort().join(), sources.join());
     const bookingsSource = fs.readFileSync("lib/db/bookings.ts", "utf8");
@@ -473,9 +495,10 @@ async function main(): Promise<void> {
 
     const cleared2 = spawnSync(TSX, ["scripts/clear-bookings.ts"], { encoding: "utf-8", env });
     check("контроль: очистка отработала", cleared2.status === 0, cleared2.stderr.slice(0, 200));
-    const reused = await post(stay("После очистки"));
+    check("после очистки: записей о согласии не осталось", (db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE document_acceptance IS NOT NULL").get() as { n: number }).n === 0);
+    const reused = await post({ ...stay("После очистки"), acceptedEditions: current() });
     const reusedId = JSON.parse(reused.body).id as number;
-    check("после очистки: номера заново, чужая запись не прилипла", reused.status === 200 && reusedId === 1 && acceptanceOf(reusedId) === null, reused.body.slice(0, 200));
+    check("после очистки: номера заново, запись только своя", reused.status === 200 && reusedId === 1 && acceptanceOf(reusedId)?.find((e) => e.role === "consent")?.editionId === current().consent, reused.body.slice(0, 200));
 
     console.log("\nРеквизиты: ручка:");
     const version = (await import("@/lib/db/legalDetails")).readLegalVersion(db);

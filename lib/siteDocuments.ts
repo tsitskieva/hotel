@@ -164,19 +164,18 @@ export function getBookingConsentDocuments(): ConsentDocuments | null {
 export const unpublishedConsentDocuments = (): string[] => CONSENT_ROLES.filter((role) => !publicEdition(getSiteDocumentByRole(db, role))).map((role) => systemDocument(role).title);
 
 export type ConsentCheck =
-  | { ok: true; acceptance: string | null }
+  | { ok: true; acceptance: string }
   | { ok: false; error: "documents_unavailable" }
   | { ok: false; error: "documents_changed"; documents: ConsentDocuments; changed: ConsentRole[] };
 
 /**
  * Согласие гостя при приёме заявки. Вызывается внутри транзакции записи заявки (createGuestRequest, lib/requestWrites.ts): публикация идёт
  * под той же блокировкой, поэтому записанная редакция — действующая на момент записи заявки, и это та, что показана гостю. На новую
- * редакцию запись не заменяется: её гость не видел. `accepted` null — вкладка, открытая до этапа 3: заявка без записи.
+ * редакцию запись не заменяется: её гость не видел.
  */
-export function checkGuestConsent(accepted: AcceptedEditions | null): ConsentCheck {
+export function checkGuestConsent(accepted: AcceptedEditions): ConsentCheck {
   const documents = getBookingConsentDocuments();
   if (!documents) return { ok: false, error: "documents_unavailable" };
-  if (!accepted) return { ok: true, acceptance: null };
   const changed = CONSENT_ROLES.filter((role) => documents[role].editionId !== accepted[role]);
   if (changed.length > 0) return { ok: false, error: "documents_changed", documents, changed };
   const live = readDocumentFieldValues(db);

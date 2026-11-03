@@ -674,6 +674,8 @@ async function main(): Promise<void> {
       const saved = await settings({ maxRooms: 2 }, { Cookie: cookie, Origin: origin });
       check("настройки сохранены — 200", saved.status === 200 && JSON.parse(saved.body).settings.maxRooms === 2, saved.body);
 
+      const consentDocuments = (await import("@/lib/siteDocuments")).getBookingConsentDocuments();
+      const acceptedEditions = { booking_terms: consentDocuments?.booking_terms.editionId, consent: consentDocuments?.consent.editionId };
       const guestBody = (count: number, extra: Record<string, string[]> = {}) => ({
         checkIn: shiftDays(hotelToday(), 40),
         checkOut: shiftDays(hotelToday(), 42),
@@ -681,6 +683,7 @@ async function main(): Promise<void> {
         contact: "+7 900 000 00 33",
         contactEmail: "limit@example.com",
         rooms: Array.from({ length: count }, (_, index) => ({ roomId: rooms[index % rooms.length].id, adults: 1, children: 0, upsellIds: extra[index] ?? [] })),
+        acceptedEditions,
       });
       const tooMany = await request(port, "POST", "/api/bookings", json, JSON.stringify(guestBody(3)));
       check("заявка сверх предела — 400 invalid_input", tooMany.status === 400 && JSON.parse(tooMany.body).error === "invalid_input", tooMany.body);
