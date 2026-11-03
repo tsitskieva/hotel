@@ -62,6 +62,7 @@
     "check:reviews": "tsx scripts/reviews-check.ts",
     "check:guests": "tsx scripts/guests-check.ts",
     "check:documents": "tsx scripts/documents-check.ts",
+    "check:document-acceptance": "tsx scripts/document-acceptance-check.ts",
     "check:contacts-page": "tsx scripts/contacts-page-check.ts",
     "check:leisure": "tsx scripts/leisure-check.ts",
     "check:publish-toggles": "tsx scripts/publish-toggles-check.ts",

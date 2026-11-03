@@ -1189,6 +1189,16 @@ export interface SiteConfig {
         /** Сервер не принял номера заявки: например, предел номеров снизили, пока вкладка была открыта */
         roomsRejected: string;
         servicesGone: string;
+        /** Отказ устаревшей вкладке: редакция документа сменилась, пока гость заполнял заявку */
+        documentsChanged: (parts: { count: number }) => string;
+        newTabHint: string;
+      };
+      /** Вместо формы, пока не опубликованы условия бронирования или согласие */
+      closed: {
+        heading: string;
+        intro: string;
+        contactHeading: string;
+        contactDescription: string;
       };
       /** Боковая сводка «Ваше бронирование» и нижняя панель на телефоне */
       aside: {

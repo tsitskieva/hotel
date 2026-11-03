@@ -372,6 +372,26 @@ async function checkSite(): Promise<void> {
   const status = readDb(dbPath, (db) => (db.prepare("SELECT status FROM bookings WHERE id = ?").get(id) as { status: string }).status);
   check("в базе — бронь", status === "confirmed", status);
 
+  // Согласие на настоящем сервере: значения полей и шрифт читает ручка заявки, а PDF собирает pdfkit. С `--prod` это единственный прогон на next start
+  const consentCheckIn = shiftDays(hotelToday(), 40);
+  const consentStay = { roomId: room.id, checkIn: consentCheckIn, checkOut: shiftDays(consentCheckIn, 2), guests: 1, upsellIds: [], guestName: "Проверка согласия", contact: "+7 900 000 19 19" };
+  const staleTab = await request("POST", "/api/bookings", { ...consentStay, acceptedEditions: { booking_terms: 999999, consent: 999999 } });
+  const shown = staleTab.json.documents as { booking_terms: { editionId: number }; consent: { editionId: number } } | undefined;
+  check("устаревшая вкладка: отказ с действующими редакциями", staleTab.status === 409 && staleTab.json.error === "documents_changed" && typeof shown?.consent.editionId === "number", `${staleTab.status} ${JSON.stringify(staleTab.json).slice(0, 200)}`);
+  if (!shown) return;
+  const accepted = await request("POST", "/api/bookings", { ...consentStay, acceptedEditions: { booking_terms: shown.booking_terms.editionId, consent: shown.consent.editionId } });
+  const acceptedId = accepted.json.id as number | undefined;
+  check("повтор с действующими редакциями принят", accepted.status === 200 && typeof acceptedId === "number", `${accepted.status} ${JSON.stringify(accepted.json).slice(0, 200)}`);
+  if (typeof acceptedId !== "number") return;
+  const record = JSON.parse(readDb(dbPath, (db) => db.prepare("SELECT document_acceptance FROM bookings WHERE id = ?").pluck().get(acceptedId)) as string) as { role: string; editionId: number; fieldValues: Record<string, string> }[];
+  const consentEntry = record.find((entry) => entry.role === "consent");
+  check("записаны обе редакции со значениями полей", record.length === 2 && Object.keys(consentEntry?.fieldValues ?? {}).length > 0, JSON.stringify(record).slice(0, 200));
+  const consentDocument = readDb(dbPath, (db) => db.prepare("SELECT id FROM site_documents WHERE role = 'consent'").pluck().get()) as string;
+  const acceptedPage = await request("GET", `/documents/preview/${consentDocument}?acceptance=${acceptedId}`);
+  check("редакция гостя открывается под сессией", acceptedPage.status === 200, String(acceptedPage.status));
+  const acceptedPdf = await request("GET", `/api/admin/legal-documents/${consentDocument}/pdf?acceptance=${acceptedId}`);
+  check("PDF редакции гостя собирается", acceptedPdf.status === 200, String(acceptedPdf.status));
+
   const crashed = serverLog.split("\n").filter((l) => /⨯|TypeError|SqliteError/.test(l));
   check("в журнале сервера нет ошибок", crashed.length === 0, crashed.slice(0, 2).join(" | "));
 }

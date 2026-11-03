@@ -122,6 +122,13 @@ function parseHref(input: string): { ok: true; value: string } | { ok: false; er
   return { ok: true, value: url.toString() };
 }
 
+const BRACKETS_ERROR = "Уберите квадратные скобки: на сайте не должно быть заглушек";
+
+/** Поля, которые форма показывает и сохраняет. Значения полей другой формы отбрасываются, и скобка в них ничему не мешает */
+const COMMON_TEXT_FIELDS = ["name", "inn", "legalAddress", "registryNumber", "registryHref", "category", "account", "bankName", "bik", "corrAccount"] as const;
+const COMPANY_TEXT_FIELDS = ["formShort", "formLabel", "kpp", "ogrn"] as const;
+const ENTREPRENEUR_TEXT_FIELDS = ["ogrnip"] as const;
+
 function limited(value: string, max: number, label: string, errors: LegalFieldErrors, field: LegalField): string {
   if (value.length > max) errors[field] = `${label} длиннее ${max} символов`;
   return value;
@@ -169,6 +176,11 @@ export function checkLegalDetails(
   if (!href.ok) errors.registryHref = href.error;
   else if (href.value.length > LEGAL_LIMITS.url) errors.registryHref = `Ссылка длиннее ${LEGAL_LIMITS.url} символов`;
   else if (href.value && !registryNumber) errors.registryHref = "Ссылка без номера записи не показывается — укажите номер или очистите ссылку";
+
+  // Заглушка вида «[Название]» не должна попасть на сайт. Важнее других ошибок поля: у ИНН иначе было бы «только цифры»
+  for (const field of [...COMMON_TEXT_FIELDS, ...(company ? COMPANY_TEXT_FIELDS : ENTREPRENEUR_TEXT_FIELDS)]) {
+    if (/[[\]]/.test(input[field])) errors[field] = BRACKETS_ERROR;
+  }
 
   if (
     Object.keys(errors).length > 0 ||

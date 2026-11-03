@@ -6,6 +6,7 @@ import { getBookingById, getRequestRows, resolveRequestId } from "@/lib/db/booki
 import { findGuestEmails } from "@/lib/db/guestEmails";
 import { getGuestById } from "@/lib/db/guests";
 import { hotelToday } from "@/lib/dates";
+import { getRequestDocuments } from "@/lib/siteDocuments";
 
 export const dynamic = "force-dynamic";
 // Без номера/статуса записи в заголовке вкладки: они уже есть в <h1> карточки, а тянуть сюда
@@ -52,6 +53,7 @@ export default async function AdminBookingPage({ params }: { params: Promise<{ i
       nowIso={now.toISOString()}
       guest={guest ? { id: guest.id, bookingsCount: guest.bookingsCount } : null}
       emails={findGuestEmails(booking.requestId)}
+      documents={getRequestDocuments(booking.requestId, booking.source)}
     />
   );
 }

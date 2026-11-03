@@ -1,5 +1,6 @@
 import { siteConfig } from "@/config/site.config";
 import { db } from "@/lib/db";
+import { readRequestAcceptance } from "@/lib/db/bookings";
 import { readLegalDetails } from "@/lib/db/legalDetails";
 import {
   copyEditionToDraft,
@@ -30,7 +31,8 @@ import {
 } from "@/lib/db/siteDocuments";
 import { editionLabel, findBracketsInText, isBodyEmpty, missingFields, resolveBody, serializeBody, usedFields, type DocBody, type ResolvedBlock } from "@/lib/documentBody";
 import { DOCUMENT_FIELDS, documentFieldLabel, type DocumentFieldKey, type DocumentFieldValues } from "@/lib/documentFields";
-import { documentHref, documentPdfHref, GUESTS_DOCUMENTS_HREF, type SystemDocumentRole } from "@/lib/documentPaths";
+import { CONSENT_ROLES, parseAcceptance, type AcceptedDocument, type AcceptedEditions, type ConsentDocuments, type ConsentRole, type RequestDocumentsView } from "@/lib/documentAcceptance";
+import { documentAcceptanceHref, documentHref, documentPdfHref, GUESTS_DOCUMENTS_HREF, systemDocument, type SystemDocumentRole } from "@/lib/documentPaths";
 import type { DocumentPdfInput } from "@/lib/documentPdf";
 import { publishBlocks, publishBlockText } from "@/lib/documentPublish";
 import { unsupportedPdfChars } from "@/lib/documentFont";
@@ -147,6 +149,56 @@ export function getPublicSystemDocument(role: SystemDocumentRole): PublicDocumen
   return doc ? (getPublicDocuments().find((item) => item.id === doc.id) ?? null) : null;
 }
 
+/** Документы у галочек формы заявки. null — хотя бы один не на сайте: гостю не с чем соглашаться, форма не открывается */
+export function getBookingConsentDocuments(): ConsentDocuments | null {
+  const documents = {} as ConsentDocuments;
+  for (const role of CONSENT_ROLES) {
+    const found = publicEdition(getSiteDocumentByRole(db, role));
+    if (!found) return null;
+    documents[role] = { role, editionId: found.edition.id, title: found.edition.title, editionLine: editionLabel(found.edition.effectiveDate), href: documentHref(found.doc.slug as string) };
+  }
+  return documents;
+}
+
+/** Названия документов, из-за которых форма заявки закрыта: предупреждение в админке */
+export const unpublishedConsentDocuments = (): string[] => CONSENT_ROLES.filter((role) => !publicEdition(getSiteDocumentByRole(db, role))).map((role) => systemDocument(role).title);
+
+export type ConsentCheck =
+  | { ok: true; acceptance: string | null }
+  | { ok: false; error: "documents_unavailable" }
+  | { ok: false; error: "documents_changed"; documents: ConsentDocuments; changed: ConsentRole[] };
+
+/**
+ * Согласие гостя при приёме заявки. Вызывается внутри транзакции записи заявки (createGuestRequest, lib/requestWrites.ts): публикация идёт
+ * под той же блокировкой, поэтому записанная редакция — действующая на момент записи заявки, и это та, что показана гостю. На новую
+ * редакцию запись не заменяется: её гость не видел. `accepted` null — вкладка, открытая до этапа 3: заявка без записи.
+ */
+export function checkGuestConsent(accepted: AcceptedEditions | null): ConsentCheck {
+  const documents = getBookingConsentDocuments();
+  if (!documents) return { ok: false, error: "documents_unavailable" };
+  if (!accepted) return { ok: true, acceptance: null };
+  const changed = CONSENT_ROLES.filter((role) => documents[role].editionId !== accepted[role]);
+  if (changed.length > 0) return { ok: false, error: "documents_changed", documents, changed };
+  const live = readDocumentFieldValues(db);
+  const record: AcceptedDocument[] = CONSENT_ROLES.map((role) => {
+    const editionId = documents[role].editionId;
+    return { role, editionId, fieldValues: liveValues(getEdition(db, editionId) as DocumentEdition, live) };
+  });
+  return { ok: true, acceptance: JSON.stringify(record) };
+}
+
+/** Блок «Документы» в карточке заявки. null — заявка администратора: согласия гость на сайте не давал, утверждать обратное нельзя */
+export function getRequestDocuments(requestId: number, source: "guest" | "admin"): RequestDocumentsView | null {
+  const raw = readRequestAcceptance(requestId);
+  if (raw === null) return source === "guest" ? { state: "before_tracking" } : null;
+  const record = parseAcceptance(raw);
+  const documents = (record ?? []).flatMap(({ editionId }) => {
+    const edition = getEdition(db, editionId);
+    return edition ? [{ title: edition.title, editionLine: editionLabel(edition.effectiveDate), href: documentAcceptanceHref(edition.documentId, requestId) }] : [];
+  });
+  return record && documents.length === record.length ? { state: "accepted", documents } : { state: "unreadable" };
+}
+
 /** Куда ведёт старый адрес PDF `/documents/<id>.pdf`: на PDF документа, если он на сайте, иначе к списку; null — такого файла не было */
 export function legacyPdfTarget(legacyId: string): string | null {
   const row = db.prepare("SELECT document_id FROM document_legacy_files WHERE legacy_document_id = ?").get(legacyId) as { document_id: string | null } | undefined;
@@ -193,6 +245,19 @@ export function getDocumentPreview(id: string, editionId?: number): DocumentPrev
     caption: "Предпросмотр черновика. Гости его не видят, пока документ не опубликован.",
     missing: missingFields(doc.body, live).map(documentFieldLabel),
   };
+}
+
+/** Редакция, с которой согласился гость по заявке, с теми значениями полей. null — у этой заявки нет такого документа */
+export function getAcceptedDocumentPreview(id: string, requestId: number): DocumentPreview | null {
+  const doc = getSiteDocument(db, id);
+  if (!doc) return null;
+  for (const { editionId, fieldValues } of parseAcceptance(readRequestAcceptance(requestId)) ?? []) {
+    const edition = getEdition(db, editionId);
+    if (edition?.documentId === id) {
+      return { view: pageView(doc, edition, fieldValues), caption: `С этой редакцией согласился гость по заявке №${requestId}. Значения полей — на момент согласия.`, missing: [] };
+    }
+  }
+  return null;
 }
 
 export function documentPdfInput(view: DocumentPageView, domain: string = readDocumentFieldValues(db).domain ?? ""): DocumentPdfInput {

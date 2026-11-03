@@ -1072,9 +1072,13 @@ async function partHttp(): Promise<void> {
       const snapshot = await req("GET", `/documents/preview/${rulesRow.id}?edition=${history}`);
       check("старая редакция показывает значение на момент публикации", snapshot.text.includes("ИНН 0000000000"));
       const legalBody = (version: number, name: string) => ({ json: { version, form: legalNow.form, formShort: legalNow.form_short, formLabel: legalNow.form_label, name, inn: "1111111111", kpp: "111111111", ogrn: "1111111111111", ogrnip: "", legalAddress: legalNow.legal_address ?? "", registryNumber: "", registryHref: "", category: "", account: "", bankName: "", bik: "", corrAccount: "" } });
+      // Ручка скобку больше не примет (проверка — check:document-acceptance): значение, сохранённое до запрета, кладётся прямо в базу
       const bracketed = await req("PUT", "/api/admin/legal-details", legalBody(read((db) => db.prepare("SELECT revision FROM legal_details_version").pluck().get()) as number, "[заглушка]"));
+      const savedBefore = new Database(dbPath, { timeout: 20_000 });
+      savedBefore.prepare("UPDATE legal_details SET name = '[заглушка]' WHERE id = 1").run();
+      savedBefore.close();
       const bracketedMain = /<main[\s\S]*?<\/main>/.exec((await req("GET", "/documents/privacy")).text)?.[0] ?? "";
-      check("значение со скобкой внесли после публикации: на странице значение из снимка редакции", bracketed.status === 200 && !bracketedMain.includes("[заглушка]") && bracketedMain.includes(String(legalNow.name)), String(bracketed.status));
+      check("значение со скобкой внесли после публикации: ручка отказывает, а сохранённое раньше на странице заменено значением из снимка редакции", bracketed.status === 400 && !bracketedMain.includes("[заглушка]") && bracketedMain.includes(String(legalNow.name)), String(bracketed.status));
       const glyphs = await req("PUT", "/api/admin/legal-details", legalBody(read((db) => db.prepare("SELECT revision FROM legal_details_version").pluck().get()) as number, "«Проба ☃»"));
       const glyphsMain = /<main[\s\S]*?<\/main>/.exec((await req("GET", "/documents/privacy")).text)?.[0] ?? "";
       const glyphsPdf = await extractPdfText((await req("GET", "/documents/privacy/pdf")).body);
@@ -1141,7 +1145,7 @@ async function partHttp(): Promise<void> {
     const footer = await req("GET", "/documents/cookies");
     check("в подвале ссылки на системные документы с их названиями, старых адресов нет", footer.text.includes('href="/documents/privacy"') && footer.text.includes("Политика обработки персональных данных") && !footer.text.includes('href="/legal/privacy"'));
     const bookingSrc = fs.readFileSync("components/booking-flow/ReviewStep.tsx", "utf-8");
-    check("галочки формы ведут на документы условий и согласия", bookingSrc.includes('systemDocumentHref("booking_terms")') && bookingSrc.includes('systemDocumentHref("consent")'));
+    check("галочки формы ведут на документы условий и согласия", bookingSrc.includes("href={documents.booking_terms.href}") && bookingSrc.includes("href={documents.consent.href}"));
 
     const errors = serverLog.split("\n").filter((line) => /⨯|Error:|TypeError|ReferenceError/.test(line) && !/проверка: сбой/.test(line));
     check("в журнале сервера нет ошибок", errors.length === 0, errors.slice(0, 5).join(" | "));

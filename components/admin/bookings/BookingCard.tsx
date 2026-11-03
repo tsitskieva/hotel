@@ -1,5 +1,6 @@
 "use client";
 
+import type { RequestDocumentsView } from "@/lib/documentAcceptance";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useRef, useState, useTransition } from "react";
@@ -87,6 +88,7 @@ export function BookingCard({
   nowIso,
   guest,
   emails,
+  documents,
 }: {
   booking: BookingRecord;
   /**
@@ -101,6 +103,8 @@ export function BookingCard({
   guest: { id: number; bookingsCount: number } | null;
   /** История писем гостю (раздел 9); обновляется тем же router.refresh() */
   emails: GuestEmailLog[];
+  /** С какими редакциями документов согласился гость; null — заявка администратора, блока нет */
+  documents: RequestDocumentsView | null;
 }) {
   const router = useRouter();
   const [booking, setBooking] = useState(initialBooking);
@@ -656,6 +660,31 @@ export function BookingCard({
                     Разбивка — по текущим ценам. Цены изменились позже, сумма {recordNoun(booking, "gen")}{" "}
                     осталась прежней.
                   </p>
+                )}
+              </InfoBlock>
+            )}
+
+            {documents && (
+              <InfoBlock title="Документы">
+                {documents.state === "before_tracking" ? (
+                  <p className="text-sm">Согласие дано до учёта редакций</p>
+                ) : documents.state === "unreadable" ? (
+                  <p className="text-sm text-amber-800">Запись о согласии не удалось прочитать</p>
+                ) : (
+                  <>
+                    <ul className="flex flex-col gap-2 text-sm">
+                      {documents.documents.map((row) => (
+                        <li key={row.href}>
+                          <a href={row.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                            {row.title}
+                            <span className="sr-only"> (откроется в новой вкладке)</span>
+                          </a>
+                          <span className="block text-xs opacity-60">{row.editionLine}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-3 text-xs opacity-60">Согласие отмечено при отправке заявки, {formatTimestamp(booking.createdAt)}. По ссылке — текст со значениями полей на момент отправки.</p>
+                  </>
                 )}
               </InfoBlock>
             )}

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
+import { BookingClosed } from "@/components/booking-flow/BookingClosed";
 import { formatDateLong, guestsGenitiveLabel, nightsLabel } from "@/components/booking/formatting";
 import { withStay } from "@/components/booking/stayParams";
 import { CONTACTS_HEADING_ID, ExtrasStep, contactsIntroFor } from "@/components/booking-flow/ExtrasStep";
@@ -55,6 +56,7 @@ import { bookingRequestBody, draftTotals, type BookingService } from "@/lib/book
 import type { BookingFormMode } from "@/lib/bookingFormSettings";
 import type { FormCategory } from "@/lib/bookingFormServices";
 import type { BookingMode } from "@/lib/bookingMode";
+import { CONSENT_ROLES, type ConsentDocuments, type ConsentRole } from "@/lib/documentAcceptance";
 import { nightsBetween } from "@/lib/pricing";
 import { effectiveCatalogView, type CatalogView } from "@/lib/roomsCatalogView";
 
@@ -81,6 +83,8 @@ interface Props {
   /** Скрипт `RoomsViewBootstrap`: ставит вид гостя до гидратации */
   viewScript: ReactNode;
   bookingMode: BookingMode;
+  /** Документы у галочек; null — не опубликованы, формы нет (BookingClosed) */
+  consentDocuments: ConsentDocuments | null;
   /** Страница контактов, если она доступна гостю: доступность раздела знает только сервер */
   contactsHref: string | null;
 }
@@ -109,6 +113,35 @@ function initialState(stay: DraftStay) {
   return initialDraft({ ...stay, party: allowedParty(stay.party) ?? DEFAULT_PARTY });
 }
 
+/** Ответ приходит с сервера, но форма ему доверяет не больше, чем любому вводу: берутся только ожидаемые поля */
+function consentRefusal(data: Record<string, unknown>): { documents: ConsentDocuments; changed: ConsentRole[] } | null {
+  const documents = data.documents as Partial<ConsentDocuments> | undefined;
+  const changed = Array.isArray(data.changed) ? CONSENT_ROLES.filter((role) => (data.changed as unknown[]).includes(role)) : [];
+  const valid = (role: ConsentRole) => {
+    const entry = documents?.[role];
+    return typeof entry?.editionId === "number" && typeof entry.title === "string" && typeof entry.editionLine === "string" && typeof entry.href === "string" && entry.href.startsWith("/documents/");
+  };
+  return changed.length > 0 && CONSENT_ROLES.every(valid) ? { documents: documents as ConsentDocuments, changed } : null;
+}
+
+/** Отказ устаревшей вкладке: что сменилось и ссылка на новую редакцию. Галочка этого документа снята, остальное на месте */
+function DocumentsChangedNotice({ documents, changed }: { documents: ConsentDocuments; changed: ConsentRole[] }) {
+  return (
+    <>
+      {flow.review.documentsChanged({ count: changed.length })}
+      {changed.map((role) => (
+        <span key={role} className="mt-1.5 block">
+          <a href={documents[role].href} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">
+            {documents[role].title}
+            <span className="sr-only"> ({flow.review.newTabHint})</span>
+          </a>
+          . {documents[role].editionLine}
+        </span>
+      ))}
+    </>
+  );
+}
+
 /**
  * Страница заявки `/booking`: «Номера и гости» → «Услуги и контакты» → «Проверка» и отдельное «Заявка
  * отправлена». Состояние — один черновик `lib/bookingDraft.ts` (редьюсер), который хранится в
@@ -116,13 +149,15 @@ function initialState(stay: DraftStay) {
  * решает черновик, наличие — `GET /api/availability/stay`, цену считает lib/pricing.ts, заявку
  * принимает существующий `POST /api/bookings`. Здесь — связка этого с экраном, фокусом и отправкой.
  */
-export function BookingFlow({ rooms, services, serviceMode, serviceCategories, maxRooms, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist, defaultView, viewScript, bookingMode, contactsHref }: Props) {
+export function BookingFlow({ rooms, services, serviceMode, serviceCategories, maxRooms, initialStay, highlightRoomId, shortlist, shortlistParam, withdrawnShortlist, defaultView, viewScript, bookingMode, consentDocuments: initialConsentDocuments, contactsHref }: Props) {
   const router = useRouter();
   const [draft, dispatch] = useReducer(draftReducer, initialStay, initialState);
   const [hydrated, setHydrated] = useState(false);
   const [result, setResult] = useState<StoredResult | null>(null);
   const [sending, setSending] = useState<Sending>({ status: "idle" });
   const [submitError, setSubmitError] = useState<ReactNode>(null);
+  // Номера редакций уходят с заявкой. Обновляются из отказа сервера: тогда гость подтверждает согласие заново
+  const [consentDocuments, setConsentDocuments] = useState(initialConsentDocuments);
   const [notice, setNotice] = useState<ReactNode>(null);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [droppedServices, setDroppedServices] = useState(0);
@@ -393,7 +428,7 @@ export function BookingFlow({ rooms, services, serviceMode, serviceCategories, m
   async function handleSubmit() {
     if (sendingRef.current) return;
     const { checkIn, checkOut } = view.stay;
-    if (!checkIn || !checkOut || !placementReady(view, ctx) || !contactsReady(view.contact, EMAIL_REQUIRED)) return;
+    if (!consentDocuments || !checkIn || !checkOut || !placementReady(view, ctx) || !contactsReady(view.contact, EMAIL_REQUIRED)) return;
     sendingRef.current = true;
     setSending({ status: "sending" });
     setSubmitError(null);
@@ -423,7 +458,10 @@ export function BookingFlow({ rooms, services, serviceMode, serviceCategories, m
         response = await fetch("/api/bookings", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(bookingRequestBody(view)),
+          body: JSON.stringify({
+            ...bookingRequestBody(view),
+            acceptedEditions: { booking_terms: consentDocuments.booking_terms.editionId, consent: consentDocuments.consent.editionId },
+          }),
         });
       } catch {
         // Обрыв связи: неизвестно, дошёл ли запрос. Автоповтора нет — идемпотентности на сервере нет
@@ -499,6 +537,19 @@ export function BookingFlow({ rooms, services, serviceMode, serviceCategories, m
     const roomId = typeof data.roomId === "string" ? data.roomId : "";
     const name = roomName(roomId) ?? "";
     switch (data.error) {
+      case "documents_changed": {
+        const refused = consentRefusal(data);
+        if (!refused) {
+          setSubmitError(submitTexts.generic);
+          return;
+        }
+        setConsentDocuments(refused.documents);
+        setSubmitError(<DocumentsChangedNotice documents={refused.documents} changed={refused.changed} />);
+        return;
+      }
+      case "documents_unavailable":
+        setConsentDocuments(null);
+        return;
       case "unavailable":
         retry();
         setNotice(flow.review.roomsGone);
@@ -668,13 +719,14 @@ export function BookingFlow({ rooms, services, serviceMode, serviceCategories, m
         onContinue={() => goTo("review")}
         onBack={() => goTo("placement")}
       />
-    ) : (
+    ) : consentDocuments && (
       <ReviewStep
         stay={view.stay}
         totals={totals}
         contact={view.contact}
         hasServices={hasServices}
         bookingMode={bookingMode}
+        documents={consentDocuments}
         submitting={sending.status === "sending"}
         error={submitError}
         unknown={sending.status === "unknown"}
@@ -701,6 +753,8 @@ export function BookingFlow({ rooms, services, serviceMode, serviceCategories, m
           <div className="booking-step-fade mt-6">
             <SuccessView result={result} onAnother={startAnother} />
           </div>
+        ) : !consentDocuments ? (
+          <BookingClosed />
         ) : (
           <>
             <div className="min-[1080px]:mt-5">
@@ -732,10 +786,10 @@ export function BookingFlow({ rooms, services, serviceMode, serviceCategories, m
         {serverMarkup && viewScript}
       </div>
 
-      {!result && !(step === "review" && submitVisible) && (
+      {!result && consentDocuments && !(step === "review" && submitVisible) && (
         <MobileBar stay={view.stay} totals={totals} action={action} reasonInBanner={step === "placement" && placementBannerVisible(view, status)} onOpenDetails={() => setSheetOpen(true)} />
       )}
-      {!result && <SummarySheet
+      {!result && consentDocuments && <SummarySheet
           {...summary}
           open={sheetOpen}
           action={step === "review" ? null : action}

@@ -4,7 +4,8 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { useFieldValidation } from "@/lib/useFieldValidation";
-import { systemDocumentHref, systemDocumentLinkLabel } from "@/lib/documentPaths";
+import type { ConsentDocuments } from "@/lib/documentAcceptance";
+import { systemDocumentLinkLabel } from "@/lib/documentPaths";
 import { HotelContactText } from "@/components/booking/HotelContactText";
 import { formatDateRange, formatPrice, nightsLabel, responseTimeLabel } from "@/components/booking/formatting";
 import { outlineTone, primaryTone } from "@/components/booking-flow/buttonTones";
@@ -21,6 +22,8 @@ interface Props {
   /** У отеля есть услуги для формы: без них карточки услуг нет, менять там нечего */
   hasServices: boolean;
   bookingMode: BookingMode;
+  /** Документы у галочек. Сменилась редакция — галочка этого документа снимается сама */
+  documents: ConsentDocuments;
   submitting: boolean;
   /** Отказ сервера или проверки перед отправкой; null — нет */
   error: ReactNode;
@@ -58,22 +61,17 @@ function SectionCard({ title, change, onChange, locked, children }: { title: str
 }
 
 /**
- * Подпись флажка со ссылкой на документ в новой вкладке: форма и черновик остаются на месте. `{link}` в тексте
- * заменяется ссылкой; нет адреса (его нет у документа клиента) — остаётся обычный текст подписи.
+ * Подпись флажка со ссылкой на документ в новой вкладке: форма и черновик остаются на месте. `{link}` в тексте заменяется ссылкой.
  */
-function ConsentLabel({ text, linkLabel, href }: { text: string; linkLabel: string; href: string | null }) {
+function ConsentLabel({ text, linkLabel, href }: { text: string; linkLabel: string; href: string }) {
   const [before, after = ""] = text.split("{link}");
   return (
     <>
       {before}
-      {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-deep underline underline-offset-2">
-          {linkLabel}
-          <span className="sr-only"> (откроется в новой вкладке)</span>
-        </a>
-      ) : (
-        linkLabel
-      )}
+      <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-deep underline underline-offset-2">
+        {linkLabel}
+        <span className="sr-only"> ({texts.newTabHint})</span>
+      </a>
       {after}
     </>
   );
@@ -93,12 +91,14 @@ function holdNote(roomsCount: number): string {
 /**
  * Шаг «Проверка»: компактная сводка без фото и описаний номеров, «Изменить» к нужному шагу, предварительная стоимость и
  * два отдельных согласия (не отмечены заранее, проверяются при отправке, ошибка одна на оба). Согласия и отправка — в
- * потоке страницы, не в панели.
+ * потоке страницы, не в панели. Галочка хранит номер редакции, для которой её отметили: согласие не переходит на новую редакцию.
  */
-export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, submitting, error, unknown, anchorRef, onChange, onChangeContacts, onSubmit, onBack }: Props) {
+export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, documents, submitting, error, unknown, anchorRef, onChange, onChangeContacts, onSubmit, onBack }: Props) {
   const idPrefix = useId();
-  const [terms, setTerms] = useState(false);
-  const [privacy, setPrivacy] = useState(false);
+  const [termsEdition, setTermsEdition] = useState<number | null>(null);
+  const [privacyEdition, setPrivacyEdition] = useState<number | null>(null);
+  const terms = termsEdition === documents.booking_terms.editionId;
+  const privacy = privacyEdition === documents.consent.editionId;
   const validation = useFieldValidation();
 
   const consent = siteConfig.directBooking.consent;
@@ -169,13 +169,13 @@ export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, su
                 id={termsId}
                 type="checkbox"
                 checked={terms}
-                onChange={(event) => setTerms(event.target.checked)}
+                onChange={(event) => setTermsEdition(event.target.checked ? documents.booking_terms.editionId : null)}
                 aria-invalid={validation.invalid("terms", problems.terms)}
                 aria-describedby={consentErrorId}
                 className="mt-0.5 h-[22px] w-[22px] shrink-0 accent-[var(--accent-deep)]"
               />
               <span>
-                <ConsentLabel text={texts.termsText} linkLabel={systemDocumentLinkLabel("booking_terms")} href={systemDocumentHref("booking_terms")} />
+                <ConsentLabel text={texts.termsText} linkLabel={systemDocumentLinkLabel("booking_terms")} href={documents.booking_terms.href} />
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-3 text-[15px]">
@@ -183,13 +183,13 @@ export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, su
                 id={privacyId}
                 type="checkbox"
                 checked={privacy}
-                onChange={(event) => setPrivacy(event.target.checked)}
+                onChange={(event) => setPrivacyEdition(event.target.checked ? documents.consent.editionId : null)}
                 aria-invalid={validation.invalid("privacy", problems.privacy)}
                 aria-describedby={consentErrorId}
                 className="mt-0.5 h-[22px] w-[22px] shrink-0 accent-[var(--accent-deep)]"
               />
               <span>
-                <ConsentLabel text={consent.text} linkLabel={systemDocumentLinkLabel("consent")} href={systemDocumentHref("consent")} />
+                <ConsentLabel text={consent.text} linkLabel={systemDocumentLinkLabel("consent")} href={documents.consent.href} />
               </span>
             </label>
             {/* Живой регион есть всегда; отступ — у текста, чтобы пустой не добавлял промежуток */}

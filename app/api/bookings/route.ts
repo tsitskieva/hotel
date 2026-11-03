@@ -17,7 +17,8 @@ import {
 } from "@/lib/roomHold";
 import type { RequestHold } from "@/lib/roomHold";
 import { notifyGuestEmail, notifyNewBooking, withinGuestBudget } from "@/lib/notifications";
-import { createRequest, failureDetails } from "@/lib/requestWrites";
+import { parseAcceptedEditions } from "@/lib/documentAcceptance";
+import { createGuestRequest, failureDetails } from "@/lib/requestWrites";
 import { resolveSiteUrl } from "@/lib/siteUrl";
 import { parseGuestRequest } from "@/lib/validation";
 
@@ -75,6 +76,11 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input", details: parsed.error.flatten() }, { status: 400 });
   }
+  // Номера редакций, показанных гостю. Единственное новое поле тела, необязательное: вкладка, открытая до выкладки, его не присылает
+  const accepted = parseAcceptedEditions(body);
+  if (!accepted.ok) {
+    return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  }
 
   // Услуга всей заявки считается один раз, даже если вкладка, открытая до нового шага услуг, поставила её в каждый номер.
   // Признак читается здесь же, без await до записи (правило 6)
@@ -91,16 +97,21 @@ export async function POST(request: NextRequest) {
   // Та же проверка, что при ручном создании брони в админке: номер, услуги, даты,
   // вместимость номера и свободные номера типа по каждой ночи — и запись, одним куском
   // в транзакции (lib/requestWrites.ts). Прошлое и горизонт — общие с админкой (bookingWindow).
-  const created = createRequest(
+  const created = createGuestRequest(
     {
       ...input,
       status,
       source: "guest",
       holdUntil: hold ? toSqliteTimestamp(hold.until) : null,
     },
+    accepted.value,
     { ...bookingWindow(now), now }
   );
   if (!created.ok) {
+    // Документ сменился или ещё не опубликован: не записано ничего, гость подтверждает согласие заново
+    if (created.error === "documents_changed" || created.error === "documents_unavailable") {
+      return NextResponse.json(failureDetails(created), { status: 409 });
+    }
     // «Всё или ничего»: не записано ничего. Кроме кода отказа — какой номер и какая категория
     // не прошли, а у занятости все нехватки (`shortages`: сколько нужно и сколько свободно)
     return NextResponse.json(failureDetails(created), { status: stayErrorStatus(created.error) });

@@ -153,6 +153,8 @@ export interface NewRequestFields {
    * обещанный срок и записанный разойдутся на границе окна.
    */
   holdUntil: string | null;
+  /** Запись о согласии гостя (lib/documentAcceptance.ts): ложится только в первую строку, один раз на заявку */
+  documentAcceptance?: string | null;
 }
 
 /**
@@ -176,11 +178,11 @@ export function insertRequestRows(fields: NewRequestFields, rooms: PricedRoom[],
       `INSERT INTO bookings
          (room_id, check_in, check_out, guests, children, upsell_ids, guest_name, contact,
           contact_email, total_price, status, source, internal_note, guest_id, guest_token,
-          hold_until, created_at, confirmed_at, checked_in_at, request_id)
+          hold_until, created_at, confirmed_at, checked_in_at, request_id, document_acceptance)
        VALUES
          (@roomId, @checkIn, @checkOut, @guests, @children, @upsellIds, @guestName, @contact,
           @contactEmail, @totalPrice, @status, @source, @internalNote, @guestId, @guestToken,
-          @holdUntil, @createdAt, @confirmedAt, @checkedInAt, @requestId)`
+          @holdUntil, @createdAt, @confirmedAt, @checkedInAt, @requestId, @documentAcceptance)`
     );
 
     let requestId: number | null = null;
@@ -209,6 +211,7 @@ export function insertRequestRows(fields: NewRequestFields, rooms: PricedRoom[],
         confirmedAt: CONFIRMED_ON_CREATE.includes(fields.status) ? moment : null,
         checkedInAt: fields.status === "checked_in" ? moment : null,
         requestId,
+        documentAcceptance: requestId === null ? (fields.documentAcceptance ?? null) : null,
       });
       if (requestId === null) {
         requestId = Number(result.lastInsertRowid);
@@ -220,6 +223,11 @@ export function insertRequestRows(fields: NewRequestFields, rooms: PricedRoom[],
   });
 
   return getBookingById(insert())!;
+}
+
+/** Запись о согласии гостя из первой строки заявки; нет строки или записи — null */
+export function readRequestAcceptance(requestId: number): string | null {
+  return (db.prepare("SELECT document_acceptance FROM bookings WHERE id = ? AND request_id = id").pluck().get(requestId) as string | null | undefined) ?? null;
 }
 
 /**

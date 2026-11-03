@@ -101,6 +101,7 @@ async function main(): Promise<void> {
     const { draftReducer, initialDraft, placementReady } = await import("@/lib/bookingDraft");
     const { bookingRequestBody, draftTotals, serviceSummaryLines } = await import("@/lib/bookingFlowTotals");
     const { requestServicesView } = await import("@/lib/requestServices");
+    const { getBookingConsentDocuments } = await import("@/lib/siteDocuments");
     const { getActiveRooms, getRoomById } = await import("@/lib/rooms");
     const { hotelToday, shiftDays } = await import("@/lib/dates");
     const { formatPrice } = await import("@/components/booking/formatting");
@@ -209,7 +210,9 @@ async function main(): Promise<void> {
       state = run(state, { type: "setContact", contact: { name: `Цена ${count}`, phone: "+7 900 000 00 33", email: "" } });
 
       const client = draftTotals(state, rooms, services);
-      const posted = await request(port, "POST", "/api/bookings", json, JSON.stringify(bookingRequestBody(state)));
+      const documents = getBookingConsentDocuments();
+      const acceptedEditions = { booking_terms: documents?.booking_terms.editionId, consent: documents?.consent.editionId };
+      const posted = await request(port, "POST", "/api/bookings", json, JSON.stringify({ ...bookingRequestBody(state), acceptedEditions }));
       const reply = JSON.parse(posted.body) as { id: number; total: number; requestToken: string };
       check("заявка принята", posted.status === 200, posted.body.slice(0, 300));
       if (posted.status !== 200) continue;
@@ -219,6 +222,8 @@ async function main(): Promise<void> {
       check("клиент = ответ сервера", client.total === reply.total, `${client.total} / ${reply.total}`);
       check("ответ сервера = сумма в базе", reply.total === inBase, `${reply.total} / ${inBase}`);
       check("строк в базе столько же, сколько номеров", rows.length === count);
+      const recorded = db.prepare("SELECT document_acceptance FROM bookings WHERE request_id = ? ORDER BY id").pluck().all(reply.id) as (string | null)[];
+      check("запись о согласии одна, в первой строке, с присланными редакциями", recorded.slice(1).every((value) => value === null) && JSON.stringify((JSON.parse(recorded[0] ?? "[]") as { editionId: number }[]).map((entry) => entry.editionId)) === JSON.stringify([acceptedEditions.booking_terms, acceptedEditions.consent]));
       check("в первой строке взрослый и ребёнок", rows[0].guests === 2, String(rows[0].guests));
       check("каждый номер: клиент = база", rows.every((row, index) => row.totalPrice === client.rooms[index].total && row.roomId === client.rooms[index].roomId), JSON.stringify(rows.map((row) => row.totalPrice)));
 

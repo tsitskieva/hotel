@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { BookingFormClosedNotice } from "@/components/admin/legal/BookingFormClosedNotice";
 import { DocumentsManager } from "@/components/admin/legal/DocumentsManager";
 import { LegalDetailsEditor } from "@/components/admin/legal/LegalDetailsEditor";
 import { requireSession } from "@/lib/auth/requireSession";
@@ -31,6 +32,7 @@ export default async function AdminLegalPage() {
         </p>
       </div>
 
+      <BookingFormClosedNotice />
       <LegalDetailsEditor legal={legal} version={version} />
       <DocumentsManager documents={documents} />
     </div>

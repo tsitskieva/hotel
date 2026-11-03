@@ -10,6 +10,7 @@ import { getRoomsCatalogViewSetting } from "@/lib/db/roomsCatalogView";
 import { getBookingFormSettings, listBookingFormServices } from "@/lib/db/bookingFormSettings";
 import { listServiceCategories } from "@/lib/db/serviceCategories";
 import { resolveCatalogDefaultView } from "@/lib/roomsCatalogView";
+import { getBookingConsentDocuments } from "@/lib/siteDocuments";
 import { contentLinkHref } from "@/lib/sitePages";
 import "@/app/booking-flow.css";
 import { getRooms } from "@/lib/rooms";
@@ -92,6 +93,7 @@ export default async function BookingPage({
         defaultView={resolveCatalogDefaultView(getRoomsCatalogViewSetting(), onSale.length)}
         viewScript={<RoomsViewBootstrap />}
         bookingMode={getBookingMode()}
+        consentDocuments={getBookingConsentDocuments()}
         contactsHref={contentLinkHref(siteConfig.sections.find((section) => section.key === "contacts")?.path ?? "") || null}
       />
       <Footer />

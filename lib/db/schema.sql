@@ -65,7 +65,13 @@ CREATE TABLE IF NOT EXISTS bookings (
   request_id        INTEGER,
   -- Сколько из guests дети (задача 11). NULL — не записано: все записи до задачи 11 и заявки,
   -- пришедшие прежним телом запроса, где есть только общее число гостей.
-  children          INTEGER
+  children          INTEGER,
+  -- С какими редакциями документов согласился гость (задание docs/footer-docs, п. 7): JSON-список {role, editionId, fieldValues},
+  -- только в первой строке заявки — один раз на заявку, в отличие от полей выше; первая строка не удаляется. NULL — записи нет: заявка
+  -- до учёта редакций, заявка администратора. Колонкой, а не таблицей, по той же причине, что hold_extensions: прежняя очистка
+  -- (foreign_keys выключены, счётчик обнуляется) оставила бы строки таблицы, и они прилипли бы к новым заявкам с теми же номерами.
+  -- Формат и разбор — lib/documentAcceptance.ts, значения считает lib/siteDocuments.ts.
+  document_acceptance TEXT
 );
 
 -- Индексы только по колонкам, которые были и в старой таблице: schema.sql выполняется
@@ -741,8 +747,8 @@ CREATE TABLE IF NOT EXISTS site_documents (
   CHECK (role IS NOT NULL OR (draft_title IS NOT NULL AND trim(draft_title) <> ''))
 );
 
--- document_editions — опубликованные редакции, неизменяемые снимки. AUTOINCREMENT: номер не переиспользуется, на него будет
--- ссылаться заявка (этап 3). field_values — значения использованных полей на момент публикации: старая редакция показывается
+-- document_editions — опубликованные редакции, неизменяемые снимки. AUTOINCREMENT: номер не переиспользуется, на него
+-- ссылается заявка (bookings.document_acceptance). field_values — значения использованных полей на момент публикации: старая редакция показывается
 -- по ним, действующая — по текущим. effective_date — дата отеля, «Редакция от …». origin: seed — демо-текст переноса,
 -- published — публикация, restored — возврат (restored_from), legacy_pdf — текст из прежнего PDF, только в истории.
 CREATE TABLE IF NOT EXISTS document_editions (

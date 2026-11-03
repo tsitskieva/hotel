@@ -50,5 +50,8 @@ export const DOCUMENT_PREVIEW_SEGMENT = "preview";
 export const documentPreviewHref = (id: string, edition?: number): string =>
   `/documents/${DOCUMENT_PREVIEW_SEGMENT}/${id}${edition === undefined ? "" : `?edition=${edition}`}`;
 
+/** Редакция, с которой согласился гость по заявке, со значениями полей на тот момент: только под сессией */
+export const documentAcceptanceHref = (id: string, requestId: number): string => `/documents/${DOCUMENT_PREVIEW_SEGMENT}/${id}?acceptance=${requestId}`;
+
 /** Системный документ, заменивший заглушку `/info/<stubSlug>`; нет — заглушка остаётся прежней */
 export const systemDocumentForStub = (stubSlug: string): SystemDocument | null => SYSTEM_DOCUMENTS.find((doc) => doc.stubSlug === stubSlug) ?? null;

@@ -261,8 +261,9 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   legal_details: ["account", "bank_name", "bik", "corr_account"],
   // C7: подпись фото категории на связи. У существующих связей пусто — сайт берёт название номера
   room_category_media: ["alt"],
-  // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто
-  bookings: ["request_id", "children"],
+  // Задача 11: номер заявки и дети по номерам. request_id заполняет бэкфилл (= id), children — пусто.
+  // Документы, этап 3: редакции, с которыми согласился гость. У существующих заявок пусто
+  bookings: ["request_id", "children", "document_acceptance"],
   // Задача 11, карточка номера: порядок удобств в категории. У существующих связей пусто
   room_category_amenities: ["sort_order"],
   // C7, M1: жизненный цикл загрузок (у существующих строк пусто — «в обороте»); M2: описание

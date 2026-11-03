@@ -12,7 +12,9 @@ import {
   type NewRequestFields,
   type PricedRoom,
 } from "@/lib/db/bookings";
+import type { AcceptedEditions } from "@/lib/documentAcceptance";
 import { requestEditVersion, sameEditVersion, type RequestEditVersion } from "@/lib/requestEditVersion";
+import { checkGuestConsent, type ConsentCheck } from "@/lib/siteDocuments";
 import type { BookingRecord, BookingStatus, RequestInput, RequestRoom } from "@/types";
 
 /**
@@ -46,26 +48,44 @@ export function failureDetails<T extends { ok: false }>(failure: T): Omit<T, "ok
 
 export type CreateRequestResult = { ok: true; booking: BookingRecord; totalPrice: number } | QuoteFailure;
 
+type NewRequest = RequestInput & Omit<NewRequestFields, keyof RequestInput>;
+type CreateOptions = { notBefore?: string; notAfter?: string; now?: Date };
+
 /**
  * Проверить все номера и вставить все строки. Отказ по любому номеру — отказ всей заявке,
  * ничего не записано. Возвращает якорь: его id — номер заявки, его токен получает гость.
  */
-export function createRequest(
-  input: RequestInput & Omit<NewRequestFields, keyof RequestInput>,
-  { notBefore, notAfter, now = new Date() }: { notBefore?: string; notAfter?: string; now?: Date } = {}
-): CreateRequestResult {
-  const run = db.transaction((): CreateRequestResult => {
-    const quote = quoteRequest(input, { notBefore, notAfter, now });
-    if (!quote.ok) return quote;
+export function createRequest(input: NewRequest, options: CreateOptions = {}): CreateRequestResult {
+  return db.transaction((): CreateRequestResult => checkAndInsert(input, options)).immediate();
+}
 
-    const booking = insertRequestRows(
-      input,
-      input.rooms.map((room, index) => ({ ...room, totalPrice: quote.rooms[index].totalPrice })),
-      now
-    );
-    return { ok: true, booking, totalPrice: quote.totalPrice };
-  });
-  return run.immediate();
+function checkAndInsert(input: NewRequest, { notBefore, notAfter, now = new Date() }: CreateOptions): CreateRequestResult {
+  const quote = quoteRequest(input, { notBefore, notAfter, now });
+  if (!quote.ok) return quote;
+
+  const booking = insertRequestRows(
+    input,
+    input.rooms.map((room, index) => ({ ...room, totalPrice: quote.rooms[index].totalPrice })),
+    now
+  );
+  return { ok: true, booking, totalPrice: quote.totalPrice };
+}
+
+export type ConsentFailure = Extract<ConsentCheck, { ok: false }>;
+
+/**
+ * Заявка с сайта: то же, что createRequest, плюс согласие гостя. Сверка редакций и запись — один кусок под BEGIN IMMEDIATE, как и публикация
+ * документа (lib/db/siteDocuments.ts), поэтому порядок строгий и между процессами. Сверка раньше проверки номеров: при отказе заявка, цена
+ * и удержание не затронуты, а гость подтверждает согласие, не теряя выбранного.
+ */
+export function createGuestRequest(input: NewRequest, accepted: AcceptedEditions | null, options: CreateOptions = {}): CreateRequestResult | ConsentFailure {
+  return db
+    .transaction((): CreateRequestResult | ConsentFailure => {
+      const consent = checkGuestConsent(accepted);
+      if (!consent.ok) return consent;
+      return checkAndInsert({ ...input, documentAcceptance: consent.acceptance }, options);
+    })
+    .immediate();
 }
 
 // ── Смена статуса ─────────────────────────────────────────────────────────────

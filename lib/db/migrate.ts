@@ -77,6 +77,8 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   // ensureRequestIds; children у старых строк пусто: сколько там было детей, база не знает.
   { table: "bookings", column: "request_id", ddl: "ALTER TABLE bookings ADD COLUMN request_id INTEGER" },
   { table: "bookings", column: "children", ddl: "ALTER TABLE bookings ADD COLUMN children INTEGER" },
+  // С какими редакциями документов согласился гость. У старых строк пусто: этого никто не записывал, выдумывать нельзя
+  { table: "bookings", column: "document_acceptance", ddl: "ALTER TABLE bookings ADD COLUMN document_acceptance TEXT" },
   // Порядок удобств в категории (карточка номера). У существующих связей пусто — чтение ставит их
   // в прежнем порядке каталога; код до этой колонки её не знает и вставляет связи без неё.
   {
@@ -378,6 +380,7 @@ const BOOKINGS_WITHOUT_CONTACT_TYPE = [
   "closed_from",
   "request_id",
   "children",
+  "document_acceptance",
 ].join(", ");
 
 const GUESTS_WITHOUT_CONTACT_TYPE =
