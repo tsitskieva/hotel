@@ -4,7 +4,7 @@ import { GuestIcon } from "@/components/guests/GuestIcons";
 import { GuestsAccordion } from "@/components/guests/GuestsAccordion";
 import { RequisitesBlock } from "@/components/layout/RequisitesBlock";
 import { ToastProvider } from "@/components/ui/Toast";
-import { documentDownloadHref, formatDocumentSize } from "@/lib/documentFile";
+import { documentDownloadHref } from "@/lib/documentFile";
 import type { ResolvedSection } from "@/lib/guestsPage";
 
 /**
@@ -93,19 +93,11 @@ export function GuestsSection({ section }: { section: ResolvedSection }) {
                 ))}
               </ul>
             )}
-            {section.pageLink && (
-              <p>
-                <a href={section.pageLink.href} className="font-medium text-accent-deep underline underline-offset-4">
-                  {section.pageLink.label}
-                </a>
-              </p>
-            )}
             {section.fullRules && (
               <div>
-                <Button href={section.fullRules.href} target="_blank" rel="noopener noreferrer">
+                <Button href={section.fullRules.href}>
                   {section.fullRules.label}
                   <GuestIcon name="arrow" className="h-4 w-4" />
-                  <span className="sr-only"> (PDF, откроется в новой вкладке)</span>
                 </Button>
               </div>
             )}
@@ -137,35 +129,26 @@ export function GuestsSection({ section }: { section: ResolvedSection }) {
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {section.documents.map((doc) => (
           <li key={doc.id} className="min-w-0">
-            {/* Два независимых действия, ни одна ссылка не вложена в другую: основная область — просмотр PDF в браузере
-                (новая вкладка), маленькая кнопка справа — явное скачивание (тот же адрес, режим attachment) */}
+            {/* Два независимых действия, ни одна ссылка не вложена в другую: основная область — страница документа,
+                маленькая кнопка справа — скачивание PDF. Карточка переделывается в этапе 2 задания */}
             <div className="flex h-full min-w-0 items-stretch rounded-xl border border-foreground/10 bg-card transition-colors hover:bg-accent-soft/30">
               <a
                 href={doc.href}
-                target="_blank"
-                rel="noopener noreferrer"
                 className="flex min-w-0 flex-1 items-start gap-3 rounded-l-xl p-4 pr-2
                   focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
               >
                 <GuestIcon name="file" className="mt-0.5 h-5 w-5 text-accent" />
-                <span className="min-w-0 flex-1">
-                  <span className="block break-words text-[0.95rem] font-medium leading-snug">
-                    {doc.title}
-                    <span className="sr-only"> (PDF, откроется в новой вкладке)</span>
-                  </span>
-                  {/* Размер — фактический, из файла в базе (bytes), а не примерный */}
-                  <span className="mt-1 block text-xs text-foreground/60">PDF · {formatDocumentSize(doc.bytes)}</span>
-                </span>
+                <span className="min-w-0 flex-1 break-words text-[0.95rem] font-medium leading-snug">{doc.title}</span>
               </a>
               <a
-                href={documentDownloadHref(doc.href)}
+                href={documentDownloadHref(doc.pdfHref)}
                 download
                 className="m-2 flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-lg text-foreground/70 transition-colors hover:bg-accent-soft hover:text-accent-deep
                   focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <GuestIcon name="download" className="h-5 w-5" />
                 <span className="sr-only">
-                  {section.downloadLabel}: {doc.title} (PDF, {formatDocumentSize(doc.bytes)})
+                  {section.downloadLabel}: {doc.title} (PDF)
                 </span>
               </a>
             </div>

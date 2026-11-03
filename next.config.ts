@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 import { IMAGE_DEVICE_SIZES, IMAGE_OPTIMIZER_MAX_SOURCE_BYTES, SHARP_THREADS } from "./lib/media/limits";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["better-sqlite3"],
+  // pdfkit и fontkit читают файлы метрик и шрифтов с диска, unpdf несёт свою сборку PDF.js: сборщик их не трогает
+  serverExternalPackages: ["better-sqlite3", "pdfkit", "fontkit", "unpdf"],
   // Только для npm run check:race: её сервер собирается в свою папку, чтобы работать рядом с
   // обычным `npm run dev` (Next 16 не пускает второй dev-сервер в ту же папку). Пути этой
   // папки уже есть в tsconfig.json — иначе Next дописал бы их туда сам и переформатировал файл.

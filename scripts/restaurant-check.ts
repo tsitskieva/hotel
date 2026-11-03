@@ -11,7 +11,6 @@ import Database from "better-sqlite3";
 import { restaurantConfig, restaurantDepartmentIds } from "@/config/restaurant.config";
 import { siteConfig } from "@/config/site.config";
 import { DEPARTMENT_CONTACT_REFERENCES } from "@/lib/db/departmentContactReferences";
-import { createDocument, listDocuments } from "@/lib/db/documents";
 import { deleteMenuFile, putMenuFile, readMenuFile, readMenuHead, readMenuSlot, readMenuSlots } from "@/lib/db/restaurantMenu";
 import { readHours, replaceHours } from "@/lib/db/restaurantHours";
 import { resolveDepartmentChannels, type DepartmentContactLookup } from "@/lib/departmentChannels";
@@ -601,12 +600,19 @@ function partServe(): void {
   check("раздел можно выключить штатным механизмом студии: его нет в доступных разделах", !resolved.some((s) => s.key === "restaurant") && resolveSections(siteConfig.sections, {}).some((s) => s.key === "restaurant"));
 }
 
+/** Старый PDF-документ: таблица documents заморожена, новый код в неё не пишет, поэтому строка заводится напрямую */
+function createLegacyDocument(db: Database.Database, title: string, content: Buffer): { id: string } {
+  const id = randomBytes(12).toString("hex");
+  db.prepare("INSERT INTO documents (id, title, content, bytes, sha256, sort_order) VALUES (?, ?, ?, ?, ?, 0)").run(id, title, content, content.length, sha(content));
+  return { id };
+}
+
 function partSeparation(): void {
   console.log("\n8. Меню отделено от юридических документов:");
   const db = openRaw("a-separation.db");
   const doc = (title: string) => {
     const content = pdf(title);
-    return createDocument(db, { title, content, sha256: sha(content) });
+    return createLegacyDocument(db, title, content);
   };
   doc("Правила проживания");
   doc("Политика");
@@ -617,7 +623,7 @@ function partSeparation(): void {
   deleteMenuFile(db, "bar", 1);
   replaceHours(db, { restaurant: "Ежедневно 09:00–18:00" }, "0");
   const docsAfter = JSON.stringify(db.prepare("SELECT id, title, bytes, sha256, is_published, sort_order, purpose, revision FROM documents ORDER BY id").all());
-  check("операции с меню и расписаниями не меняют `documents` ни в одном поле (число, порядок, назначение, версии)", docsBefore === docsAfter && listDocuments(db).length === 2);
+  check("операции с меню и расписаниями не меняют `documents` ни в одном поле (число, порядок, назначение, версии)", docsBefore === docsAfter && (db.prepare("SELECT COUNT(*) FROM documents").pluck().get() as number) === 2);
   check("меню не занимает лимит юридических документов: они по-прежнему считаются только из `documents`", (db.prepare("SELECT COUNT(*) FROM documents").pluck().get() as number) === 2 && (db.prepare("SELECT COUNT(*) FROM restaurant_menu_slots").pluck().get() as number) === 2);
   const purposeRejected = (() => {
     try {
@@ -638,7 +644,7 @@ function partSeparation(): void {
   })());
   const src = ["lib/db/restaurantMenu.ts", "lib/db/restaurantHours.ts", "lib/db/restaurantHoursHandoff.ts", "lib/restaurantHours.ts", "lib/restaurantMenu.ts", "lib/restaurantMenuResponse.ts", "lib/restaurant.ts"].map((f) => stripComments(read(f))).join("\n");
   check("модули ресторана не читают и не пишут `documents`, не вызывают модули документов (кроме общих чистых функций файла)", !/FROM documents|INTO documents|UPDATE documents|lib\/db\/documents|from "@\/lib\/documents"/.test(src));
-  const others = ["lib/db/documents.ts", "lib/documents.ts", "lib/guestsPage.ts", "app/documents/[file]/route.ts", "components/admin/legal/DocumentsManager.tsx", "app/(site)/guests/page.tsx", "app/admin/(protected)/legal/page.tsx"].map((f) => stripComments(read(f))).join("\n");
+  const others = ["lib/db/documents.ts", "lib/db/siteDocuments.ts", "lib/siteDocuments.ts", "lib/guestsPage.ts", "components/admin/legal/DocumentsManager.tsx", "app/(site)/guests/page.tsx", "app/admin/(protected)/legal/page.tsx"].map((f) => stripComments(read(f))).join("\n");
   check("ни один модуль «Гостям» и реквизитов не знает про меню ресторана", !/restaurant_menu|restaurantMenu|restaurant\/menu|lib\/restaurant/.test(others));
   db.close();
 }
@@ -1231,10 +1237,10 @@ async function partHttp(): Promise<void> {
     await req("PUT", "/api/admin/restaurant/menu/main?revision=5", { body: main1, headers: pdfHeaders });
     const docSeed = new Database(dbPath, { timeout: 20_000 });
     const docContent = pdf("legal-doc", 1500);
-    const created = createDocument(docSeed, { title: "Условия бронирования", content: docContent, sha256: sha(docContent) });
+    const created = createLegacyDocument(docSeed, "Условия бронирования", docContent);
     docSeed.prepare("UPDATE documents SET is_published = 1").run();
     docSeed.close();
-    const docId = created.ok ? created.document.id : "";
+    const docId = created.id;
     const docsBefore = withDb((db) => JSON.stringify(db.prepare("SELECT id, title, bytes, sha256, is_published, purpose, revision FROM documents ORDER BY id").all()));
     const guests = plain((await req("GET", "/guests")).text);
     const legalAdmin = plain((await req("GET", "/admin/legal")).text);
@@ -1242,7 +1248,7 @@ async function partHttp(): Promise<void> {
     const docViaMenu = await req("GET", `/restaurant/menu/${docId}.pdf`);
     const menuViaDoc = await req("GET", "/documents/main.pdf");
     const docOk = await req("GET", `/documents/${docId}.pdf`);
-    check("адреса не пересекаются: документ по адресу меню — 404, меню по адресу документов — 404, документ по своему адресу отдаётся", docViaMenu.status === 404 && menuViaDoc.status === 404 && docOk.status === 200 && docOk.body.equals(docContent));
+    check("адреса не пересекаются: документ по адресу меню — 404, меню по адресу документов — 404; файлов по адресу /documents/ больше нет", docViaMenu.status === 404 && menuViaDoc.status === 404 && docOk.status !== 200, `${docViaMenu.status} ${menuViaDoc.status} ${docOk.status}`);
     await req("PUT", "/api/admin/restaurant/menu/main?revision=6", { body: pdf("changed"), headers: pdfHeaders });
     check("операции с меню не изменили ни одного поля документов", withDb((db) => JSON.stringify(db.prepare("SELECT id, title, bytes, sha256, is_published, purpose, revision FROM documents ORDER BY id").all())) === docsBefore);
 

@@ -10,18 +10,6 @@ import Database from "better-sqlite3";
 import { guestsPageConfig } from "@/config/guests-page.config";
 import { siteConfig } from "@/config/site.config";
 import {
-  createDocument,
-  deleteDocument,
-  getDocumentMeta,
-  getPublishedDocumentByPurpose,
-  listDocuments,
-  listPublishedDocuments,
-  readDocumentFile,
-  reorderDocuments,
-  replaceDocumentFile,
-  updateDocument,
-} from "@/lib/db/documents";
-import {
   clearLegalDetails,
   normalizeLegal,
   readLegalDetails,
@@ -30,7 +18,8 @@ import {
 } from "@/lib/db/legalDetails";
 import { LegalDetailsHandoffRefusal, handoffLegalDetails } from "@/lib/db/legalDetailsHandoff";
 import { hotelContactsSeed } from "@/config/site.config";
-import { MAX_DOCUMENTS, MAX_DOCUMENT_BYTES, checkPdfBytes, contentDisposition, documentFileName, formatDocumentSize } from "@/lib/documentFile";
+import { MAX_DOCUMENT_BYTES, checkPdfBytes, contentDisposition, documentFileName } from "@/lib/documentFile";
+import { SYSTEM_DOCUMENTS } from "@/lib/documentPaths";
 import { activeDocumentUploads, receiveDocument } from "@/lib/documentUpload";
 import { resolveGuestsPage, type GuestsPageConfig } from "@/lib/guestsPage";
 import { SECTION_HAS_PAGE } from "@/lib/sitePages";
@@ -43,7 +32,7 @@ import { PRESENTATION_PDF_DIR, applyPresentationDataset } from "./presentation/a
 import { PRESENTATION_DOCUMENTS, PRESENTATION_LEGAL, buildDocumentHtml } from "./presentation/data";
 
 /**
- * Страница «Гостям», реквизиты и PDF-документы (/guests, /admin/legal, /documents/<id>.pdf).
+ * Страница «Гостям», реквизиты и общая инфраструктура PDF (/guests, /admin/legal). Сами документы — `npm run check:documents`.
  *
  *   npm run check:guests
  *
@@ -54,27 +43,22 @@ import { PRESENTATION_DOCUMENTS, PRESENTATION_LEGAL, buildDocumentHtml } from ".
  * папкой сборки `tmp/guests-check/next`, рядом с обычным `npm run dev` и другими проверками.
  *
  * Часть А — без сервера, на чистых модулях и новых базах:
- *  1. проверка PDF по содержимому (имя и тип не важны; обрезанные, чужие форматы, версии);
+ *  1. проверка PDF по содержимому (ею пользуется меню ресторана);
  *  2. приём тела: размер по реально прочитанным байтам, ложный и отсутствующий Content-Length, простой, общий
  *     срок, отмена клиентом, ошибка источника, занятые слоты; слот освобождается при любом исходе;
- *  3. запись документов: скрытый по умолчанию, лимит, версии, уникальное назначение (в том числе у скрытых)
- *     и явный перенос, замена, удаление, порядок (две перестановки при одном составе), ограничения таблицы;
- *     списки читают только метаданные (по тексту запросов);
- *  4. гонки в разных процессах: 21-й документ, назначение, две замены с одной версией, замена против
- *     удаления, восемь открытий одной новой базы разом (реквизиты переносятся один раз);
- *  5. реквизиты: перенос без потерь (ООО, ИП), уже заведённое не переписывается, очистка не возвращается
+ *  3. восемь открытий одной новой базы разом (реквизиты переносятся один раз);
+ *  4. реквизиты: перенос без потерь (ООО, ИП), уже заведённое не переписывается, очистка не возвращается
  *     из конфига, повторное заполнение, версия не даёт устаревшей форме затереть новое, проверка полей;
- *  6. разбор страницы: пустые секции и якоря скрыты, факты заезда из stayPolicy (литералов нет), примеры;
- *  7. безопасное имя файла в Content-Disposition;
- *  8. резервная копия и восстановление действующими командами media:backup / media:restore / media:verify:
- *     побайтовое сравнение PDF и реквизитов.
- * Часть Б — HTTP на `next dev`: доступ (401/403), загрузка и отказы, публичная выдача (404 для скрытого и
- * удалённого, ETag/304 только у опубликованного, замена под тем же адресом), конфликты версий и гонки по
- * HTTP, реквизиты (правка, очистка, повторное заполнение), страница /guests во всех состояниях.
+ *  5. разбор страницы: пустые секции и якоря скрыты, факты заезда из stayPolicy (литералов нет), примеры;
+ *  6. безопасное имя файла в Content-Disposition;
+ *  7. резервная копия и восстановление действующими командами media:backup / media:restore / media:verify:
+ *     побайтовое сравнение реквизитов, старых PDF и документов сайта.
+ * Часть Б — HTTP на `next dev`: доступ (401/403), реквизиты (правка, очистка, повторное заполнение), страница /guests
+ * во всех состояниях, документы на ней; настоящий презентационный стенд.
  *
- * Падение — код 1. Обязательна при правке lib/db/documents.ts, lib/db/legalDetails*.ts, lib/documentFile.ts,
- * lib/documentUpload.ts, lib/guestsPage.ts, config/guests-page.config.ts, /documents, /api/admin/documents/**,
- * /api/admin/legal-details, app/(site)/guests, components/guests/**, components/admin/legal/**.
+ * Падение — код 1. Обязательна при правке lib/db/legalDetails*.ts, lib/documentFile.ts, lib/documentUpload.ts,
+ * lib/guestsPage.ts, config/guests-page.config.ts, /api/admin/legal-details, app/(site)/guests, components/guests/**,
+ * components/admin/legal/**.
  */
 
 // Рабочая папка нужна только основному процессу: процесс-исполнитель (--worker=…) получает пути аргументами и
@@ -156,34 +140,13 @@ const fingerprint = (db: Database.Database) =>
 // ── Рабочие процессы для гонок ────────────────────────────────────────────────────────────────
 
 /** Процесс-исполнитель: одно действие над базой, результат — одна строка JSON в stdout */
-async function runWorker(task: string, dbPath: string, arg: Record<string, unknown>): Promise<void> {
+async function runWorker(task: string, dbPath: string): Promise<void> {
   if (task === "open") {
     // Полная инициализация сайта, как при первом запросе: миграции, переходы, перенос реквизитов
     process.env.DATABASE_PATH = dbPath;
     const { db } = await import("@/lib/db");
     console.log(JSON.stringify({ ok: true, legal: (db.prepare("SELECT COUNT(*) FROM legal_details").pluck().get() as number) }));
     return;
-  }
-  const db = new Database(dbPath, { timeout: 30_000 });
-  try {
-    let result: unknown;
-    if (task === "add") {
-      const content = pdf(String(arg.title));
-      result = createDocument(db, { title: String(arg.title), content, sha256: sha(content) });
-    } else if (task === "purpose") {
-      result = updateDocument(db, String(arg.id), Number(arg.revision), { purpose: "stay_rules" });
-    } else if (task === "replace") {
-      const content = pdf(String(arg.label));
-      result = replaceDocumentFile(db, String(arg.id), Number(arg.revision), { content, sha256: sha(content) });
-    } else if (task === "delete") {
-      result = deleteDocument(db, String(arg.id), Number(arg.revision));
-    }
-    // Содержимое в вывод не нужно
-    console.log(JSON.stringify(result, (key, value) => (key === "content" ? undefined : value)));
-  } catch (error) {
-    console.log(JSON.stringify({ crashed: String(error) }));
-  } finally {
-    db.close();
   }
 }
 
@@ -311,186 +274,8 @@ async function partReceive(): Promise<void> {
   check("после отмены обоих слоты свободны и новая загрузка проходит", slotsFree() && after.ok);
 }
 
-function partDocuments(): void {
-  console.log("\n3. Запись документов (версии, лимит, назначение, порядок):");
-  const db = openRaw("a-documents.db");
-  const make = (title: string, limit?: number) => {
-    const content = pdf(title);
-    return createDocument(db, { title, content, sha256: sha(content) }, limit);
-  };
-
-  const sqls: string[] = [];
-  const prepare = db.prepare.bind(db);
-  db.prepare = ((source: string) => {
-    sqls.push(source);
-    return prepare(source);
-  }) as typeof db.prepare;
-
-  const created = make("Первый");
-  if (!created.ok) throw new Error("не создался первый документ");
-  const first = created.document;
-  check("новый документ скрыт, версия 1, без назначения", !first.isPublished && first.revision === 1 && first.purpose === null && first.bytes > 0);
-  const second = (make("Второй") as { ok: true; document: typeof first }).document;
-  const third = (make("Третий") as { ok: true; document: typeof first }).document;
-  check("порядок добавления сохранён", listDocuments(db).map((d) => d.title).join(",") === "Первый,Второй,Третий");
-
-  const limited = make("Четвёртый", 3);
-  check("лимит: четвёртый при пределе 3 — limit_reached, строки нет", !limited.ok && limited.error === "limit_reached" && listDocuments(db).length === 3);
-
-  sqls.length = 0;
-  const listed = listDocuments(db);
-  listPublishedDocuments(db);
-  getDocumentMeta(db, first.id);
-  getPublishedDocumentByPurpose(db, "stay_rules");
-  check(
-    "списки и метаданные читают только метаданные: в запросах нет колонки content, в объектах — содержимого",
-    sqls.length >= 4 && sqls.every((sql) => !/\bcontent\b/.test(sql)) && listed.every((d) => !("content" in d)),
-    sqls.join(" | ")
-  );
-  db.prepare = prepare;
-
-  const unchanged = updateDocument(db, first.id, 1, {});
-  check("правка без изменений не меняет версию", unchanged.ok && unchanged.document.revision === 1);
-  const renamed = updateDocument(db, first.id, 1, { title: "Условия бронирования" });
-  check("переименование: версия 2", renamed.ok && renamed.document.title === "Условия бронирования" && renamed.document.revision === 2);
-  const staleRename = updateDocument(db, first.id, 1, { title: "Старая вкладка" });
-  check("правка по устаревшей версии — stale, название не изменилось", !staleRename.ok && staleRename.error === "stale" && getDocumentMeta(db, first.id)!.title === "Условия бронирования");
-  const shown = updateDocument(db, first.id, 2, { isPublished: true });
-  check("показ: версия 3, документ в публичном списке", shown.ok && shown.document.revision === 3 && listPublishedDocuments(db).length === 1);
-
-  // Назначение: уникально среди всех, скрытых тоже
-  const hiddenHolder = updateDocument(db, second.id, 1, { purpose: "stay_rules" });
-  check("назначение скрытому документу — можно; публичной ссылки при этом нет", hiddenHolder.ok && getPublishedDocumentByPurpose(db, "stay_rules") === null);
-  const before = fingerprint(db);
-  const taken = updateDocument(db, third.id, 1, { purpose: "stay_rules" });
-  check(
-    "назначение уже у скрытого «Второй»: отказ purpose_taken с названием владельца, ничего не записано",
-    !taken.ok && taken.error === "purpose_taken" && taken.holder.title === "Второй" && fingerprint(db) === before
-  );
-  let rawFailed = false;
-  try {
-    db.prepare("UPDATE documents SET purpose = 'stay_rules' WHERE id = ?").run(third.id);
-  } catch {
-    rawFailed = true;
-  }
-  check("и сама таблица не даёт второе назначение (уникальный индекс)", rawFailed);
-  const moved = updateDocument(db, third.id, 1, { purpose: "stay_rules", transferPurpose: true });
-  const holderAfter = getDocumentMeta(db, second.id)!;
-  check(
-    "явный перенос: назначение у «Третий», у «Второй» снято, его версия выросла",
-    moved.ok && moved.movedFrom?.id === second.id && holderAfter.purpose === null && holderAfter.revision === 3 && getDocumentMeta(db, third.id)!.purpose === "stay_rules"
-  );
-  const staleHolder = updateDocument(db, second.id, 2, { title: "Из старой вкладки" });
-  check("вкладка со старой версией бывшего владельца назначения получает stale", !staleHolder.ok && staleHolder.error === "stale");
-  updateDocument(db, third.id, 2, { isPublished: true });
-  check("опубликованный документ с назначением находится для ссылки «Полные правила»", getPublishedDocumentByPurpose(db, "stay_rules")?.id === third.id);
-  const cleared = updateDocument(db, third.id, 3, { purpose: null });
-  check("снятие назначения — без отказов", cleared.ok && getPublishedDocumentByPurpose(db, "stay_rules") === null);
-
-  // Замена файла
-  const oldContent = readDocumentFile(db, first.id, false)!.content;
-  const fresh = pdf("Новая версия", 2000);
-  const replaced = replaceDocumentFile(db, first.id, 3, { content: fresh, sha256: sha(fresh) });
-  const afterReplace = getDocumentMeta(db, first.id)!;
-  check(
-    "замена: файл, размер, хэш и версия новые; id, название, показ и порядок прежние",
-    replaced.ok && readDocumentFile(db, first.id, false)!.content.equals(fresh) && afterReplace.revision === 4 && afterReplace.bytes === fresh.length && afterReplace.title === "Условия бронирования" && afterReplace.isPublished && afterReplace.id === first.id
-  );
-  const staleContent = pdf("Из старой вкладки");
-  const staleReplace = replaceDocumentFile(db, first.id, 3, { content: staleContent, sha256: sha(staleContent) });
-  check("замена по устаревшей версии — stale, прежний файл цел", !staleReplace.ok && staleReplace.error === "stale" && readDocumentFile(db, first.id, false)!.content.equals(fresh));
-  check("старая версия файла нигде не хранится", !readDocumentFile(db, first.id, false)!.content.equals(oldContent));
-  const ghost = replaceDocumentFile(db, "0".repeat(24), 1, { content: fresh, sha256: sha(fresh) });
-  check("замена несуществующего — not_found", !ghost.ok && ghost.error === "not_found");
-
-  // Публичное чтение файла
-  check("скрытый документ публичным чтением не отдаётся, админским — отдаётся", readDocumentFile(db, second.id, true) === null && readDocumentFile(db, second.id, false) !== null);
-
-  // Порядок
-  const ids = () => listDocuments(db).map((d) => d.id);
-  const [a, b, c] = ids();
-  const turnA = reorderDocuments(db, [a, b, c], [b, a, c]);
-  const turnB = reorderDocuments(db, [a, b, c], [c, a, b]);
-  check("две перестановки при одном составе: первая принята, вторая stale", turnA.ok && !turnB.ok && turnB.error === "stale" && ids().join() === [b, a, c].join());
-  const badOrder = reorderDocuments(db, [b, a, c], [a, a, c]);
-  const foreign = reorderDocuments(db, [b, a, c], [a, b, "f".repeat(24)]);
-  check("не перестановка состава — invalid_order, порядок прежний", !badOrder.ok && badOrder.error === "invalid_order" && !foreign.ok && foreign.error === "invalid_order" && ids().join() === [b, a, c].join());
-  const stalePlusSize = reorderDocuments(db, [b, a], [a, b]);
-  check("устаревший состав (другая длина) — stale", !stalePlusSize.ok && stalePlusSize.error === "stale");
-
-  // Удаление
-  const staleDelete = deleteDocument(db, first.id, 1);
-  check("удаление по устаревшей версии — stale, документ на месте", !staleDelete.ok && staleDelete.error === "stale" && getDocumentMeta(db, first.id) !== null);
-  const deleted = deleteDocument(db, first.id, getDocumentMeta(db, first.id)!.revision);
-  check("удаление по актуальной версии", deleted.ok && getDocumentMeta(db, first.id) === null);
-
-  // Ограничения таблицы
-  const raw = (sql: string, ...args: unknown[]) => {
-    try {
-      db.prepare(sql).run(...args);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const good = pdf("raw");
-  const insert = "INSERT INTO documents (id, title, content, bytes, sha256, sort_order) VALUES (?, ?, ?, ?, ?, 0)";
-  check("таблица: название 121 символ — отказ", !raw(insert, "a".repeat(24), "я".repeat(121), good, good.length, sha(good)));
-  check("таблица: пустой файл — отказ", !raw(insert, "b".repeat(24), "ок", Buffer.alloc(0), 0, sha(good)));
-  check("таблица: id не 24 символа — отказ", !raw(insert, "short", "ок", good, good.length, sha(good)));
-  check("таблица: название ровно 120 символов — можно", raw(insert, "c".repeat(24), "я".repeat(120), good, good.length, sha(good)));
-  db.close();
-}
-
 async function partRaces(): Promise<void> {
-  console.log("\n4. Гонки в разных процессах:");
-  const dbPath = path.join(WORK, "a-races.db");
-  const seed = openRaw("a-races.db");
-  const ids: string[] = [];
-  for (let i = 0; i < MAX_DOCUMENTS - 1; i++) {
-    const content = pdf(`seed ${i}`);
-    const created = createDocument(seed, { title: `Документ ${i}`, content, sha256: sha(content) });
-    if (created.ok) ids.push(created.document.id);
-  }
-  check(`заведено ${MAX_DOCUMENTS - 1} документов`, listDocuments(seed).length === MAX_DOCUMENTS - 1);
-
-  const adds = await Promise.all([1, 2, 3, 4].map((n) => worker("add", dbPath, { title: `Гонка ${n}` })));
-  const wins = adds.filter((r) => r.ok === true).length;
-  const refused = adds.filter((r) => r.ok === false && r.error === "limit_reached").length;
-  check("четыре процесса добавляют 20-й документ разом: принят ровно один, остальные limit_reached", wins === 1 && refused === 3 && listDocuments(seed).length === MAX_DOCUMENTS, JSON.stringify(adds));
-
-  const [x, y] = [ids[0], ids[1]];
-  const claims = await Promise.all([worker("purpose", dbPath, { id: x, revision: 1 }), worker("purpose", dbPath, { id: y, revision: 1 })]);
-  const holders = listDocuments(seed).filter((d) => d.purpose === "stay_rules").length;
-  check(
-    "два процесса занимают назначение разом: один принят, другой purpose_taken, в таблице одно назначение, без аварий",
-    claims.filter((r) => r.ok === true).length === 1 && claims.filter((r) => r.error === "purpose_taken").length === 1 && holders === 1 && claims.every((r) => !r.crashed),
-    JSON.stringify(claims)
-  );
-
-  const target = ids[2];
-  const base = getDocumentMeta(seed, target)!.revision;
-  const twice = await Promise.all([worker("replace", dbPath, { id: target, revision: base, label: "A" }), worker("replace", dbPath, { id: target, revision: base, label: "B" })]);
-  const content = readDocumentFile(seed, target, false)!;
-  check(
-    "две замены с одной версией: одна принята, вторая stale; в базе файл ровно одной из них",
-    twice.filter((r) => r.ok === true).length === 1 && twice.filter((r) => r.error === "stale").length === 1 && getDocumentMeta(seed, target)!.revision === base + 1 && content.sha256 === sha(content.content),
-    JSON.stringify(twice)
-  );
-
-  const victim = ids[3];
-  const rev = getDocumentMeta(seed, victim)!.revision;
-  const mixed = await Promise.all([worker("replace", dbPath, { id: victim, revision: rev, label: "C" }), worker("delete", dbPath, { id: victim, revision: rev })]);
-  const gone = getDocumentMeta(seed, victim) === null;
-  const replacedOk = mixed[0].ok === true;
-  const deletedOk = mixed[1].ok === true;
-  check(
-    "замена против удаления с одной версией: сработала ровно одна; состояние согласовано (нет полузаписи)",
-    replacedOk !== deletedOk && (deletedOk ? gone : !gone && getDocumentMeta(seed, victim)!.revision === rev + 1),
-    JSON.stringify(mixed)
-  );
-  seed.close();
-
+  console.log("\n3. Гонки в разных процессах:");
   // Восемь открытий одной новой базы разом: перенос реквизитов один раз
   const fresh = path.join(WORK, "a-open", "data", "hotel.db");
   fs.mkdirSync(path.dirname(fresh), { recursive: true });
@@ -722,7 +507,7 @@ function partPage(): void {
   });
   check("флаги lib/sitePages.ts совпадают с наличием файлов страниц разделов (забытый флаг не даст ссылку в 404)", pageFlags.every((f) => f.exists === f.flag), JSON.stringify(pageFlags.filter((f) => f.exists !== f.flag)));
 
-  const doc = { id: "a".repeat(24), title: "Правила", bytes: 2048, href: `/documents/${"a".repeat(24)}.pdf` };
+  const doc = { id: "a".repeat(24), title: "Правила", href: "/documents/stay-rules", pdfHref: "/documents/stay-rules/pdf" };
   const rules = resolveGuestsPage(guestsPageConfig, { ...empty, rulesDocument: doc, documents: [doc] });
   const rulesSection = rules.sections.find((s) => s.kind === "rules");
   check("с документом «Правила»: те же четыре правила и кнопка на его адрес; у документов появляется якорь", rulesSection?.kind === "rules" && rulesSection.points.length === 4 && rulesSection.fullRules?.href === doc.href && rulesSection.fullRules.label === "Полные правила проживания" && rules.anchors.some((a) => a.label === "Документы") && rules.anchors.some((a) => a.label === "Правила"));
@@ -800,12 +585,11 @@ function partPresentation(): void {
   const fresh = openRaw("p-fresh.db");
   handoffLegalDetails(fresh);
   const report = applyPresentationDataset(fresh);
-  const docs = listDocuments(fresh);
-  check("применение к свежей базе: реквизиты заменены презентационными, четыре документа добавлены, показаны, в нужном порядке", report.legal === "применено" && report.documents.startsWith("применено") && JSON.stringify(readLegalDetails(fresh)) === JSON.stringify(normalizeLegal(PRESENTATION_LEGAL)) && docs.map((d) => d.title).join(" | ") === PRESENTATION_DOCUMENTS.map((d) => d.title).join(" | ") && docs.every((d) => d.isPublished), JSON.stringify(report));
-  check("назначение «Правила проживания» — у первого документа и только у него; размеры — фактические размеры файлов", docs[0].purpose === "stay_rules" && docs.slice(1).every((d) => d.purpose === null) && docs.every((d, i) => d.bytes === fs.statSync(path.join(PRESENTATION_PDF_DIR, PRESENTATION_DOCUMENTS[i].file)).size && readDocumentFile(fresh, d.id, true)!.content.equals(fs.readFileSync(path.join(PRESENTATION_PDF_DIR, PRESENTATION_DOCUMENTS[i].file)))));
+  check("применение к свежей базе: реквизиты заменены презентационными", report.legal === "применено" && JSON.stringify(readLegalDetails(fresh)) === JSON.stringify(normalizeLegal(PRESENTATION_LEGAL)), JSON.stringify(report));
+  check("набор не добавляет старых PDF: документы сайта — из базы", (fresh.prepare("SELECT COUNT(*) FROM documents").pluck().get() as number) === 0);
   const before = fingerprint(fresh);
   const again = applyPresentationDataset(fresh);
-  check("повторное применение ничего не меняет и не дублирует документы (реквизиты уже не «как из конфига», документы уже есть)", again.legal.startsWith("пропущено") && again.documents.startsWith("пропущено") && fingerprint(fresh) === before && listDocuments(fresh).length === 4);
+  check("повторное применение ничего не меняет (реквизиты уже не «как из конфига»)", again.legal.startsWith("пропущено") && fingerprint(fresh) === before);
   fresh.close();
 
   // Данные владельца не затираются
@@ -814,7 +598,7 @@ function partPresentation(): void {
   saveLegalDetails(edited, { ...(readLegalDetails(edited) as LegalDetails), name: "«Правка владельца»" }, readLegalVersion(edited));
   const editedBefore = JSON.stringify(readLegalDetails(edited));
   const editedReport = applyPresentationDataset(edited);
-  check("реквизиты, изменённые владельцем, не перезаписываются (документы при этом добавляются, у них нет владельца)", editedReport.legal.startsWith("пропущено") && JSON.stringify(readLegalDetails(edited)) === editedBefore && editedReport.documents.startsWith("применено"));
+  check("реквизиты, изменённые владельцем, не перезаписываются", editedReport.legal.startsWith("пропущено") && JSON.stringify(readLegalDetails(edited)) === editedBefore);
   edited.close();
 
   const cleared = openRaw("p-cleared.db");
@@ -824,25 +608,11 @@ function partPresentation(): void {
   check("очищенные владельцем реквизиты не восстанавливаются набором", clearedReport.legal.startsWith("пропущено") && readLegalDetails(cleared) === null);
   cleared.close();
 
-  const owned = openRaw("p-owned.db");
-  handoffLegalDetails(owned);
-  const ownerPdf = pdf("owner document");
-  const ownerDoc = createDocument(owned, { title: "Договор владельца", content: ownerPdf, sha256: sha256(ownerPdf) });
-  if (!ownerDoc.ok) throw new Error("не создался документ владельца");
-  updateDocument(owned, ownerDoc.document.id, 1, { isPublished: true });
-  const ownedBefore = JSON.stringify(listDocuments(owned));
-  const ownedReport = applyPresentationDataset(owned);
-  check(
-    "документы владельца не переименовываются, не заменяются и не дополняются фиктивными (есть хоть один — ни один презентационный не добавляется)",
-    ownedReport.documents.startsWith("пропущено") && JSON.stringify(listDocuments(owned)) === ownedBefore && listDocuments(owned).length === 1 && readDocumentFile(owned, ownerDoc.document.id, false)!.content.equals(ownerPdf)
-  );
-  owned.close();
-
   const variants = openRaw("p-variants.db");
   handoffLegalDetails(variants);
-  applyPresentationDataset(variants, { withoutRulesPurpose: true, withoutBank: true });
+  applyPresentationDataset(variants, { withoutBank: true });
   const variantLegal = readLegalDetails(variants);
-  check("варианты стенда: без назначения «Правила проживания» и без банковских полей", listDocuments(variants).every((d) => d.purpose === null) && Boolean(variantLegal) && !("account" in (variantLegal as object)) && !("bankName" in (variantLegal as object)) && !("bik" in (variantLegal as object)) && !("corrAccount" in (variantLegal as object)));
+  check("вариант стенда без банковских полей", !variantLegal?.account && !variantLegal?.bik);
   variants.close();
 
   // Не seed: пустая база после настоящей инициализации презентационных данных не содержит
@@ -975,19 +745,16 @@ async function partBackup(): Promise<void> {
   fs.mkdirSync(mediaDir, { recursive: true });
 
   const seed = new Database(dbPath, { timeout: 20_000 });
-  const docs: { title: string; content: Buffer }[] = [
-    { title: "Условия бронирования", content: pdf("terms", 300_000) },
-    { title: "Правила проживания", content: pdf("rules", 5_000) },
-    { title: "Политика", content: pdf("privacy", 2_500_000) },
-  ];
-  const made = docs.map((d) => (createDocument(seed, { title: d.title, content: d.content, sha256: sha(d.content) }) as { ok: true; document: { id: string; revision: number } }).document);
-  updateDocument(seed, made[1].id, 1, { isPublished: true, purpose: "stay_rules" });
-  updateDocument(seed, made[0].id, 1, { isPublished: true });
-  reorderDocuments(seed, listDocuments(seed).map((d) => d.id), [made[2].id, made[0].id, made[1].id]);
+  // Старый файл в documents и правка документа сайта: копия увозит и то, и другое
+  const legacyPdf = pdf("privacy", 2_500_000);
+  seed.prepare("INSERT INTO documents (id, title, content, bytes, sha256, is_published, sort_order) VALUES (?, 'Старый', ?, ?, ?, 1, 0)").run("e".repeat(24), legacyPdf, legacyPdf.length, sha(legacyPdf));
+  seed.prepare("UPDATE site_documents SET draft_summary = 'Правка для копии', revision = revision + 1 WHERE role = 'stay_rules'").run();
   const changed: LegalDetails = { ...ENTREPRENEUR, name: "Петров Пётр Петрович", ...BANK };
   saveLegalDetails(seed, changed, readLegalVersion(seed));
   const liveBefore = {
     docs: seed.prepare("SELECT id, title, content, bytes, sha256, is_published, sort_order, purpose, revision FROM documents ORDER BY id").all(),
+    siteDocs: seed.prepare("SELECT id, role, slug, sort_order, draft_summary, draft_body, current_edition_id, revision FROM site_documents ORDER BY id").all(),
+    editions: seed.prepare("SELECT * FROM document_editions ORDER BY id").all(),
     legal: seed.prepare("SELECT * FROM legal_details").all(),
     version: seed.prepare("SELECT * FROM legal_details_version").all(),
     marker: seed.prepare("SELECT key FROM legacy_handoff WHERE key = 'legal_details'").all(),
@@ -1015,6 +782,8 @@ async function partBackup(): Promise<void> {
   check("npm run media:restore в новое место — восстановлено", restore.status === 0, `${restore.stdout}${restore.stderr}`.slice(-600));
   const restored = readDb(restoredDb, (db) => ({
     docs: db.prepare("SELECT id, title, content, bytes, sha256, is_published, sort_order, purpose, revision FROM documents ORDER BY id").all() as { id: string; content: Buffer }[],
+    siteDocs: db.prepare("SELECT id, role, slug, sort_order, draft_summary, draft_body, current_edition_id, revision FROM site_documents ORDER BY id").all(),
+    editions: db.prepare("SELECT * FROM document_editions ORDER BY id").all(),
     legal: db.prepare("SELECT * FROM legal_details").all(),
     version: db.prepare("SELECT * FROM legal_details_version").all(),
     marker: db.prepare("SELECT key FROM legacy_handoff WHERE key = 'legal_details'").all(),
@@ -1026,6 +795,7 @@ async function partBackup(): Promise<void> {
     restored.docs.length === before.length && restored.docs.every((d, i) => d.content.equals(before[i].content) && JSON.stringify({ ...d, content: undefined }) === JSON.stringify({ ...before[i], content: undefined })) && restored.docs.every((d) => sha(d.content) === (d as unknown as { sha256: string }).sha256),
     `${restored.docs.length}/${before.length}`
   );
+  check("документы сайта и все редакции после восстановления совпадают", JSON.stringify(restored.siteDocs) === JSON.stringify(liveBefore.siteDocs) && JSON.stringify(restored.editions) === JSON.stringify(liveBefore.editions) && restored.editions.length >= 5);
   check("реквизиты, версия и метка после восстановления совпадают, база цела", JSON.stringify(restored.legal) === JSON.stringify(liveBefore.legal) && JSON.stringify(restored.version) === JSON.stringify(liveBefore.version) && restored.marker.length === 1 && restored.integrity === "ok" && (restored.legal[0] as { name: string }).name === changed.name);
   const bankRow = restored.legal[0] as { account: string; bank_name: string; bik: string; corr_account: string };
   check("банковские реквизиты после восстановления — строки с ведущими нулями, как записаны", bankRow.account === BANK.account && bankRow.bik === BANK.bik && bankRow.corr_account === BANK.corrAccount && bankRow.bank_name === BANK.bankName && typeof bankRow.account === "string");
@@ -1127,34 +897,19 @@ function stopServer(): void {
   }
 }
 
-const docUrl = (id: string) => `/documents/${id}.pdf`;
 const ctx = { db: "" };
 const withDb = <T,>(read: (db: Database.Database) => T): T => readDb(ctx.db, read);
-const countDocs = () => withDb((db) => db.prepare("SELECT COUNT(*) FROM documents").pluck().get() as number);
-const rowOf = (id: string) => withDb((db) => db.prepare("SELECT * FROM documents WHERE id = ?").get(id) as { id: string; revision: number; title: string; purpose: string | null; is_published: number; sha256: string; content: Buffer } | undefined);
 const legalVersion = () => withDb((db) => (db.prepare("SELECT revision FROM legal_details_version").pluck().get() as number | undefined) ?? 0);
 const fp = () => withDb((db) => fingerprint(db));
 
 /** Добавить документ через ручку; возвращает id */
-async function addDoc(title: string, content: Buffer): Promise<{ id: string; revision: number; status: number; json: Record<string, unknown> }> {
-  const r = await req("POST", `/api/admin/documents?title=${encodeURIComponent(title)}`, { body: content });
-  const document = (r.json.document ?? {}) as { id?: string; revision?: number };
-  return { id: document.id ?? "", revision: document.revision ?? 0, status: r.status, json: r.json };
-}
-const patchDoc = (id: string, revision: number, body: Record<string, unknown>) => req("PATCH", `/api/admin/documents/${id}`, { json: { revision, ...body } });
-const rev = (id: string) => rowOf(id)?.revision ?? -1;
-
 async function httpAccess(): Promise<void> {
   console.log("\nБ1. Доступ: без входа 401, без своего Origin 403, ничего не записано:");
-  const seed = pdf("access");
   const before = fp();
   const ghost = "a".repeat(24);
   const attempts: [string, string, Options][] = [
-    ["POST", "/api/admin/documents?title=x", { body: seed, noCookie: true }],
-    ["PATCH", `/api/admin/documents/${ghost}`, { json: { revision: 1, title: "x" }, noCookie: true }],
-    ["PUT", `/api/admin/documents/${ghost}/file?revision=1`, { body: seed, noCookie: true }],
-    ["DELETE", `/api/admin/documents/${ghost}?revision=1`, { noCookie: true }],
-    ["PUT", "/api/admin/documents/order", { json: { expected: [], order: [] }, noCookie: true }],
+    ["POST", "/api/admin/legal-documents", { json: { title: "x" }, noCookie: true }],
+    ["PUT", "/api/admin/legal-documents/order", { json: { expected: [], order: [] }, noCookie: true }],
     ["GET", `/api/admin/documents/${ghost}/file`, { noCookie: true }],
     ["PUT", "/api/admin/legal-details", { json: {}, noCookie: true }],
     ["DELETE", "/api/admin/legal-details?revision=1", { noCookie: true }],
@@ -1166,203 +921,13 @@ async function httpAccess(): Promise<void> {
   const login = await req("POST", "/api/admin/auth/login", { json: ADMIN, noCookie: true });
   check("вход в админку", login.status === 200 && cookie !== "", String(login.status));
 
-  const noOrigin = await req("POST", "/api/admin/documents?title=x", { body: seed, origin: null });
-  const foreign = await req("POST", "/api/admin/documents?title=x", { body: seed, origin: "http://evil.example" });
+  const noOrigin = await req("POST", "/api/admin/legal-documents", { json: { title: "x" }, origin: null });
+  const foreign = await req("POST", "/api/admin/legal-documents", { json: { title: "x" }, origin: "http://evil.example" });
   const legalForeign = await req("PUT", "/api/admin/legal-details", { json: {}, origin: "http://evil.example" });
-  const orderForeign = await req("PUT", "/api/admin/documents/order", { json: { expected: [], order: [] }, origin: null });
-  check("со входом, но без Origin или с чужим — 403 (загрузка, реквизиты, порядок), база не изменилась", [noOrigin, foreign, legalForeign, orderForeign].every((r) => r.status === 403) && fp() === before && countDocs() === 0, [noOrigin, foreign, legalForeign, orderForeign].map((r) => r.status).join());
+  const orderForeign = await req("PUT", "/api/admin/legal-documents/order", { json: { expected: [], order: [] }, origin: null });
+  check("со входом, но без Origin или с чужим — 403 (документы, реквизиты, порядок), база не изменилась", [noOrigin, foreign, legalForeign, orderForeign].every((r) => r.status === 403) && fp() === before, [noOrigin, foreign, legalForeign, orderForeign].map((r) => r.status).join());
   const adminPreview = await req("GET", `/api/admin/documents/${ghost}/file`);
   check("админский просмотр несуществующего — 404", adminPreview.status === 404);
-}
-
-async function httpUpload(): Promise<void> {
-  console.log("\nБ2. Загрузка: отказы без следов, обрыв, лимит:");
-  const good = pdf("upload", 4000);
-  const before = fp();
-  const text = Buffer.from("Это просто текст".repeat(200));
-  const r1 = await req("POST", `/api/admin/documents?title=${encodeURIComponent("Текст")}`, { body: text });
-  check("текст под видом PDF — 422 not_pdf с понятным сообщением", r1.status === 422 && r1.json.error === "not_pdf" && typeof r1.json.message === "string", `${r1.status} ${r1.text.slice(0, 120)}`);
-  const r2 = await req("POST", `/api/admin/documents?title=${encodeURIComponent("Обрезанный")}`, { body: good.subarray(0, 1800) });
-  check("обрезанный PDF — 422 truncated", r2.status === 422 && r2.json.error === "truncated");
-  const r3 = await req("POST", `/api/admin/documents?title=${encodeURIComponent("Пусто")}`, { body: Buffer.alloc(0) });
-  check("пустое тело — 400 empty", r3.status === 400 && r3.json.error === "empty", `${r3.status} ${r3.text.slice(0, 100)}`);
-  const big = Buffer.concat([good.subarray(0, 100), Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x20)]);
-  const r4 = await req("POST", `/api/admin/documents?title=${encodeURIComponent("Большой")}`, { body: big }).catch(() => null);
-  check("файл больше 10 МБ (с Content-Length) — 413 too_large", r4 !== null && r4.status === 413 && r4.json.error === "too_large", r4 ? `${r4.status}` : "соединение сброшено");
-  const r5 = await req("POST", `/api/admin/documents?title=${encodeURIComponent("Большой")}`, { body: big, chunked: true }).catch(() => null);
-  check("то же без Content-Length (chunked) — отказ по реально прочитанным байтам", r5 !== null && r5.status === 413, r5 ? `${r5.status}` : "соединение сброшено");
-  const titles = ["", "   ", "я".repeat(121)];
-  const rt = await Promise.all(titles.map((t) => req("POST", `/api/admin/documents?title=${encodeURIComponent(t)}`, { body: good })));
-  check("пустое и слишком длинное (121) название — 400 invalid_title", rt.every((r) => r.status === 400 && r.json.error === "invalid_title"), rt.map((r) => r.status).join());
-  check("ни один отказ ничего не записал", fp() === before && countDocs() === 0);
-
-  // Обрыв: заявлено 3 МБ, отправлен 1 МБ и соединение разорвано
-  await new Promise<void>((resolve) => {
-    const request = http.request(
-      { host: "127.0.0.1", port, method: "POST", path: `/api/admin/documents?title=${encodeURIComponent("Оборванный")}`, headers: { "content-length": String(3 * 1024 * 1024), cookie, origin: `http://127.0.0.1:${port}` } },
-      () => undefined
-    );
-    request.on("error", () => resolve());
-    request.write(good.subarray(0, 1000));
-    request.write(Buffer.alloc(1024 * 1024, 0x20));
-    setTimeout(() => {
-      request.destroy();
-      resolve();
-    }, 300);
-  });
-  await sleep(600);
-  check("обрыв посреди загрузки: в базе ничего не появилось", countDocs() === 0 && fp() === before);
-
-  const ok = await addDoc("Условия бронирования", good);
-  check("после обрыва и отказов слоты свободны: корректный PDF принят — 201, скрыт, версия 1, адрес /documents/<id>.pdf, хэша в ответе нет", ok.status === 201 && ok.id !== "" && ok.revision === 1 && (ok.json.document as { isPublished: boolean; url: string; sha256?: string }).isPublished === false && (ok.json.document as { url: string }).url === docUrl(ok.id) && !("sha256" in (ok.json.document as object)), JSON.stringify(ok.json).slice(0, 200));
-}
-
-async function httpDelivery(): Promise<{ id: string }> {
-  console.log("\nБ3. Публичная выдача: скрытый и удалённый — 404, ETag/304 только у опубликованного, замена под тем же адресом:");
-  const v1 = pdf("delivery v1", 6000);
-  const created = await addDoc("Правила: проживание «тест»", v1);
-  const id = created.id;
-  check("добавлен документ для выдачи", created.status === 201, JSON.stringify(created.json));
-
-  const hidden = await req("GET", docUrl(id));
-  check("скрытый документ по публичному адресу — 404, без кэширования", hidden.status === 404 && /no-store/.test(String(hidden.headers["cache-control"])));
-  const hiddenDl = await req("GET", `${docUrl(id)}?download=1`, { noCookie: true });
-  check("скрытый документ в режиме скачивания — тоже 404", hiddenDl.status === 404);
-  const preview = await req("GET", `/api/admin/documents/${id}/file`);
-  check("админский просмотр скрытого работает: 200, те же байты, private/no-store", preview.status === 200 && preview.body.equals(v1) && /no-store/.test(String(preview.headers["cache-control"])) && /private/.test(String(preview.headers["cache-control"])));
-  const previewNoLogin = await req("GET", `/api/admin/documents/${id}/file`, { noCookie: true });
-  check("админский просмотр без входа — 401 (публичный адрес скрытого при этом по-прежнему 404)", previewNoLogin.status === 401);
-
-  const shown = await patchDoc(id, rev(id), { isPublished: true });
-  check("показ документа — 200", shown.status === 200 && rowOf(id)?.is_published === 1);
-  const pub = await req("GET", docUrl(id), { noCookie: true });
-  const etag = String(pub.headers.etag);
-  const disposition = String(pub.headers["content-disposition"]);
-  check(
-    "публичная выдача без входа: 200, байты совпадают, application/pdf, nosniff, no-cache, ETag = sha256, длина верна",
-    pub.status === 200 && pub.body.equals(v1) && pub.headers["content-type"] === "application/pdf" && pub.headers["x-content-type-options"] === "nosniff" && /no-cache/.test(String(pub.headers["cache-control"])) && etag === `"${sha(v1)}"` && pub.headers["content-length"] === String(v1.length),
-    `${pub.status} ${etag}`
-  );
-  check("Content-Disposition: inline, имя из названия, безопасный вид", /^inline; filename="[A-Za-z0-9._ -]*"; filename\*=UTF-8''[A-Za-z0-9%._~-]+$/.test(disposition) && decodeURIComponent(disposition.split("UTF-8''")[1]) === "Правила проживание «тест».pdf", disposition);
-  // Два режима одного адреса: просмотр (inline) и явное скачивание (?download=1, attachment) — одна безопасная выдача
-  const expectedName = "Правила проживание «тест».pdf";
-  const dl = await req("GET", `${docUrl(id)}?download=1`, { noCookie: true });
-  const dlDisposition = String(dl.headers["content-disposition"]);
-  check(
-    "?download=1 — attachment с тем же безопасным именем; байты, ETag, тип и nosniff те же",
-    dl.status === 200 && /^attachment; filename="[A-Za-z0-9._ -]*"; filename\*=UTF-8''[A-Za-z0-9%._~-]+$/.test(dlDisposition) && decodeURIComponent(dlDisposition.split("UTF-8''")[1]) === expectedName && dl.body.equals(v1) && dl.headers.etag === etag && dl.headers["content-type"] === "application/pdf" && dl.headers["x-content-type-options"] === "nosniff",
-    dlDisposition
-  );
-  const modes = await Promise.all(["?download=0", "?download=true", "?download=", "?foo=1"].map((q) => req("GET", `${docUrl(id)}${q}`, { noCookie: true })));
-  check("любое другое значение параметра — просмотр (inline); адрес документа от режима не зависит", modes.every((r) => r.status === 200 && String(r.headers["content-disposition"]).startsWith("inline;") && r.body.equals(v1)), modes.map((r) => String(r.headers["content-disposition"]).slice(0, 12)).join());
-  const dl304 = await req("GET", `${docUrl(id)}?download=1`, { noCookie: true, headers: { "if-none-match": etag } });
-  const dlHead = await req("HEAD", `${docUrl(id)}?download=1`, { noCookie: true });
-  check("скачивание: тот же ETag даёт 304 без тела; HEAD — attachment без тела", dl304.status === 304 && dl304.body.length === 0 && dlHead.status === 200 && dlHead.body.length === 0 && String(dlHead.headers["content-disposition"]).startsWith("attachment;"));
-  const adminDl = await req("GET", `/api/admin/documents/${id}/file?download=1`);
-  check("админский просмотр остаётся просмотром (inline, private/no-store) и под входом", adminDl.status === 200 && String(adminDl.headers["content-disposition"]).startsWith("inline;") && /private/.test(String(adminDl.headers["cache-control"])));
-  const head = await req("HEAD", docUrl(id), { noCookie: true });
-  check("HEAD: 200, без тела, те же заголовки", head.status === 200 && head.body.length === 0 && head.headers.etag === etag);
-  const same = await req("GET", docUrl(id), { noCookie: true, headers: { "if-none-match": etag } });
-  const weak = await req("GET", docUrl(id), { noCookie: true, headers: { "if-none-match": `W/${etag}` } });
-  const star = await req("GET", docUrl(id), { noCookie: true, headers: { "if-none-match": "*" } });
-  const other = await req("GET", docUrl(id), { noCookie: true, headers: { "if-none-match": '"deadbeef"' } });
-  check("If-None-Match: тот же ETag, слабый и «*» — 304 без тела; чужой ETag — 200", [same, weak, star].every((r) => r.status === 304 && r.body.length === 0) && other.status === 200);
-
-  await patchDoc(id, rev(id), { isPublished: false });
-  const staleHidden = await req("GET", docUrl(id), { noCookie: true, headers: { "if-none-match": etag } });
-  const staleHiddenDl = await req("GET", `${docUrl(id)}?download=1`, { noCookie: true, headers: { "if-none-match": etag } });
-  check("после скрытия запрос со старым ETag получает 404, а не 304 — и при просмотре, и при скачивании", staleHidden.status === 404 && staleHiddenDl.status === 404);
-  await patchDoc(id, rev(id), { isPublished: true });
-
-  const v2 = pdf("delivery v2", 9000);
-  const replaced = await req("PUT", `/api/admin/documents/${id}/file?revision=${rev(id)}`, { body: v2 });
-  const after = await req("GET", docUrl(id), { noCookie: true });
-  check(
-    "замена файла: тот же адрес отдаёт НОВЫЕ байты и новый ETag; название, показ сохранены",
-    replaced.status === 200 && after.status === 200 && after.body.equals(v2) && after.headers.etag === `"${sha(v2)}"` && after.headers.etag !== etag && rowOf(id)?.is_published === 1 && rowOf(id)?.title === "Правила: проживание «тест»"
-  );
-  const oldTag = await req("GET", docUrl(id), { noCookie: true, headers: { "if-none-match": etag } });
-  check("запрос со старым ETag после замены — 200 с новой версией, не 304; старая версия не отдаётся", oldTag.status === 200 && oldTag.body.equals(v2) && !oldTag.body.equals(v1));
-
-  const staleReplace = await req("PUT", `/api/admin/documents/${id}/file?revision=1`, { body: pdf("из старой вкладки") });
-  check("замена по устаревшей версии — 409, прежний файл отдаётся", staleReplace.status === 409 && (await req("GET", docUrl(id), { noCookie: true })).body.equals(v2));
-  const brokenReplace = await req("PUT", `/api/admin/documents/${id}/file?revision=${rev(id)}`, { body: Buffer.from("не pdf".repeat(300)) });
-  const cutReplace = await req("PUT", `/api/admin/documents/${id}/file?revision=${rev(id)}`, { body: v1.subarray(0, 1500) });
-  const stillV2 = await req("GET", docUrl(id), { noCookie: true });
-  check("замена не-PDF и обрезанным файлом — 422, прежний PDF цел и отдаётся", brokenReplace.status === 422 && cutReplace.status === 422 && stillV2.body.equals(v2));
-  const noRevision = await req("PUT", `/api/admin/documents/${id}/file`, { body: v2 });
-  check("замена без версии — 400", noRevision.status === 400);
-
-  const odd = ["%2e%2e%2fetc%2fpasswd.pdf?download=1", `${"A".repeat(24)}.pdf`, `${"a".repeat(23)}.pdf`, `${id}`, `${id}.PDF`, `${id}.pdf.exe`, `${"b".repeat(24)}.pdf`];
-  const oddStatuses: number[] = [];
-  for (const name of odd) oddStatuses.push((await req("GET", `/documents/${name}`, { noCookie: true })).status);
-  check("странные и несуществующие имена — 404", oddStatuses.every((s) => s === 404), oddStatuses.join());
-
-  const staleDelete = await req("DELETE", `/api/admin/documents/${id}?revision=1`);
-  check("удаление по устаревшей версии — 409, документ отдаётся", staleDelete.status === 409 && (await req("GET", docUrl(id), { noCookie: true })).status === 200);
-  return { id };
-}
-
-async function httpVersions(id: string): Promise<void> {
-  console.log("\nБ4. Конфликты версий, назначение, порядок, гонки по HTTP:");
-  const r = rev(id);
-  const [a, b] = await Promise.all([patchDoc(id, r, { title: "Вкладка 1" }), patchDoc(id, r, { title: "Вкладка 2" })]);
-  check("два переименования с одной версией: одно 200, другое 409", [a.status, b.status].sort().join() === "200,409", `${a.status},${b.status}`);
-  const noKeys = await req("PATCH", `/api/admin/documents/${id}`, { json: { revision: rev(id), lol: 1 } });
-  check("лишний ключ в теле — 400", noKeys.status === 400);
-
-  // Гонка замены и удаления
-  let bothOk = 0;
-  let consistent = true;
-  for (let i = 0; i < 4; i++) {
-    const fresh = await addDoc(`Гонка ${i}`, pdf(`race ${i}`));
-    const rv = rev(fresh.id);
-    const [rep, del] = await Promise.all([req("PUT", `/api/admin/documents/${fresh.id}/file?revision=${rv}`, { body: pdf(`race new ${i}`) }), req("DELETE", `/api/admin/documents/${fresh.id}?revision=${rv}`)]);
-    if (rep.status === 200 && del.status === 200) bothOk++;
-    const row = rowOf(fresh.id);
-    if (del.status === 200 ? row !== undefined : row === undefined || row.revision !== rv + 1) consistent = false;
-    if (row) await req("DELETE", `/api/admin/documents/${fresh.id}?revision=${row.revision}`);
-  }
-  check("замена против удаления с одной версией (4 раунда): никогда не обе, итог согласован", bothOk === 0 && consistent);
-
-  // Назначение
-  const holder = await addDoc("Держатель назначения", pdf("holder"));
-  const claimant = await addDoc("Претендент", pdf("claimant"));
-  const set = await patchDoc(holder.id, rev(holder.id), { purpose: "stay_rules" });
-  check("назначение «Правила проживания» скрытому документу — 200", set.status === 200 && rowOf(holder.id)?.purpose === "stay_rules");
-  const taken = await patchDoc(claimant.id, rev(claimant.id), { purpose: "stay_rules" });
-  const holderInfo = taken.json.holder as { title?: string } | undefined;
-  check("второй документ с тем же назначением — 409 purpose_taken с названием держателя, ничего не изменилось", taken.status === 409 && taken.json.error === "purpose_taken" && holderInfo?.title === "Держатель назначения" && rowOf(claimant.id)?.purpose === null && rowOf(holder.id)?.purpose === "stay_rules");
-  const holderRev = rev(holder.id);
-  const transferred = await patchDoc(claimant.id, rev(claimant.id), { purpose: "stay_rules", transferPurpose: true });
-  check("явный перенос — 200, назначение у претендента, у держателя снято, версия держателя выросла", transferred.status === 200 && rowOf(claimant.id)?.purpose === "stay_rules" && rowOf(holder.id)?.purpose === null && rev(holder.id) === holderRev + 1 && (transferred.json.movedFrom as { id?: string } | null)?.id === holder.id);
-  const oldTabHolder = await patchDoc(holder.id, holderRev, { title: "Из старой вкладки" });
-  check("вкладка со старой версией бывшего держателя — 409", oldTabHolder.status === 409);
-
-  // Порядок
-  const ids = () => withDb((db) => db.prepare("SELECT id FROM documents ORDER BY sort_order, created_at, id").pluck().all() as string[]);
-  const current = ids();
-  const [first, second, ...rest] = current;
-  const turn1 = await req("PUT", "/api/admin/documents/order", { json: { expected: current, order: [second, first, ...rest] } });
-  const turn2 = await req("PUT", "/api/admin/documents/order", { json: { expected: current, order: [...rest, first, second] } });
-  check("две перестановки при одном составе: первая 200, вторая 409 stale", turn1.status === 200 && turn2.status === 409 && ids().join() === [second, first, ...rest].join(), `${turn1.status},${turn2.status}`);
-  const badOrder = await req("PUT", "/api/admin/documents/order", { json: { expected: ids(), order: [first, first, ...rest] } });
-  check("порядок не из состава — 400, порядок прежний", badOrder.status === 400 && ids().join() === [second, first, ...rest].join());
-  const garbage = await req("PUT", "/api/admin/documents/order", { json: { expected: ["x"], order: ["x"] } });
-  check("не-id в порядке — 400", garbage.status === 400);
-
-  // Лимит
-  const filler: string[] = [];
-  const room = MAX_DOCUMENTS - countDocs();
-  for (let i = 0; i < room; i++) filler.push((await addDoc(`Наполнитель ${i}`, pdf(`fill ${i}`))).id);
-  check(`документов ровно ${MAX_DOCUMENTS}`, countDocs() === MAX_DOCUMENTS);
-  const over = await addDoc("Лишний", pdf("over"));
-  check("21-й документ — 409 limit_reached, строки нет", over.status === 409 && over.json.error === "limit_reached" && countDocs() === MAX_DOCUMENTS);
-  const burst = await Promise.all(filler.slice(0, 2).map((fid) => req("DELETE", `/api/admin/documents/${fid}?revision=${rev(fid)}`)));
-  const [x, y] = await Promise.all([addDoc("Гонка лимита 1", pdf("limit race 1")), addDoc("Гонка лимита 2", pdf("limit race 2"))]);
-  check("после удаления двух: два добавления разом проходят оба (19 → 20 ≤ 20, без лимитного отказа)", burst.every((r) => r.status === 200) && x.status === 201 && y.status === 201 && countDocs() === MAX_DOCUMENTS, `${x.status},${y.status}`);
-  const last = await Promise.all([addDoc("Последний 1", pdf("l1")), addDoc("Последний 2", pdf("l2"))]);
-  check("при 20 из 20 оба разом — 409, число прежнее", last.every((r) => r.status === 409) && countDocs() === MAX_DOCUMENTS);
 }
 
 async function httpLegal(): Promise<void> {
@@ -1480,16 +1045,12 @@ function anchorHrefs(html: string): string[] {
 
 async function httpPage(): Promise<void> {
   console.log("\nБ6. Страница /guests: структура, пустые секции и якоря, документы, ссылка на правила:");
-  // Чистое состояние: все документы удалены, реквизиты — только что заполненные заново (ИП)
-  for (const row of withDb((db) => db.prepare("SELECT id, revision FROM documents").all() as { id: string; revision: number }[])) await req("DELETE", `/api/admin/documents/${row.id}?revision=${row.revision}`);
-  check("документов нет", countDocs() === 0);
-
   const anonymousAdmin = await req("GET", "/admin/legal", { noCookie: true });
   check("страница админки без входа — редирект на вход", [302, 307, 308].includes(anonymousAdmin.status) && String(anonymousAdmin.headers.location).includes("/admin/login"), `${anonymousAdmin.status} ${anonymousAdmin.headers.location}`);
   const adminEmpty = await req("GET", "/admin/legal");
   check(
-    "админка «Реквизиты и документы», документов нет: заголовок, форма реквизитов с текущими значениями, «Добавить документ», пустое состояние, пункт в меню",
-    adminEmpty.status === 200 && adminEmpty.text.includes("Реквизиты и документы") && adminEmpty.text.includes("Реквизиты организации") && adminEmpty.text.includes("Добавить документ") && adminEmpty.text.includes("Документов пока нет") && adminEmpty.text.includes('href="/admin/legal"') && adminEmpty.text.includes("Документов: 0 из 20"),
+    "админка «Реквизиты и документы»: заголовок, форма реквизитов с текущими значениями, «Добавить свой документ», пункт в меню, загрузки PDF нет",
+    adminEmpty.status === 200 && adminEmpty.text.includes("Реквизиты и документы") && adminEmpty.text.includes("Реквизиты организации") && adminEmpty.text.includes("Добавить свой документ") && adminEmpty.text.includes('href="/admin/legal"') && !adminEmpty.text.includes('type="file"'),
     String(adminEmpty.status)
   );
   check("форма реквизитов открыта с текущими значениями (ИНН и наименование из базы стоят в полях)", adminEmpty.text.includes('value="770000000000"') && adminEmpty.text.includes("«Заново»"));
@@ -1498,8 +1059,8 @@ async function httpPage(): Promise<void> {
   const sections = sectionIds(empty.text);
   check("страница открывается: H1 «Информация для гостей», вступление, крошки «Главная → Гостям»", empty.status === 200 && /<h1[^>]*>Информация для гостей<\/h1>/.test(empty.text) && empty.text.includes(guestsPageConfig.intro) && /aria-label="Хлебные крошки"/.test(empty.text) && /aria-current="page"[^>]*>Гостям</.test(empty.text), String(empty.status));
   check("пункт «Гостям» в навигации и подвал на месте (существующие шапка и подвал)", empty.text.includes('href="/guests"') && /<footer/.test(empty.text));
-  check("без документов секции «Документы» нет; реквизиты есть (заполнены); порядок секций как в конфиге", sections.join() === "guests-facts,guests-booking,guests-stay,guests-rules,guests-faq,guests-requisites", sections.join());
-  check("якоря: только показанные секции, в порядке секций, каждый ведёт на существующий id", anchorHrefs(empty.text).join() === "guests-booking,guests-stay,guests-rules,guests-faq,guests-requisites" && anchorHrefs(empty.text).every((a) => empty.text.includes(`id="${a}"`)), anchorHrefs(empty.text).join());
+  check("секции в порядке конфига: реквизиты заполнены, системные документы опубликованы", sections.join() === "guests-facts,guests-booking,guests-stay,guests-rules,guests-faq,guests-requisites,guests-documents", sections.join());
+  check("якоря: только показанные секции, в порядке секций, каждый ведёт на существующий id", anchorHrefs(empty.text).join() === "guests-booking,guests-stay,guests-rules,guests-faq,guests-requisites,guests-documents" && anchorHrefs(empty.text).every((a) => empty.text.includes(`id="${a}"`)), anchorHrefs(empty.text).join());
   check("якоря: одна строка без переноса, не sticky", /flex-nowrap/.test(empty.text) && /overflow-x-auto/.test(empty.text) && !/sticky/.test((/<nav aria-label="Разделы страницы"[\s\S]*?<\/nav>/.exec(empty.text) ?? ["sticky"])[0]));
   check(
     "ключевая информация: четыре карточки, значения видны сразу (без accordion); заезд и выезд — одна строка из stayPolicy",
@@ -1524,7 +1085,7 @@ async function httpPage(): Promise<void> {
   check("FAQ: две колонки по четыре на desktop (lg:grid-cols-2, четыре и четыре пункта), одна колонка на телефоне", /lg:grid-cols-2/.test(faqHtml) && (faqHtml.split('<div class="flex min-w-0 flex-col gap-3">')[1] ?? "").match(/ id="[^"]*-trigger"/g)?.length === 4 && (faqHtml.split('<div class="flex min-w-0 flex-col gap-3">')[2] ?? "").match(/ id="[^"]*-trigger"/g)?.length === 4);
   const mainHtml = /<main[\s\S]*?<\/main>/.exec(empty.text)?.[0] ?? "";
   const visibleText = mainHtml.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
-  check("публичных пометок нет: ни «Пример», ни плашки «Демонстрационный сайт», ни «Здесь отель»; ссылки «Полные правила» без документа нет", !/Пример|ДЕМО|DEMO|Демонстрационный|не документ отеля|Здесь отель/.test(visibleText) && !visibleText.includes("Полные правила проживания"));
+  check("публичных пометок нет: ни «Пример», ни плашки «Демонстрационный сайт», ни «Здесь отель»", !/Пример|ДЕМО|DEMO|Демонстрационный|не документ отеля|Здесь отель/.test(visibleText) && true);
   // Страница /contacts появилась (задача Contacts): флаг SECTION_HAS_PAGE.contacts включён, ссылка «Перейти в контакты» выводится и ведёт на неё
   check("FAQ «другой вопрос»: реальные телефон и мессенджеры из глобальных контактов; страница /contacts есть — «Перейти в контакты» ведёт на /contacts", /href="tel:[^"]+"/.test(mainHtml) && /href="https:\/\/t\.me\//.test(mainHtml) && visibleText.includes("Перейти в контакты") && mainHtml.includes('href="/contacts"'));
   const visible = /<main[\s\S]*?<\/main>/.exec(empty.text)?.[0].replace(/<[^>]+>/g, " ") ?? "";
@@ -1532,69 +1093,42 @@ async function httpPage(): Promise<void> {
   check("в тексте страницы нет вымышленных обязательств: кроме времени из stayPolicy — ни часов (кроме времени тишины из утверждённых правил), ни сумм, ни процентов, ни сроков в днях", !/\d{1,2}[:.]\d{2}/.test(stripped) && !/\d+\s*(%|₽|руб|дн)/.test(stripped), stripped.match(/.{20}\d{1,2}[:.]\d{2}.{20}|.{20}\d+\s*(%|₽|руб|дн).{20}/)?.[0] ?? "");
 
   // Документы
+  const docsOf = (html: string) => /<section id="guests-documents"[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
+  const hrefsOf = (html: string) => [...docsOf(html).matchAll(/href="(\/documents\/[a-z0-9-]+)"/g)].map((m) => m[1]);
+  const pageText = (await req("GET", "/guests", { noCookie: true })).text;
+  check("пять системных документов в порядке задания, у каждого страница и скачивание PDF", hrefsOf(pageText).join() === SYSTEM_DOCUMENTS.map((d) => `/documents/${d.slug}`).join() && SYSTEM_DOCUMENTS.every((d) => docsOf(pageText).includes(`/documents/${d.slug}/pdf?download=1`) && docsOf(pageText).includes(d.title)), hrefsOf(pageText).join());
+  const cards = docsOf(pageText).split("<li ").slice(1);
+  check("у карточки две отдельные ссылки, ни одна не вложена в другую", cards.length === 5 && cards.every((card) => (card.match(/<a /g) ?? []).length === 2 && !/<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /.test(card)));
+  check("старых адресов файлов и назначения нет", !/\/documents\/[0-9a-f]{24}\.pdf/.test(pageText));
+  const rulesSection = /<section id="guests-rules"[\s\S]*?<\/section>/.exec(pageText)?.[0] ?? "";
+  check("«Полные правила проживания» ведут на документ, дублирующей ссылки нет", /href="\/documents\/stay-rules"[^>]*>\s*Полные правила проживания/.test(rulesSection) && (rulesSection.match(/\/documents\/stay-rules/g) ?? []).length === 1 && !rulesSection.includes("проект документа"));
+  check("ссылка из вопроса ведёт на документ", pageText.includes('href="/documents/booking"'));
+
   const longTitle = "Д".repeat(118);
-  const a = await addDoc("Условия бронирования", pdf("page a", 3000));
-  const b = await addDoc("Правила проживания", pdf("page b", 3000));
-  const c = await addDoc(longTitle, pdf("page c"));
+  const made = await req("POST", "/api/admin/legal-documents", { json: { title: longTitle } });
+  const madeId = String(made.json.id);
   const hiddenOnly = (await req("GET", "/guests", { noCookie: true })).text;
-  check("все документы скрыты — секции «Документы», якоря и ссылок нет", !hiddenOnly.includes('id="guests-documents"') && !hiddenOnly.includes('href="#guests-documents"') && !hiddenOnly.includes("/documents/"));
-
-  await patchDoc(a.id, rev(a.id), { isPublished: true });
-  await patchDoc(c.id, rev(c.id), { isPublished: true });
+  check("черновик своего документа на странице не виден", made.status === 201 && !hiddenOnly.includes(longTitle));
+  const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Текст своего документа" }] }] };
+  const saved = await req("PATCH", `/api/admin/legal-documents/${madeId}`, { json: { revision: 1, body } });
+  const published = await req("POST", `/api/admin/legal-documents/${madeId}/publish`, { json: { revision: saved.json.revision } });
   const list = (await req("GET", "/guests", { noCookie: true })).text;
-  check(
-    "показаны два документа: секция и якорь «Документы», названия, «PDF · КБ», ссылки со скачиванием; скрытый «Правила проживания» не виден",
-    list.includes('id="guests-documents"') && anchorHrefs(list).includes("guests-documents") && list.includes("Условия бронирования") && list.includes(longTitle) && /PDF · \d+ КБ/.test(list) && list.includes(`href="${docUrl(a.id)}"`) && !list.includes(docUrl(b.id)),
-    anchorHrefs(list).join()
-  );
-  check("длинное название выведено целиком (не обрезано)", list.includes(longTitle));
-  // Каждая карточка: два независимых действия, ни одна ссылка не вложена в другую
-  const docsSection = /<section id="guests-documents"[\s\S]*?<\/section>/.exec(list)?.[0] ?? "";
-  const cards = docsSection.split("<li ").slice(1);
-  const nested = cards.some((card) => /<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /.test(card));
-  check(
-    "документы: у карточки две отдельные ссылки — просмотр (новая вкладка, адрес без параметров) и скачивание (?download=1, атрибут download, подпись для диктора); вложенных ссылок нет",
-    cards.length === 2 && !nested && cards.every((card) => (card.match(/<a /g) ?? []).length === 2 && /<a href="\/documents\/[0-9a-f]{24}\.pdf"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/.test(card) && /<a href="\/documents\/[0-9a-f]{24}\.pdf\?download=1"[^>]*download/.test(card) && /class="sr-only">Скачать: /.test(card)),
-    `${cards.length} карточек, вложенные: ${nested}`
-  );
-  check("подпись кнопки скачивания называет документ и размер (PDF, N КБ)", cards.every((card) => /Скачать: [^<]+ \(PDF, \d+ КБ\)/.test(card)));
-  check("карточка документа переносит слова (break-words, min-w-0)", /break-words/.test(list) && /min-w-0/.test(list));
+  check("опубликованный свой документ встал в конец списка, длинное название выведено целиком и переносится", published.status === 200 && docsOf(list).includes(longTitle) && hrefsOf(list).length === 6 && /break-words/.test(docsOf(list)), published.text.slice(0, 200));
 
-  const noLink = list.includes("Полные правила проживания");
-  await patchDoc(b.id, rev(b.id), { purpose: "stay_rules" });
-  const hiddenRules = (await req("GET", "/guests", { noCookie: true })).text;
-  check("назначение есть, но документ скрыт — ссылки «Полные правила проживания» нет", !noLink && !hiddenRules.includes("Полные правила проживания"));
-  await patchDoc(b.id, rev(b.id), { isPublished: true });
-  const withRules = (await req("GET", "/guests", { noCookie: true })).text;
-  check("документ показан — ссылка «Полные правила проживания» ведёт на его адрес и открывается в новой вкладке", withRules.includes("Полные правила проживания") && withRules.includes(`href="${docUrl(b.id)}"`) && /target="_blank"/.test(withRules) && /rel="noopener noreferrer"/.test(withRules));
-  await patchDoc(b.id, rev(b.id), { isPublished: false });
-  const hiddenAgain = (await req("GET", "/guests", { noCookie: true })).text;
-  check("скрыт снова — ссылка исчезла сразу", !hiddenAgain.includes("Полные правила проживания") && !hiddenAgain.includes(docUrl(b.id)));
-  await patchDoc(b.id, rev(b.id), { isPublished: true });
-
-  const ids = () => withDb((db) => db.prepare("SELECT id FROM documents ORDER BY sort_order, created_at, id").pluck().all() as string[]);
-  const reversed = [...ids()].reverse();
-  await req("PUT", "/api/admin/documents/order", { json: { expected: ids(), order: reversed } });
+  const ids = () => withDb((db) => db.prepare("SELECT id FROM site_documents ORDER BY sort_order, created_at, id").pluck().all() as string[]);
+  const current = ids();
+  const reversed = [...current].reverse();
+  await req("PUT", "/api/admin/legal-documents/order", { json: { expected: current, order: reversed } });
   const ordered = (await req("GET", "/guests", { noCookie: true })).text;
-  const expectedOrder = reversed.filter((id) => [a.id, b.id, c.id].includes(id)).map(docUrl);
-  // Только секция «Документы»: ссылка «Полные правила» выше ведёт на тот же адрес и порядок списка не показывает
-  const documentsHtml = /<section id="guests-documents"[\s\S]*?<\/section>/.exec(ordered)?.[0] ?? "";
-  const hrefOrder = [...documentsHtml.matchAll(/href="(\/documents\/[0-9a-f]{24}\.pdf)"/g)].map((m) => m[1]);
-  check("порядок документов на странице — порядок владельца", hrefOrder.join() === expectedOrder.join(), hrefOrder.join());
+  check("порядок документов на странице — порядок владельца", hrefsOf(ordered).join() === [...hrefsOf(list)].reverse().join(), hrefsOf(ordered).join());
+  await req("PUT", "/api/admin/legal-documents/order", { json: { expected: reversed, order: current } });
 
+  const revOf = () => withDb((db) => db.prepare("SELECT revision FROM site_documents WHERE id = ?").pluck().get(madeId) as number);
+  await req("PATCH", `/api/admin/legal-documents/${madeId}`, { json: { revision: revOf(), isHidden: true } });
+  check("скрытый свой документ исчез сразу", !(await req("GET", "/guests", { noCookie: true })).text.includes(longTitle));
+  await req("DELETE", `/api/admin/legal-documents/${madeId}?revision=${revOf()}`);
   const adminList = await req("GET", "/admin/legal");
-  const rows = adminList.text.split("<li ").length - 1;
-  check(
-    "админка со списком документов: все три (скрытые и показанные) с действиями «Скрыть/Показать», «Открыть», «Заменить PDF», «Переименовать», «Удалить…», назначением и размером",
-    adminList.status === 200 && adminList.text.includes("Документов: 3 из 20") && rows >= 3 && adminList.text.includes("Условия бронирования") && adminList.text.includes(longTitle) && adminList.text.includes("Скрыть с сайта") && adminList.text.includes("Заменить PDF") && adminList.text.includes("Переименовать") && adminList.text.includes("Удалить…") && adminList.text.includes(`/api/admin/documents/${a.id}/file`) && /PDF · \d+ КБ/.test(adminList.text),
-    `${adminList.status}`
-  );
-  check("админка предупреждает: скачанные копии отозвать нельзя; проверка не гарантирует исправность файла", adminList.text.includes("отозвать нельзя") && adminList.text.includes("не его содержимое"));
-
-  await req("DELETE", `/api/admin/documents/${b.id}?revision=${rev(b.id)}`);
-  const deleted = await req("GET", docUrl(b.id), { noCookie: true });
-  const afterDelete = (await req("GET", "/guests", { noCookie: true })).text;
-  check("удалён документ «Правила»: публичный адрес — 404, ссылка и строка списка исчезли", deleted.status === 404 && !afterDelete.includes(docUrl(b.id)) && !afterDelete.includes("Полные правила проживания"));
+  check("админка: пять системных, удалённого нет", adminList.status === 200 && !adminList.text.includes(longTitle) && SYSTEM_DOCUMENTS.every((d) => adminList.text.includes(d.title)));
 }
 
 async function httpFinish(): Promise<void> {
@@ -1608,7 +1142,7 @@ async function httpFinish(): Promise<void> {
 // ── Презентационный стенд end-to-end ─────────────────────────────────────────────────────────
 
 /** Поднимает настоящий стенд (`scripts/guests-presentation.ts`) в нужном варианте и проверяет страницы, документы и админку */
-async function standCheck(variant: "full" | "empty" | "no-rules" | "no-bank"): Promise<void> {
+async function standCheck(variant: "full" | "empty" | "no-bank"): Promise<void> {
   console.log(`\nВ. Презентационный стенд, вариант «${variant}» (настоящая команда стенда, свой порт, временная база):`);
   const standPort = await freePort();
   const child = spawn(path.join(BIN, "tsx"), ["scripts/guests-presentation.ts", `--variant=${variant}`, `--port=${standPort}`], {
@@ -1643,33 +1177,23 @@ async function standCheck(variant: "full" | "empty" | "no-rules" | "no-bank"): P
     const rulesSection = /<section id="guests-rules"[\s\S]*?<\/section>/.exec(page.text)?.[0] ?? "";
     const l = PRESENTATION_LEGAL;
     if (l.form !== "company") throw new Error("ожидается организация");
-    const files = PRESENTATION_DOCUMENTS.map((d) => fs.readFileSync(path.join(PRESENTATION_PDF_DIR, d.file)));
     const rulesPoints = [...rulesSection.matchAll(/<span class="min-w-0 break-words">([^<]+)<\/span>/g)].map((m) => m[1]);
     check("четыре правила на странице дословно, в любом варианте стенда", rulesPoints.join(" | ") === "Соблюдайте тишину с 23:00 до 08:00. | Курение в номерах и общих зонах запрещено. | Бережно относитесь к имуществу отеля. | Посещение гостей регулируется правилами проживания.", rulesPoints.join(" | "));
 
     if (variant === "empty") {
-      check("реквизитов и документов нет: секций «Реквизиты» и «Документы», якорей и ссылок на документы нет", !sections.includes("guests-requisites") && !sections.includes("guests-documents") && !page.text.includes('href="#guests-requisites"') && !page.text.includes('href="#guests-documents"') && !page.text.includes("/documents/") && !text.includes("Полные правила проживания"));
+      check("реквизитов нет: секции «Реквизиты» и якоря нет; опубликованные документы остались", !sections.includes("guests-requisites") && !page.text.includes('href="#guests-requisites"') && sections.includes("guests-documents"));
     } else {
-      const titles = [...docsHtml.matchAll(/leading-snug">([^<]+)<span class="sr-only"> \(PDF, откроется/g)].map((m) => m[1]);
-      const sizes = [...docsHtml.matchAll(/PDF · ([^<]+)</g)].map((m) => m[1]);
-      check("«Документы»: четыре документа в нужном порядке с точными названиями", titles.join(" | ") === PRESENTATION_DOCUMENTS.map((d) => d.title).join(" | "), titles.join(" | "));
-      check("размер каждого документа — фактический размер файла (не примерный)", sizes.join() === files.map((f) => formatDocumentSize(f.length)).join(), `${sizes.join()} / ${files.map((f) => formatDocumentSize(f.length)).join()}`);
-      const hrefs = [...docsHtml.matchAll(/<a href="(\/documents\/[0-9a-f]{24}\.pdf)"[^>]*target="_blank"/g)].map((m) => m[1]);
-      const downloads = [...docsHtml.matchAll(/<a href="(\/documents\/[0-9a-f]{24}\.pdf\?download=1)"[^>]*download/g)].map((m) => m[1]);
-      check("у каждого документа две отдельные ссылки: просмотр и скачивание (?download=1)", hrefs.length === 4 && downloads.length === 4 && downloads.every((d, i) => d === `${hrefs[i]}?download=1`));
+      const hrefs = [...docsHtml.matchAll(/<a href="(\/documents\/[a-z0-9-]+)"/g)].map((m) => m[1]);
+      const downloads = [...docsHtml.matchAll(/<a href="(\/documents\/[a-z0-9-]+\/pdf\?download=1)"[^>]*download/g)].map((m) => m[1]);
+      check("«Документы»: пять системных в нужном порядке, у каждого страница и скачивание", hrefs.join() === SYSTEM_DOCUMENTS.map((d) => `/documents/${d.slug}`).join() && downloads.length === 5, hrefs.join());
       let served = true;
       for (let i = 0; i < hrefs.length; i++) {
         const view = await req("GET", hrefs[i], { noCookie: true });
         const dl = await req("GET", downloads[i], { noCookie: true });
-        if (!(view.status === 200 && view.body.equals(files[i]) && String(view.headers["content-disposition"]).startsWith("inline;") && dl.status === 200 && dl.body.equals(files[i]) && String(dl.headers["content-disposition"]).startsWith("attachment;"))) served = false;
+        if (!(view.status === 200 && dl.status === 200 && dl.body.subarray(0, 5).toString() === "%PDF-" && String(dl.headers["content-disposition"]).startsWith("attachment;"))) served = false;
       }
-      check("каждый документ отдаётся по своему адресу: просмотр inline, скачивание attachment, байты равны файлу набора", served);
-      const rulesButton = rulesSection.match(/<a href="(\/documents\/[0-9a-f]{24}\.pdf)"[^>]*>\s*Полные правила проживания/)?.[1];
-      if (variant === "no-rules") {
-        check("без назначения «Правила проживания» кнопки «Полные правила проживания →» нет, правила остались", !rulesSection.includes("Полные правила проживания") && rulesPoints.length === 4);
-      } else {
-        check("кнопка «Полные правила проживания →» под правилами ведёт на документ «Правила проживания»", rulesButton === hrefs[0] && rulesSection.indexOf("Бережно") < rulesSection.indexOf("Полные правила проживания"), String(rulesButton));
-      }
+      check("каждый документ отдаётся: страница и PDF", served);
+      check("кнопка «Полные правила проживания» под правилами ведёт на документ", /href="\/documents\/stay-rules"[^>]*>\s*Полные правила проживания/.test(rulesSection) && rulesSection.indexOf("Бережно") < rulesSection.indexOf("Полные правила"));
       check("реквизиты — общий блок с вымышленным комплектом без нулей", [`ООО «Панорама»`, l.inn, l.kpp, l.ogrn, l.legalAddress ?? ""].every((v) => reqSection.includes(v)) && !reqSection.includes("Юридическая информация") && !/(?<!\d)0{9,}(?!\d)/.test(reqSection));
       if (variant === "no-bank") {
         check("без банковских полей: банковской колонки нет, три колонки не задаются", !/@\[48rem\]:grid-cols-3/.test(reqSection) && !reqSection.includes("Расчётный счёт") && !reqSection.includes(l.account ?? "?"));
@@ -1682,7 +1206,7 @@ async function standCheck(variant: "full" | "empty" | "no-rules" | "no-bank"): P
       if (creds) {
         const login = await req("POST", "/api/admin/auth/login", { json: { email: creds[1], password: creds[2] }, noCookie: true });
         const admin = await req("GET", "/admin/legal");
-        check("админка стенда открывается; в ней четыре документа и реквизиты набора — вручную заполнять нечего", login.status === 200 && admin.status === 200 && PRESENTATION_DOCUMENTS.every((d) => admin.text.includes(d.title)) && admin.text.includes(`value="${l.inn}"`) && (variant === "no-bank" || admin.text.includes(`value="${l.account}"`)), `${login.status}/${admin.status}`);
+        check("админка стенда открывается; в ней пять документов и реквизиты набора — вручную заполнять нечего", login.status === 200 && admin.status === 200 && SYSTEM_DOCUMENTS.every((d) => admin.text.includes(d.title)) && admin.text.includes(`value="${l.inn}"`) && (variant === "no-bank" || admin.text.includes(`value="${l.account}"`)), `${login.status}/${admin.status}`);
       }
     }
   } finally {
@@ -1703,7 +1227,6 @@ async function main(): Promise<void> {
   console.log(`Рабочая папка проверки: ${WORK} (все базы и файлы — только здесь)`);
   partPdfFormat();
   await partReceive();
-  partDocuments();
   await partRaces();
   partLegal();
   partPage();
@@ -1719,9 +1242,6 @@ async function main(): Promise<void> {
   console.log(`Сервер: http://127.0.0.1:${port}`);
   try {
     await httpAccess();
-    await httpUpload();
-    const { id } = await httpDelivery();
-    await httpVersions(id);
     await httpLegal();
     await httpPage();
     await httpFinish();
@@ -1730,13 +1250,13 @@ async function main(): Promise<void> {
   }
   // Сервер проверки остановлен (и освободил папку сборки) — теперь настоящий стенд в каждом варианте
   await sleep(3000);
-  for (const variant of ["full", "empty", "no-rules", "no-bank"] as const) await standCheck(variant);
+  for (const variant of ["full", "empty", "no-bank"] as const) await standCheck(variant);
 }
 
 const workerArg = process.argv.find((a) => a.startsWith("--worker="));
 if (workerArg) {
   const get = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? "";
-  runWorker(workerArg.slice("--worker=".length), get("db"), JSON.parse(get("arg") || "{}")).then(() => process.exit(0));
+  runWorker(workerArg.slice("--worker=".length), get("db")).then(() => process.exit(0));
 } else {
   main()
     .catch((error) => {

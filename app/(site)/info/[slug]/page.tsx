@@ -5,7 +5,7 @@ import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { Button } from "@/components/ui/Button";
 import { findDemoStubPage } from "@/lib/links";
-import { legalDocumentForStub, legalDocumentHref } from "@/lib/legalDocuments";
+import { documentHref, systemDocumentForStub } from "@/lib/documentPaths";
 
 /**
  * Раздел, который есть в структуре сайта, но ещё без материалов отеля.
@@ -15,8 +15,8 @@ import { legalDocumentForStub, legalDocumentHref } from "@/lib/legalDocuments";
  * Текст обращён к владельцу отеля, который смотрит демо, и говорит не про недоделку,
  * а про готовый каркас, ждущий данные.
  *
- * Адреса, на которые теперь есть проект документа (`/legal/<slug>`, lib/legalDocuments.ts), перенаправляются
- * на него: старые ссылки не ведут на пустой каркас. Остальные заглушки — прежние.
+ * Адреса, на которые теперь есть документ (`/documents/<slug>`, lib/documentPaths.ts), перенаправляются на него при любом положении
+ * выключателя: старые ссылки не ведут на пустой каркас. Остальные заглушки — прежние.
  *
  * Выключатель demoStubs.enabled выключен — страниц нет вовсе: любой адрес раздела получает 404
  * (findDemoStubPage ищет только среди включённых заглушек).
@@ -42,11 +42,11 @@ export async function generateMetadata({
 
 export default async function InfoStubPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
+  const document = systemDocumentForStub(slug);
+  if (document) redirect(documentHref(document.slug));
+
   const page = findDemoStubPage(slug);
   if (!page) notFound();
-
-  const document = legalDocumentForStub(slug);
-  if (document) redirect(legalDocumentHref(document.slug));
 
   return (
     <>

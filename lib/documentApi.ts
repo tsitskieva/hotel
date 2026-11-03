@@ -1,11 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireSession } from "@/lib/auth/requireSession";
 import { isSameOrigin } from "@/lib/auth/sameOrigin";
-import type { DocumentMeta } from "@/lib/db/documents";
-import { documentUrl } from "@/lib/documentFile";
 
 /**
- * Общее для ручек /api/admin/documents/** и /api/admin/legal-details: вход, источник запроса и вид
+ * Общее для ручек /api/admin/legal-documents/**, /api/admin/legal-details и меню ресторана: вход, источник запроса и вид
  * ответа с отказом. Ручки с изменением вызывают `guardWrite` первым делом — чужой запрос не занимает
  * ни слот загрузки, ни чтение тела.
  */
@@ -31,6 +29,3 @@ export function storageFailure(error: unknown): NextResponse {
   console.error("[documents] ошибка записи:", error);
   return failure("storage_error", 500, { message: "Не удалось сохранить. Прежние данные не изменены. Повторите позже; если ошибка повторяется, сообщите разработчику." });
 }
-
-/** Документ для клиента админки: без хэша, с публичным адресом (работает, только пока документ показан) */
-export const documentView = (doc: DocumentMeta) => ({ ...doc, sha256: undefined, url: documentUrl(doc.id) });

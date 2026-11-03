@@ -385,11 +385,8 @@ export interface DirectBookingHighlight {
 export interface BookingConsent {
   /** Текст рядом с чекбоксом. Подстрока {link} заменяется ссылкой на документ. */
   text: string;
+  /** Подпись ссылки на системный документ «Согласие» (lib/documentPaths.ts) */
   linkLabel: string;
-  /** Пустая строка — документа клиента ещё нет; куда вести на демо, решает stub */
-  linkHref: string;
-  /** Согласие живёт в форме, в подвале его нет: в группе «Документы» подвала стоят только документы-описания. */
-  stub?: string;
 }
 
 export interface DirectBookingSection {
@@ -707,7 +704,6 @@ export interface FooterSection {
    * Ссылка на политику конфиденциальности в нижней строке. Пустой href — документа ещё нет:
    * ссылка ведёт на заглушку (demoStubs) или не выводится вовсе (lib/links.ts, resolveLinkHref)
    */
-  privacyLink: FooterLink;
   /** Строка студии в самом низу подвала — см. FooterStudio */
   studio: FooterStudio;
 }
@@ -862,6 +858,8 @@ export interface SiteConfig {
   business: {
     name: string;
     shortName: string;
+    /** Домен для документов, только когда PUBLIC_SITE_URL пуст */
+    domain: string;
     type: string;
     tagline: string;
     location: string;

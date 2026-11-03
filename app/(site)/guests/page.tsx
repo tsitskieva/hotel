@@ -7,7 +7,7 @@ import { GuestsAnchors } from "@/components/guests/GuestsAnchors";
 import { GuestsHero } from "@/components/guests/GuestsHero";
 import { GuestsSection } from "@/components/guests/GuestsSections";
 import { HotelContactBlock } from "@/components/layout/ContactBlock";
-import { getPublishedDocuments, getStayRulesDocument } from "@/lib/documents";
+import { getPublicDocuments, getPublicSystemDocument } from "@/lib/siteDocuments";
 import { getHotelContacts } from "@/lib/hotelContacts";
 import { resolveGuestsPage } from "@/lib/guestsPage";
 import { getLegalDetails } from "@/lib/legalDetails";
@@ -15,7 +15,7 @@ import { isSectionPageAvailable } from "@/lib/sitePages";
 import { isSectionAvailable } from "@/lib/siteSections";
 
 // Реквизиты и документы правит владелец: страница собирается на каждый запрос, и скрытый или удалённый
-// документ пропадает из списка и из ссылки «Полные правила проживания» сразу
+// документ пропадает из списка сразу
 export const dynamic = "force-dynamic";
 
 const config = guestsPageConfig;
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 
 /**
  * «Гостям»: фиксированная информационная страница до бронирования и перед проживанием. Содержимое задаёт
- * студия (config/guests-page.config.ts), владелец через админку ведёт только реквизиты и PDF-документы.
+ * студия (config/guests-page.config.ts), владелец через админку ведёт только реквизиты и документы.
  * Секции без данных не выводятся вместе со своими якорями; раздел можно отключить в siteConfig.sections.
  */
 export default function GuestsPage() {
@@ -37,8 +37,8 @@ export default function GuestsPage() {
   const page = resolveGuestsPage(config, {
     facts: { checkIn: stayPolicy.checkIn, checkOut: stayPolicy.checkOut, extraBed: stayPolicy.extraBed },
     legal: getLegalDetails(),
-    documents: getPublishedDocuments(),
-    rulesDocument: getStayRulesDocument(),
+    documents: getPublicDocuments(),
+    rulesDocument: getPublicSystemDocument("stay_rules"),
     contacts: getHotelContacts(),
     contactsPageAvailable: isSectionPageAvailable("contacts"),
   });

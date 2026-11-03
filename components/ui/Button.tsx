@@ -152,11 +152,11 @@ function classesFor(
 
 /**
  * Внутренний путь ведём через next/link; всё остальное (http, tel:, mailto:, #якорь) — обычной ссылкой.
- * Файлы документов (/documents/…) — тоже обычной ссылкой: это не страницы приложения, клиентская
+ * PDF документов (/documents/…/pdf) — тоже обычной ссылкой: это не страницы приложения, клиентская
  * навигация и предзагрузка к ним не нужны.
  */
 function isInternal(href: string) {
-  return href.startsWith("/") && !href.startsWith("/documents/");
+  return href.startsWith("/") && !/^\/documents\/.*\/pdf(\?|$)/.test(href);
 }
 
 interface StyleProps {

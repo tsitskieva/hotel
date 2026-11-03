@@ -4,8 +4,7 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { useFieldValidation } from "@/lib/useFieldValidation";
-import { legalDocumentHref } from "@/lib/legalDocumentPaths";
-import { resolveLinkHref } from "@/lib/links";
+import { systemDocumentHref } from "@/lib/documentPaths";
 import { HotelContactText } from "@/components/booking/HotelContactText";
 import { formatDateRange, formatPrice, nightsLabel, responseTimeLabel } from "@/components/booking/formatting";
 import { outlineTone, primaryTone } from "@/components/booking-flow/buttonTones";
@@ -59,7 +58,7 @@ function SectionCard({ title, change, onChange, locked, children }: { title: str
 }
 
 /**
- * Подпись флажка со ссылкой на проект документа в новой вкладке: форма и черновик остаются на месте. `{link}` в тексте
+ * Подпись флажка со ссылкой на документ в новой вкладке: форма и черновик остаются на месте. `{link}` в тексте
  * заменяется ссылкой; нет адреса (его нет у документа клиента) — остаётся обычный текст подписи.
  */
 function ConsentLabel({ text, linkLabel, href }: { text: string; linkLabel: string; href: string | null }) {
@@ -176,7 +175,7 @@ export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, su
                 className="mt-0.5 h-[22px] w-[22px] shrink-0 accent-[var(--accent-deep)]"
               />
               <span>
-                <ConsentLabel text={texts.termsText} linkLabel={texts.termsLinkLabel} href={legalDocumentHref("booking")} />
+                <ConsentLabel text={texts.termsText} linkLabel={texts.termsLinkLabel} href={systemDocumentHref("booking_terms")} />
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-3 text-[15px]">
@@ -190,7 +189,7 @@ export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, su
                 className="mt-0.5 h-[22px] w-[22px] shrink-0 accent-[var(--accent-deep)]"
               />
               <span>
-                <ConsentLabel text={consent.text} linkLabel={consent.linkLabel} href={resolveLinkHref(consent.linkHref, consent.stub)} />
+                <ConsentLabel text={consent.text} linkLabel={consent.linkLabel} href={systemDocumentHref("consent")} />
               </span>
             </label>
             {/* Живой регион есть всегда; отступ — у текста, чтобы пустой не добавлял промежуток */}

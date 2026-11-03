@@ -12,9 +12,8 @@ import { applyPresentationDataset } from "./presentation/apply";
 /**
  * Презентационный стенд страницы «Гостям» — на ВРЕМЕННОЙ базе, рабочая не открывается и не меняется:
  *
- *   npm run presentation:guests                       # полный набор: реквизиты, 4 документа, ссылка на правила
- *   npm run presentation:guests -- --variant=empty    # нет реквизитов и документов: секции и якоря скрыты
- *   npm run presentation:guests -- --variant=no-rules # документы без назначения «Правила проживания»: ссылки нет
+ *   npm run presentation:guests                       # полный набор: реквизиты и документы сайта
+ *   npm run presentation:guests -- --variant=empty    # нет реквизитов: секция и якорь скрыты, документы остаются
  *   npm run presentation:guests -- --variant=no-bank  # реквизиты без банковских полей: группы «Банковские реквизиты» нет
  *   npm run presentation:guests -- --port=3100        # свой порт (по умолчанию — свободный)
  *   npm run presentation:guests -- --keep             # не удалять временную папку при выходе
@@ -36,8 +35,8 @@ const VARIANT = arg("variant") ?? "full";
 const KEEP = process.argv.includes("--keep");
 const BIN = path.join(process.cwd(), "node_modules", ".bin");
 
-if (!["full", "empty", "no-rules", "no-bank"].includes(VARIANT)) {
-  console.error(`Неизвестный --variant=${VARIANT}. Допустимо: full, empty, no-rules, no-bank`);
+if (!["full", "empty", "no-bank"].includes(VARIANT)) {
+  console.error(`Неизвестный --variant=${VARIANT}. Допустимо: full, empty, no-bank`);
   process.exit(2);
 }
 
@@ -82,10 +81,10 @@ async function main(): Promise<void> {
   try {
     if (VARIANT === "empty") {
       clearLegalDetails(db, readLegalVersion(db));
-      report = "реквизиты очищены, документов нет";
+      report = "реквизиты очищены";
     } else {
-      const result = applyPresentationDataset(db, { withoutRulesPurpose: VARIANT === "no-rules", withoutBank: VARIANT === "no-bank" });
-      report = `реквизиты — ${result.legal}; документы — ${result.documents}`;
+      const result = applyPresentationDataset(db, { withoutBank: VARIANT === "no-bank" });
+      report = `реквизиты — ${result.legal}`;
     }
   } finally {
     db.close();
@@ -135,9 +134,8 @@ async function main(): Promise<void> {
   }
 
   const states: Record<string, string> = {
-    full: "вымышленные реквизиты с банковскими полями, 4 документа (все показаны), «Правила проживания» назначены",
-    empty: "реквизитов и документов нет — секции «Реквизиты» и «Документы» и их якоря скрыты, ссылки «Полные правила» нет",
-    "no-rules": "реквизиты и документы есть, назначения «Правила проживания» нет — кнопки «Полные правила проживания» нет, правила остаются",
+    full: "вымышленные реквизиты с банковскими полями, пять документов сайта",
+    empty: "реквизитов нет — секция «Реквизиты» и её якорь скрыты, опубликованные документы остаются",
     "no-bank": "реквизиты без банковских полей — группы «Банковские реквизиты» нет, «Юридическая информация» занимает всю ширину",
   };
   console.log(`\nПрезентационный стенд «Гостям» (состояние: ${VARIANT})`);

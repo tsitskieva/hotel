@@ -3,9 +3,9 @@ import { redirect } from "next/navigation";
 import { DocumentsManager } from "@/components/admin/legal/DocumentsManager";
 import { LegalDetailsEditor } from "@/components/admin/legal/LegalDetailsEditor";
 import { requireSession } from "@/lib/auth/requireSession";
-import { documentView } from "@/lib/documentApi";
-import { getAllDocuments } from "@/lib/documents";
+import { extractPendingLegacyPdfs } from "@/lib/documentLegacyPdf";
 import { getLegalDetailsForAdmin } from "@/lib/legalDetails";
+import { getAdminDocumentRows } from "@/lib/siteDocuments";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Реквизиты и документы" };
@@ -16,16 +16,18 @@ export default async function AdminLegalPage() {
     redirect("/admin/login");
   }
 
+  // Первый заход после переноса: текст старых PDF уходит в историю редакций (асинхронно, поэтому не при открытии базы)
+  await extractPendingLegacyPdfs();
   const { legal, version } = getLegalDetailsForAdmin();
-  const documents = getAllDocuments().map(documentView);
+  const documents = getAdminDocumentRows();
 
   return (
     <div className="flex flex-col gap-8">
       <div>
         <h1 className="text-3xl font-semibold">Реквизиты и документы</h1>
         <p className="mt-1 max-w-3xl text-sm opacity-60">
-          Реквизиты организации показываются в подвале сайта, на странице «Реквизиты» и на странице «Гостям». PDF-документы
-          — на странице «Гостям». Остальное содержимое страницы «Гостям» ведёт студия.
+          Реквизиты организации показываются в подвале сайта, на странице «Реквизиты» и на странице «Гостям», а также подставляются в документы. Документы — на странице «Гостям», в
+          подвале и у согласий в форме заявки. Остальное содержимое страницы «Гостям» ведёт студия.
         </p>
       </div>
 

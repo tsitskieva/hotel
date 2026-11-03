@@ -99,6 +99,11 @@ const STORE_TABLES = [
   "legal_details",
   "legal_details_version",
   "documents",
+  // Документы сайта: системные документы и редакции кладёт перенос (lib/db/documentsHandoff.ts, DOCUMENT_TABLES); состав проверяет
+  // npm run check:documents
+  "site_documents",
+  "document_editions",
+  "document_legacy_files",
   // Ресторан: прежние структурные расписания (строка на день и версия) и PDF-меню (три позиции, BLOB). Переходов из конфига нет,
   // инициализация их не наполняет. Состав и правила проверяет npm run check:restaurant
   "restaurant_schedule_state",
@@ -157,7 +162,8 @@ const HOME_LEISURE_TABLES = [
 ];
 /** Реквизиты организации: перенос один раз кладёт строку и версию (lib/db/legalDetailsHandoff.ts) */
 const LEGAL_TABLES = ["legal_details", "legal_details_version"];
-const INIT_FILLED = [...LEGAL_TABLES, ...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES, ...HOME_LEISURE_TABLES];
+const DOCUMENT_TABLES = ["site_documents", "document_editions"];
+const INIT_FILLED = [...DOCUMENT_TABLES, ...LEGAL_TABLES, ...CATEGORY_TABLES, ...AMENITY_TABLES, ...PHOTO_TABLES, ...SHOWCASE_TABLES, ...CARD_SPECS_TABLES, ...SERVICE_MODEL_TABLES, ...EXPANDED_TABLES, ...HOME_CARE_TABLES, ...HOME_LEISURE_TABLES];
 
 /**
  * Прежние услуги по колонкам `cols` без того, что пишут переходы: публичные колонки (шаг C2), а
@@ -191,7 +197,7 @@ const HANDOFF_MEDIA = `${FEATURE_MEDIA} UNION SELECT media_id FROM room_category
  * содержимое проверяет npm run check:contacts
  */
 const HANDOFF_KEYS =
-  "home_care,home_leisure,hotel_contacts,legal_details,leisure_catalog,leisure_illustrations,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase,social_links";
+  "home_care,home_leisure,hotel_contacts,legal_details,leisure_catalog,leisure_illustrations,room_amenities,room_baseline,room_card_layout,room_card_specs,room_feature,room_overrides,room_photos,service_expanded_legacy,service_public_model,service_showcase,site_documents,social_links";
 
 /** Служебные таблицы переключения: есть у новой и обновлённой базы, наполняет инициализация */
 const HANDOFF_TABLES = ["legacy_handoff"];
@@ -489,7 +495,9 @@ function checkUpdate(before: string, updated: string): boolean {
       ? rowsDigest(db, "room_categories", columns(db, "room_categories").filter((c) => !c.startsWith("feature_")))
       : null,
     // Счётчики автонумерации без media: фото категорий (C7) создают строки media, и счётчик растёт
-    sequenceFree: tables(db).includes("sqlite_sequence") ? rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name NOT IN ('media', 'leisure_place_facts')") : null,
+    documentsSwitched: tables(db).includes("legacy_handoff") && db.prepare("SELECT 1 FROM legacy_handoff WHERE key = 'site_documents'").get() !== undefined,
+    handoffFree: tables(db).includes("legacy_handoff") ? rowsDigest(db, "legacy_handoff", ["key", "value", "updated_at"], "WHERE key <> 'site_documents'") : null,
+    sequenceFree: tables(db).includes("sqlite_sequence") ? rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name NOT IN ('media', 'leisure_place_facts', 'document_editions')") : null,
     mediaIds: tables(db).includes("media") ? (db.prepare("SELECT id FROM media ORDER BY id").all() as { id: number }[]).map((r) => r.id) : [],
   }));
   // Ожидания — от того, чего в источнике не было: источник может быть уже обновлён (рабочая
@@ -575,9 +583,13 @@ function checkUpdate(before: string, updated: string): boolean {
       } else if (!was.publicSwitched && table === "service_media" && was.serviceMediaCore) {
         before = { ...before, ...was.serviceMediaCore };
         after = keptServiceMedia(db, before.cols);
-      } else if ((!was.photosSwitched || !was.expandedSwitched || !was.leisureSwitched || !was.illustrationsSwitched) && table === "sqlite_sequence" && was.sequenceFree) {
+      } else if (!was.documentsSwitched && table === "legacy_handoff" && was.handoffFree) {
+        // Перенос документов дописывает свою метку, остальные метки не меняются
+        before = { ...before, ...was.handoffFree };
+        after = rowsDigest(db, "legacy_handoff", ["key", "value", "updated_at"], "WHERE key <> 'site_documents'");
+      } else if ((!was.photosSwitched || !was.expandedSwitched || !was.leisureSwitched || !was.illustrationsSwitched || !was.documentsSwitched) && table === "sqlite_sequence" && was.sequenceFree) {
         before = { ...before, ...was.sequenceFree };
-        after = rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name NOT IN ('media', 'leisure_place_facts')");
+        after = rowsDigest(db, "sqlite_sequence", ["name", "seq"], "WHERE name NOT IN ('media', 'leisure_place_facts', 'document_editions')");
       } else if ((!was.featureSwitched || !was.showcaseSwitched || !was.photosSwitched || !was.expandedSwitched || !was.leisureSwitched || !was.illustrationsSwitched) && table === "media") {
         const ids = was.mediaIds.join(",") || "NULL";
         const list = before.cols.map((c) => `"${c}"`).join(", ");

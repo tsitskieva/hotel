@@ -5,7 +5,7 @@ import type { HotelContacts, ImageAsset, LegalDetails } from "@/types";
 /**
  * Страница «Гостям» (/guests): типы контента, который NorthScript задаёт кодом для конкретного отеля
  * (config/guests-page.config.ts), и чистый разбор «конфиг + данные → то, что показать». Владелец через
- * админку управляет только реквизитами и PDF-документами; всё остальное — здесь, в коде.
+ * админку управляет только реквизитами и документами; всё остальное — здесь, в коде.
  *
  * Без базы и без React: разбор вызывает страница, он же проверяется (npm run check:guests).
  *
@@ -67,7 +67,7 @@ export interface GuestQuestion {
   contacts?: boolean;
   /** Ссылка под ответом; показывается, только если страница контактов существует и доступна */
   contactsLink?: { label: string; href: string };
-  /** Ссылка на проект документа сайта (`/legal/<slug>`); страница есть всегда, поэтому условий показа нет */
+  /** Ссылка на документ сайта (`/documents/<slug>`); показывается, только если документ опубликован */
   docLink?: { label: string; href: string };
 }
 
@@ -93,8 +93,6 @@ export type GuestsSectionConfig =
       points: GuestRulePoint[];
       image?: ImageAsset;
       fullRulesLabel: string;
-      /** Ссылка на страницу «Правила проживания» сайта; независима от PDF «Полные правила», которых она не заменяет */
-      pageLink?: { label: string; href: string };
     })
   | (SectionBase & { kind: "requisites" })
   | (SectionBase & { kind: "documents"; downloadLabel: string });
@@ -137,8 +135,8 @@ export interface ResolvedQuestion {
 export interface PublicDocumentItem {
   id: string;
   title: string;
-  bytes: number;
   href: string;
+  pdfHref: string;
 }
 
 export type ResolvedSection =
@@ -153,7 +151,6 @@ export type ResolvedSection =
       points: { id: string; text: string }[];
       image?: ImageAsset;
       fullRules: { label: string; href: string } | null;
-      pageLink: { label: string; href: string } | null;
     }
   | {
       kind: "requisites";
@@ -176,7 +173,7 @@ export interface GuestsPageData {
   facts: GuestFacts;
   legal: LegalDetails | null;
   documents: PublicDocumentItem[];
-  /** Опубликованный документ с назначением «Правила проживания»; нет — ссылки «Полные правила» нет */
+  /** Опубликованные «Правила проживания»; нет — ссылки «Полные правила» нет */
   rulesDocument: PublicDocumentItem | null;
   /** Глобальные контакты отеля (hotel_contacts) — для блока контактов в ответах */
   contacts: HotelContacts;
@@ -217,7 +214,12 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
           title: item.title,
           paragraphs: resolveTexts(item.answer, data.facts),
           contacts: item.contacts ? resolveContacts(data.contacts) : null,
-          link: item.docLink ?? (item.contactsLink && data.contactsPageAvailable ? item.contactsLink : null),
+          link:
+            item.docLink && data.documents.some((doc) => doc.href === item.docLink?.href)
+              ? item.docLink
+              : item.contactsLink && data.contactsPageAvailable
+                ? item.contactsLink
+                : null,
         }))
         .filter((item) => item.paragraphs.length > 0);
       if (items.length > 0) sections.push({ kind: "accordion", ...head, items });
@@ -226,8 +228,7 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
         .map((point) => ({ id: point.id, text: resolveText(point.text, data.facts) }))
         .filter((point) => point.text !== "");
       const fullRules = data.rulesDocument ? { label: section.fullRulesLabel, href: data.rulesDocument.href } : null;
-      const pageLink = section.pageLink ?? null;
-      if (points.length > 0 || fullRules) sections.push({ kind: "rules", ...head, points, image: section.image, fullRules, pageLink });
+      if (points.length > 0 || fullRules) sections.push({ kind: "rules", ...head, points, image: section.image, fullRules });
     } else if (section.kind === "requisites") {
       const view = buildRequisitesView(data.legal);
       if (view) sections.push({ kind: "requisites", ...head, view });

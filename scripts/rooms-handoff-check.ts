@@ -278,6 +278,10 @@ const ADDITIVE_TABLES = [
   "legal_details",
   "legal_details_version",
   "documents",
+  // Документы сайта (lib/db/documentsHandoff.ts): таблицы и системные документы кладёт однократный перенос
+  "site_documents",
+  "document_editions",
+  "document_legacy_files",
 ];
 const ADDITIVE_COLUMNS: Record<string, string[]> = {
   services: [

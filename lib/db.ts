@@ -4,6 +4,7 @@ import path from "node:path";
 import { DB_PATH } from "@/lib/db/path";
 import { runMigrations } from "@/lib/db/migrate";
 import { ensureAdminSeeded, ensureServicesSeeded } from "@/lib/db/firstRun";
+import { handoffDocuments } from "@/lib/db/documentsHandoff";
 import { handoffHomeCare } from "@/lib/db/homeCareHandoff";
 import { handoffLeisureCatalog } from "@/lib/db/leisureCatalogHandoff";
 import { handoffLeisureIllustrations } from "@/lib/db/leisureIllustrationsHandoff";
@@ -24,11 +25,49 @@ declare global {
   var __hotelDb: Database.Database | undefined;
 }
 
+/**
+ * Сколько запись ждёт блокировку. Базу разом открывают воркеры `next build`, `db:ensure-admin` и работающий сайт, поэтому на время
+ * инициализации ожидание длинное: под нагрузкой пяти секунд не хватало, и сборка падала с «database is locked». После неё — обычное:
+ * better-sqlite3 ждёт синхронно, и запрос гостя не должен висеть минуту.
+ */
+const INIT_BUSY_TIMEOUT_MS = 60_000;
+const BUSY_TIMEOUT_MS = 5_000;
+
+/** Включить WAL. На новой базе это требует исключительной блокировки, а ожидание SQLite здесь не всегда работает: при гонке отказ сразу */
+function enableWal(database: Database.Database) {
+  const deadline = Date.now() + INIT_BUSY_TIMEOUT_MS;
+  for (;;) {
+    try {
+      database.pragma("journal_mode = WAL");
+      return;
+    } catch (error) {
+      if (!String((error as { code?: unknown }).code).startsWith("SQLITE_BUSY") || Date.now() > deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 function createConnection() {
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const database = new Database(DB_PATH);
-  database.pragma("journal_mode = WAL");
+  const database = new Database(DB_PATH, { timeout: INIT_BUSY_TIMEOUT_MS });
+  enableWal(database);
   return database;
+}
+
+/** Имена объектов схемы: все `CREATE … IF NOT EXISTS` в schema.sql */
+function schemaObjectNames(schema: string): string[] {
+  return [...schema.matchAll(/CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?/gi)].map((match) => match[1]);
+}
+
+/**
+ * Создать недостающее одной транзакцией. Без неё каждый `CREATE` был отдельной записью со своим fsync: на новой базе десятки процессов
+ * сборки дрались за блокировку десятки раз подряд и не укладывались в ожидание. Теперь первый создаёт всё разом, остальные ждут один раз и
+ * видят готовое. Всё уже есть — блокировка не берётся вовсе: обычное открытие базы не мешает работающему сайту.
+ */
+function applySchema(database: Database.Database, schema: string) {
+  const existing = new Set(database.prepare("SELECT name FROM sqlite_master").pluck().all() as string[]);
+  if (schemaObjectNames(schema).every((name) => existing.has(name))) return;
+  database.transaction(() => database.exec(schema)).immediate();
 }
 
 /**
@@ -57,8 +96,17 @@ function registerSqlFunctions(database: Database.Database) {
  * (задача 19, lib/db/firstRun.ts).
  */
 function prepareDatabase(database: Database.Database) {
+  database.pragma(`busy_timeout = ${INIT_BUSY_TIMEOUT_MS}`);
+  try {
+    initializeDatabase(database);
+  } finally {
+    database.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  }
+}
+
+function initializeDatabase(database: Database.Database) {
   const schema = fs.readFileSync(path.join(process.cwd(), "lib/db/schema.sql"), "utf-8");
-  database.exec(schema);
+  applySchema(database, schema);
   runMigrations(database, schema);
   registerSqlFunctions(database);
   ensureAdminSeeded(database);
@@ -104,6 +152,9 @@ function prepareDatabase(database: Database.Database) {
   // Реквизиты организации: один раз — из конфига в legal_details, дальше конфиг не читается, а
   // очистка владельцем метку не снимает (lib/db/legalDetailsHandoff.ts). Ни от чего не зависит
   handoffLegalDetails(database);
+  // Документы сайта: один раз — системные документы с демо-текстами в базу; старые PDF при каждом открытии проверяются на новые
+  // файлы, таблицу documents перенос только читает (lib/db/documentsHandoff.ts). После контактов и реквизитов: читает значения полей
+  handoffDocuments(database);
   // «Чем заняться»: один раз — каталог объектов и выбор для главной переносятся из студийного набора в базу; прежний
   // исходный выбор, которого владелец не менял, заменяется выбором по умолчанию (одной транзакцией с меткой), изменённый
   // выбор не трогается, расхождение — отказ без записи (lib/db/leisureCatalogHandoff.ts). Ни от чего не зависит

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
-import { resolveLinkHref } from "@/lib/links";
+import { systemDocumentHref } from "@/lib/documentPaths";
 import { Button } from "@/components/ui/Button";
 import { BookingSummaryCard } from "@/components/booking/BookingSummaryCard";
 import { useBooking } from "@/components/booking/BookingProvider";
@@ -17,13 +17,10 @@ type ContactField = "guestName" | "contact" | "contactEmail" | "consent";
 type ContactErrors = Partial<Record<ContactField, string>>;
 
 
-/** Согласие готово к реальной ссылке: появится linkHref в конфиге — подпись поведёт на него.
- *  Пока его нет, ведём на страницу-заглушку отдельного документа о согласии (раздел 12
- *  файла состояния: /legal/personal-data-consent — не то же самое, что политика
- *  конфиденциальности, на которую ведёт первая ссылка в футере). */
+/** Отдельный документ о согласии (раздел 12 файла состояния): не то же самое, что политика обработки данных */
 function ConsentLabel() {
-  const { text, linkLabel, linkHref, stub } = siteConfig.directBooking.consent;
-  const href = resolveLinkHref(linkHref, stub);
+  const { text, linkLabel } = siteConfig.directBooking.consent;
+  const href = systemDocumentHref("consent");
   const [before, after = ""] = text.split("{link}");
 
   return (

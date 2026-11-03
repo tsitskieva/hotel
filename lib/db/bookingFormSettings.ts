@@ -2,6 +2,7 @@ import { siteConfig } from "@/config/site.config";
 import { db } from "@/lib/db";
 import { listActiveServices } from "@/lib/db/services";
 import {
+  BOOKING_MAX_ROOMS_KEY,
   parseFormMode,
   parseHiddenCategories,
   parseMaxRooms,
@@ -18,7 +19,7 @@ import type { ServiceRecord } from "@/types";
  * отдельные: две вкладки, меняющие разные настройки, не затирают друг друга. Код до этого шага их не читает.
  */
 const KEYS = {
-  maxRooms: "booking.max_rooms",
+  maxRooms: BOOKING_MAX_ROOMS_KEY,
   mode: "booking.form_mode",
   hiddenCategories: "booking.form_hidden_categories",
 } as const;

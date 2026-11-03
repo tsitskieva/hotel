@@ -1,12 +1,12 @@
 /**
- * PDF-документы страницы «Гостям»: пределы, проверка файла, адрес и безопасное имя при скачивании.
- * Без базы и без Node-API — файл читают и сервер, и браузер (подсказки формы).
+ * Файлы PDF: пределы и проверка загрузки (меню ресторана), режимы выдачи, безопасное имя при скачивании (меню и PDF документов),
+ * название документа. Без базы и без Node-API — файл читают и сервер, и браузер (подсказки формы).
  */
 
 /** Размер одного документа, байт */
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
-/** Документов на сайте всего, скрытые тоже */
-export const MAX_DOCUMENTS = 20;
+/** Своих документов отеля сверх пяти системных, скрытые тоже */
+export const MAX_CUSTOM_DOCUMENTS = 20;
 /** Название, символов */
 export const MAX_DOCUMENT_TITLE = 120;
 
@@ -17,33 +17,19 @@ export const DOCUMENT_READ_IDLE_MS = 20_000;
 /** Загрузок документов одновременно; сверх — сразу 503, тело не читается */
 export const DOCUMENT_UPLOAD_SLOTS = 2;
 
-/**
- * Назначение документа. Единственное значение — «Правила проживания»: на него ссылается
- * «Полные правила проживания →» на /guests. Назначение уникально среди всех документов, скрытых тоже.
- */
-export const DOCUMENT_PURPOSES = ["stay_rules"] as const;
-export type DocumentPurpose = (typeof DOCUMENT_PURPOSES)[number];
-export const DOCUMENT_PURPOSE_LABELS: Record<DocumentPurpose, string> = {
-  stay_rules: "Правила проживания",
-};
-
-/** Публичный адрес документа: /documents/<id>.pdf. id — 24 hex, строка проверяется до обращения к базе */
-export const DOCUMENT_URL_PREFIX = "/documents/";
+/** Прежний адрес старого PDF: /documents/<id>.pdf. Сайт перенаправляет его на документ, строка проверяется до обращения к базе */
 export const DOCUMENT_FILE_NAME = /^([0-9a-f]{24})\.pdf$/;
 export const DOCUMENT_ID = /^[0-9a-f]{24}$/;
 
-export const documentUrl = (id: string): string => `${DOCUMENT_URL_PREFIX}${id}.pdf`;
-
 /**
  * Режимы выдачи одного и того же адреса: без параметра — просмотр (`Content-Disposition: inline`), с `?download=1` —
- * явное скачивание (`attachment`). Любое другое значение параметра — просмотр. Адрес документа от режима не зависит
- * и при замене файла не меняется.
+ * явное скачивание (`attachment`). Любое другое значение параметра — просмотр. Адрес от режима не зависит.
  */
 export const DOCUMENT_DOWNLOAD_QUERY = "download=1";
-export const documentDownloadHref = (href: string): string => `${href}?${DOCUMENT_DOWNLOAD_QUERY}`;
+export const documentDownloadHref = (href: string): string => `${href}${href.includes("?") ? "&" : "?"}${DOCUMENT_DOWNLOAD_QUERY}`;
 export const isDownloadRequest = (searchParams: URLSearchParams): boolean => searchParams.get("download") === "1";
 
-/** «245 КБ», «1,2 МБ»: размер для списка документов */
+/** «245 КБ», «1,2 МБ»: размер файла для списка */
 export function formatDocumentSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
   return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} МБ`;
@@ -58,9 +44,7 @@ export type PdfCheck = { ok: true } | { ok: false; code: "not_pdf" | "truncated"
  *
  * Чего проверка НЕ делает: не разбирает структуру, не гарантирует, что файл откроется, не ищет
  * скрипты и вложения, не обезвреживает и не заменяет антивирус. Файл, прошедший проверку, но не
- * открывающийся, владелец увидит сам — кнопкой «Открыть» в админке. Разбор PDF библиотекой
- * (pdf-lib, pdfjs) не подключён намеренно: это тяжёлая зависимость и разбор чужого файла внутри
- * сервера, а выигрыш для файла, который загружает сам владелец, невелик.
+ * открывающийся, владелец увидит сам — кнопкой «Открыть» в админке.
  */
 export function checkPdfBytes(data: Uint8Array): PdfCheck {
   const head = Buffer.from(data.subarray(0, 8)).toString("latin1");

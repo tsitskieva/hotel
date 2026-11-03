@@ -715,6 +715,90 @@ CREATE TABLE IF NOT EXISTS documents (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_purpose ON documents(purpose) WHERE purpose IS NOT NULL;
 
+-- Документы сайта: текст в базе, страница и PDF собираются из него (задание docs/footer-docs, этап 1). Пишет только
+-- lib/db/siteDocuments.ts, читает lib/siteDocuments.ts; один раз наполняет lib/db/documentsHandoff.ts (метка 'site_documents').
+-- Таблица documents выше заморожена: новый код её только читает (старые PDF, откат на прежний код).
+--
+-- site_documents — документ и его черновик. role — системный документ (всегда есть, название и адрес закреплены кодом,
+-- lib/documentPaths.ts), NULL — свой документ отеля. slug своего назначается при первой публикации и больше не меняется.
+-- draft_* не видны на сайте. current_edition_id — действующая редакция; NULL — не опубликован, на сайте 404.
+-- revision растёт при каждой записи: устаревшая вкладка получает stale.
+CREATE TABLE IF NOT EXISTS site_documents (
+  id                 TEXT PRIMARY KEY,
+  role               TEXT UNIQUE CHECK (role IS NULL OR role IN ('privacy', 'consent', 'booking_terms', 'stay_rules', 'cookies')),
+  slug               TEXT UNIQUE,
+  sort_order         INTEGER NOT NULL,
+  is_hidden          INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0, 1)),
+  draft_title        TEXT,
+  draft_summary      TEXT NOT NULL DEFAULT '',
+  draft_body         TEXT NOT NULL,
+  current_edition_id INTEGER REFERENCES document_editions(id),
+  revision           INTEGER NOT NULL DEFAULT 1,
+  created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  CHECK (role IS NULL OR is_hidden = 0),
+  CHECK (role IS NULL OR slug IS NOT NULL),
+  CHECK (role IS NOT NULL OR (draft_title IS NOT NULL AND trim(draft_title) <> ''))
+);
+
+-- document_editions — опубликованные редакции, неизменяемые снимки. AUTOINCREMENT: номер не переиспользуется, на него будет
+-- ссылаться заявка (этап 3). field_values — значения использованных полей на момент публикации: старая редакция показывается
+-- по ним, действующая — по текущим. effective_date — дата отеля, «Редакция от …». origin: seed — демо-текст переноса,
+-- published — публикация, restored — возврат (restored_from), legacy_pdf — текст из прежнего PDF, только в истории.
+CREATE TABLE IF NOT EXISTS document_editions (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id    TEXT NOT NULL REFERENCES site_documents(id),
+  title          TEXT NOT NULL,
+  summary        TEXT NOT NULL DEFAULT '',
+  body           TEXT NOT NULL,
+  field_values   TEXT NOT NULL DEFAULT '{}',
+  effective_date TEXT NOT NULL,
+  published_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  origin         TEXT NOT NULL CHECK (origin IN ('seed', 'published', 'restored', 'legacy_pdf')),
+  restored_from  INTEGER REFERENCES document_editions(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_editions_document ON document_editions(document_id, id);
+
+CREATE TRIGGER IF NOT EXISTS trg_document_editions_no_update
+BEFORE UPDATE ON document_editions
+BEGIN
+  SELECT RAISE(ABORT, 'document_editions: редакция неизменяема');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_document_editions_no_delete
+BEFORE DELETE ON document_editions
+WHEN (SELECT role FROM site_documents WHERE id = OLD.document_id) IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'document_editions: редакцию системного документа удалить нельзя');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_site_documents_no_delete_system
+BEFORE DELETE ON site_documents
+WHEN OLD.role IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'site_documents: системный документ удалить нельзя');
+END;
+
+-- document_legacy_files — куда перенесён PDF из documents. Строка остаётся и после удаления своего документа (document_id NULL):
+-- удалённое владельцем не возвращается. Внешнего ключа на documents нет: прежний код после отката может удалить файл.
+-- legacy_sha256 другой — файл заменили во время отката, текст переносится заново. was_published — файл был на сайте: это видно в админке.
+-- status: pending — ещё не разобран (разбор асинхронный, при заходе в админку), extracted — текст в истории редакций, no_text — текста нет
+-- (скан), failed — файл не прочитан (пароль, сбой; повторяется при следующем запуске сайта), too_large — слишком большой для автоматического
+-- переноса. Во всех случаях исходный файл остаётся в documents.
+CREATE TABLE IF NOT EXISTS document_legacy_files (
+  legacy_document_id TEXT PRIMARY KEY,
+  legacy_sha256      TEXT NOT NULL,
+  document_id        TEXT REFERENCES site_documents(id) ON DELETE SET NULL,
+  was_published      INTEGER NOT NULL DEFAULT 0 CHECK (was_published IN (0, 1)),
+  status             TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'extracted', 'no_text', 'failed', 'too_large'))
+);
+
+-- Адреса удалённых своих документов: не назначаются снова, иначе старая ссылка начала бы вести на другой текст
+CREATE TABLE IF NOT EXISTS document_retired_slugs (
+  slug TEXT PRIMARY KEY
+);
+
 -- «Городские места рядом» на главной: выбор владельца из студийных мест досуга (экран «Чем заняться» в
 -- админке). Сами места — студийный контент в config/things-to-do.config.ts (id места — явный и
 -- стабильный), в базе только состав и порядок выбора. home_leisure_places — места блока: place_id —

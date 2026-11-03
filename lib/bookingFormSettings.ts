@@ -27,6 +27,9 @@ export interface BookingFormSettings {
   hiddenCategories: ServiceCategoryKey[];
 }
 
+/** Ключ предела номеров в `site_settings`: его читают и настройки формы, и подстановки документов */
+export const BOOKING_MAX_ROOMS_KEY = "booking.max_rooms";
+
 export function parseMaxRooms(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isInteger(value) && value >= BOOKING_ROOMS_LIMIT.min && value <= BOOKING_ROOMS_LIMIT.max ? value : fallback;
 }

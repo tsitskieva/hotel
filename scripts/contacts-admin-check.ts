@@ -244,7 +244,7 @@ function savePoint(updatedAt: string, coordinates: { lat: number; lng: number } 
 
 /** Страницы, где видны контакты: заранее собранные и собираемые на запрос */
 const STATIC_PAGES = ["/legal/details", "/no-such-page-contacts-check"];
-const DYNAMIC_PAGES = ["/legal/privacy", "/", "/booking", "/rooms/standard"];
+const DYNAMIC_PAGES = ["/documents/privacy", "/", "/booking", "/rooms/standard"];
 
 const html = (text: string) => text.replace(/&/g, "&amp;");
 
@@ -396,7 +396,7 @@ async function checkPublic(original: HotelContacts): Promise<void> {
     "реквизиты: новые почта и фактический адрес; юридический адрес прежний",
     legal.includes("new-hotel@example.com") && legal.includes("Каспийск, ул. Новая, 7") && legal.includes(html(siteConfig.legal!.legalAddress!))
   );
-  const footer = after["/legal/privacy"];
+  const footer = after["/documents/privacy"];
   const pointUrl = html(coordinatesMapUrl(original.coordinates!));
   check(
     "подвал: новые Telegram и WhatsApp, район из базы; соцсеть из списка (перенесённая страница ВКонтакте); без карточки адрес ведёт на точку",
@@ -432,7 +432,7 @@ async function checkChannels(original: HotelContacts): Promise<void> {
   let current = admin();
   let reply = await request("PUT", "/api/admin/hotel-contacts", form(current.contacts, current.updatedAt, { telegram: "", whatsapp: "" }));
   const removed = rawRow();
-  const page = (await request("GET", "/legal/privacy")).body;
+  const page = (await request("GET", "/documents/privacy")).body;
   check(
     "Telegram и WhatsApp сняты — NULL, на сайте их нет; соцсети отеля (список) от этого не зависят",
     reply.status === 200 && removed.telegram === null && removed.whatsapp === null && !/t\.me\/|wa\.me\//.test(page) && /vk\.com\//.test(page)
@@ -444,7 +444,7 @@ async function checkChannels(original: HotelContacts): Promise<void> {
     "/api/admin/hotel-contacts",
     form(current.contacts, current.updatedAt, { telegram: "@panorama_hotel", yandexPlaceUrl: original.yandexPlaceUrl ?? "https://yandex.ru/maps/-/CXqhNZOJ" })
   );
-  const back = (await request("GET", "/legal/privacy")).body;
+  const back = (await request("GET", "/documents/privacy")).body;
   const placeUrl = original.yandexPlaceUrl ?? "https://yandex.ru/maps/-/CXqhNZOJ";
   check(
     "Telegram добавлен, ссылка на карточку возвращена — кнопка карты в подвале ведёт на неё",

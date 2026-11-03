@@ -64,7 +64,7 @@ export const guestsPageConfig: GuestsPageConfig = {
           icon: "file",
           title: "Подтверждение бронирования",
           answer: ["Бронь считается подтверждённой, когда её подтвердил отель. До подтверждения стоимость и наличие номера предварительные."],
-          docLink: { label: "Условия бронирования, оплаты и отмены", href: "/legal/booking" },
+          docLink: { label: "Условия бронирования, оплаты и отмены", href: "/documents/booking" },
         },
         {
           id: "payment",
@@ -89,7 +89,7 @@ export const guestsPageConfig: GuestsPageConfig = {
           icon: "ban",
           title: "Отмена бронирования и возврат средств",
           answer: ["Условия отмены бронирования и возврата средств зависят от выбранного тарифа и сообщаются при подтверждении бронирования."],
-          docLink: { label: "Условия бронирования, оплаты и отмены", href: "/legal/booking" },
+          docLink: { label: "Условия бронирования, оплаты и отмены", href: "/documents/booking" },
         },
       ],
     },
@@ -105,7 +105,7 @@ export const guestsPageConfig: GuestsPageConfig = {
           icon: "clock",
           title: "Время заезда и выезда",
           answer: [(f) => `Заезд ${f.checkIn}, выезд ${f.checkOut}.`],
-          docLink: { label: "Правила проживания", href: "/legal/stay-rules" },
+          docLink: { label: "Правила проживания", href: "/documents/stay-rules" },
         },
         {
           id: "early-late",
@@ -135,10 +135,9 @@ export const guestsPageConfig: GuestsPageConfig = {
       title: "Правила проживания",
       anchor: "Правила",
       fullRulesLabel: "Полные правила проживания",
-      pageLink: { label: "Правила проживания (проект документа)", href: "/legal/stay-rules" },
       image: { src: "/images/about_hotel/room.png", alt: "Номер отеля с большой кроватью и окном" },
-      // Тексты правил — дословно по сообщению владельца. Кнопка полного документа появляется только при опубликованном
-      // документе с назначением «Правила проживания»; без него остаются эти правила
+      // Тексты правил — дословно по сообщению владельца. Кнопка полного документа появляется только при опубликованных
+      // «Правилах проживания» (системный документ); без них остаются эти правила
       points: [
         { id: "quiet", text: "Соблюдайте тишину с 23:00 до 08:00." },
         { id: "smoking", text: "Курение в номерах и общих зонах запрещено." },

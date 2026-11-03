@@ -6,8 +6,7 @@ import { getHotelContacts } from "@/lib/hotelContacts";
 import { getHotelSocialLinks } from "@/lib/hotelSocialLinks";
 import { getLegalDetails } from "@/lib/legalDetails";
 import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
-import { resolveLinkHref } from "@/lib/links";
-import { LEGAL_DOCUMENTS, legalDocumentHref } from "@/lib/legalDocuments";
+import { getPublicDocuments } from "@/lib/siteDocuments";
 import { footerGroups } from "@/lib/siteNavigation";
 import { getAvailableSections } from "@/lib/siteSections";
 import { PinIcon } from "@/components/landing/LocationIcons";
@@ -67,9 +66,8 @@ export function Footer() {
     ariaLabel: `${link.label} — страница отеля «${business.name}» в соцсетях`,
     Icon: socialPlatformIcons[link.platform],
   }));
-  const privacyHref = resolveLinkHref(footer.privacyLink.href, footer.privacyLink.stub);
-  // Остальные документы из реестра; политика конфиденциальности — своя ссылка выше, второй раз не выводится
-  const documentLinks = LEGAL_DOCUMENTS.filter((doc) => doc.slug !== "privacy");
+  // Системные документы, опубликованные на сайте; названия — из их редакций. Свои документы отеля — только на «Гостям»
+  const documentLinks = getPublicDocuments().filter((doc) => doc.role !== null);
   const { studio } = footer;
   const district = contacts.address.district.trim();
   const callHref = contacts.phone ? telHref(contacts.phone) : null;
@@ -197,14 +195,9 @@ export function Footer() {
             )}
           </div>
           <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:gap-x-6 md:gap-y-2">
-            {privacyHref && (
-              <Link href={privacyHref} className={`${smallLinkClass} w-fit`}>
-                {footer.privacyLink.label}
-              </Link>
-            )}
             {documentLinks.map((doc) => (
-              <Link key={doc.slug} href={legalDocumentHref(doc.slug)} className={`${smallLinkClass} w-fit`}>
-                {doc.shortTitle}
+              <Link key={doc.id} href={doc.href} className={`${smallLinkClass} w-fit`}>
+                {doc.title}
               </Link>
             ))}
             {studio.enabled && (
