@@ -33,6 +33,18 @@ export const documentHref = (slug: string): string => `/documents/${slug}`;
 export const documentPdfHref = (slug: string): string => `/documents/${slug}/pdf`;
 export const systemDocumentHref = (role: SystemDocumentRole): string => documentHref(systemDocument(role).slug);
 
+/** Якоря разделов страницы «Гостям»: на них ведут подвал, крошки документа и прежний адрес реквизитов */
+export const GUESTS_DOCUMENTS_ANCHOR = "documents";
+export const GUESTS_REQUISITES_ANCHOR = "requisites";
+export const GUESTS_DOCUMENTS_HREF = `/guests#${GUESTS_DOCUMENTS_ANCHOR}`;
+export const GUESTS_REQUISITES_HREF = `/guests#${GUESTS_REQUISITES_ANCHOR}`;
+
+/** Название системного документа внутри фразы подписи у галочки: «Принимаю условия бронирования, оплаты и отмены» */
+export function systemDocumentLinkLabel(role: SystemDocumentRole): string {
+  const { title } = systemDocument(role);
+  return title.charAt(0).toLocaleLowerCase("ru-RU") + title.slice(1);
+}
+
 /** Предпросмотр черновика или старой редакции: страница как у гостя, только под сессией. `preview` занят этим адресом */
 export const DOCUMENT_PREVIEW_SEGMENT = "preview";
 export const documentPreviewHref = (id: string, edition?: number): string =>

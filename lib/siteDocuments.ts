@@ -28,13 +28,15 @@ import {
   type ReorderDocumentsResult,
   type SiteDocument,
 } from "@/lib/db/siteDocuments";
-import { editionLabel, isBodyEmpty, missingFields, resolveBody, serializeBody, usedFields, type DocBody, type ResolvedBlock } from "@/lib/documentBody";
+import { editionLabel, findBracketsInText, isBodyEmpty, missingFields, resolveBody, serializeBody, usedFields, type DocBody, type ResolvedBlock } from "@/lib/documentBody";
 import { DOCUMENT_FIELDS, documentFieldLabel, type DocumentFieldKey, type DocumentFieldValues } from "@/lib/documentFields";
-import { documentHref, documentPdfHref, type SystemDocumentRole } from "@/lib/documentPaths";
+import { documentHref, documentPdfHref, GUESTS_DOCUMENTS_HREF, type SystemDocumentRole } from "@/lib/documentPaths";
 import type { DocumentPdfInput } from "@/lib/documentPdf";
 import { publishBlocks, publishBlockText } from "@/lib/documentPublish";
 import { unsupportedPdfChars } from "@/lib/documentFont";
 import { DEMO_PLAQUE, documentAdminNotesFor, roleSeedNotice } from "@/lib/documentSeeds";
+import { getAvailableSections } from "@/lib/siteSections";
+import type { BreadcrumbItem } from "@/components/layout/Breadcrumbs";
 
 /**
  * Документы для сайта и админки. Серверные компоненты и ручки зовут эти функции; запись и правила — lib/db/siteDocuments.ts.
@@ -64,7 +66,6 @@ export interface PublicDocumentListItem {
   summary: string;
   editionLine: string;
   href: string;
-  pdfHref: string;
 }
 
 export const getDocumentFieldValues = (): DocumentFieldValues => readDocumentFieldValues(db);
@@ -80,7 +81,8 @@ function liveValues(edition: DocumentEdition, live: DocumentFieldValues): Docume
   const merged: DocumentFieldValues = { ...edition.fieldValues };
   if (readLegalDetails(db)?.form === "entrepreneur") delete merged.kpp;
   for (const key of usedFields(edition.body)) {
-    if (live[key]?.trim()) merged[key] = live[key];
+    // Значение со скобкой или символом вне шрифта PDF внесли после публикации: публикацию оно бы не прошло, на сайт и в PDF идёт проверенное значение редакции
+    if (live[key]?.trim() && findBracketsInText(live[key]).length === 0 && unsupportedPdfChars(live[key]).length === 0) merged[key] = live[key];
   }
   return merged;
 }
@@ -128,10 +130,15 @@ export function getPublicDocuments(): PublicDocumentListItem[] {
         summary: found.edition.summary,
         editionLine: editionLabel(found.edition.effectiveDate),
         href: documentHref(slug),
-        pdfHref: documentPdfHref(slug),
       },
     ];
   });
+}
+
+/** Крошки страницы документа: «Гостям» ведёт к разделу документов; раздел выключен — этого звена нет */
+export function documentBreadcrumbs(title: string): BreadcrumbItem[] {
+  const guests = getAvailableSections().find((section) => section.key === "guests");
+  return [{ label: "Главная", href: "/" }, ...(guests ? [{ label: guests.label, href: GUESTS_DOCUMENTS_HREF }] : []), { label: title }];
 }
 
 /** Системный документ на сайте; не опубликован — null, ссылки на него не выводятся */

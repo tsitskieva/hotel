@@ -67,8 +67,8 @@ export interface GuestQuestion {
   contacts?: boolean;
   /** Ссылка под ответом; показывается, только если страница контактов существует и доступна */
   contactsLink?: { label: string; href: string };
-  /** Ссылка на документ сайта (`/documents/<slug>`); показывается, только если документ опубликован */
-  docLink?: { label: string; href: string };
+  /** Ссылка на документ сайта (`/documents/<slug>`) с его названием; показывается, только если документ опубликован */
+  docLink?: { href: string };
 }
 
 export interface GuestRulePoint {
@@ -78,6 +78,8 @@ export interface GuestRulePoint {
 
 interface SectionBase {
   id: string;
+  /** Якорь секции для ссылок снаружи; нет — `guests-<id>` */
+  domId?: string;
   /** Заголовок секции (у «Ключевой информации» — только для чтения с экрана) */
   title: string;
   description?: string;
@@ -95,7 +97,7 @@ export type GuestsSectionConfig =
       fullRulesLabel: string;
     })
   | (SectionBase & { kind: "requisites" })
-  | (SectionBase & { kind: "documents"; downloadLabel: string });
+  | (SectionBase & { kind: "documents" });
 
 export interface GuestsPageConfig {
   meta: { title: string; description: string };
@@ -135,8 +137,10 @@ export interface ResolvedQuestion {
 export interface PublicDocumentItem {
   id: string;
   title: string;
+  /** «Кратко о документе»; пусто — строки нет */
+  summary: string;
+  editionLine: string;
   href: string;
-  pdfHref: string;
 }
 
 export type ResolvedSection =
@@ -161,7 +165,7 @@ export type ResolvedSection =
       /** Содержание общего блока «Реквизиты» (тот же, что на /contacts) */
       view: RequisitesView;
     }
-  | { kind: "documents"; id: string; domId: string; title: string; description?: string; documents: PublicDocumentItem[]; downloadLabel: string };
+  | { kind: "documents"; id: string; domId: string; title: string; description?: string; documents: PublicDocumentItem[] };
 
 export interface ResolvedGuestsPage {
   sections: ResolvedSection[];
@@ -181,7 +185,7 @@ export interface GuestsPageData {
   contactsPageAvailable: boolean;
 }
 
-export const guestsSectionDomId = (id: string) => `guests-${id}`;
+export const guestsSectionDomId = (section: { id: string; domId?: string }) => section.domId ?? `guests-${section.id}`;
 
 const resolveText = (text: GuestText, facts: GuestFacts): string => (typeof text === "function" ? text(facts) : text).trim();
 const resolveTexts = (texts: GuestText[], facts: GuestFacts): string[] => texts.map((text) => resolveText(text, facts)).filter(Boolean);
@@ -198,7 +202,7 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
   const sections: ResolvedSection[] = [];
 
   for (const section of config.sections) {
-    const domId = guestsSectionDomId(section.id);
+    const domId = guestsSectionDomId(section);
     const head = { id: section.id, domId, title: section.title, description: section.description };
 
     if (section.kind === "facts") {
@@ -208,19 +212,17 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
       if (items.length > 0) sections.push({ kind: "facts", id: head.id, domId, title: head.title, items });
     } else if (section.kind === "accordion") {
       const items = section.items
-        .map((item) => ({
-          id: item.id,
-          icon: item.icon,
-          title: item.title,
-          paragraphs: resolveTexts(item.answer, data.facts),
-          contacts: item.contacts ? resolveContacts(data.contacts) : null,
-          link:
-            item.docLink && data.documents.some((doc) => doc.href === item.docLink?.href)
-              ? item.docLink
-              : item.contactsLink && data.contactsPageAvailable
-                ? item.contactsLink
-                : null,
-        }))
+        .map((item) => {
+          const doc = item.docLink && data.documents.find((candidate) => candidate.href === item.docLink?.href);
+          return {
+            id: item.id,
+            icon: item.icon,
+            title: item.title,
+            paragraphs: resolveTexts(item.answer, data.facts),
+            contacts: item.contacts ? resolveContacts(data.contacts) : null,
+            link: doc ? { label: doc.title, href: doc.href } : item.contactsLink && data.contactsPageAvailable ? item.contactsLink : null,
+          };
+        })
         .filter((item) => item.paragraphs.length > 0);
       if (items.length > 0) sections.push({ kind: "accordion", ...head, items });
     } else if (section.kind === "rules") {
@@ -233,13 +235,13 @@ export function resolveGuestsPage(config: GuestsPageConfig, data: GuestsPageData
       const view = buildRequisitesView(data.legal);
       if (view) sections.push({ kind: "requisites", ...head, view });
     } else if (data.documents.length > 0) {
-      sections.push({ kind: "documents", ...head, documents: data.documents, downloadLabel: section.downloadLabel });
+      sections.push({ kind: "documents", ...head, documents: data.documents });
     }
   }
 
   const anchors = config.sections
     .filter((section) => section.anchor && sections.some((shown) => shown.id === section.id))
-    .map((section) => ({ id: guestsSectionDomId(section.id), label: section.anchor as string }));
+    .map((section) => ({ id: guestsSectionDomId(section), label: section.anchor as string }));
 
   return { sections, anchors };
 }

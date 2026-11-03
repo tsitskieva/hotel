@@ -1,0 +1,35 @@
+/*
+ * Печать страницы документа: на бумаге только сам документ. Правила действуют только на странице, где есть сам документ (`data-print-root`):
+ * после перехода по сайту этот файл может оставаться загруженным, а у главной и /booking `main` не прямой потомок `body`, и их содержимое пропало бы.
+ */
+@media print {
+  body:has([data-print-root]) > *:not(main),
+  body:has([data-print-root]) > div > *:not(main),
+  body:has([data-print-root]) header,
+  body:has([data-print-root]) footer,
+  body:has([data-print-root]) [data-print-hide] {
+    display: none !important;
+  }
+
+  [data-print-root] [data-print-show] {
+    display: block !important;
+  }
+
+  [data-print-root] {
+    display: block !important;
+    margin: 0 !important;
+  }
+
+  body:has([data-print-root]) main {
+    padding: 0 !important;
+  }
+
+  [data-print-root] a {
+    color: inherit !important;
+  }
+
+  [data-print-root] h2,
+  [data-print-root] h3 {
+    break-after: avoid;
+  }
+}

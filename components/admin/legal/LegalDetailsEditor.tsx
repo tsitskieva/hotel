@@ -34,8 +34,8 @@ function errorText(data: Record<string, unknown>): string {
 }
 
 /**
- * Редактор реквизитов организации. Пишет в ту же строку, из которой их читают подвал, страница «Реквизиты» и
- * страница «Гостям» (PUT /api/admin/legal-details). Форма лишь подсказывает: правила и приведение к единому
+ * Редактор реквизитов организации. Пишет в ту же строку, из которой их читают подвал и блок «Реквизиты» на
+ * страницах «Гостям» и «Контакты» (PUT /api/admin/legal-details). Форма лишь подсказывает: правила и приведение к единому
  * виду — на сервере (lib/legalDetailsFields.ts). При отказе введённое остаётся в форме. Очистка — отдельное
  * действие с подтверждением: реквизиты исчезают отовсюду, а конфиг их не вернёт.
  */
@@ -168,7 +168,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
         </h2>
         {!legal && (
           <p role="note" className="mt-2 max-w-3xl rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Реквизиты не указаны: строки в подвале, страницы «Реквизиты» и секции на странице «Гостям» сейчас нет. Заполните
+            Реквизиты не указаны: строки в подвале и блока «Реквизиты» на страницах «Гостям» и «Контакты» сейчас нет. Заполните
             форму — они появятся.
           </p>
         )}
@@ -206,7 +206,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
               <Field id="legal-formShort" label="Форма" hint="Коротко — для строки в подвале." problem={validation.checked("formShort") ? problems.formShort : undefined}>
                 {input("formShort", { max: LEGAL_LIMITS.formShort, placeholder: COMPANY_FORM_DEFAULT.short })}
               </Field>
-              <Field id="legal-formLabel" label="Форма полностью" hint="Для страницы «Реквизиты»." problem={validation.checked("formLabel") ? problems.formLabel : undefined}>
+              <Field id="legal-formLabel" label="Форма полностью" hint="Для полного наименования в блоке «Реквизиты»." problem={validation.checked("formLabel") ? problems.formLabel : undefined}>
                 {input("formLabel", { max: LEGAL_LIMITS.formLabel, placeholder: COMPANY_FORM_DEFAULT.label })}
               </Field>
             </div>
@@ -267,7 +267,7 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
             <div>
               <h3 className="text-base font-semibold">Банковские реквизиты</h3>
               <p className="mt-1 max-w-3xl text-xs opacity-60">
-                Необязательно. Показываются на страницах «Гостям» и «Реквизиты» и входят в «Скопировать реквизиты» — только заполненные
+                Необязательно. Показываются на страницах «Гостям» и «Контакты» и входят в «Скопировать реквизиты» — только заполненные
                 поля; в подвале сайта их нет. Номера вводятся цифрами (пробелы и дефисы уберутся), ведущие нули сохраняются.
               </p>
             </div>
@@ -323,8 +323,8 @@ export function LegalDetailsEditor({ legal, version }: { legal: LegalDetails | n
           {confirmClear && (
             <div role="alertdialog" aria-labelledby="legal-clear-title" className="flex max-w-3xl flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4">
               <p id="legal-clear-title" className="text-sm text-red-900">
-                Очистить реквизиты целиком? Они исчезнут из подвала сайта, страница «Реквизиты» станет недоступна, секция «Реквизиты»
-                пропадёт со страницы «Гостям». Вернуть их можно, заполнив форму заново — из настроек сайта они не восстановятся.
+                Очистить реквизиты целиком? Они исчезнут из подвала сайта, блок «Реквизиты» пропадёт со страниц «Гостям» и «Контакты».
+                Вернуть их можно, заполнив форму заново — из настроек сайта они не восстановятся.
               </p>
               <div className="flex flex-wrap gap-3">
                 <button type="button" disabled={locked} onClick={() => void clear()} className={dangerButton}>

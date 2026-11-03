@@ -26,3 +26,7 @@ export const COPY_MESSAGES = {
   requisites: "Реквизиты скопированы",
   failed: "Не удалось скопировать",
 } as const;
+
+/** Значок копирования у значения реквизитов: подпись для скринридера и уведомление. Без согласования по роду: значения разные */
+export const copyValueLabel = (label: string) => `Скопировать: ${label}`;
+export const copiedValueMessage = (label: string) => `Скопировано: ${label}`;

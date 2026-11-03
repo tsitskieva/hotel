@@ -143,7 +143,7 @@ async function main(): Promise<void> {
   console.log(`  применение набора: ${report}`);
   console.log(`  страница:        ${base}/guests`);
   console.log(`  админка:         ${base}/admin/legal   вход: ${admin.email} / ${admin.password}`);
-  console.log(`  реквизиты (стр.): ${base}/legal/details`);
+  console.log(`  реквизиты: ${base}/guests#requisites`);
   console.log(`  база:            ${dbPath} (временная; рабочая не открывается)`);
   console.log("\nПервое открытие страницы медленнее (dev-сборка). Остановить стенд: Ctrl+C.\n");
 }

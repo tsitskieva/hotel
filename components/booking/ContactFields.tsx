@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { siteConfig } from "@/config/site.config";
-import { systemDocumentHref } from "@/lib/documentPaths";
+import { systemDocumentHref, systemDocumentLinkLabel } from "@/lib/documentPaths";
 import { Button } from "@/components/ui/Button";
 import { BookingSummaryCard } from "@/components/booking/BookingSummaryCard";
 import { useBooking } from "@/components/booking/BookingProvider";
@@ -19,7 +19,8 @@ type ContactErrors = Partial<Record<ContactField, string>>;
 
 /** Отдельный документ о согласии (раздел 12 файла состояния): не то же самое, что политика обработки данных */
 function ConsentLabel() {
-  const { text, linkLabel } = siteConfig.directBooking.consent;
+  const { text } = siteConfig.directBooking.consent;
+  const linkLabel = systemDocumentLinkLabel("consent");
   const href = systemDocumentHref("consent");
   const [before, after = ""] = text.split("{link}");
 

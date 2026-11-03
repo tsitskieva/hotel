@@ -383,10 +383,8 @@ export interface DirectBookingHighlight {
 }
 
 export interface BookingConsent {
-  /** Текст рядом с чекбоксом. Подстрока {link} заменяется ссылкой на документ. */
+  /** Текст рядом с чекбоксом. Подстрока {link} заменяется названием системного документа «Согласие» со ссылкой (lib/documentPaths.ts). */
   text: string;
-  /** Подпись ссылки на системный документ «Согласие» (lib/documentPaths.ts) */
-  linkLabel: string;
 }
 
 export interface DirectBookingSection {
@@ -700,10 +698,8 @@ export interface FooterSection {
   helpHeading: string;
   callLabel: string;
   messagesHeading: string;
-  /**
-   * Ссылка на политику конфиденциальности в нижней строке. Пустой href — документа ещё нет:
-   * ссылка ведёт на заглушку (demoStubs) или не выводится вовсе (lib/links.ts, resolveLinkHref)
-   */
+  /** Подпись ссылки нижней строки на документы и реквизиты страницы «Гостям» */
+  documentsLabel: string;
   /** Строка студии в самом низу подвала — см. FooterStudio */
   studio: FooterStudio;
 }
@@ -735,7 +731,7 @@ export interface LocationDistance {
 
 /**
  * Адрес здания отеля — **один на весь сайт**. Секция «Расположение» и колонка контактов в
- * подвале показывают короткий вид (street + district), страница реквизитов — полный почтовый
+ * подвале показывают короткий вид (street + district), документы — полный почтовый
  * (formatPostalAddress в lib/legal.ts). Держать почтовый адрес отдельным полем нельзя: при
  * адаптации под клиента поправят одно, забудут другое, и на сайте окажутся два разных адреса.
  */
@@ -798,7 +794,7 @@ export interface HotelContactsSeed {
 }
 
 /**
- * Сведения об исполнителе для страницы /legal/details и строки в подвале.
+ * Сведения об исполнителе для блока «Реквизиты» и строки в подвале.
  *
  * Форма разбирает набор полей: у ИП нет КПП, а вместо ОГРН — ОГРНИП. Поэтому это размеченный
  * union, а не общий объект с необязательными полями: ОГРНИП у ООО не получится указать даже
@@ -951,7 +947,7 @@ export interface SiteConfig {
   footer: FooterSection;
   /**
    * Сведения об исполнителе. Нет раздела — нет строки реквизитов в подвале и нет
-   * страницы /legal/details: у демо без юрлица ей нечего показывать.
+   * блока «Реквизиты»: у демо без юрлица им нечего показывать.
    */
   legal?: LegalDetails;
   /** Разделы-заглушки демо и общий выключатель к ним */
@@ -1177,7 +1173,6 @@ export interface SiteConfig {
         termsInstant: string;
         /** «Принимаю {link}» */
         termsText: string;
-        termsLinkLabel: string;
         consentError: string;
         /** Строка под кнопкой отправки; только в режиме заявки */
         holdNote: (parts: { roomsCount: number; responseLabel: string; windowLabel: string }) => string;

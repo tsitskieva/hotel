@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { siteConfig } from "@/config/site.config";
 import { Button } from "@/components/ui/Button";
 import { useFieldValidation } from "@/lib/useFieldValidation";
-import { systemDocumentHref } from "@/lib/documentPaths";
+import { systemDocumentHref, systemDocumentLinkLabel } from "@/lib/documentPaths";
 import { HotelContactText } from "@/components/booking/HotelContactText";
 import { formatDateRange, formatPrice, nightsLabel, responseTimeLabel } from "@/components/booking/formatting";
 import { outlineTone, primaryTone } from "@/components/booking-flow/buttonTones";
@@ -175,7 +175,7 @@ export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, su
                 className="mt-0.5 h-[22px] w-[22px] shrink-0 accent-[var(--accent-deep)]"
               />
               <span>
-                <ConsentLabel text={texts.termsText} linkLabel={texts.termsLinkLabel} href={systemDocumentHref("booking_terms")} />
+                <ConsentLabel text={texts.termsText} linkLabel={systemDocumentLinkLabel("booking_terms")} href={systemDocumentHref("booking_terms")} />
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-3 text-[15px]">
@@ -189,7 +189,7 @@ export function ReviewStep({ stay, totals, contact, hasServices, bookingMode, su
                 className="mt-0.5 h-[22px] w-[22px] shrink-0 accent-[var(--accent-deep)]"
               />
               <span>
-                <ConsentLabel text={consent.text} linkLabel={consent.linkLabel} href={systemDocumentHref("consent")} />
+                <ConsentLabel text={consent.text} linkLabel={systemDocumentLinkLabel("consent")} href={systemDocumentHref("consent")} />
               </span>
             </label>
             {/* Живой регион есть всегда; отступ — у текста, чтобы пустой не добавлял промежуток */}

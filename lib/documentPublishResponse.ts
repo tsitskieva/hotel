@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { failure, storageFailure } from "@/lib/documentApi";
 import { publishBlockText } from "@/lib/documentPublish";
@@ -11,6 +12,8 @@ export function publishResponse(run: () => PublishResult): NextResponse {
   } catch (error) {
     return storageFailure(error);
   }
+  // Подвал заранее собранной страницы 404 показывает ссылки на документы
+  if (result.ok) revalidatePath("/", "layout");
   if (result.ok) return NextResponse.json({ revision: result.document.revision, slug: result.document.slug, editionId: result.edition.id });
   if (result.error === "publish_blocked") {
     return failure("publish_blocked", 409, { blocks: result.blocks.map(publishBlockText) });

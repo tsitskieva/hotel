@@ -26,13 +26,13 @@ import {
   setDocumentHidden,
   updateDraft,
 } from "@/lib/db/siteDocuments";
-import { findBrackets, editionLabel, isBodyEmpty, missingFields, normalizeBody, resolveBody, resolvedText, safeDocumentHref, serializeBody, usedFields, type DocBody } from "@/lib/documentBody";
+import { documentOutline, findBrackets, findBracketsInText, editionLabel, isBodyEmpty, missingFields, normalizeBody, resolveBody, resolvedText, safeDocumentHref, serializeBody, usedFields, type DocBody } from "@/lib/documentBody";
 import { documentDomain, documentFieldValues, requestHoursLabel, timezoneLabel } from "@/lib/documentFieldValues";
 import { DOCUMENT_FIELDS } from "@/lib/documentFields";
 import { unsupportedPdfChars } from "@/lib/documentFont";
 import { LegacyPdfTooLarge, extractPdfText, legacyTextBody } from "@/lib/documentLegacyPdf";
 import { documentDownloadHref } from "@/lib/documentFile";
-import { SYSTEM_DOCUMENTS, SYSTEM_DOCUMENT_ROLES, systemDocument } from "@/lib/documentPaths";
+import { SYSTEM_DOCUMENTS, SYSTEM_DOCUMENT_ROLES, systemDocument, systemDocumentLinkLabel } from "@/lib/documentPaths";
 import { plainTextToBlocks } from "@/lib/documentPaste";
 import { documentPdfEtag, renderDocumentPdf } from "@/lib/documentPdf";
 import { publishBlockText, publishBlocks } from "@/lib/documentPublish";
@@ -188,9 +188,21 @@ function partFields(): void {
   check("в списке 18 полей, ключи уникальны", DOCUMENT_FIELDS.length === 18 && new Set(DOCUMENT_FIELDS.map((f) => f.key)).size === 18);
   const BOOKING = { maxRooms: 5, processingWindow: { start: "09:00", end: "21:00" }, timezone: "Europe/Moscow", responseHours: 2, checkIn: "с 14:00", checkOut: "до 12:00", linkExtraDays: 14 };
   const company = documentFieldValues({ legal: LEGAL_COMPANY, contacts: CONTACTS, domain: "site.example", hotelName: "Отель", booking: BOOKING });
-  check("значения из настроек: лимит, часы, пояс, срок ответа, заезд, выезд, ссылка", company.max_rooms === "5 номеров" && company.request_hours === "с 09:00 до 21:00" && company.timezone === "по московскому времени" && company.response_time === "2 часов" && company.check_in === "с 14:00" && company.check_out === "до 12:00" && company.guest_link_days === "14 дней", JSON.stringify(company));
+  check("значения из настроек: лимит, часы, пояс, срок ответа, заезд, выезд, ссылка", company.max_rooms === "5 номеров" && company.request_hours === "с 09:00 до 21:00" && company.timezone === "по московскому времени" && company.response_time === "2 часа" && company.check_in === "с 14:00" && company.check_out === "до 12:00" && company.guest_link_days === "14 дней", JSON.stringify(company));
   const other = (booking: Partial<typeof BOOKING>) => documentFieldValues({ legal: null, contacts: null, domain: "", hotelName: "Отель", booking: { ...BOOKING, ...booking } });
-  check("склонение лимита и срока", other({ maxRooms: 1 }).max_rooms === "1 номера" && other({ maxRooms: 21 }).max_rooms === "21 номера" && other({ maxRooms: 11 }).max_rooms === "11 номеров" && other({ linkExtraDays: 1 }).guest_link_days === "1 дня" && other({ linkExtraDays: 21 }).guest_link_days === "21 дня");
+  check("значение поля — счётная форма: 1 номер, 2 номера, 5, 11, 21, 22", [1, 2, 5, 11, 21, 22].map((maxRooms) => other({ maxRooms }).max_rooms).join() === "1 номер,2 номера,5 номеров,11 номеров,21 номер,22 номера");
+  check("срок ответа и срок ссылки: 1, 2, 5, 12, 21", [1, 2, 5, 12, 21].map((responseHours) => other({ responseHours }).response_time).join() === "1 час,2 часа,5 часов,12 часов,21 час" && [1, 2, 5, 12, 21].map((linkExtraDays) => other({ linkExtraDays }).guest_link_days).join() === "1 день,2 дня,5 дней,12 дней,21 день");
+  const inPhrase = (before: string, key: "max_rooms" | "response_time" | "guest_link_days", value: string) =>
+    resolvedText(resolveBody({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: before }, { type: "field", attrs: { key } }] }] }, { [key]: value }));
+  check("после «до» и других слов с родительным падежом — родительный", inPhrase("Можно выбрать до ", "max_rooms", "1 номер") === "Можно выбрать до 1 номера" && inPhrase("Можно выбрать до ", "max_rooms", "3 номера") === "Можно выбрать до 3 номеров" && inPhrase("Можно выбрать до ", "max_rooms", "21 номер") === "Можно выбрать до 21 номера" && inPhrase("Ответим в течение ", "response_time", "2 часа") === "Ответим в течение 2 часов" && inPhrase("До истечения ", "guest_link_days", "2 дня") === "До истечения 2 дней" && inPhrase("не более ", "max_rooms", "2 номера") === "не более 2 номеров");
+  check("в остальных фразах — счётная форма: «+ 1 день», «срок: 2 часа», «за 2 часа», начало строки", inPhrase("до выезда + ", "guest_link_days", "1 день") === "до выезда + 1 день" && inPhrase("Срок: ", "response_time", "2 часа") === "Срок: 2 часа" && inPhrase("за ", "response_time", "2 часа") === "за 2 часа" && inPhrase("", "response_time", "2 часа") === "2 часа");
+  check("юридические обороты: по истечении, в пределах, на протяжении, для, без", ["по истечении ", "в пределах ", "на протяжении ", "для ", "без "].every((before) => inPhrase(before, "response_time", "2 часа") === `${before}2 часов`));
+  check("слово, оканчивающееся на «до», родительного не требует", inPhrase("Кредо ", "max_rooms", "2 номера") === "Кредо 2 номера" && inPhrase("Всего ", "max_rooms", "2 номера") === "Всего 2 номера");
+  check("старый снимок редакции в родительном падеже читается правильно", inPhrase("до ", "max_rooms", "1 номера") === "до 1 номера" && inPhrase("Срок: ", "response_time", "2 часов") === "Срок: 2 часа" && inPhrase("+ ", "guest_link_days", "1 дня") === "+ 1 день");
+  check("поле без числа не склоняется", resolvedText(resolveBody({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "до " }, { type: "field", attrs: { key: "check_out" } }] }] }, { check_out: "12:00" })) === "до 12:00");
+  const outline = documentOutline(resolveBody({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Вступление" }] }, { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Первый" }] }, { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Подраздел" }] }, { type: "heading", attrs: { level: 2 }, content: [{ type: "field", attrs: { key: "inn" } }] }, { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Второй" }] }] }, {}));
+  check("оглавление: заголовки по порядку, уровни, блок, заголовок без текста пропущен", JSON.stringify(outline) === JSON.stringify([{ blockIndex: 1, id: "section-1", title: "Первый", level: 2 }, { blockIndex: 2, id: "section-2", title: "Подраздел", level: 3 }, { blockIndex: 4, id: "section-3", title: "Второй", level: 2 }]), JSON.stringify(outline));
+  check("подпись у галочки: название из модели со строчной буквы", systemDocumentLinkLabel("booking_terms") === "условия бронирования, оплаты и отмены" && systemDocumentLinkLabel("consent") === "согласие на обработку персональных данных");
   check("окно разбора заявок: круглосуточно и обычное", requestHoursLabel({ start: "00:00", end: "24:00" }) === "круглосуточно" && requestHoursLabel({ start: "00:00", end: "23:59" }) === "круглосуточно" && requestHoursLabel({ start: "10:00", end: "18:00" }) === "с 10:00 до 18:00");
   check("часовой пояс: российский словом, другой смещением, неверный пусто", timezoneLabel("Asia/Yekaterinburg") === "по екатеринбургскому времени" && timezoneLabel("Asia/Dubai") === "по времени UTC+4" && timezoneLabel("Нет/Такого") === "", timezoneLabel("Asia/Dubai"));
   check("ООО: все значения", company.name === "«Проба»" && company.form === "ООО" && company.inn === "1234567890" && company.kpp === "123456789" && company.state_number === "ОГРН 1234567890123" && company.legal_address.includes("Юридическая") && company.email === "hotel@example.com" && company.phone.startsWith("+7") && company.domain === "site.example" && company.hotel_name === "Отель" && company.hotel_address === "000001, Город, ул. Отельная, 2", JSON.stringify(company));
@@ -917,6 +929,22 @@ async function partHttp(): Promise<void> {
     const bookingPage = await req("GET", "/documents/booking");
     check("в условиях адрес отеля, а не юридический", /по адресу: \d{6}, /.test(bookingPage.text) && !bookingPage.text.includes("ул. Деловая") && bookingPage.text.includes("Отель «Панорама»"));
     check("в условиях значения из настроек: лимит, часы, пояс, заезд, выезд, ссылка", bookingPage.text.includes("до 5 номеров") && bookingPage.text.includes("ежедневно с 09:00 до 21:00 по московскому времени") && bookingPage.text.includes("Заезд с 14:00, выезд до 12:00") && bookingPage.text.includes("до истечения 14 дней"));
+    console.log("\nСтраница документа");
+    const crumbs = /<nav aria-label="Хлебные крошки"[\s\S]*?<\/nav>/.exec(bookingPage.text)?.[0] ?? "";
+    check("крошки: Главная → Гостям (к разделу документов) → название", crumbs.indexOf(">Главная<") > 0 && crumbs.indexOf('href="/guests#documents"') > crumbs.indexOf(">Главная<") && crumbs.includes(">Гостям<") && crumbs.includes(`>${systemDocument("booking_terms").title}<`), crumbs.slice(0, 300));
+    const aside = /<aside[\s\S]*?<\/aside>/.exec(bookingPage.text)?.[0] ?? "";
+    check("колонка: закреплена, сверху «Скачать PDF», затем «Распечатать», «Редакция от …», оглавление", /lg:sticky/.test(aside) && aside.includes('href="/documents/booking/pdf?download=1"') && aside.indexOf("Скачать PDF") < aside.indexOf("Распечатать") && aside.indexOf("Распечатать") < aside.indexOf("Редакция от ") && aside.indexOf("Редакция от ") < aside.indexOf("Содержание"));
+    check("порядок в разметке: заголовок → действия → текст → «Другие документы»", bookingPage.text.indexOf("<h1") < bookingPage.text.indexOf("<aside") && bookingPage.text.indexOf("</aside>") < bookingPage.text.indexOf('id="section-1"') && bookingPage.text.indexOf('id="section-1"') < bookingPage.text.indexOf('id="other-documents"'));
+    check("оглавление свёрнуто в «Содержание» на узком экране, развёрнуто на широком; у каждой ссылки есть заголовок", /<details[^>]*lg:hidden/.test(aside) && /<nav[^>]*hidden[^>]*lg:flex/.test(aside) && [...aside.matchAll(/href="#(section-\d+)"/g)].every((match) => bookingPage.text.includes(`id="${match[1]}"`)) && aside.includes('href="#section-1"'));
+    const printCss = fs.readFileSync("app/document-print.css", "utf8");
+    const printSelectors = [...printCss.matchAll(/^\s*([^\n{}@/*][^\n{}]*?)[,{ ]*$/gm)].map((match) => match[1].trim()).filter((line) => /^[\[a-z]/.test(line) && !line.includes(":") || line.includes("["));
+    check("печать: каждое правило ограничено страницей документа, иначе главная и /booking печатаются пустым листом", printSelectors.length > 0 && printSelectors.every((line) => line.includes("[data-print-root]")) && !/^\s*(header|footer|main|a|h2|h3)\b/m.test(printCss), printSelectors.join(" | "));
+    const viewSource = fs.readFileSync("components/documents/DocumentView.tsx", "utf8");
+    check("заголовки текста переносят длинные слова; заголовок документа не в <header>", /headingAnchorClass = "[^"]*break-words/.test(viewSource) && !viewSource.includes("<header"));
+    for (const doc of SYSTEM_DOCUMENTS) {
+      const main = /<main[\s\S]*?<\/main>/.exec((await req("GET", `/documents/${doc.slug}`)).text)?.[0] ?? "";
+      check(`${doc.slug}: на странице нет квадратных скобок`, findBracketsInText(main.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ")).length === 0);
+    }
     const maxRooms = await req("POST", "/api/admin/services/booking-form-settings", { json: { maxRooms: 3 } });
     const changedLimit = await req("GET", "/documents/booking");
     check("лимит в настройках изменён: значение в документе и PDF изменилось без публикации", maxRooms.status === 200 && changedLimit.text.includes("до 3 номеров") && (await extractPdfText((await req("GET", "/documents/booking/pdf")).body)).includes("до 3 номеров"), maxRooms.text.slice(0, 200));
@@ -930,7 +958,8 @@ async function partHttp(): Promise<void> {
       const stub = await req("GET", `/info/${doc.stubSlug}`);
       check(`/info/${doc.stubSlug} → /documents/${doc.slug}`, stub.status === 307 && String(stub.headers.location).endsWith(`/documents/${doc.slug}`), `${stub.status} ${stub.headers.location}`);
     }
-    check("/legal/неизвестный — 404, /legal/details на месте", (await req("GET", "/legal/net-takogo")).status === 404 && (await req("GET", "/legal/details")).status === 200);
+    const oldDetails = await req("GET", "/legal/details");
+    check("/legal/неизвестный — 404, /legal/details → раздел реквизитов", (await req("GET", "/legal/net-takogo")).status === 404 && oldDetails.status === 307 && String(oldDetails.headers.location).endsWith("/guests#requisites"), `${oldDetails.status} ${oldDetails.headers.location}`);
     const oldPdf = await req("GET", `/documents/${"0".repeat(24)}.pdf`);
     check("старый адрес PDF правил → PDF документа", oldPdf.status === 307 && String(oldPdf.headers.location).endsWith("/documents/stay-rules/pdf"), `${oldPdf.status} ${oldPdf.headers.location}`);
     const oldCustom = await req("GET", `/documents/${"f".repeat(24)}.pdf`);
@@ -1042,6 +1071,15 @@ async function partHttp(): Promise<void> {
       const history = read((db) => db.prepare("SELECT id FROM document_editions WHERE document_id = ? AND origin = 'published' ORDER BY id DESC").pluck().get(rulesRow.id)) as number;
       const snapshot = await req("GET", `/documents/preview/${rulesRow.id}?edition=${history}`);
       check("старая редакция показывает значение на момент публикации", snapshot.text.includes("ИНН 0000000000"));
+      const legalBody = (version: number, name: string) => ({ json: { version, form: legalNow.form, formShort: legalNow.form_short, formLabel: legalNow.form_label, name, inn: "1111111111", kpp: "111111111", ogrn: "1111111111111", ogrnip: "", legalAddress: legalNow.legal_address ?? "", registryNumber: "", registryHref: "", category: "", account: "", bankName: "", bik: "", corrAccount: "" } });
+      const bracketed = await req("PUT", "/api/admin/legal-details", legalBody(read((db) => db.prepare("SELECT revision FROM legal_details_version").pluck().get()) as number, "[заглушка]"));
+      const bracketedMain = /<main[\s\S]*?<\/main>/.exec((await req("GET", "/documents/privacy")).text)?.[0] ?? "";
+      check("значение со скобкой внесли после публикации: на странице значение из снимка редакции", bracketed.status === 200 && !bracketedMain.includes("[заглушка]") && bracketedMain.includes(String(legalNow.name)), String(bracketed.status));
+      const glyphs = await req("PUT", "/api/admin/legal-details", legalBody(read((db) => db.prepare("SELECT revision FROM legal_details_version").pluck().get()) as number, "«Проба ☃»"));
+      const glyphsMain = /<main[\s\S]*?<\/main>/.exec((await req("GET", "/documents/privacy")).text)?.[0] ?? "";
+      const glyphsPdf = await extractPdfText((await req("GET", "/documents/privacy/pdf")).body);
+      check("символ вне шрифта PDF внесли после публикации: страница и PDF не расходятся, значение из снимка редакции", glyphs.status === 200 && !glyphsMain.includes("☃") && !glyphsPdf.includes("Проба") && glyphsMain.includes(String(legalNow.name)), String(glyphs.status));
+      await req("PUT", "/api/admin/legal-details", legalBody(read((db) => db.prepare("SELECT revision FROM legal_details_version").pluck().get()) as number, String(legalNow.name)));
     } else {
       check("изменение реквизитов через ручку", false, `${changed.status} ${changed.text.slice(0, 300)}`);
     }
@@ -1089,7 +1127,7 @@ async function partHttp(): Promise<void> {
     const madePublish = await req("POST", `/api/admin/legal-documents/${madeId}/publish`, { json: { revision: madeSave.json.revision } });
     check("опубликован, адрес транслитом, страница и PDF есть", madePublish.status === 200 && madePublish.json.slug === "prays-na-uslugi" && (await req("GET", "/documents/prays-na-uslugi")).status === 200 && (await req("GET", "/documents/prays-na-uslugi/pdf")).status === 200, madePublish.text.slice(0, 200));
     const guests = await req("GET", "/guests");
-    check("на «Гостям»: список документов со своим документом, ссылка на страницу и на PDF, скрытых нет", guests.text.includes("Прайс на услуги") && guests.text.includes('href="/documents/stay-rules"') && guests.text.includes("/documents/prays-na-uslugi/pdf?download=1") && !guests.text.includes(".pdf\""));
+    check("на «Гостям»: список документов со своим документом, карточка ведёт на страницу, скрытых нет", guests.text.includes("Прайс на услуги") && guests.text.includes('href="/documents/stay-rules"') && guests.text.includes('href="/documents/prays-na-uslugi"') && !guests.text.includes("/pdf?download=1") && !guests.text.includes(".pdf\""));
     const hide = await req("PATCH", `/api/admin/legal-documents/${madeId}`, { json: { revision: madePublish.json.revision, isHidden: true } });
     check("скрыт: страница и PDF дают 404, из списка пропал", hide.status === 200 && (await req("GET", "/documents/prays-na-uslugi")).status === 404 && (await req("GET", "/documents/prays-na-uslugi/pdf")).status === 404 && !(await req("GET", "/guests")).text.includes("Прайс на услуги"));
     const madeRev = read((db) => db.prepare("SELECT revision FROM site_documents WHERE id = ?").pluck().get(madeId)) as number;

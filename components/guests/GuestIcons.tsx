@@ -5,7 +5,7 @@ import type { GuestIconKey } from "@/lib/guestsPage";
  * номеров). Конфиг страницы называет значок ключом, рисует его только этот файл — иконки не смешиваются
  * с чужими наборами. Декоративные: смысл всегда дублирует текст рядом, поэтому aria-hidden.
  */
-const PATHS: Record<GuestIconKey | "download" | "chevron" | "copy" | "arrow" | "check", string[]> = {
+const PATHS: Record<GuestIconKey | "download" | "chevron" | "print" | "copy" | "arrow" | "check", string[]> = {
   clock: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7.5V12l3 2"],
   card: ["M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M3 10.5h18", "M7 15h3"],
   users: ["M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5", "M16.5 11a2.4 2.4 0 1 0 0-4.8", "M16.2 14.2c2.4.3 4.3 1.9 4.3 4.3"],
@@ -33,6 +33,7 @@ const PATHS: Record<GuestIconKey | "download" | "chevron" | "copy" | "arrow" | "
   message: ["M4 5h16v11H9l-5 4z"],
   download: ["M12 4v11", "M7.5 11l4.5 4.5 4.5-4.5", "M5 20h14"],
   chevron: ["M6 9l6 6 6-6"],
+  print: ["M7 8V4h10v4", "M7 17H4v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7h-3", "M7 14h10v6H7z"],
   copy: ["M9 9h10v11H9z", "M5 15V5a1 1 0 0 1 1-1h9"],
   arrow: ["M5 12h14", "M13 6l6 6-6 6"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],

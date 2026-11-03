@@ -31,7 +31,7 @@ import type { HotelContacts } from "@/types";
  * 3. сохранение только адреса и контактов: всё приведено к единому виду, пустые необязательные —
  *    NULL; точка на карте, метка переноса и остальная база не меняются;
  * 4. новые данные сразу видны без новой сборки — и на заранее собранных страницах
- *    (`/legal/details`, 404), и на остальных (`/info/*`, главная, бронирование, номер, заявка);
+ *    (404), и на остальных (`/info/*`, главная, бронирование, номер, заявка);
  *    юридический адрес в реквизитах прежний;
  * 5. сохранение по устаревшей форме — 409, ничего не записано;
  * 6. каналы снимаются и добавляются, ссылка на карточку убирается (ссылка ведёт на точку) и
@@ -214,8 +214,8 @@ function prepare(): void {
   console.log("Сборка (next build на копии)…");
   const build = spawnSync(path.join(BIN, "next"), ["build"], { env: env({ NODE_ENV: "production" }), encoding: "utf-8" });
   if (build.status !== 0) throw new Error(`next build упал:\n${`${build.stdout}${build.stderr}`.slice(-2000)}`);
-  const prerendered = /○ \/legal\/details/.test(build.stdout) && /○ \/_not-found/.test(build.stdout);
-  check("сборка прошла; /legal/details и 404 собраны заранее (на них и проверяется сброс кеша)", prerendered, build.stdout.slice(-800));
+  const prerendered = /○ \/_not-found/.test(build.stdout);
+  check("сборка прошла; 404 собрана заранее (на них и проверяется сброс кеша)", prerendered, build.stdout.slice(-800));
 }
 
 // ── Сценарии ──────────────────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ function savePoint(updatedAt: string, coordinates: { lat: number; lng: number } 
 }
 
 /** Страницы, где видны контакты: заранее собранные и собираемые на запрос */
-const STATIC_PAGES = ["/legal/details", "/no-such-page-contacts-check"];
+const STATIC_PAGES = ["/no-such-page-contacts-check"];
 const DYNAMIC_PAGES = ["/documents/privacy", "/", "/booking", "/rooms/standard"];
 
 const html = (text: string) => text.replace(/&/g, "&amp;");
@@ -391,11 +391,10 @@ async function checkPublic(original: HotelContacts): Promise<void> {
   }
   const unknownStub = await request("GET", "/info/no-such-stub");
   check("неизвестная заглушка /info/… — по-прежнему 404", unknownStub.status === 404, String(unknownStub.status));
-  const legal = after["/legal/details"];
-  check(
-    "реквизиты: новые почта и фактический адрес; юридический адрес прежний",
-    legal.includes("new-hotel@example.com") && legal.includes("Каспийск, ул. Новая, 7") && legal.includes(html(siteConfig.legal!.legalAddress!))
-  );
+  const bookingTerms = (await request("GET", "/documents/booking")).body;
+  check("документ: новые почта и адрес отеля подставились", bookingTerms.includes("new-hotel@example.com") && bookingTerms.includes("Каспийск, ул. Новая, 7"));
+  const guestsPage = (await request("GET", "/guests")).body;
+  check("блок реквизитов: юридический адрес прежний, адрес отеля вместо него не подставлен", guestsPage.includes(html(siteConfig.legal!.legalAddress!)));
   const footer = after["/documents/privacy"];
   const pointUrl = html(coordinatesMapUrl(original.coordinates!));
   check(

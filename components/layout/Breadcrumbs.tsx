@@ -26,7 +26,7 @@ export function Breadcrumbs({
     <nav aria-label="Хлебные крошки" className={`text-sm ${onPhoto ? "text-white/90" : "text-foreground/60"}`}>
       <ol className="flex flex-wrap items-center gap-2">
         {items.map((item, index) => (
-          <li key={`${item.label}-${index}`} className="flex items-center gap-2">
+          <li key={`${item.label}-${index}`} className="flex min-w-0 items-center gap-2">
             {index > 0 && <span aria-hidden>{separator === "slash" ? "/" : "→"}</span>}
             {item.href ? (
               <Link
@@ -38,7 +38,7 @@ export function Breadcrumbs({
                 {item.label}
               </Link>
             ) : (
-              <span aria-current="page" className={onPhoto ? "text-white" : "text-foreground"}>
+              <span aria-current="page" className={`min-w-0 hyphens-auto break-words ${onPhoto ? "text-white" : "text-foreground"}`}>
                 {item.label}
               </span>
             )}

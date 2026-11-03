@@ -5,8 +5,11 @@ import { hotelMapUrl, hotelMessengerLinks, telHref } from "@/lib/hotelContactLin
 import { getHotelContacts } from "@/lib/hotelContacts";
 import { getHotelSocialLinks } from "@/lib/hotelSocialLinks";
 import { getLegalDetails } from "@/lib/legalDetails";
-import { LEGAL_DETAILS_PATH, legalFooterLine } from "@/lib/legal";
+import { legalFooterLine } from "@/lib/legal";
+import { buildRequisitesView } from "@/lib/requisitesView";
+import { GUESTS_DOCUMENTS_HREF, GUESTS_REQUISITES_HREF } from "@/lib/documentPaths";
 import { getPublicDocuments } from "@/lib/siteDocuments";
+import { isSectionPageAvailable } from "@/lib/sitePages";
 import { footerGroups } from "@/lib/siteNavigation";
 import { getAvailableSections } from "@/lib/siteSections";
 import { PinIcon } from "@/components/landing/LocationIcons";
@@ -66,8 +69,12 @@ export function Footer() {
     ariaLabel: `${link.label} — страница отеля «${business.name}» в соцсетях`,
     Icon: socialPlatformIcons[link.platform],
   }));
-  // Системные документы, опубликованные на сайте; названия — из их редакций. Свои документы отеля — только на «Гостям»
-  const documentLinks = getPublicDocuments().filter((doc) => doc.role !== null);
+  // Название политики — из её редакции; не опубликована — ссылки нет. Остальные документы — на «Гостям» по ссылке «Документы и реквизиты»
+  const documents = getPublicDocuments();
+  const privacy = documents.find((doc) => doc.role === "privacy");
+  // Ведёт к документам, а без них — к реквизитам; на странице нет ни того, ни другого — ссылки нет
+  const documentsHref = !isSectionPageAvailable("guests") ? null : documents.length > 0 ? GUESTS_DOCUMENTS_HREF : buildRequisitesView(legal) ? GUESTS_REQUISITES_HREF : null;
+  const legalLine = legal ? legalFooterLine(legal) : "";
   const { studio } = footer;
   const district = contacts.address.district.trim();
   const callHref = contacts.phone ? telHref(contacts.phone) : null;
@@ -162,9 +169,11 @@ export function Footer() {
               {callHref && (
                 <>
                   <p className="mb-4 font-heading text-2xl leading-tight">{footer.helpHeading}</p>
-                  <Button href={callHref} className="w-full gap-3">
+                  {/* От 1024 px на кнопке сам номер, на телефоне и планшете — подпись */}
+                  <Button href={callHref} className="w-full gap-3" aria-label={`${footer.callLabel}: ${contacts.phone}`}>
                     <FooterPhoneIcon className="h-5 w-5 shrink-0" />
-                    {footer.callLabel}
+                    <span className="lg:hidden">{footer.callLabel}</span>
+                    <span className="hidden whitespace-nowrap lg:inline">{contacts.phone}</span>
                   </Button>
                 </>
               )}
@@ -180,26 +189,47 @@ export function Footer() {
 
         <div className="h-px bg-background/15 mt-12 md:mt-14" aria-hidden />
 
-        {/* Служебная строка: все четыре элемента одного размера (text-sm), юридические — приглушённее; не помещаются — переносятся */}
-        <div className="mt-6 flex flex-col gap-3 text-sm md:flex-row md:flex-wrap md:items-baseline md:justify-between md:gap-x-8 md:gap-y-2">
-          <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:gap-x-6 md:gap-y-2">
-            <p className="text-background/70">
-              © {year} {business.name}. Все права защищены.
+        {/*
+          Служебная строка: все элементы одного размера (text-sm), юридические — приглушённее. На телефоне — столбец. С md группы не рвутся: копирайт с
+          реквизитами и правая часть (ссылки и строка студии) — два блока. Правая часть растёт (`grow`, не `flex-1`: ей нужна своя ширина, чтобы перенос
+          решался целиком): всё помещается — одна строка, иначе вторая строка «ссылки ... студия», студия у правого края.
+        */}
+        <div className="mt-6 flex flex-col gap-3 text-sm md:flex-row md:flex-wrap md:items-baseline md:gap-x-8 md:gap-y-2">
+          {/* С md один текст: длинные реквизиты переносятся по словам внутри него, неразрывные пробелы не дают точке повиснуть на краю строки */}
+          <div className="flex min-w-0 flex-col gap-3 md:block">
+            <p className="text-background/70 md:inline">
+              © {year} {business.name}
             </p>
-            {/* Сведения об исполнителе — на каждой странице; полный состав — по ссылке на реквизиты */}
-            {legal && (
-              <Link href={LEGAL_DETAILS_PATH} className={`${smallLinkClass} w-fit`}>
-                {legalFooterLine(legal)}
-                <span className="sr-only"> — реквизиты</span>
-              </Link>
+            {/* Сведения об исполнителе — на каждой странице; полный состав — в разделе реквизитов */}
+            {legalLine && (
+              <>
+                <span aria-hidden className="hidden text-background/40 md:inline">
+                  {"\u00A0·\u00A0"}
+                </span>
+                <p className="text-background/60 [overflow-wrap:anywhere] md:inline">{legalLine}</p>
+              </>
             )}
           </div>
-          <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:gap-x-6 md:gap-y-2">
-            {documentLinks.map((doc) => (
-              <Link key={doc.id} href={doc.href} className={`${smallLinkClass} w-fit`}>
-                {doc.title}
-              </Link>
-            ))}
+          <div className="flex flex-col gap-3 md:grow md:flex-row md:flex-wrap md:items-baseline md:justify-between md:gap-x-6 md:gap-y-2">
+            {(privacy || documentsHref) && (
+              <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:gap-x-2 md:gap-y-1">
+                {privacy && (
+                  <Link href={privacy.href} className={`${smallLinkClass} w-fit`}>
+                    {privacy.title}
+                  </Link>
+                )}
+                {privacy && documentsHref && (
+                  <span aria-hidden className="hidden text-background/40 md:inline">
+                    ·
+                  </span>
+                )}
+                {documentsHref && (
+                  <Link href={documentsHref} className={`${smallLinkClass} w-fit`}>
+                    {footer.documentsLabel}
+                  </Link>
+                )}
+              </div>
+            )}
             {studio.enabled && (
               /* Ссылка на студию с сайтов клиентов — «сделано студией», а не рекомендация клиента:
                  nofollow, чтобы одинаковая ссылка с десятков сайтов не читалась поисковиками как

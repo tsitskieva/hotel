@@ -27,7 +27,7 @@ import { isSectionAvailable } from "@/lib/siteSections";
  * Источник страницы и карточки `/about` один.
  *
  * Страница, `/about` и выдача PDF собираются на каждый запрос (force-dynamic), поэтому сбрасывать кеш страниц после записи не
- * нужно: ни одна предсобранная страница (`/legal/details`, 404, `/info/*`) данных ресторана не показывает.
+ * нужно: ни одна предсобранная страница (404) данных ресторана не показывает.
  */
 
 const SLOTS_IN_USE: readonly RestaurantMenuSlot[] = restaurantConfig.menu.items.map((item) => item.slot);

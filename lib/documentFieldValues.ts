@@ -1,6 +1,5 @@
-import type { DocumentFieldValues } from "@/lib/documentFields";
+import { countFieldValue, type DocumentFieldValues } from "@/lib/documentFields";
 import { formatPostalAddress, primaryStateNumber } from "@/lib/legalFormat";
-import { responseTimeLabel } from "@/components/booking/formatting";
 import type { HotelContacts, LegalDetails } from "@/types";
 
 /**
@@ -48,11 +47,6 @@ export function timezoneLabel(timezone: string): string {
   }
 }
 
-/** Родительный падеж после «до»: «до 5 номеров», «до 1 номера», «до 21 номера» */
-const roomsGenitive = (count: number): string => `${count} ${count % 10 === 1 && count % 100 !== 11 ? "номера" : "номеров"}`;
-/** «до истечения 14 дней», «до истечения 1 дня» */
-const daysGenitive = (count: number): string => `${count} ${count % 10 === 1 && count % 100 !== 11 ? "дня" : "дней"}`;
-
 /** «с 09:00 до 21:00»; круглые сутки — словом, как в форме заявки */
 export function requestHoursLabel(window: { start: string; end: string }): string {
   const allDay = window.start === "00:00" && (window.end === "24:00" || window.end === "23:59");
@@ -92,12 +86,12 @@ export function documentFieldValues(sources: {
     domain: sources.domain.trim(),
     hotel_name: sources.hotelName.trim(),
     hotel_address: contacts ? formatPostalAddress(contacts.address) : "",
-    max_rooms: roomsGenitive(booking.maxRooms),
+    max_rooms: countFieldValue("max_rooms", booking.maxRooms),
     request_hours: requestHoursLabel(booking.processingWindow),
     timezone: timezoneLabel(booking.timezone),
-    response_time: responseTimeLabel(booking.responseHours).replace(/\s/g, " "),
+    response_time: countFieldValue("response_time", booking.responseHours),
     check_in: booking.checkIn.trim(),
     check_out: booking.checkOut.trim(),
-    guest_link_days: daysGenitive(booking.linkExtraDays),
+    guest_link_days: countFieldValue("guest_link_days", booking.linkExtraDays),
   };
 }

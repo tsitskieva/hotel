@@ -4,7 +4,8 @@ import { DocumentView } from "@/components/documents/DocumentView";
 import { Footer } from "@/components/landing/Footer";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { requireSession } from "@/lib/auth/requireSession";
-import { getDocumentPreview, getPublicDocuments } from "@/lib/siteDocuments";
+import { documentBreadcrumbs, getDocumentPreview, getPublicDocuments } from "@/lib/siteDocuments";
+import "@/app/document-print.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Предпросмотр документа", robots: { index: false, follow: false } };
@@ -29,7 +30,9 @@ export default async function DocumentPreviewPage({ params, searchParams }: { pa
     <>
       <main className="px-6 md:px-12 pt-10 md:pt-14 pb-20 md:pb-28">
         <div className="max-w-[var(--container-width)] mx-auto">
-          <Breadcrumbs items={[{ label: "Главная", href: "/" }, { label: preview.view.title }]} />
+          <div data-print-hide>
+            <Breadcrumbs items={documentBreadcrumbs(preview.view.title)} />
+          </div>
           <DocumentView view={preview.view} others={others} pdfHref={pdfHref} caption={caption} />
         </div>
       </main>

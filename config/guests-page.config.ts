@@ -1,8 +1,9 @@
+import { GUESTS_DOCUMENTS_ANCHOR, GUESTS_REQUISITES_ANCHOR } from "@/lib/documentPaths";
 import type { GuestsPageConfig } from "@/lib/guestsPage";
 
 /**
  * Страница «Гостям» (/guests) конкретного отеля. NorthScript задаёт здесь всё, кроме двух областей владельца
- * (реквизиты и PDF-документы — админка «Реквизиты и документы»): заголовок, вступление, фото, значки,
+ * (реквизиты и документы — админка «Реквизиты и документы»): заголовок, вступление, фото, значки,
  * ключевые факты, темы и тексты accordion, правила, FAQ, названия и порядок секций. Порядок секций —
  * порядок массива `sections`.
  *
@@ -64,7 +65,7 @@ export const guestsPageConfig: GuestsPageConfig = {
           icon: "file",
           title: "Подтверждение бронирования",
           answer: ["Бронь считается подтверждённой, когда её подтвердил отель. До подтверждения стоимость и наличие номера предварительные."],
-          docLink: { label: "Условия бронирования, оплаты и отмены", href: "/documents/booking" },
+          docLink: { href: "/documents/booking" },
         },
         {
           id: "payment",
@@ -89,7 +90,7 @@ export const guestsPageConfig: GuestsPageConfig = {
           icon: "ban",
           title: "Отмена бронирования и возврат средств",
           answer: ["Условия отмены бронирования и возврата средств зависят от выбранного тарифа и сообщаются при подтверждении бронирования."],
-          docLink: { label: "Условия бронирования, оплаты и отмены", href: "/documents/booking" },
+          docLink: { href: "/documents/booking" },
         },
       ],
     },
@@ -105,7 +106,7 @@ export const guestsPageConfig: GuestsPageConfig = {
           icon: "clock",
           title: "Время заезда и выезда",
           answer: [(f) => `Заезд ${f.checkIn}, выезд ${f.checkOut}.`],
-          docLink: { label: "Правила проживания", href: "/documents/stay-rules" },
+          docLink: { href: "/documents/stay-rules" },
         },
         {
           id: "early-late",
@@ -205,18 +206,19 @@ export const guestsPageConfig: GuestsPageConfig = {
       ],
     },
     {
-      kind: "requisites",
-      id: "requisites",
-      title: "Реквизиты",
-      anchor: "Реквизиты",
-    },
-    {
       kind: "documents",
       id: "documents",
+      domId: GUESTS_DOCUMENTS_ANCHOR,
       title: "Документы",
       description: "Документы и правила отеля для просмотра и скачивания.",
       anchor: "Документы",
-      downloadLabel: "Скачать",
+    },
+    {
+      kind: "requisites",
+      id: "requisites",
+      domId: GUESTS_REQUISITES_ANCHOR,
+      title: "Реквизиты",
+      anchor: "Реквизиты",
     },
   ],
 };

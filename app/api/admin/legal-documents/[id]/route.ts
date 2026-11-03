@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { failure, guardWrite, revisionParam, storageFailure } from "@/lib/documentApi";
@@ -56,6 +57,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       if (title !== undefined || summary !== undefined || body !== undefined) return failure("invalid_input", 400);
       const result = hideSiteDocument(id, revision, isHidden);
       if (!result.ok) return failure(result.error, statusOf(result.error));
+      revalidatePath("/", "layout");
       return NextResponse.json({ ok: true });
     }
     const result = saveDocumentDraft(id, revision, { title, summary: cleanSummary, body: cleanBody });
@@ -79,6 +81,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   try {
     const result = removeSiteDocument(id, revision);
     if (!result.ok) return failure(result.error, statusOf(result.error));
+    revalidatePath("/", "layout");
     return NextResponse.json({ ok: true });
   } catch (error) {
     return storageFailure(error);

@@ -29,7 +29,7 @@ export function getHotelSocialLinksSnapshot(): SocialLinksSnapshot {
 
 /**
  * Сохранить список целиком и обновить сайт. Соцсети стоят в подвале каждой страницы, а часть страниц собрана заранее
- * (`/legal/details`, `/info/*`, 404): без сброса кеша они показывали бы старый список до следующей сборки, поэтому
+ * (404): без сброса кеша они показывали бы старый список до следующей сборки, поэтому
  * сбрасывается весь кеш страниц — как после записи контактов.
  */
 export function saveHotelSocialLinks(items: readonly SocialLinkItem[], version: string): SocialLinksWrite {

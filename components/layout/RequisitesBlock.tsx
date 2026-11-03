@@ -1,17 +1,19 @@
 import { CopyButton } from "@/components/contacts/CopyButton";
 import { BrandMark } from "@/components/layout/BrandMark";
-import { CONTACT_LABELS, COPY_MESSAGES } from "@/lib/contactsLabels";
-import type { RequisitesColumn, RequisitesView } from "@/lib/requisitesView";
+import { CONTACT_LABELS, COPY_MESSAGES, copiedValueMessage, copyValueLabel } from "@/lib/contactsLabels";
+import type { RequisiteValue, RequisitesColumn, RequisitesView } from "@/lib/requisitesView";
 
 /**
  * «Реквизиты»: один блок на /contacts и /guests (содержание — `buildRequisitesView`, lib/requisitesView.ts). Заголовок над карточкой,
  * справа в его строке компактная кнопка «Скопировать реквизиты» (на узком экране переносится ниже). В карточке три колонки по верхнему
- * краю: слева логотип отеля (BrandMark) и юридический адрес с подписью; в центре название юридического лица — заголовок, ниже ИНН,
- * ОГРН/ОГРНИП, КПП; справа название банка — заголовок, ниже расчётный и корреспондентский счета, БИК. Раскладка зависит от места в самой
+ * краю: слева логотип отеля (BrandMark) и юридический адрес с подписью; в центре название юридического лица — заголовок, ниже полное
+ * наименование, ИНН, ОГРН/ОГРНИП, КПП; справа название банка — заголовок, ниже расчётный и корреспондентский счета, БИК. Под колонками —
+ * строка «Категория: … · Запись в реестре № …», номер — ссылка, если адрес записи заполнен. Раскладка зависит от места в самой
  * карточке (container query), а не от окна: три колонки, когда они не тесны; иначе логотип с адресом сверху, а центр и банк рядом под ним;
  * на узкой — одна колонка по порядку. Только реально заполненные поля общего источника (lib/legal.ts): нет названия — колонка начинается
  * со строк, нет колонки — её места нет; ничего не придумывается. Числа — табличными цифрами, длинные значения переносятся, всё остаётся
- * обычным выделяемым текстом. Логотип без реквизитов блока не создаёт. Текст копирования — «Название: значение» по заполненным полям.
+ * обычным выделяемым текстом. Значок копирования — только у номеров (ИНН, КПП, ОГРН/ОГРНИП, счета, БИК). Логотип без реквизитов блока не создаёт. Текст общей кнопки —
+ * «Название: значение» по заполненным полям.
  *
  * Положение и размер заголовка задаёт страница: `className` — внешний отступ и якорный запас секции, `headingClassName` — шрифт
  * заголовка (на каждой странице он совпадает с остальными заголовками секций). `sectionId` — якорь секции, если на неё ссылаются.
@@ -22,20 +24,77 @@ const COLUMNS: Record<number, string> = {
   3: "@[32rem]:grid-cols-2 @[48rem]:grid-cols-3",
 };
 
+function CopyValue({ label, value }: RequisiteValue) {
+  return <CopyButton kind="value" text={value} label={copyValueLabel(label)} successMessage={copiedValueMessage(label)} />;
+}
+
+/** Подпись и значение. Значок копирования — только у номеров (строки колонок); адрес копирует общая кнопка */
+function Row({ row, copy = false }: { row: RequisiteValue; copy?: boolean }) {
+  return (
+    <div className={copy ? "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3" : undefined}>
+      <dt className="col-start-1 text-sm text-foreground/60">{row.label}</dt>
+      <dd className="col-start-1 mt-0.5 text-[0.95rem] font-medium leading-snug tabular-nums [overflow-wrap:anywhere] md:text-base">{row.value}</dd>
+      {copy && (
+        <dd className="col-start-2 row-span-2 row-start-1">
+          <CopyValue {...row} />
+        </dd>
+      )}
+    </div>
+  );
+}
+
 function Column({ column }: { column: RequisitesColumn | null }) {
   if (!column) return null;
   return (
     <div className="min-w-0">
-      {column.title && <p className="text-lg font-semibold leading-snug [overflow-wrap:anywhere] md:text-xl">{column.title}</p>}
+      {column.title && <p className="text-lg font-semibold leading-snug [overflow-wrap:anywhere] md:text-xl">{column.title.value}</p>}
+      {column.subtitle && (
+        <p className={`text-sm leading-snug text-foreground/70 [overflow-wrap:anywhere] ${column.title ? "mt-2" : ""}`}>{column.subtitle.value}</p>
+      )}
       {column.rows.length > 0 && (
-        <dl className={`space-y-3 ${column.title ? "mt-3" : ""}`}>
+        <dl className={`space-y-3 ${column.title || column.subtitle ? "mt-3" : ""}`}>
           {column.rows.map((row) => (
-            <div key={row.label}>
-              <dt className="text-sm text-foreground/60">{row.label}</dt>
-              <dd className="mt-0.5 text-[0.95rem] font-medium leading-snug tabular-nums [overflow-wrap:anywhere] md:text-base">{row.value}</dd>
-            </div>
+            <Row key={row.label} row={row} copy />
           ))}
         </dl>
+      )}
+    </div>
+  );
+}
+
+/** «Категория: Три звезды · Запись в реестре № 123». Без значков копирования (их копирует общая кнопка); на узкой карточке — две строки без точки */
+function Accommodation({ accommodation }: { accommodation: NonNullable<RequisitesView["accommodation"]> }) {
+  const { category, registry } = accommodation;
+  return (
+    <div className="mt-6 flex flex-col items-start gap-x-3 gap-y-2 text-[0.95rem] leading-snug @[32rem]:flex-row @[32rem]:flex-wrap @[32rem]:items-center md:text-base">
+      {category && (
+        <p className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+          <span className="text-foreground/70">Категория: </span>
+          <span className="font-medium">{category}</span>
+        </p>
+      )}
+      {category && registry && (
+        <span aria-hidden className="hidden text-foreground/40 @[32rem]:inline">
+          ·
+        </span>
+      )}
+      {registry && (
+        <p className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+          <span className="text-foreground/70">Запись в реестре № </span>
+          {registry.href ? (
+            <a
+              href={registry.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-sm font-medium tabular-nums underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-deep"
+            >
+              {registry.number}
+              <span className="sr-only"> (откроется в новой вкладке)</span>
+            </a>
+          ) : (
+            <span className="font-medium tabular-nums">{registry.number}</span>
+          )}
+        </p>
       )}
     </div>
   );
@@ -54,7 +113,7 @@ export function RequisitesBlock({
   className: string;
   headingClassName: string;
 }) {
-  const { address, entity, bank } = view;
+  const { address, entity, bank, accommodation } = view;
   const columns = 1 + (entity ? 1 : 0) + (bank ? 1 : 0);
   return (
     <section id={sectionId} aria-labelledby={headingId} className={className}>
@@ -70,14 +129,14 @@ export function RequisitesBlock({
             <BrandMark />
             {address && (
               <dl className="mt-4">
-                <dt className="text-sm text-foreground/60">{address.label}</dt>
-                <dd className="mt-0.5 text-[0.95rem] font-medium leading-snug tabular-nums [overflow-wrap:anywhere] md:text-base">{address.value}</dd>
+                <Row row={address} />
               </dl>
             )}
           </div>
           <Column column={entity} />
           <Column column={bank} />
         </div>
+        {accommodation && <Accommodation accommodation={accommodation} />}
       </div>
     </section>
   );

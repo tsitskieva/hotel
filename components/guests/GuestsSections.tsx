@@ -1,10 +1,10 @@
+import Link from "next/link";
 import { CoverImage } from "@/components/layout/CoverImage";
 import { Button } from "@/components/ui/Button";
 import { GuestIcon } from "@/components/guests/GuestIcons";
 import { GuestsAccordion } from "@/components/guests/GuestsAccordion";
 import { RequisitesBlock } from "@/components/layout/RequisitesBlock";
 import { ToastProvider } from "@/components/ui/Toast";
-import { documentDownloadHref } from "@/lib/documentFile";
 import type { ResolvedSection } from "@/lib/guestsPage";
 
 /**
@@ -108,7 +108,7 @@ export function GuestsSection({ section }: { section: ResolvedSection }) {
   }
 
   if (section.kind === "requisites") {
-    // Общий блок с /contacts; якорь секции (`guests-requisites`) и заголовок — как у остальных секций страницы.
+    // Общий блок с /contacts; якорь секции (`requisites`) и заголовок — как у остальных секций страницы.
     // Уведомление «Реквизиты скопированы» — общий ToastProvider, как на /contacts; здесь он нужен только этому блоку
     return (
       <ToastProvider>
@@ -126,32 +126,22 @@ export function GuestsSection({ section }: { section: ResolvedSection }) {
   return (
     <section id={section.domId} aria-labelledby={`${section.domId}-heading`} className={wrap}>
       <SectionHeading domId={section.domId} title={section.title} description={section.description} />
-      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {section.documents.map((doc) => (
           <li key={doc.id} className="min-w-0">
-            {/* Два независимых действия, ни одна ссылка не вложена в другую: основная область — страница документа,
-                маленькая кнопка справа — скачивание PDF. Карточка переделывается в этапе 2 задания */}
-            <div className="flex h-full min-w-0 items-stretch rounded-xl border border-foreground/10 bg-card transition-colors hover:bg-accent-soft/30">
-              <a
-                href={doc.href}
-                className="flex min-w-0 flex-1 items-start gap-3 rounded-l-xl p-4 pr-2
-                  focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-              >
-                <GuestIcon name="file" className="mt-0.5 h-5 w-5 text-accent" />
-                <span className="min-w-0 flex-1 break-words text-[0.95rem] font-medium leading-snug">{doc.title}</span>
-              </a>
-              <a
-                href={documentDownloadHref(doc.pdfHref)}
-                download
-                className="m-2 flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-lg text-foreground/70 transition-colors hover:bg-accent-soft hover:text-accent-deep
-                  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                <GuestIcon name="download" className="h-5 w-5" />
-                <span className="sr-only">
-                  {section.downloadLabel}: {doc.title} (PDF)
-                </span>
-              </a>
-            </div>
+            {/* Вся карточка — ссылка на страницу документа; скачивание PDF — на самой странице */}
+            <Link
+              href={doc.href}
+              className="group flex h-full min-w-0 flex-col rounded-xl border border-foreground/10 bg-card p-4 transition-colors hover:bg-accent-soft/30
+                focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:p-5"
+            >
+              <span className="hyphens-auto break-words text-[0.95rem] font-semibold leading-snug md:text-base">{doc.title}</span>
+              {doc.summary && <span className="mt-1.5 break-words text-sm leading-relaxed text-foreground/70">{doc.summary}</span>}
+              <span className="mt-auto flex items-center justify-between gap-3 pt-3 text-sm text-foreground/70">
+                <span className="min-w-0">{doc.editionLine}</span>
+                <GuestIcon name="arrow" className="h-4 w-4 text-accent-deep transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </span>
+            </Link>
           </li>
         ))}
       </ul>

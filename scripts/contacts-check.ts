@@ -124,7 +124,7 @@ function site<T>(dbPath: string, body: string): T {
     const { HotelContactsProvider } = await import("@/components/layout/HotelContactsProvider");
     const { Location } = await import("@/components/landing/Location");
     const { Footer } = await import("@/components/landing/Footer");
-    const { legalGroups } = await import("@/lib/legal");
+    const { getDocumentFieldValues } = await import("@/lib/siteDocuments");
     const { siteConfig } = await import("@/config/site.config");
     const result = await (async () => { ${body} })();
     process.stdout.write("\\n@@" + JSON.stringify(result ?? null));
@@ -391,31 +391,27 @@ function checkOwner(serverPath: string): string {
 function checkSiteReadsDb(serverPath: string, ownerPath: string): void {
   console.log("\n5. Сайт читает контакты из базы:");
   const legal = siteConfig.legal;
-  const factual = (groups: { heading: string; rows: { label: string; value: string }[] }[], label: string) =>
-    groups.find((g) => g.heading === "Адреса")?.rows.find((r) => r.label === label)?.value;
-
-  const original = site<{ groups: { heading: string; rows: { label: string; value: string }[] }[] }>(
+  const original = site<{ fields: { hotel_address: string; legal_address: string } }>(
     serverPath,
-    `return { groups: legalGroups(siteConfig.legal) };`
+    `return { fields: getDocumentFieldValues() };`
   );
   check(
-    "реквизиты: фактический адрес — полный почтовый адрес отеля",
-    factual(original.groups, "Фактический адрес") === "367003, Махачкала, ул. Ирчи Казака, 41",
-    JSON.stringify(original.groups)
+    "поля документов: адрес отеля — полный почтовый адрес",
+    original.fields.hotel_address === "367003, Махачкала, ул. Ирчи Казака, 41",
+    JSON.stringify(original.fields)
   );
-  check("реквизиты: юридический адрес — из legal", factual(original.groups, "Юридический адрес") === legal?.legalAddress);
+  check("поля документов: юридический адрес — из реквизитов", original.fields.legal_address === legal?.legalAddress);
 
-  const owner = site<{ groups: { heading: string; rows: { label: string; value: string }[] }[]; markup: string; center: unknown }>(
+  const owner = site<{ fields: { hotel_address: string; legal_address: string }; markup: string; center: unknown }>(
     ownerPath,
     `const contacts = getHotelContacts();
      const markup = render(React.createElement(HotelContactsProvider, { contacts },
        React.createElement(Location, { tilesApiKey: "check" }), React.createElement(Footer)));
-     return { groups: legalGroups(siteConfig.legal), markup, center: contacts.coordinates };`
+     return { fields: getDocumentFieldValues(), markup, center: contacts.coordinates };`
   );
   check(
-    "реквизиты после правки: фактический адрес новый, юридический прежний",
-    factual(owner.groups, "Фактический адрес") === `367003, Махачкала, ${OWNER.street}` &&
-      factual(owner.groups, "Юридический адрес") === legal?.legalAddress
+    "поля документов после правки: адрес отеля новый, юридический прежний",
+    owner.fields.hotel_address === `367003, Махачкала, ${OWNER.street}` && owner.fields.legal_address === legal?.legalAddress
   );
   const pointUrl = coordinatesMapUrl({ lat: OWNER.lat, lng: OWNER.lng }).replace(/&/g, "&amp;");
   check(

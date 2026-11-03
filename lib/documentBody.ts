@@ -1,4 +1,4 @@
-import { documentFieldLabel, isDocumentFieldKey, type DocumentFieldKey, type DocumentFieldValues } from "@/lib/documentFields";
+import { documentFieldLabel, fieldValueInPhrase, isDocumentFieldKey, type DocumentFieldKey, type DocumentFieldValues } from "@/lib/documentFields";
 
 /**
  * Текст документа: JSON редактора (ProseMirror) с закрытым составом. Без базы и без редактора, читают и сервер, и браузер.
@@ -246,9 +246,11 @@ export type ResolvedBlock = { kind: "h2"; spans: ResolvedSpan[] } | { kind: "h3"
 
 function spansOf(run: DocInline[] | undefined, values: DocumentFieldValues): ResolvedSpan[] {
   const spans: ResolvedSpan[] = [];
+  let before = "";
   for (const node of run ?? []) {
-    const text = node.type === "text" ? node.text : cleanText(values[node.attrs.key] ?? "");
+    const text = node.type === "text" ? node.text : fieldValueInPhrase(node.attrs.key, cleanText(values[node.attrs.key] ?? ""), before);
     if (!text) continue;
+    before += text;
     const bold = node.marks?.some((mark) => mark.type === "bold") ?? false;
     const href = node.marks?.find((mark): mark is Extract<DocMark, { type: "link" }> => mark.type === "link")?.attrs.href;
     const last = spans.at(-1);
@@ -273,6 +275,25 @@ export function resolveBody(body: DocBody, values: DocumentFieldValues): Resolve
 }
 
 const spansText = (spans: ResolvedSpan[]): string => spans.map((span) => span.text).join("");
+
+export interface DocumentOutlineItem {
+  /** Номер блока в `resolveBody`: страница ставит якорь на этот заголовок */
+  blockIndex: number;
+  id: string;
+  title: string;
+  level: 2 | 3;
+}
+
+/** Оглавление: заголовки и подзаголовки по порядку. Заголовок без текста пропускается, якорь зависит только от порядка */
+export function documentOutline(blocks: ResolvedBlock[]): DocumentOutlineItem[] {
+  const items: DocumentOutlineItem[] = [];
+  blocks.forEach((block, blockIndex) => {
+    if (block.kind !== "h2" && block.kind !== "h3") return;
+    const title = spansText(block.spans).trim();
+    if (title) items.push({ blockIndex, id: `section-${items.length + 1}`, title, level: block.kind === "h2" ? 2 : 3 });
+  });
+  return items;
+}
 
 /** Текст документа строками: для проверки символов шрифта и сверки страницы с PDF */
 export function resolvedText(blocks: ResolvedBlock[]): string {
