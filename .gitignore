@@ -23,12 +23,21 @@
 # misc
 .DS_Store
 *.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+/.ssh/
+/.aws/
+/.npmrc
 
 # debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+*.log
 
 # env files (can opt-in for committing if needed)
 .env*
@@ -43,6 +52,21 @@ next-env.d.ts
 
 # sqlite данные бронирования (демо-данные, не для гита)
 /data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.dump
+*.sql.gz
+*.sql.zip
+*.bak
+*.backup
+**/backups/
+**/backup/
+/uploads/
+/media/
 
 # служебные файлы visual-qa хука
 .claude/tmp/
@@ -53,8 +77,11 @@ next-env.d.ts
 
 # QA-скриншоты и snapshot-дампы, накапливаются в корне за сессии работы
 /*.png
-/*.yml
-/*.yaml
+/check-*.yml
+/fresh-snapshot.yml
+/*-snapshot.yml
+/settle-*.yml
+/snapshot-*.yml
 /snapshot-*.md
 
 # локальные рабочие заметки и планы (не для публичного репо)

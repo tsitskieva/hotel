@@ -126,7 +126,7 @@ async function photoLike(width: number, height: number): Promise<Buffer> {
   return sharp(noise, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
 }
 
-async function quadrants(width: number, height: number): Promise<sharp.Sharp> {
+async function quadrants(width: number, height: number): Promise<ReturnType<typeof sharp>> {
   const q = (c: string) => solid(width / 2, height / 2, c).png().toBuffer();
   return solid(width, height, "#000000").composite([
     { input: await q("#ff0000"), left: 0, top: 0 },
